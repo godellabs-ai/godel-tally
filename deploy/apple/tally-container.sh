@@ -46,7 +46,7 @@ for key in TALLY_SECRET_KEY TALLY_POSTGRES_PASSWORD TALLY_CLICKHOUSE_PASSWORD; d
 done
 url="$(setting TALLY_URL https://localhost:2357)"
 publish="$(setting TALLY_PUBLISH_BIND 127.0.0.1:2357)"
-image="$(setting TALLY_IMAGE_PREFIX quay.io/godellabs-ai)/godel-tally:$(setting TALLY_IMAGE_TAG 0.1.4)"
+image="$(setting TALLY_IMAGE_PREFIX quay.io/godellabs-ai)/godel-tally:$(setting TALLY_IMAGE_TAG 0.1.5)"
 tls_dir="$(setting TALLY_TLS_DIR ./tls)"
 mkdir -p "$tls_dir"
 tls_dir="$(cd "$tls_dir" && pwd)"

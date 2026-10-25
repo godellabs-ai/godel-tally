@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## [0.1.5] - 2026-10-25
+
+- Add source-reported activity attribution and identity correlation for supported endpoint, gateway, and managed-device sources, with migration and replay coverage.
+- Update the embedded registry to 2026.10.1 and simplify the console around Overview findings, removing the separate inventory API and screen.
+- Support UI-driven container upgrades to Gödel Gate with Docker CLI/Compose and PostgreSQL clients in a slim Debian application image.
 - Validate normalized sign-in return URLs so tabs, newlines and backslashes cannot redirect to another site.
 - Handle expired sessions consistently on account reads and mutations, retaining the full return URL. Incorrect current-password submissions now return HTTP 400 rather than the HTTP 401 reserved for an expired or missing session on protected account routes.
 - Retry temporary current-user lookup failures and recover admin navigation without a reload.
@@ -91,3 +96,5 @@ Tally is alpha software. APIs, schemas, and operational behavior may change befo
 [0.1.3]: https://github.com/godellabs-ai/godel-tally/releases/tag/v0.1.3
 
 [0.1.4]: https://github.com/godellabs-ai/godel-tally/releases/tag/v0.1.4
+
+[0.1.5]: https://github.com/godellabs-ai/godel-tally/releases/tag/v0.1.5
