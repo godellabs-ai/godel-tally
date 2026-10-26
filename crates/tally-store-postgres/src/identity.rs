@@ -225,7 +225,7 @@ impl PostgresStore {
             .clone()
             .unwrap_or_else(|| "source".into());
         let rows:Vec<DeviceFactRow> = sqlx::query_as(
-            "SELECT COALESCE(c.target_id,alias.entity_id,f.entity_id),f.connector_instance_id,f.observation_id,f.observed_at,f.valid_until,NOT f.retired AND s.connector_instance_id IS NOT NULL AND COALESCE(j.status='enabled',true) AND COALESCE((SELECT p.present FROM inventory_presence_events p WHERE p.installation_id=f.installation_id AND p.connector_instance_id=f.connector_instance_id AND p.device_key=f.attributes->>'device_key' AND p.observed_at<=$3 ORDER BY p.observed_at DESC LIMIT 1),true),f.attributes FROM identity_facts f LEFT JOIN LATERAL (SELECT min(a.entity_id::text)::uuid AS entity_id FROM identity_device_aliases a WHERE a.installation_id=f.installation_id AND a.connector_instance_id=f.connector_instance_id AND a.source_scope=f.source_scope AND a.device_key=f.attributes->>'device_key' AND a.valid_from<=$3 AND (a.valid_until IS NULL OR a.valid_until>$3) HAVING count(DISTINCT a.entity_id)=1) alias ON true LEFT JOIN identity_corrections c ON c.installation_id=f.installation_id AND c.subject_id=COALESCE(alias.entity_id,f.entity_id) AND c.undone_at IS NULL LEFT JOIN connector_states s ON s.installation_id=f.installation_id AND s.connector_instance_id=f.connector_instance_id LEFT JOIN connector_jobs j ON j.connector_instance_id=f.connector_instance_id WHERE f.installation_id=$1 AND f.entity_kind='device' AND f.source_scope=$2 AND f.observed_at<=$3 AND ((f.connector_instance_id=$4 AND $5::text IS NOT NULL AND f.attributes->>'device_key'=$5) OR ($6::text IS NOT NULL AND f.attributes->>'network_key'=$6 AND f.valid_until>=$3)) ORDER BY f.observed_at DESC LIMIT 500")
+            "SELECT COALESCE(c.target_id,alias.entity_id,f.entity_id),f.connector_instance_id,f.observation_id,f.observed_at,f.valid_until,NOT f.retired AND s.connector_instance_id IS NOT NULL AND COALESCE(j.status='enabled',true) AND COALESCE((SELECT p.present FROM inventory_presence_events p WHERE p.installation_id=f.installation_id AND p.connector_instance_id=f.connector_instance_id AND p.device_key=f.attributes->>'device_key' AND p.observed_at<=$3 ORDER BY p.observed_at DESC LIMIT 1),true),f.attributes FROM identity_facts f LEFT JOIN LATERAL (SELECT min(a.entity_id::text)::uuid AS entity_id FROM identity_device_aliases a WHERE a.installation_id=f.installation_id AND a.connector_instance_id=f.connector_instance_id AND a.source_scope=f.source_scope AND a.device_key=f.attributes->>'device_key' AND a.valid_from<=$3 AND (a.valid_until IS NULL OR a.valid_until>$3) HAVING count(DISTINCT a.entity_id)=1) alias ON true LEFT JOIN identity_corrections c ON c.installation_id=f.installation_id AND c.subject_id=COALESCE(alias.entity_id,f.entity_id) AND c.undone_at IS NULL LEFT JOIN identity_evidence_sources s ON s.installation_id=f.installation_id AND s.connector_instance_id=f.connector_instance_id LEFT JOIN connector_jobs j ON j.connector_instance_id=f.connector_instance_id WHERE f.installation_id=$1 AND f.entity_kind='device' AND f.source_scope=$2 AND f.observed_at<=$3 AND ((f.connector_instance_id=$4 AND $5::text IS NOT NULL AND f.attributes->>'device_key'=$5) OR ($6::text IS NOT NULL AND f.attributes->>'network_key'=$6 AND f.valid_until>=$3)) ORDER BY f.observed_at DESC LIMIT 500")
             .bind(installation).bind(&scope).bind(activity.observed_at).bind(activity.connector.instance_id).bind(&activity.actor.device_key).bind(&activity.network.network_key).fetch_all(&self.pool).await?;
         let candidates = rows
             .into_iter()
@@ -289,7 +289,7 @@ impl PostgresStore {
                 activity.actor.device_key.as_ref(),
             )
         {
-            let process_rows:Vec<(Value,Uuid,DateTime<Utc>)>=sqlx::query_as("SELECT context,observation_id,observed_at FROM endpoint_process_facts WHERE installation_id=$1 AND connector_instance_id=$2 AND source_scope=$3 AND device_key=$4 AND process_key=$5 AND observed_at<=$6 AND EXISTS(SELECT 1 FROM connector_states s LEFT JOIN connector_jobs j ON j.connector_instance_id=s.connector_instance_id WHERE s.installation_id=endpoint_process_facts.installation_id AND s.connector_instance_id=endpoint_process_facts.connector_instance_id AND COALESCE(j.status='enabled',true)) ORDER BY observed_at DESC LIMIT 100")
+            let process_rows:Vec<(Value,Uuid,DateTime<Utc>)>=sqlx::query_as("SELECT context,observation_id,observed_at FROM endpoint_process_facts WHERE installation_id=$1 AND connector_instance_id=$2 AND source_scope=$3 AND device_key=$4 AND process_key=$5 AND observed_at<=$6 AND EXISTS(SELECT 1 FROM identity_evidence_sources s LEFT JOIN connector_jobs j ON j.connector_instance_id=s.connector_instance_id WHERE s.installation_id=endpoint_process_facts.installation_id AND s.connector_instance_id=endpoint_process_facts.connector_instance_id AND COALESCE(j.status='enabled',true)) ORDER BY observed_at DESC LIMIT 100")
                     .bind(installation).bind(activity.connector.instance_id).bind(&event.source_scope).bind(device).bind(key).bind(activity.observed_at).fetch_all(&self.pool).await?;
             if let Some((context, observation, time)) = process_rows.first() {
                 let conflict = process_rows
@@ -299,7 +299,7 @@ impl PostgresStore {
             }
         }
         let relationships: Vec<(Value,)> = if let Some(device) = resolution.device_id {
-            sqlx::query_as("SELECT DISTINCT ON(l.connector_instance_id,l.user_id,l.role) jsonb_build_object('user_id',l.user_id,'role',l.role,'status','candidate','valid_from',l.valid_from,'valid_until',l.valid_until,'observation_id',l.observation_id,'connector_instance_id',l.connector_instance_id) FROM identity_links l LEFT JOIN identity_corrections c ON c.installation_id=l.installation_id AND c.subject_id=l.device_id AND c.undone_at IS NULL WHERE l.installation_id=$1 AND EXISTS(SELECT 1 FROM connector_states state LEFT JOIN connector_jobs job ON job.connector_instance_id=state.connector_instance_id WHERE state.installation_id=l.installation_id AND state.connector_instance_id=l.connector_instance_id AND COALESCE(job.status='enabled',true)) AND NOT EXISTS(SELECT 1 FROM identity_facts fact WHERE fact.installation_id=l.installation_id AND fact.connector_instance_id=l.connector_instance_id AND fact.observation_id=l.observation_id AND fact.entity_kind='device' AND (SELECT presence.present FROM inventory_presence_events presence WHERE presence.installation_id=fact.installation_id AND presence.connector_instance_id=fact.connector_instance_id AND presence.device_key=fact.attributes->>'device_key' AND presence.observed_at<=$3 ORDER BY presence.observed_at DESC LIMIT 1)=false) AND COALESCE(c.target_id,l.device_id)=$2 AND l.valid_from<=$3 AND (l.valid_until IS NULL OR l.valid_until>=$3) AND l.role NOT IN ('request_actor','process_account') ORDER BY l.connector_instance_id,l.user_id,l.role,l.valid_from DESC LIMIT 50")
+            sqlx::query_as("SELECT DISTINCT ON(l.connector_instance_id,l.user_id,l.role) jsonb_build_object('user_id',l.user_id,'role',l.role,'status','candidate','valid_from',l.valid_from,'valid_until',l.valid_until,'observation_id',l.observation_id,'connector_instance_id',l.connector_instance_id) FROM identity_links l LEFT JOIN identity_corrections c ON c.installation_id=l.installation_id AND c.subject_id=l.device_id AND c.undone_at IS NULL WHERE l.installation_id=$1 AND EXISTS(SELECT 1 FROM identity_evidence_sources state LEFT JOIN connector_jobs job ON job.connector_instance_id=state.connector_instance_id WHERE state.installation_id=l.installation_id AND state.connector_instance_id=l.connector_instance_id AND COALESCE(job.status='enabled',true)) AND NOT EXISTS(SELECT 1 FROM identity_facts fact WHERE fact.installation_id=l.installation_id AND fact.connector_instance_id=l.connector_instance_id AND fact.observation_id=l.observation_id AND fact.entity_kind='device' AND (SELECT presence.present FROM inventory_presence_events presence WHERE presence.installation_id=fact.installation_id AND presence.connector_instance_id=fact.connector_instance_id AND presence.device_key=fact.attributes->>'device_key' AND presence.observed_at<=$3 ORDER BY presence.observed_at DESC LIMIT 1)=false) AND COALESCE(c.target_id,l.device_id)=$2 AND l.valid_from<=$3 AND (l.valid_until IS NULL OR l.valid_until>$3) AND l.role NOT IN ('request_actor','process_account') ORDER BY l.connector_instance_id,l.user_id,l.role,l.valid_from DESC LIMIT 50")
                 .bind(installation).bind(device).bind(activity.observed_at).fetch_all(&self.pool).await?
         } else {
             Vec::new()
@@ -372,12 +372,87 @@ impl PostgresStore {
     ///
     /// # Errors
     /// Returns an error if source validation or the database operation fails.
-    #[allow(clippy::too_many_lines)] // Source facts, aliases and complete-snapshot presence commit atomically.
     pub async fn record_identity_observations(
         &self,
         observations: &[Observation],
     ) -> Result<(), PostgresStoreError> {
         let mut tx = self.pool.begin().await?;
+        Self::record_identity_observations_in_transaction(&mut tx, observations).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Atomically replace an embedding application's complete, bounded identity snapshot.
+    /// Empty snapshots retract the source; duplicate/older snapshots are no-ops. Callers must
+    /// finish reading their entire source before calling this method. No AI usage is admitted.
+    /// Every fact must have a finite lifetime, including directory-only users, so a stopped
+    /// producer cannot leave indefinitely current evidence. This is an internal store API only.
+    ///
+    /// # Errors
+    /// Rejects mixed scopes, missing/invalid lifetimes, activity observations and connector IDs
+    /// already owned by a configured connector; database errors roll back the whole snapshot.
+    #[allow(clippy::too_many_lines)] // Source replacement, expiry and replay commit atomically.
+    pub async fn replace_identity_source_snapshot(
+        &self,
+        installation: Uuid,
+        source: Uuid,
+        at: DateTime<Utc>,
+        observations: &[Observation],
+    ) -> Result<bool, PostgresStoreError> {
+        if observations.len() > 100_000
+            || observations.iter().any(|o| {
+                o.installation_id != installation
+                    || o.connector.instance_id != source
+                    || o.observed_at != at
+                    || o.inventory.snapshot_at != Some(at)
+                    || o.kind != tally_core::ObservationKind::NetworkMapping
+                    || o.inventory.valid_until.is_none_or(|end| end <= at)
+                    || !o.process.is_empty()
+                    || !o.service.is_empty()
+            })
+        {
+            return Err(PostgresStoreError::InvalidEntityResolution);
+        }
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))")
+            .bind(installation.to_string())
+            .execute(&mut *tx)
+            .await?;
+        let configured: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM connector_states WHERE installation_id=$1 AND connector_instance_id=$2)")
+            .bind(installation).bind(source).fetch_one(&mut *tx).await?;
+        if configured {
+            return Err(PostgresStoreError::InvalidEntityResolution);
+        }
+        let changed = sqlx::query("INSERT INTO identity_source_snapshots(installation_id,source_id,observed_at) VALUES($1,$2,$3) ON CONFLICT(installation_id,source_id) DO UPDATE SET observed_at=EXCLUDED.observed_at WHERE identity_source_snapshots.observed_at<EXCLUDED.observed_at")
+            .bind(installation).bind(source).bind(at).execute(&mut *tx).await?.rows_affected();
+        if changed == 0 {
+            return Ok(false);
+        }
+        // Keep historical evidence, but end both device and directory-user facts at replacement.
+        sqlx::query("UPDATE identity_facts SET valid_until=$3 WHERE installation_id=$1 AND connector_instance_id=$2 AND (valid_until IS NULL OR valid_until>$3)")
+            .bind(installation).bind(source).bind(at).execute(&mut *tx).await?;
+        sqlx::query("UPDATE identity_links SET valid_until=$3 WHERE installation_id=$1 AND connector_instance_id=$2 AND (valid_until IS NULL OR valid_until>$3)")
+            .bind(installation).bind(source).bind(at).execute(&mut *tx).await?;
+        sqlx::query("UPDATE identity_device_aliases SET valid_until=$3 WHERE installation_id=$1 AND connector_instance_id=$2 AND (valid_until IS NULL OR valid_until>$3)")
+            .bind(installation).bind(source).bind(at).execute(&mut *tx).await?;
+        Self::record_identity_observations_in_transaction(&mut tx, observations).await?;
+        let seen = observations
+            .iter()
+            .filter_map(|o| o.actor.device_key.clone())
+            .collect::<Vec<_>>();
+        Self::inventory_presence_in_transaction(&mut tx, installation, source, at, &seen).await?;
+        // Empty snapshots and pure retractions also need bounded re-enrichment.
+        sqlx::query("INSERT INTO identity_replay_jobs(installation_id) VALUES($1) ON CONFLICT(installation_id) DO UPDATE SET requested_generation=identity_replay_jobs.requested_generation+1,updated_at=now()")
+            .bind(installation).execute(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(true)
+    }
+
+    #[allow(clippy::too_many_lines)] // Source facts, aliases and complete-snapshot presence commit atomically.
+    async fn record_identity_observations_in_transaction(
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        observations: &[Observation],
+    ) -> Result<(), PostgresStoreError> {
         let installations = observations
             .iter()
             .map(|o| o.installation_id)
@@ -385,7 +460,7 @@ impl PostgresStore {
         for installation in installations {
             sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))")
                 .bind(installation.to_string())
-                .execute(&mut *tx)
+                .execute(&mut **tx)
                 .await?;
         }
         let mut changed = std::collections::BTreeSet::new();
@@ -396,7 +471,7 @@ impl PostgresStore {
                     (process_key(&o.process), o.actor.device_key.as_ref())
             {
                 let written=sqlx::query("INSERT INTO endpoint_process_facts(installation_id,connector_instance_id,source_scope,device_key,process_key,observation_id,observed_at,context) VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING")
-                        .bind(o.installation_id).bind(o.connector.instance_id).bind(&scope).bind(device_key).bind(key).bind(o.observation_id).bind(o.observed_at).bind(json!({"process":o.process,"identity":o.actor.identity,"source":o.source})).execute(&mut *tx).await?.rows_affected();
+                        .bind(o.installation_id).bind(o.connector.instance_id).bind(&scope).bind(device_key).bind(key).bind(o.observation_id).bind(o.observed_at).bind(json!({"process":o.process,"identity":o.actor.identity,"source":o.source})).execute(&mut **tx).await?.rows_affected();
                 if written > 0 {
                     changed.insert(o.installation_id);
                 }
@@ -410,14 +485,14 @@ impl PostgresStore {
                     && Uuid::parse_str(&i.value).is_ok_and(|id| !id.is_nil())
             }) {
                 sqlx::query("UPDATE identity_device_aliases SET valid_until=LEAST(COALESCE(valid_until,$6),$6) WHERE installation_id=$1 AND connector_instance_id=$2 AND source_scope=$3 AND device_key=$4 AND entity_id<>$5 AND valid_from<$6")
-                        .bind(o.installation_id).bind(o.connector.instance_id).bind(&scope).bind(key).bind(entity).bind(o.observed_at).execute(&mut *tx).await?;
+                        .bind(o.installation_id).bind(o.connector.instance_id).bind(&scope).bind(key).bind(entity).bind(o.observed_at).execute(&mut **tx).await?;
                 sqlx::query("INSERT INTO identity_device_aliases(installation_id,connector_instance_id,source_scope,device_key,entity_id,valid_from,valid_until,observation_id) SELECT $1,$2,$3,$4,$5,$6,(SELECT min(valid_from) FROM identity_device_aliases WHERE installation_id=$1 AND connector_instance_id=$2 AND source_scope=$3 AND device_key=$4 AND entity_id<>$5 AND valid_from>$6),$7 ON CONFLICT DO NOTHING")
-                        .bind(o.installation_id).bind(o.connector.instance_id).bind(&scope).bind(key).bind(entity).bind(o.observed_at).bind(o.observation_id).execute(&mut *tx).await?;
+                        .bind(o.installation_id).bind(o.connector.instance_id).bind(&scope).bind(key).bind(entity).bind(o.observed_at).bind(o.observation_id).execute(&mut **tx).await?;
             }
             let mut expiry = o.inventory.valid_until.or(o.network.valid_until);
             if o.inventory.snapshot_at.is_some() {
                 let latest: Option<DateTime<Utc>> = sqlx::query_scalar("SELECT completed_at FROM inventory_sync_status WHERE installation_id=$1 AND connector_instance_id=$2 AND completed_at>$3")
-                    .bind(o.installation_id).bind(o.connector.instance_id).bind(o.observed_at).fetch_optional(&mut *tx).await?;
+                    .bind(o.installation_id).bind(o.connector.instance_id).bind(o.observed_at).fetch_optional(&mut **tx).await?;
                 if let Some(next_snapshot) = latest {
                     expiry = Some(expiry.map_or(next_snapshot, |end| end.min(next_snapshot)));
                 }
@@ -450,7 +525,7 @@ impl PostgresStore {
                 (
                     user,
                     "user",
-                    json!({"identity": o.actor.identity, "role": role,"device_id":device,
+                    json!({"identity": o.actor.identity, "role": role,"device_id":device,"identifiers":o.inventory.identifiers,
                     "source": o.source, "connector_type": o.connector.connector_type}),
                 ),
             ] {
@@ -461,20 +536,20 @@ impl PostgresStore {
                 let affected=sqlx::query("INSERT INTO identity_facts (fact_id, installation_id, entity_id, entity_kind, connector_instance_id, source_scope, observation_id, observed_at, received_at, last_seen, valid_until, retired, attributes) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$8,$10,$11,$12) ON CONFLICT (fact_id) DO UPDATE SET last_seen=GREATEST(identity_facts.last_seen,EXCLUDED.last_seen) WHERE identity_facts.last_seen<EXCLUDED.last_seen")
                     .bind(fact).bind(o.installation_id).bind(entity).bind(kind).bind(o.connector.instance_id)
                     .bind(&scope).bind(o.observation_id).bind(o.observed_at).bind(o.received_at)
-                    .bind(expiry).bind(o.inventory.retired).bind(attributes).execute(&mut *tx).await?.rows_affected();
+                    .bind(expiry).bind(o.inventory.retired).bind(attributes).execute(&mut **tx).await?.rows_affected();
                 if affected > 0 {
                     changed.insert(o.installation_id);
                 }
             }
             if let (Some(device), Some(user)) = (device, user) {
                 let next_relationship: Option<DateTime<Utc>> = sqlx::query_scalar("SELECT min(valid_from) FROM identity_links WHERE installation_id=$1 AND connector_instance_id=$2 AND device_id=$3 AND role=$4 AND valid_from>$5")
-                    .bind(o.installation_id).bind(o.connector.instance_id).bind(device).bind(serde_json::to_value(&role)?.as_str().unwrap_or("associated_user")).bind(o.observed_at).fetch_one(&mut *tx).await?;
+                    .bind(o.installation_id).bind(o.connector.instance_id).bind(device).bind(serde_json::to_value(&role)?.as_str().unwrap_or("associated_user")).bind(o.observed_at).fetch_one(&mut **tx).await?;
                 let link_expiry = next_relationship.map_or(expiry, |next| {
                     Some(expiry.map_or(next, |end| end.min(next)))
                 });
                 sqlx::query("INSERT INTO identity_links (installation_id, device_id, user_id, role, observation_id, connector_instance_id, valid_from, valid_until) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING")
                     .bind(o.installation_id).bind(device).bind(user).bind(serde_json::to_value(role)?.as_str().unwrap_or("request_actor"))
-                    .bind(o.observation_id).bind(o.connector.instance_id).bind(o.observed_at).bind(link_expiry).execute(&mut *tx).await?;
+                    .bind(o.observation_id).bind(o.connector.instance_id).bind(o.observed_at).bind(link_expiry).execute(&mut **tx).await?;
             }
         }
         // Replace relationships only from the complete snapshot's membership set. Several
@@ -510,11 +585,11 @@ impl PostgresStore {
         }
         for ((installation, connector, device, at, role), members) in memberships {
             sqlx::query("UPDATE identity_links SET valid_until=LEAST(COALESCE(valid_until,$5),$5) WHERE installation_id=$1 AND connector_instance_id=$2 AND device_id=$3 AND role=$4 AND valid_from<$5 AND NOT(user_id=ANY($6))")
-                .bind(installation).bind(connector).bind(device).bind(role).bind(at).bind(members.into_iter().collect::<Vec<_>>()).execute(&mut *tx).await?;
+                .bind(installation).bind(connector).bind(device).bind(role).bind(at).bind(members.into_iter().collect::<Vec<_>>()).execute(&mut **tx).await?;
         }
         for installation in changed {
             sqlx::query("INSERT INTO identity_replay_jobs(installation_id) VALUES ($1) ON CONFLICT(installation_id) DO UPDATE SET requested_generation=identity_replay_jobs.requested_generation+1,updated_at=now()")
-                .bind(installation).execute(&mut *tx).await?;
+                .bind(installation).execute(&mut **tx).await?;
         }
         let mut snapshots = std::collections::BTreeMap::<
             (Uuid, Uuid, DateTime<Utc>),
@@ -530,7 +605,7 @@ impl PostgresStore {
         }
         for ((installation, connector, at), keys) in snapshots {
             Self::inventory_presence_in_transaction(
-                &mut tx,
+                tx,
                 installation,
                 connector,
                 at,
@@ -538,7 +613,6 @@ impl PostgresStore {
             )
             .await?;
         }
-        tx.commit().await?;
         Ok(())
     }
 

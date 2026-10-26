@@ -160,7 +160,7 @@ const GOVERNANCE_FINDINGS_SQL: &str = r"
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations/postgres");
 
 /// Latest `PostgreSQL` schema version understood by this Tally binary.
-pub const POSTGRES_MIGRATION_HEAD: i64 = 14;
+pub const POSTGRES_MIGRATION_HEAD: i64 = 15;
 
 const RELATIONSHIP_JSON_SELECT: &str = r"
     SELECT jsonb_build_object(
@@ -1934,6 +1934,7 @@ impl PostgresStore {
             "DELETE FROM endpoint_process_facts WHERE installation_id=$1",
             "DELETE FROM inventory_source_presence WHERE installation_id=$1",
             "DELETE FROM inventory_sync_status WHERE installation_id=$1",
+            "DELETE FROM identity_source_snapshots WHERE installation_id=$1",
             "DELETE FROM inventory_presence_events WHERE installation_id=$1",
             "DELETE FROM identity_links WHERE installation_id=$1",
             "DELETE FROM identity_corrections WHERE installation_id=$1",

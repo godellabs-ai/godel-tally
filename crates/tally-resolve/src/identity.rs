@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use tally_core::IpAddress;
 use uuid::Uuid;
 
-pub const IDENTITY_RULE_VERSION: &str = "identity:v1";
+pub const IDENTITY_RULE_VERSION: &str = "identity:v2";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DeviceEvidence {
@@ -56,7 +56,9 @@ pub fn resolve_device(event: &DeviceEvidence, candidates: &[DeviceEvidence]) -> 
             || candidate.installation_id != event.installation_id
             || candidate.source_scope != event.source_scope
             || candidate.observed_at > event.observed_at
-            || candidate.valid_until.is_some_and(|v| v < event.observed_at)
+            || candidate
+                .valid_until
+                .is_some_and(|v| v <= event.observed_at)
         {
             continue;
         }

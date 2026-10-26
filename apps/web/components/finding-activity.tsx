@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "./ui/button";
 import { formatDateTime } from "../lib/datetime";
-import { returnToSignIn } from "../lib/session";
+import { tallyFetch } from "../lib/tally";
 
 interface Activity {
   observation_id: string; observed_at: string; received_at: string;
@@ -27,8 +27,8 @@ export function FindingActivity({ findingId, observationId }: { findingId: strin
     setLoading(true); setError(null);
     try {
       const params = new URLSearchParams({ limit: "25" }); if (observationId) params.set("observation_id", observationId); if (cursor) params.set("before", cursor);
-      const response = await fetch(`/api/v1/tally/findings/${encodeURIComponent(findingId)}/activity?${params}`, { signal });
-      if (response.status === 401) { returnToSignIn(); return; }
+      const response = await tallyFetch(`/findings/${encodeURIComponent(findingId)}/activity?${params}`, { signal });
+      if (response.status === 403) throw new Error("Your role cannot view this activity.");
       if (!response.ok) throw new Error("Activity could not be loaded. Try again.");
       const data = await response.json() as { items: Activity[]; next_cursor: string | null };
       setItems(previous => cursor ? [...previous, ...data.items] : data.items); setNext(data.next_cursor);
