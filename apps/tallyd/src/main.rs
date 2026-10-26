@@ -163,7 +163,10 @@ async fn run(config: TallyConfig) -> Result<()> {
         .context("bind Upgrade service listener")?;
     let host_routes = host::router(auth_state.clone(), &host_service);
     let collector_state = state.clone();
+    let directory = tally_api::scim::router(state.clone());
+    let directory_admin = tally_api::scim::admin_routes(state.clone());
     let app = tally_api::router(state)
+        .merge(directory_admin)
         .layer(axum::middleware::from_fn_with_state(
             auth_state.clone(),
             auth::require_session,
@@ -173,6 +176,7 @@ async fn run(config: TallyConfig) -> Result<()> {
             auth::router(auth_state.clone())
                 .layer(axum::middleware::from_fn(block_auth_changes_during_upgrade)),
         )
+        .merge(directory.layer(axum::middleware::from_fn(block_tally_writes_during_upgrade)))
         .merge(host_routes)
         .fallback_service(ui::router(auth_state))
         .layer(tower_http::compression::CompressionLayer::new());

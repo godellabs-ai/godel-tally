@@ -469,6 +469,115 @@
         }
       }
     },
+    "/api/v1/tally/directory/connections": {
+      "get": {
+        "tags": [
+          "Standalone directory administration"
+        ],
+        "operationId": "list",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
+            "description": "Administrator required"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Standalone directory administration"
+        ],
+        "operationId": "create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Create"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
+            "description": "Administrator required"
+          }
+        }
+      }
+    },
+    "/api/v1/tally/directory/connections/{id}": {
+      "delete": {
+        "tags": [
+          "Standalone directory administration"
+        ],
+        "operationId": "disable",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Disconnected; data retained"
+          },
+          "403": {
+            "description": "Administrator required"
+          }
+        }
+      }
+    },
+    "/api/v1/tally/directory/connections/{id}/token": {
+      "post": {
+        "tags": [
+          "Standalone directory administration"
+        ],
+        "operationId": "rotate",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
+            "description": "Administrator required"
+          }
+        }
+      }
+    },
     "/api/v1/tally/estate": {
       "get": {
         "tags": [
@@ -644,6 +753,15 @@
             "required": false,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "include_identity",
+            "in": "query",
+            "description": "Include event-time device correlation and related-user evidence for the agent map.\nOpt-in and limited to 200 events per page; ordinary table reads remain inexpensive.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -1208,6 +1326,545 @@
             }
           }
         }
+      }
+    },
+    "/api/v1/tally/scim/v2/Groups": {
+      "get": {
+        "tags": [
+          "Standalone SCIM provisioning"
+        ],
+        "operationId": "list_groups",
+        "parameters": [
+          {
+            "name": "filter",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "startIndex",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "count",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/scim+json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "SCIM bearer token required"
+          }
+        },
+        "security": [
+          {
+            "scimBearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Standalone SCIM provisioning"
+        ],
+        "operationId": "create_group",
+        "requestBody": {
+          "content": {
+            "application/scim+json": {
+              "schema": {}
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/scim+json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "SCIM bearer token required"
+          }
+        },
+        "security": [
+          {
+            "scimBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/tally/scim/v2/Groups/{id}": {
+      "get": {
+        "tags": [
+          "Standalone SCIM provisioning"
+        ],
+        "operationId": "get_group",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/scim+json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "SCIM bearer token required"
+          }
+        },
+        "security": [
+          {
+            "scimBearer": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "Standalone SCIM provisioning"
+        ],
+        "operationId": "replace_group",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/scim+json": {
+              "schema": {}
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/scim+json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "SCIM bearer token required"
+          }
+        },
+        "security": [
+          {
+            "scimBearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "Standalone SCIM provisioning"
+        ],
+        "operationId": "delete_group",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "401": {
+            "description": "SCIM bearer token required"
+          }
+        },
+        "security": [
+          {
+            "scimBearer": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "Standalone SCIM provisioning"
+        ],
+        "operationId": "patch_group",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/scim+json": {
+              "schema": {}
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/scim+json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "SCIM bearer token required"
+          }
+        },
+        "security": [
+          {
+            "scimBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/tally/scim/v2/ResourceTypes": {
+      "get": {
+        "tags": [
+          "Standalone SCIM provisioning"
+        ],
+        "operationId": "resource_types",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "scimBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/tally/scim/v2/Schemas": {
+      "get": {
+        "tags": [
+          "Standalone SCIM provisioning"
+        ],
+        "operationId": "schemas",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "scimBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/tally/scim/v2/ServiceProviderConfig": {
+      "get": {
+        "tags": [
+          "Standalone SCIM provisioning"
+        ],
+        "operationId": "config",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "scimBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/tally/scim/v2/Users": {
+      "get": {
+        "tags": [
+          "Standalone SCIM provisioning"
+        ],
+        "operationId": "list_users",
+        "parameters": [
+          {
+            "name": "filter",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "startIndex",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "count",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/scim+json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "SCIM bearer token required"
+          }
+        },
+        "security": [
+          {
+            "scimBearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Standalone SCIM provisioning"
+        ],
+        "operationId": "create_user",
+        "requestBody": {
+          "content": {
+            "application/scim+json": {
+              "schema": {}
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/scim+json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "SCIM bearer token required"
+          }
+        },
+        "security": [
+          {
+            "scimBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/tally/scim/v2/Users/{id}": {
+      "get": {
+        "tags": [
+          "Standalone SCIM provisioning"
+        ],
+        "operationId": "get_user",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/scim+json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "SCIM bearer token required"
+          }
+        },
+        "security": [
+          {
+            "scimBearer": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "Standalone SCIM provisioning"
+        ],
+        "operationId": "replace_user",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/scim+json": {
+              "schema": {}
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/scim+json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "SCIM bearer token required"
+          }
+        },
+        "security": [
+          {
+            "scimBearer": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "Standalone SCIM provisioning"
+        ],
+        "operationId": "delete_user",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "401": {
+            "description": "SCIM bearer token required"
+          }
+        },
+        "security": [
+          {
+            "scimBearer": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "Standalone SCIM provisioning"
+        ],
+        "operationId": "patch_user",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/scim+json": {
+              "schema": {}
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/scim+json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "SCIM bearer token required"
+          }
+        },
+        "security": [
+          {
+            "scimBearer": []
+          }
+        ]
       }
     },
     "/api/v1/tally/version": {
@@ -2768,6 +3425,18 @@
             "minimum": 0
           }
         }
+      },
+      "Create": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
       },
       "DataInventory": {
         "type": "object",
@@ -5237,6 +5906,17 @@
             },
             "description": "Current registry context linked to the exact events on this page."
           },
+          "identities": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
           "items": {
             "type": "array",
             "items": {
@@ -5485,6 +6165,12 @@
             "description": "Validated Kubernetes object name retained so operators can locate and remediate the\nworkload discovered by a read-only Kubernetes connector."
           }
         }
+      }
+    },
+    "securitySchemes": {
+      "scimBearer": {
+        "type": "http",
+        "scheme": "bearer"
       }
     }
   },

@@ -37,11 +37,12 @@ function upstreamBaseUrl() {
 async function proxyRequest(request: Request, context: RouteContext) {
   try {
     const publicUrl = requestOrigin(request);
+    const { path = [] } = await context.params;
+    const scim = path[0] === "scim" && path[1] === "v2";
     const isMutation = !["GET", "HEAD", "OPTIONS"].includes(request.method);
-    if (isMutation && !isSameOrigin(request, publicUrl)) {
+    if (isMutation && !scim && !isSameOrigin(request, publicUrl)) {
       return NextResponse.json({ error: "Invalid request origin" }, { status: 403 });
     }
-    const { path = [] } = await context.params;
     if (path.some((segment) => segment === "." || segment === "..")) {
       return NextResponse.json(
         { type: "about:blank", title: "Invalid Tally API path", status: 400 },

@@ -16,7 +16,7 @@ const routes = [
   ["/registry", "AI Registry", "Manage provider and model sanctions.", Bot],
   ["/upgrade", "Upgrade", "Upgrade this Tally installation to Gödel Gate.", ArrowUpCircle],
   ["/audit", "Audit logs", "Administrative and operational changes.", ClipboardClock],
-  ["/settings", "Settings", "Email delivery, stored data and data removal.", Settings],
+  ["/settings", "Settings", "Directory provisioning, email delivery and data management.", Settings],
   ["/users", "Users", "Manage Tally console access.", Users],
 ] as const;
 const adminRoutes = new Set<string>(["/audit", "/settings", "/users"]);

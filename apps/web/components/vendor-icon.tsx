@@ -11,27 +11,30 @@ import {
 import { cn } from "@/lib/utils";
 
 // Static imports bundle the same brand assets in standalone Tally and embedded hosts.
-import cloudflareLogo from "../public/icons/cloudflare.png";
-import awsLogo from "../public/icons/aws-bedrock.png";
-import azureLogo from "../public/icons/azure-foundry.png";
-import gcpLogo from "../public/icons/google-vertex.png";
-import kubernetesLogo from "../public/icons/kubernetes.png";
-import palo_altoLogo from "../public/icons/palo-alto.png";
-import zscalerLogo from "../public/icons/zscalar.png";
-import litellmLogo from "../public/icons/litellm.png";
-import nextdnsLogo from "../public/icons/nextdns.png";
-import tallyLogo from "../public/icons/tally.png";
+import cloudflareLogo from "../public/logos/cloudflare.png";
+import awsLogo from "../public/logos/aws-bedrock.png";
+import azureLogo from "../public/logos/azure-foundry.png";
+import gcpLogo from "../public/logos/google-vertex.png";
+import kubernetesLogo from "../public/logos/kubernetes.svg";
+import palo_altoLogo from "../public/logos/palo-alto.png";
+import zscalerLogo from "../public/logos/zscaler.png";
+import litellmLogo from "../public/logos/litellm.png";
+import nextdnsLogo from "../public/logos/nextdns.png";
+import tallyLogo from "../public/tally.png";
 import rapid7Logo from "../public/logos/rapid7.png";
-import netskopeLogo from "../public/logos/netskope.png";
-import crowdstrikeLogo from "../public/logos/crowdstrike.png";
+import netskopeLogo from "../public/logos/netskope.webp";
+import crowdstrikeLogo from "../public/logos/crowdstrike.svg";
 import cato_networksLogo from "../public/logos/cato-networks.png";
-import servicenowLogo from "../public/logos/servicenow.png";
+import servicenowLogo from "../public/logos/servicenow-wordmark.png";
 import n8nLogo from "../public/logos/n8n.png";
 import microsoftLogo from "../public/logos/microsoft.png";
 import copilotLogo from "../public/logos/copilot.png";
 import langgraphLogo from "../public/logos/langgraph.png";
 import difyLogo from "../public/logos/dify.png";
-import openaiLogo from "../public/logos/openai.png";
+import openaiLogo from "../public/logos/openai.svg";
+import geminiLogo from "../public/logos/gemini.svg";
+import githubCopilotLogo from "../public/logos/github-copilot.svg";
+import deepseekLogo from "../public/logos/deepseek.svg";
 import anthropicLogo from "../public/logos/anthropic.png";
 import metaLogo from "../public/logos/meta.png";
 import ollamaLogo from "../public/logos/ollama.png";
@@ -42,6 +45,9 @@ export type VendorType =
   | "azure"
   | "gcp"
   | "openai"
+  | "gemini"
+  | "github_copilot"
+  | "deepseek"
   | "anthropic"
   | "meta"
   | "kubernetes"
@@ -85,6 +91,9 @@ export const vendorImageMap: Partial<Record<VendorType, StaticImageData>> = {
   langgraph: langgraphLogo,
   dify: difyLogo,
   openai: openaiLogo,
+  gemini: geminiLogo,
+  github_copilot: githubCopilotLogo,
+  deepseek: deepseekLogo,
   anthropic: anthropicLogo,
   meta: metaLogo,
   ollama: ollamaLogo,
@@ -98,7 +107,10 @@ export function getVendorFromIdentifier(id: string): VendorType {
   if (lower.includes("n8n")) return "n8n";
   if (lower.includes("langgraph") || lower.includes("langsmith")) return "langgraph";
   if (lower.includes("dify")) return "dify";
+  if (lower.includes("github") && lower.includes("copilot")) return "github_copilot";
   if (lower.includes("copilot")) return "copilot";
+  if (lower.includes("gemini") || ["google ai", "google_ai", "provider.google"].includes(lower)) return "gemini";
+  if (lower.includes("deepseek")) return "deepseek";
   if (lower.includes("defender") || lower === "microsoft") return "microsoft";
   if (lower.includes("ollama")) return "ollama";
   if (
@@ -335,6 +347,9 @@ export const vendorMetadata: Record<
     tone: "#10A37F",
     description: "Direct API endpoints and enterprise accounts",
   },
+  gemini: { label: "Google Gemini", tone: "#8E75B2", description: "Gemini and Google AI Studio" },
+  github_copilot: { label: "GitHub Copilot", tone: "#24292F", description: "GitHub coding assistants" },
+  deepseek: { label: "DeepSeek", tone: "#4D6BFE", description: "DeepSeek models and API" },
   anthropic: {
     label: "Anthropic",
     tone: "#D97706",

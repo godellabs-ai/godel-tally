@@ -1,5 +1,6 @@
 "use client";
 import { DataRemoval } from "@/components/data-removal";
+import { DirectorySettings } from "@/components/directory-settings";
 import { EmailSettings } from "@/components/email-settings";
 import { PageData } from "@/components/page-data";
 import { getDataInventory } from "@/lib/tally";
@@ -13,6 +14,6 @@ async function load() {
   return inventory ? { admin: true, inventory } : null;
 }
 export default function SettingsPage() {
-  return <PageData load={load}>{data => data.admin ? <div className="space-y-6"><EmailSettings /><DataRemoval initialInventory={data.inventory} /></div>
+  return <PageData load={load}>{data => data.admin ? <div className="space-y-6"><DirectorySettings /><EmailSettings /><DataRemoval initialInventory={data.inventory} /></div>
     : <p role="alert" className="rounded-xl border border-border bg-card p-5 text-sm text-muted-foreground">Administrator access is required to view Tally settings.</p>}</PageData>;
 }

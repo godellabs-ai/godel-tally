@@ -193,6 +193,7 @@ impl PostgresStore {
         sqlx::query("DELETE FROM finding_activity WHERE (finding_id,observation_id) IN(SELECT finding_id,observation_id FROM finding_activity WHERE installation_id=$1 AND observed_at<$2 ORDER BY observed_at LIMIT 1000)")
             .bind(installation).bind(activity).execute(&mut *tx).await?;
         sqlx::query("DELETE FROM endpoint_process_facts WHERE (installation_id,connector_instance_id,observation_id) IN(SELECT installation_id,connector_instance_id,observation_id FROM endpoint_process_facts WHERE installation_id=$1 AND observed_at<$2 ORDER BY observed_at LIMIT 1000)").bind(installation).bind(activity).execute(&mut *tx).await?;
+        sqlx::query("DELETE FROM resource_identity_facts WHERE (installation_id,connector_instance_id,observation_id) IN(SELECT installation_id,connector_instance_id,observation_id FROM resource_identity_facts WHERE installation_id=$1 AND valid_until<$2 ORDER BY observed_at LIMIT 1000)").bind(installation).bind(history.min(activity)).execute(&mut *tx).await?;
         sqlx::query("DELETE FROM identity_enrichments e WHERE installation_id=$1 AND NOT EXISTS(SELECT 1 FROM finding_activity a WHERE a.installation_id=e.installation_id AND a.observation_id=e.observation_id)")
             .bind(installation).execute(&mut *tx).await?;
         tx.commit().await?;
@@ -299,14 +300,22 @@ impl PostgresStore {
             }
         }
         let relationships: Vec<(Value,)> = if let Some(device) = resolution.device_id {
-            sqlx::query_as("SELECT DISTINCT ON(l.connector_instance_id,l.user_id,l.role) jsonb_build_object('user_id',l.user_id,'role',l.role,'status','candidate','valid_from',l.valid_from,'valid_until',l.valid_until,'observation_id',l.observation_id,'connector_instance_id',l.connector_instance_id) FROM identity_links l LEFT JOIN identity_corrections c ON c.installation_id=l.installation_id AND c.subject_id=l.device_id AND c.undone_at IS NULL WHERE l.installation_id=$1 AND EXISTS(SELECT 1 FROM identity_evidence_sources state LEFT JOIN connector_jobs job ON job.connector_instance_id=state.connector_instance_id WHERE state.installation_id=l.installation_id AND state.connector_instance_id=l.connector_instance_id AND COALESCE(job.status='enabled',true)) AND NOT EXISTS(SELECT 1 FROM identity_facts fact WHERE fact.installation_id=l.installation_id AND fact.connector_instance_id=l.connector_instance_id AND fact.observation_id=l.observation_id AND fact.entity_kind='device' AND (SELECT presence.present FROM inventory_presence_events presence WHERE presence.installation_id=fact.installation_id AND presence.connector_instance_id=fact.connector_instance_id AND presence.device_key=fact.attributes->>'device_key' AND presence.observed_at<=$3 ORDER BY presence.observed_at DESC LIMIT 1)=false) AND COALESCE(c.target_id,l.device_id)=$2 AND l.valid_from<=$3 AND (l.valid_until IS NULL OR l.valid_until>$3) AND l.role NOT IN ('request_actor','process_account') ORDER BY l.connector_instance_id,l.user_id,l.role,l.valid_from DESC LIMIT 50")
+            sqlx::query_as("SELECT DISTINCT ON(l.connector_instance_id,l.user_id,l.role) jsonb_build_object('user_id',l.user_id,'role',l.role,'status','candidate','valid_from',l.valid_from,'valid_until',l.valid_until,'observation_id',l.observation_id,'connector_instance_id',l.connector_instance_id,'identity',u.attributes->'identity') FROM identity_links l LEFT JOIN identity_facts u ON u.installation_id=l.installation_id AND u.entity_id=l.user_id AND u.connector_instance_id=l.connector_instance_id AND u.observation_id=l.observation_id AND u.entity_kind='user' LEFT JOIN identity_corrections c ON c.installation_id=l.installation_id AND c.subject_id=l.device_id AND c.undone_at IS NULL WHERE l.installation_id=$1 AND EXISTS(SELECT 1 FROM identity_evidence_sources state LEFT JOIN connector_jobs job ON job.connector_instance_id=state.connector_instance_id WHERE state.installation_id=l.installation_id AND state.connector_instance_id=l.connector_instance_id AND COALESCE(job.status='enabled',true)) AND NOT EXISTS(SELECT 1 FROM identity_facts fact WHERE fact.installation_id=l.installation_id AND fact.connector_instance_id=l.connector_instance_id AND fact.observation_id=l.observation_id AND fact.entity_kind='device' AND (SELECT presence.present FROM inventory_presence_events presence WHERE presence.installation_id=fact.installation_id AND presence.connector_instance_id=fact.connector_instance_id AND presence.device_key=fact.attributes->>'device_key' AND presence.observed_at<=$3 ORDER BY presence.observed_at DESC LIMIT 1)=false) AND COALESCE(c.target_id,l.device_id)=$2 AND l.valid_from<=$3 AND (l.valid_until IS NULL OR l.valid_until>$3) AND l.role NOT IN ('request_actor','process_account') ORDER BY l.connector_instance_id,l.user_id,l.role,l.valid_from DESC LIMIT 50")
                 .bind(installation).bind(device).bind(activity.observed_at).fetch_all(&self.pool).await?
         } else {
             Vec::new()
         };
-        Ok(
-            json!({"device":resolution,"process":process_context,"related_users":relationships.into_iter().map(|v|v.0).collect::<Vec<_>>(),"request_actor_inferred":false}),
+        let mut context = json!({"device":resolution,"process":process_context,"related_users":relationships.into_iter().map(|v|v.0).collect::<Vec<_>>(),"request_actor_inferred":false});
+        self.enrich_directory_profiles(
+            installation,
+            activity.actor.identity.as_ref(),
+            &mut context,
         )
+        .await?;
+        context["resource"] = self
+            .resource_identity_context(installation, activity)
+            .await?;
+        Ok(context)
     }
 
     /// Re-enrich a bounded page, keeping a durable generation and cursor across restarts.
@@ -465,6 +474,9 @@ impl PostgresStore {
         }
         let mut changed = std::collections::BTreeSet::new();
         for o in observations {
+            if Self::record_resource_identity(tx, o).await? {
+                changed.insert(o.installation_id);
+            }
             let (device, user, scope) = identity_ids(o);
             if o.process.executable.is_some()
                 && let (Some(key), Some(device_key)) =

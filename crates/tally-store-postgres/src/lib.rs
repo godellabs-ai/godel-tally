@@ -1,8 +1,10 @@
 //! PostgreSQL-backed durable state for the AI registry, findings, connectors, scans, and audit.
 
 mod activity;
+pub mod directory;
 mod event_authorization;
 pub mod identity;
+mod resource_identity;
 pub use event_authorization::{EventFindingContext, EventRegistryEntity};
 
 use std::{
@@ -160,7 +162,7 @@ const GOVERNANCE_FINDINGS_SQL: &str = r"
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations/postgres");
 
 /// Latest `PostgreSQL` schema version understood by this Tally binary.
-pub const POSTGRES_MIGRATION_HEAD: i64 = 15;
+pub const POSTGRES_MIGRATION_HEAD: i64 = 17;
 
 const RELATIONSHIP_JSON_SELECT: &str = r"
     SELECT jsonb_build_object(
@@ -272,6 +274,7 @@ const ENTITY_RESOLUTION_STATE_SQL: &str = r"
 #[derive(Debug, Clone)]
 pub struct PostgresStore {
     pool: PgPool,
+    directory_lookup: Option<std::sync::Arc<dyn directory::DirectoryProfileLookup>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -599,7 +602,10 @@ impl PostgresStore {
     /// same database and connection budget instead of opening a second pool.
     #[must_use]
     pub fn from_pool(pool: PgPool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            directory_lookup: None,
+        }
     }
 
     /// Opens the `PostgreSQL` connection pool.
@@ -612,7 +618,7 @@ impl PostgresStore {
             .max_connections(10)
             .connect(url)
             .await?;
-        Ok(Self { pool })
+        Ok(Self::from_pool(pool))
     }
 
     /// Applies embedded `PostgreSQL` migrations.
@@ -1932,6 +1938,7 @@ impl PostgresStore {
             "DELETE FROM identity_facts WHERE installation_id=$1",
             "DELETE FROM identity_device_aliases WHERE installation_id=$1",
             "DELETE FROM endpoint_process_facts WHERE installation_id=$1",
+            "DELETE FROM resource_identity_facts WHERE installation_id=$1",
             "DELETE FROM inventory_source_presence WHERE installation_id=$1",
             "DELETE FROM inventory_sync_status WHERE installation_id=$1",
             "DELETE FROM identity_source_snapshots WHERE installation_id=$1",
@@ -6857,6 +6864,7 @@ impl PostgresStore {
         if all || scopes.iter().any(|scope| scope == "inventory") {
             sqlx::query("DELETE FROM identity_links l WHERE installation_id=$1 AND ($2::boolean OR NOT EXISTS(SELECT 1 FROM identity_facts f WHERE f.installation_id=l.installation_id AND f.observation_id=l.observation_id AND f.last_seen>=$3))").bind(installation).bind(before.is_none()).bind(cutoff).execute(&mut *transaction).await?;
             sqlx::query("DELETE FROM identity_facts WHERE installation_id=$1 AND ($2::boolean OR last_seen<$3)").bind(installation).bind(before.is_none()).bind(cutoff).execute(&mut *transaction).await?;
+            sqlx::query("DELETE FROM resource_identity_facts WHERE installation_id=$1 AND ($2::boolean OR observed_at<$3)").bind(installation).bind(before.is_none()).bind(cutoff).execute(&mut *transaction).await?;
             sqlx::query("DELETE FROM identity_device_aliases a WHERE installation_id=$1 AND ($2::boolean OR NOT EXISTS(SELECT 1 FROM identity_facts f WHERE f.installation_id=a.installation_id AND f.observation_id=a.observation_id AND f.connector_instance_id=a.connector_instance_id))").bind(installation).bind(before.is_none()).execute(&mut *transaction).await?;
             sqlx::query("DELETE FROM identity_corrections c WHERE installation_id=$1 AND ($2::boolean OR NOT EXISTS(SELECT 1 FROM identity_facts f WHERE f.installation_id=c.installation_id AND f.entity_id IN (c.subject_id,c.target_id)))").bind(installation).bind(before.is_none()).execute(&mut *transaction).await?;
             sqlx::query("DELETE FROM endpoint_process_facts WHERE installation_id=$1 AND ($2::boolean OR observed_at<$3)").bind(installation).bind(before.is_none()).bind(cutoff).execute(&mut *transaction).await?;

@@ -499,6 +499,8 @@ mod inventory {
     struct GcpDeployedModel {
         id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        service_account: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         model: Option<String>,
     }
 
@@ -587,6 +589,23 @@ mod inventory {
     #[cfg(test)]
     mod tests {
         use super::*;
+        #[test]
+        fn vertex_inventory_keeps_configured_service_account_without_unrelated_metadata() {
+            let endpoint: GcpEndpoint = serde_json::from_value(serde_json::json!({
+                "name":"projects/tally-project-1/locations/us-central1/endpoints/endpoint-1",
+                "description":"PRIVATE_CONTENT_CANARY",
+                "deployedModels":[{"id":"model-1","serviceAccount":"runtime@tally-project-1.iam.gserviceaccount.com","dedicatedResources":{"metadata":"PRIVATE_CONTENT_CANARY"}}]
+            })).unwrap();
+            let projected =
+                serde_json::to_value(endpoint.minimal("tally-project-1", "us-central1").unwrap())
+                    .unwrap();
+            assert_eq!(
+                projected["deployedModels"][0]["serviceAccount"],
+                "runtime@tally-project-1.iam.gserviceaccount.com"
+            );
+            assert!(!projected.to_string().contains("PRIVATE_CONTENT_CANARY"));
+        }
+
         #[test]
         fn gcp_urls_are_fixed_to_the_configured_vertex_origin() {
             let url = gcp_list_url(

@@ -2,17 +2,11 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { RefreshCw, X } from "lucide-react";
 import type { EstateRecord } from "../lib/estate";
-import { connectorEventFlow, findingsEventFlow, type EstateEventFlow } from "../lib/estate-event-flow";
+import { type EstateEventFlow } from "../lib/estate-event-flow";
 import { defaultFlowScope, flowLenses, flowRisks, inventoryForEventPaths, scopeEventPaths, selectEventPaths, type EstateOverviewSelection, type FlowScope } from "../lib/estate-flow-selection";
 import { EstateEventFlowOverview } from "./estate-event-flow-overview";
 import type { EventFlowDiagramProps } from "./estate-event-flow-diagram";
 import { EstateRecordTable, type EstateReview } from "./estate-record-table";
-import { useEstateInventory } from "./use-estate-inventory";
-import type { EventAuthorizationStatus } from "../lib/event-stream";
-import { SampleData } from "./sample-data";
-import { useCurrentUser } from "../lib/current-user";
-import { useGovernanceFindings } from "./use-governance-findings";
-import { EventStream } from "./event-stream";
 
 export interface EstateOverviewProps extends Pick<EventFlowDiagramProps, "formatAgent" | "logoForNode" | "sourceIcon" | "showRuntimeColumns" | "onAuthorizationNodeClick" | "onAuthorizationColumnClick"> {
   flow: EstateEventFlow; records: EstateRecord[]; loading?: boolean; error?: ReactNode;
@@ -54,33 +48,5 @@ export function EstateOverview({ flow, records, loading, error, refresh, loadMor
       <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-base font-semibold">Inventory</h2>{active ? <span className="text-xs text-muted-foreground">{label}</span> : null}</div>
       {inventoryContent ? inventoryContent(selection) : <div className="overflow-hidden rounded-xl border border-border bg-card"><EstateRecordTable records={selectedRecords} loading={loading} onReview={onReview}/></div>}
     </section> : null}
-  </div>;
-}
-
-export function ConnectorOverview({ initialStatus = "all", initialQuery = "" }: { initialStatus?: EventAuthorizationStatus; initialQuery?: string }) {
-  const inventory = useEstateInventory();
-  const findings = useGovernanceFindings();
-  const user = useCurrentUser();
-  const [status, setStatus] = useState<EventAuthorizationStatus>(initialStatus);
-  const [eventRefresh, setEventRefresh] = useState(0);
-  const refresh = () => { inventory.refresh(); void findings.refresh(); setEventRefresh(value => value + 1); };
-  const records = useMemo(() => inventory.data?.records ?? [], [inventory.data]);
-  const flow = useMemo(() => {
-    const connectors = connectorEventFlow(records.filter(record => record.record_type === "node"), records.filter(record => record.record_type === "edge"));
-    const observed = findings.data ? findingsEventFlow(findings.data) : null;
-    return { ...connectors, paths: [...connectors.paths, ...(observed?.paths ?? [])] };
-  }, [records, findings.data]);
-  return <div className="min-w-0 space-y-6">
-    {user?.role === "admin" && inventory.data && findings.data && !inventory.loading && !findings.loading && !inventory.error && !findings.error && records.length === 0 &&
-      findings.data.unsanctioned.length + findings.data.authorization_queue.length + findings.data.sanctioned.length === 0 ?
-      <SampleData empty onChanged={refresh} /> : null}
-    <EstateOverview showInventory={false} flow={flow} records={records.filter(record => record.record_type === "node")} loading={inventory.loading || findings.loading}
-      refresh={refresh} loadMore={inventory.loadMore}
-      onAuthorizationColumnClick={() => setStatus("authorization_queue")}
-      onAuthorizationNodeClick={value => setStatus(value === "Sanctioned" ? "sanctioned" : value === "Unsanctioned" ? "unsanctioned" : "authorization_queue")}
-      error={<>{inventory.error ? <p role="alert" className="text-sm text-destructive">{inventory.error}</p> : null}{findings.error ? <p role="alert" className="text-sm text-destructive">{findings.error} <button type="button" className="underline" onClick={() => void findings.refresh()}>Retry</button></p> : null}</>}/>
-    <section id="findings" aria-label="Overview findings" className="min-w-0 scroll-mt-20 space-y-3">
-      <EventStream initialQuery={initialQuery} refreshToken={eventRefresh} status={status} onStatusChange={setStatus}/>
-    </section>
   </div>;
 }

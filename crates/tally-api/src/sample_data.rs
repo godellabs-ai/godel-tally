@@ -840,30 +840,14 @@ pub(crate) async fn remove(
             .await
             .map_err(ApiError::dependency)?;
         let mut transaction = connection.begin().await.map_err(ApiError::dependency)?;
-        for table in [
-            "identity_facts",
-            "identity_links",
-            "identity_device_aliases",
-            "endpoint_process_facts",
-            "identity_enrichments",
+        for query in [
+            "DELETE FROM identity_facts WHERE installation_id=$1 AND observation_id=ANY($2)",
+            "DELETE FROM identity_links WHERE installation_id=$1 AND observation_id=ANY($2)",
+            "DELETE FROM identity_device_aliases WHERE installation_id=$1 AND observation_id=ANY($2)",
+            "DELETE FROM endpoint_process_facts WHERE installation_id=$1 AND observation_id=ANY($2)",
+            "DELETE FROM resource_identity_facts WHERE installation_id=$1 AND observation_id=ANY($2)",
+            "DELETE FROM identity_enrichments WHERE installation_id=$1 AND observation_id=ANY($2)",
         ] {
-            let query = match table {
-                "identity_facts" => {
-                    "DELETE FROM identity_facts WHERE installation_id=$1 AND observation_id=ANY($2)"
-                }
-                "identity_links" => {
-                    "DELETE FROM identity_links WHERE installation_id=$1 AND observation_id=ANY($2)"
-                }
-                "identity_device_aliases" => {
-                    "DELETE FROM identity_device_aliases WHERE installation_id=$1 AND observation_id=ANY($2)"
-                }
-                "endpoint_process_facts" => {
-                    "DELETE FROM endpoint_process_facts WHERE installation_id=$1 AND observation_id=ANY($2)"
-                }
-                _ => {
-                    "DELETE FROM identity_enrichments WHERE installation_id=$1 AND observation_id=ANY($2)"
-                }
-            };
             sqlx::query(query)
                 .bind(installation)
                 .bind(plan.observation_ids())

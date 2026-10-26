@@ -294,6 +294,7 @@ pub fn aws_managed_ai_descriptor() -> ConnectorDescriptor {
             "provider resource identifiers".to_owned(),
             "provider model identifiers".to_owned(),
             "bounded lifecycle states".to_owned(),
+            "configured agent IAM role ARN".to_owned(),
             "request ID, time, IAM principal, caller IP, model, and service endpoint".to_owned(),
         ],
         prohibited_fields: cloud_prohibited_fields(),
@@ -306,7 +307,7 @@ pub fn aws_managed_ai_descriptor() -> ConnectorDescriptor {
             "successful Bedrock invocations from CloudTrail event history".to_owned(),
             "account and region scope".to_owned(),
         ],
-        privacy_contract: "Resource/account and request identifiers are installation-HMAC pseudonymized. Successful invocation time, IAM principal, caller IP, model, service host, and bounded agent display name are retained for inventory and finding attribution; prompts, responses, request bodies, access-key IDs, tokens, costs, other customer names, descriptions, tags, source bodies, and pagination URLs are discarded.".to_owned(),
+        privacy_contract: "Resource/account and request identifiers are installation-HMAC pseudonymized. Successful invocation time, IAM principal, caller IP, model, service host, bounded agent display name, and configured agent IAM role ARN are retained for inventory and finding attribution; prompts, responses, request bodies, access-key IDs, tokens, costs, other customer names, descriptions, tags, source bodies, and pagination URLs are discarded.".to_owned(),
     }
 }
 
@@ -386,6 +387,7 @@ pub fn gcp_vertex_ai_descriptor() -> ConnectorDescriptor {
         requested_fields: vec![
             "endpoint/model resource names".to_owned(),
             "deployed model references".to_owned(),
+            "configured deployment service account".to_owned(),
             "request ID, time, IAM principal, caller IP, model, and service endpoint".to_owned(),
         ],
         prohibited_fields: cloud_prohibited_fields(),
@@ -397,7 +399,7 @@ pub fn gcp_vertex_ai_descriptor() -> ConnectorDescriptor {
             "successful model invocations from Data Access audit logs".to_owned(),
             "project and location scope".to_owned(),
         ],
-        privacy_contract: "Project/resource and request identifiers are installation-HMAC pseudonymized. Successful invocation time, IAM principal, caller IP, model, and service host are retained for finding attribution; prompts, responses, request bodies, labels, metadata, tokens, costs, source bodies, and page tokens are discarded.".to_owned(),
+        privacy_contract: "Project/resource and request identifiers are installation-HMAC pseudonymized. Configured deployment service accounts and successful invocation time, IAM principal, caller IP, model, and service host are retained for finding attribution; prompts, responses, request bodies, labels, metadata, tokens, costs, source bodies, and page tokens are discarded.".to_owned(),
     }
 }
 
@@ -490,6 +492,7 @@ pub fn import_aws_managed_ai_json(
             resource_identifier: summary.provisioned_model_arn,
             resource_kind: CloudResourceKind::ModelDeployment,
             public_model_id: public_model,
+            configured_identity: None,
             display_name: None,
             lifecycle: aws_resource_lifecycle(&summary.status),
             action: "resource_enumerated",
@@ -512,6 +515,7 @@ pub fn import_aws_managed_ai_json(
                 .as_deref()
                 .and_then(public_model_from_aws_reference)
                 .map(str::to_owned),
+            configured_identity: summary.agent_resource_role_arn,
             display_name: summary
                 .agent_name
                 .as_ref()
@@ -536,6 +540,7 @@ pub fn import_aws_managed_ai_json(
             resource_identifier: summary.endpoint_arn,
             resource_kind: CloudResourceKind::InferenceEndpoint,
             public_model_id: None,
+            configured_identity: None,
             display_name: None,
             lifecycle: aws_resource_lifecycle(&summary.endpoint_status),
             action: "resource_enumerated",
@@ -553,6 +558,7 @@ pub fn import_aws_managed_ai_json(
             resource_identifier: summary.model_arn,
             resource_kind: CloudResourceKind::ModelArtifact,
             public_model_id: None,
+            configured_identity: None,
             display_name: None,
             lifecycle: CloudLifecycleState::Active,
             action: "resource_enumerated",
@@ -629,6 +635,7 @@ pub fn import_azure_managed_ai_json(
             resource_identifier: deployment.id,
             resource_kind: CloudResourceKind::ModelDeployment,
             public_model_id: public_model,
+            configured_identity: None,
             display_name: None,
             lifecycle: azure_lifecycle(&deployment.properties.provisioning_state),
             action: "resource_enumerated",
@@ -685,6 +692,7 @@ pub fn import_gcp_vertex_ai_json(
             resource_identifier: endpoint_name.clone(),
             resource_kind: CloudResourceKind::InferenceEndpoint,
             public_model_id: None,
+            configured_identity: None,
             display_name: None,
             lifecycle: CloudLifecycleState::Active,
             action: "resource_enumerated",
@@ -706,6 +714,7 @@ pub fn import_gcp_vertex_ai_json(
                     .as_deref()
                     .and_then(public_gcp_model)
                     .map(str::to_owned),
+                configured_identity: deployed.service_account,
                 display_name: None,
                 lifecycle: CloudLifecycleState::Active,
                 action: "resource_enumerated",
@@ -724,6 +733,7 @@ pub fn import_gcp_vertex_ai_json(
             resource_identifier: model.name,
             resource_kind: CloudResourceKind::ModelArtifact,
             public_model_id: None,
+            configured_identity: None,
             display_name: None,
             lifecycle: CloudLifecycleState::Active,
             action: "resource_enumerated",
@@ -769,6 +779,7 @@ struct CloudResourceInput {
     resource_kind: CloudResourceKind,
     public_model_id: Option<String>,
     display_name: Option<String>,
+    configured_identity: Option<String>,
     lifecycle: CloudLifecycleState,
     action: &'static str,
 }
@@ -784,6 +795,8 @@ struct CanonicalCloudResource<'a> {
     resource_kind: CloudResourceKind,
     public_model_id: Option<&'a str>,
     display_name: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    configured_identity: Option<&'a str>,
     lifecycle: CloudLifecycleState,
     action: &'a str,
     observed_at: DateTime<Utc>,
@@ -813,6 +826,11 @@ fn normalize_resource(
         resource_kind: resource.resource_kind,
         public_model_id: resource.public_model_id.as_deref(),
         display_name: resource.display_name.as_deref(),
+        configured_identity: resource
+            .configured_identity
+            .as_deref()
+            .map(validate_cloud_subject)
+            .transpose()?,
         lifecycle: resource.lifecycle,
         action: resource.action,
         observed_at: config.observed_at,
@@ -866,6 +884,9 @@ fn normalize_resource(
             "Cloud control-plane inventory; execution and human ownership are not implied".into(),
         );
     }
+    if let Some(principal) = resource.configured_identity {
+        configured_identity(&mut observation, &principal, &scope_key, config)?;
+    }
     observation.cloud.resource_key = Some(resource_key);
     observation.cloud.provider_service = Some(resource.provider_service);
     observation.cloud.lifecycle_state = Some(resource.lifecycle);
@@ -873,6 +894,45 @@ fn normalize_resource(
     observation.service.declared_model_id = resource.public_model_id;
     observation.outcome.action = Some(resource.action.to_owned());
     Ok(observation)
+}
+
+fn configured_identity(
+    observation: &mut Observation,
+    principal: &str,
+    scope: &str,
+    config: &ManagedCloudImportConfig,
+) -> Result<(), ManagedCloudImportError> {
+    let principal = validate_cloud_subject(principal)?;
+    observation.actor.identity = Some(IdentityObservation {
+        subject_key: config
+            .pseudonymization_key
+            .pseudonym_exact("cloud_configured_identity", &format!("{scope}:{principal}")),
+        email: crate::crowdstrike::recognized_email(principal),
+        source_subject: Some(principal.to_owned()),
+        source_subject_kind: Some(IdentitySubjectKind::SourceUserId),
+        authority: Some(IdentityAuthority::CloudIam),
+        directory_key: None,
+        application_key: Some(scope.to_owned()),
+        display_label: None,
+    });
+    let aws_role = observation.cloud.provider == Some(CloudProvider::Aws);
+    observation.inventory.user_role = Some(if aws_role {
+        tally_core::IdentityRole::CloudPrincipal
+    } else {
+        tally_core::IdentityRole::ServicePrincipal
+    });
+    observation.agent.identity_kind = Some(
+        if aws_role {
+            "cloud_principal"
+        } else {
+            "service_principal"
+        }
+        .into(),
+    );
+    observation.agent.attribution_confidence = Some("source_reported".into());
+    observation.agent.attribution_basis =
+        Some("Configured runtime identity; execution and human ownership are not implied".into());
+    Ok(())
 }
 
 #[allow(clippy::too_many_lines)] // Keeps one canonical request-evidence boundary auditable.
@@ -1281,6 +1341,8 @@ struct AwsAgentSummary {
     agent_id: String,
     agent_status: String,
     #[serde(default)]
+    agent_resource_role_arn: Option<String>,
+    #[serde(default)]
     foundation_model: Option<String>,
     #[serde(default, rename = "agentName")]
     agent_name: Option<serde_json::Value>,
@@ -1468,8 +1530,8 @@ struct GcpDeployedModel {
     _dedicated_resources: Option<serde_json::Value>,
     #[serde(default, rename = "automaticResources")]
     _automatic_resources: Option<serde_json::Value>,
-    #[serde(default, rename = "serviceAccount")]
-    _service_account: Option<serde_json::Value>,
+    #[serde(default)]
+    service_account: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1617,6 +1679,106 @@ mod tests {
                     == Some("anthropic.claude-3-sonnet-20240229-v1:0")
         }));
         assert_private_and_replay_safe(&first, &replay);
+    }
+
+    #[test]
+    fn configured_aws_role_is_scoped_configuration_and_role_changes_are_new_evidence() {
+        let config = base_config(ManagedCloudScope::Aws {
+            account_id: "111122223333".into(),
+            region: "us-east-1".into(),
+            static_credentials: None,
+        });
+        let mut input: serde_json::Value = serde_json::from_slice(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../testdata/connectors/aws-managed-ai/v1/input.json"
+        )))
+        .unwrap();
+        let role = "arn:aws:iam::111122223333:role/code-review-prod";
+        input["agents"]["agentSummaries"][0]["agentResourceRoleArn"] = serde_json::json!(role);
+        let bytes = serde_json::to_vec(&input).unwrap();
+        let first = import_aws_managed_ai_json(&bytes, &config).unwrap();
+        let replay = import_aws_managed_ai_json(&bytes, &config).unwrap();
+        assert_eq!(first.batch.observations, replay.batch.observations);
+        let agent = first
+            .batch
+            .observations
+            .iter()
+            .find(|o| o.cloud.resource_kind == Some(CloudResourceKind::Agent))
+            .unwrap();
+        assert_eq!(
+            agent
+                .actor
+                .identity
+                .as_ref()
+                .unwrap()
+                .source_subject
+                .as_deref(),
+            Some(role)
+        );
+        assert_eq!(
+            agent.actor.identity.as_ref().unwrap().authority,
+            Some(IdentityAuthority::CloudIam)
+        );
+        assert_eq!(
+            agent.inventory.user_role,
+            Some(tally_core::IdentityRole::CloudPrincipal)
+        );
+        assert_eq!(agent.kind, ObservationKind::CloudResource);
+        assert!(!agent.service.ai_request);
+        assert!(
+            agent
+                .agent
+                .attribution_basis
+                .as_deref()
+                .unwrap()
+                .contains("execution and human ownership are not implied")
+        );
+        input["agents"]["agentSummaries"][0]["agentResourceRoleArn"] =
+            serde_json::json!("arn:aws:iam::111122223333:role/other-role");
+        let changed =
+            import_aws_managed_ai_json(&serde_json::to_vec(&input).unwrap(), &config).unwrap();
+        let changed = changed
+            .batch
+            .observations
+            .iter()
+            .find(|o| o.cloud.resource_kind == Some(CloudResourceKind::Agent))
+            .unwrap();
+        assert_ne!(agent.observation_id, changed.observation_id);
+        assert_ne!(agent.actor.identity, changed.actor.identity);
+        assert_eq!(agent.cloud.resource_key, changed.cloud.resource_key);
+        input["agents"]["agentSummaries"][0]["agentResourceRoleArn"] =
+            serde_json::json!("invalid\nidentity");
+        assert!(import_aws_managed_ai_json(&serde_json::to_vec(&input).unwrap(), &config).is_err());
+    }
+
+    #[test]
+    fn configured_vertex_service_account_belongs_only_to_its_deployment() {
+        let config = base_config(ManagedCloudScope::Gcp {
+            project_id: "tally-fixture-project".into(),
+            location: "us-central1".into(),
+            static_credentials: None,
+        });
+        let input = include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../testdata/connectors/gcp-vertex-ai/v1/input.json"
+        ));
+        let result = import_gcp_vertex_ai_json(input, &config).unwrap();
+        for resource in result.batch.observations {
+            if resource.cloud.resource_kind == Some(CloudResourceKind::ModelDeployment) {
+                assert_eq!(
+                    resource.actor.identity.as_ref().unwrap().email.as_deref(),
+                    Some("vertex-runtime@tally-fixture-project.iam.gserviceaccount.com")
+                );
+                assert_eq!(
+                    resource.inventory.user_role,
+                    Some(tally_core::IdentityRole::ServicePrincipal)
+                );
+                assert_eq!(resource.kind, ObservationKind::CloudResource);
+                assert!(!resource.service.ai_request);
+            } else {
+                assert!(resource.actor.identity.is_none());
+            }
+        }
     }
 
     #[test]

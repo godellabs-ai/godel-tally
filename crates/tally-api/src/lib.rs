@@ -7,6 +7,7 @@ mod estate;
 mod event_stream;
 mod identity;
 mod sample_data;
+pub mod scim;
 pub use estate::{read_inventory as estate_inventory, retain_ai_observations, with_clickhouse};
 
 use std::{
@@ -10595,7 +10596,9 @@ pub enum OverviewState {
 pub struct ApiDoc;
 
 pub fn openapi() -> utoipa::openapi::OpenApi {
-    ApiDoc::openapi()
+    let mut document = ApiDoc::openapi();
+    document.merge(scim::openapi());
+    document
 }
 
 fn safe_managed_origin(value: &str) -> bool {
@@ -11348,6 +11351,16 @@ mod tests {
         let document = serde_json::to_value(openapi()).expect("OpenAPI JSON");
         let paths = document["paths"].as_object().expect("OpenAPI paths");
         let expected = [
+            "/api/v1/tally/directory/connections",
+            "/api/v1/tally/directory/connections/{id}",
+            "/api/v1/tally/directory/connections/{id}/token",
+            "/api/v1/tally/scim/v2/ServiceProviderConfig",
+            "/api/v1/tally/scim/v2/ResourceTypes",
+            "/api/v1/tally/scim/v2/Schemas",
+            "/api/v1/tally/scim/v2/Users",
+            "/api/v1/tally/scim/v2/Users/{id}",
+            "/api/v1/tally/scim/v2/Groups",
+            "/api/v1/tally/scim/v2/Groups/{id}",
             "/api/v1/tally/findings/{finding_id}/activity",
             "/api/v1/tally/connectors/capabilities",
             "/api/v1/tally/estate",

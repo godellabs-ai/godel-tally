@@ -10,18 +10,18 @@ export interface EventObservation {
   connector: { instance_id: string; connector_type: string; source_lineage_id?: string };
   actor?: {
     hostname?: string; source_ip?: string; additional_source_ips?: string[]; device_key?: string;
-    identity?: { email?: string; source_subject?: string; source_subject_kind?: string; subject_key?: string; display_label?: string; authority?: string };
+    identity?: { email?: string; source_subject?: string; source_subject_kind?: string; subject_key?: string; display_label?: string; authority?: string; directory_key?: string; application_key?: string };
     request_client?: { name?: string; agent_id?: string }; workload?: EventWorkload;
   };
   destination?: { host?: string; ip?: string; port?: number; path_prefix?: string };
   service?: { declared_model_id?: string; tls_server_name?: string; vendor_application_id?: string; ai_request?: boolean };
   network?: { protocol?: string; source_port?: number; destination_port?: number; bytes_sent?: number; bytes_received?: number; request_count?: number; direction?: string };
-  cloud?: { provider?: string; provider_service?: string; region?: string; resource_kind?: string; lifecycle_state?: string; usage_kind?: string };
+  cloud?: { provider?: string; provider_service?: string; region?: string; resource_kind?: string; lifecycle_state?: string; usage_kind?: string; account_key?: string; scope_key?: string; resource_key?: string };
   workload?: EventWorkload;
   process?: { executable?: string; pid?: string; unique_id?: string; started_at?: string; parent_executable?: string; parent_pid?: string; parent_unique_id?: string };
   inventory?: { user_role?: string; device_key_kind?: string };
-  agent?: { name?: string; platform?: string; kind?: string; process_id?: string; parent_name?: string; attribution_confidence?: string; attribution_basis?: string };
-  saas?: { capability_state?: string; sanction_status?: string };
+  agent?: { key?: string; name?: string; platform?: string; kind?: string; state?: string; process_id?: string; parent_key?: string; parent_name?: string; identity_kind?: string; attribution_confidence?: string; attribution_basis?: string };
+  saas?: { tenant_key?: string; application_key?: string; capability_state?: string; sanction_status?: string };
   outcome?: { action?: string; result?: string; response_code?: string };
   source?: { type: string; source_record_id?: string; probe_id?: string };
 }
@@ -47,10 +47,37 @@ export interface EventStreamResponse {
   snapshot: number;
   sources: Array<{ connector_id: string; label: string }>;
   findings: EventFindingContext[];
+  identities?: Record<string, EventIdentityContext>;
+}
+export interface DirectoryContext {
+  status: "matched" | "ambiguous"; basis: string; scope: "current_directory_profile"; request_actor_inferred: false;
+  profile: { user_id: string; connection_id: string; directory: string; user_name: string; display_name: string | null; department: string | null; organization: string | null; updated_at: string; groups: Array<{id: string; name: string}> } | null;
+}
+export interface EventIdentityContext {
+  resource?: ResourceIdentityContext | null;
+  directory?: DirectoryContext | null;
+  source_user_id?: string | null;
+  device: { device_id: string | null; hostname: string | null; status: "observed" | "correlated" | "ambiguous" | "unresolved"; reason: string; evidence: string[]; rule: string };
+  process?: { status: string; process?: EventObservation["process"]; reason?: string; observation_id?: string } | null;
+  related_users: Array<{ user_id: string; role: string; status: string; valid_from: string; valid_until?: string | null; observation_id: string; connector_instance_id: string; directory?: DirectoryContext | null; identity?: NonNullable<EventObservation["actor"]>["identity"] | null }>;
+  request_actor_inferred: false;
+}
+export interface ResourceIdentityContext {
+  status: "correlated" | "ambiguous" | "unresolved";
+  reason: string; rule: string; truncated: boolean; request_actor_inferred: false;
+  candidates: Array<{
+    identity: NonNullable<NonNullable<EventObservation["actor"]>["identity"]>;
+    role: string; connector_instance_id: string; observation_id: string;
+    connector: EventObservation["connector"]; source: unknown;
+    observed_at: string; valid_until: string; directory?: DirectoryContext | null;
+  }>;
 }
 export interface EventRow { event: EventObservation; findings: EventFindingContext[]; connector: string }
 export const eventKinds = ["agent_activity", "dns_query", "http_metadata", "network_flow", "network_mapping", "scan_fingerprint", "cloud_resource", "cloud_usage", "saas_capability", "kubernetes_resource", "registry_pull", "connector_health"];
 const labels: Record<string, string> = {
+  cloud_iam: "Cloud IAM",
+  openai: "OpenAI", anthropic: "Anthropic", claude: "Claude", gemini: "Gemini", google_ai: "Google AI",
+  servicenow: "ServiceNow", copilot_studio: "Microsoft Copilot Studio", dify: "Dify", n8n: "n8n",
   http_metadata: "HTTP activity", dns_query: "DNS lookup", network_flow: "Network traffic", network_mapping: "Network mapping",
   agent_activity: "Agent activity", cloud_resource: "Resource discovered", cloud_usage: "Cloud activity", scan_fingerprint: "Service discovered",
   saas_capability: "AI capability", kubernetes_resource: "Workload discovered", registry_pull: "Image pulled", connector_health: "Connector health",

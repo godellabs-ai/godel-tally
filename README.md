@@ -25,6 +25,8 @@ what is sanctioned, what needs review, and which source supplied the evidence.
 
 *The built-in evaluation workspace. Real product names and realistic enterprise activity, generated for evaluation. No vendor connections are required.*
 
+The standalone overview now uses an expandable [agent estate map](docs/agent-estate-map.md), with source evidence and device correlation alongside the findings table.
+
 ## What can you answer?
 
 | Question | What Tally gives you |
@@ -413,3 +415,7 @@ issues. Report security vulnerabilities through [SECURITY.md](SECURITY.md).
 | Follow changes | [Changelog](CHANGELOG.md) |
 
 Licensed under [Apache 2.0](LICENSE).
+
+### SCIM directory provisioning
+
+Administrators can configure SCIM in **Settings → Directory provisioning (SCIM)** to enrich observed users with current departments and groups. Provisioning is independent of SSO and does not grant console access. See [SCIM setup and supported operations](docs/scim.md).

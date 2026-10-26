@@ -149,11 +149,15 @@ async fn auth_integration() {
         ),
         workspace_token: "a".repeat(64),
     };
+    let scim = tally_api::scim::router(tally.clone());
+    let directory_admin = tally_api::scim::admin_routes(tally.clone());
     let app = tally_api::router(tally)
+        .merge(directory_admin)
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             auth::require_session,
         ))
+        .merge(scim)
         .merge(auth::router(state.clone()))
         .merge(crate::host::router(state.clone(), &host));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -342,6 +346,84 @@ async fn auth_integration() {
     let member_me = body(api.call("GET", "/api/v1/auth/me", &member, json!({})).await).await;
     assert_eq!(member_me["user"]["role"], "member");
     let member_id = member_me["user"]["id"].as_str().unwrap();
+    for (session, expected) in [("", 401), (&member, 403), (&admin_cookie, 200)] {
+        assert_eq!(
+            api.call(
+                "GET",
+                "/api/v1/tally/directory/connections",
+                session,
+                json!({})
+            )
+            .await
+            .status(),
+            expected
+        );
+    }
+    for (method, path) in [
+        ("POST", "/api/v1/tally/directory/connections"),
+        (
+            "POST",
+            "/api/v1/tally/directory/connections/00000000-0000-0000-0000-000000000001/token",
+        ),
+        (
+            "DELETE",
+            "/api/v1/tally/directory/connections/00000000-0000-0000-0000-000000000001",
+        ),
+    ] {
+        assert_eq!(
+            api.call(method, path, &member, json!({"name":"Denied"}))
+                .await
+                .status(),
+            403
+        );
+    }
+    assert_eq!(
+        api.call(
+            "GET",
+            "/api/v1/tally/scim/v2/Users",
+            &admin_cookie,
+            json!({})
+        )
+        .await
+        .status(),
+        401
+    );
+
+    let before_accounts: i64 = sqlx::query_scalar("SELECT count(*) FROM tally_auth_users")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let issued = api
+        .call(
+            "POST",
+            "/api/v1/tally/directory/connections",
+            &admin_cookie,
+            json!({"name":"Provisioning test"}),
+        )
+        .await;
+    assert_eq!(issued.status(), 201);
+    let issued: Value = issued.json().await.unwrap();
+    let provisioned = api.http.post(format!("{}/api/v1/tally/scim/v2/Users",api.base))
+        .bearer_auth(issued["token"].as_str().unwrap())
+        .json(&json!({"schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"userName":"employee@example.test","active":true}))
+        .send().await.unwrap();
+    assert_eq!(provisioned.status(), 201);
+    let after_accounts: i64 = sqlx::query_scalar("SELECT count(*) FROM tally_auth_users")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(before_accounts, after_accounts);
+    assert_eq!(
+        api.http
+            .get(format!("{}/api/v1/tally/overview", api.base))
+            .bearer_auth(issued["token"].as_str().unwrap())
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+
     for (session, expected) in [("", 401), (&member, 403), (&admin_cookie, 200)] {
         assert_eq!(
             api.call("GET", "/api/upgrade/status", session, json!({}))

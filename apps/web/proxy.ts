@@ -3,6 +3,8 @@ import { requestOrigin } from "@/lib/request-origin";
 
 export async function proxy(request: NextRequest) {
   const path = request.nextUrl.pathname;
+  // SCIM authenticates with its own per-directory token in tallyd, never a browser session.
+  if (path.startsWith("/api/v1/tally/scim/v2/")) return NextResponse.next();
   if (path === "/signin" || path === "/forgot-password" || path === "/reset-password") return NextResponse.next();
   const cookie = request.headers.get("cookie");
   if (!cookie?.includes("tally_session=")) return unauthenticated(request);

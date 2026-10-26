@@ -1,7 +1,7 @@
 "use client";
 import { Suspense } from "react";
 import { useSearchParams } from "next/navigation";
-import { ConnectorOverview } from "@/components/estate-overview";
+import { ConnectorOverview } from "@/components/agent-map/connector-overview";
 import { LoadingState } from "@/components/loading-state";
 
 function Overview() {

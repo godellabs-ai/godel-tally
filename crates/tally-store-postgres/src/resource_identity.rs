@@ -1,0 +1,178 @@
+//! Exact resource associations from configuration, never inferred request actors.
+use crate::{PostgresStore, PostgresStoreError};
+use chrono::{DateTime, Duration, Utc};
+use serde_json::{Value, json};
+use tally_core::{
+    ActivityAttribution, CloudLifecycleState, CloudObservation, IdentityObservation, IdentityRole,
+    Observation, ObservationKind, SaasObservation,
+};
+use uuid::Uuid;
+
+#[derive(sqlx::FromRow)]
+struct ResourceFact {
+    connector_instance_id: Uuid,
+    observation_id: Uuid,
+    observed_at: DateTime<Utc>,
+    valid_until: DateTime<Utc>,
+    retired: bool,
+    context: Value,
+}
+
+// Native normalizers installation-HMAC these identifiers with their account/origin scope.
+// Names, models, vendor domains and IP addresses deliberately cannot join resources.
+fn resource_ref(
+    cloud: &CloudObservation,
+    saas: &SaasObservation,
+    agent: &tally_core::AgentObservation,
+) -> Option<String> {
+    fn present(value: Option<&str>) -> Option<&str> {
+        value.filter(|v| !v.trim().is_empty())
+    }
+    if let Some(provider) = cloud.provider {
+        return Some(
+            json!([
+                "cloud_resource",
+                provider,
+                present(cloud.account_key.as_deref())?,
+                present(cloud.resource_key.as_deref())?
+            ])
+            .to_string(),
+        );
+    }
+    if let (Some(platform), Some(agent)) = (
+        present(agent.platform.as_deref()),
+        present(agent.key.as_deref()),
+    ) {
+        return Some(json!(["managed_agent", platform, saas.tenant_key, agent]).to_string());
+    }
+    Some(
+        json!([
+            "saas_application",
+            present(saas.tenant_key.as_deref())?,
+            present(saas.application_key.as_deref())?
+        ])
+        .to_string(),
+    )
+}
+
+impl PostgresStore {
+    pub(crate) async fn record_resource_identity(
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        o: &Observation,
+    ) -> Result<bool, PostgresStoreError> {
+        if !matches!(
+            o.kind,
+            ObservationKind::CloudResource | ObservationKind::SaasCapability
+        ) {
+            return Ok(false);
+        }
+        let Some(reference) = resource_ref(&o.cloud, &o.saas, &o.agent) else {
+            return Ok(false);
+        };
+        let role = o
+            .inventory
+            .user_role
+            .clone()
+            .unwrap_or(IdentityRole::AssociatedUser);
+        // A runtime actor/process account is not a configuration association, even if a
+        // malformed source labels its record as inventory. Store a clearing snapshot instead.
+        let identity = (!matches!(
+            role,
+            IdentityRole::RequestActor | IdentityRole::ProcessAccount
+        ))
+        .then_some(o.actor.identity.as_ref())
+        .flatten();
+        let expiry = o
+            .inventory
+            .valid_until
+            .unwrap_or(o.observed_at + Duration::days(7))
+            .min(o.observed_at + Duration::days(7));
+        let retired = o.inventory.retired
+            || matches!(
+                o.cloud.lifecycle_state,
+                Some(CloudLifecycleState::Deleting | CloudLifecycleState::Deleted)
+            )
+            || matches!(o.agent.state.as_deref(), Some("deleted" | "retired"));
+        let context =
+            json!({"identity":identity,"role":role,"connector":o.connector,"source":o.source});
+        Ok(sqlx::query("INSERT INTO resource_identity_facts(installation_id,connector_instance_id,observation_id,resource_ref,observed_at,valid_until,retired,context) VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING")
+            .bind(o.installation_id).bind(o.connector.instance_id).bind(o.observation_id)
+            .bind(reference).bind(o.observed_at).bind(expiry).bind(retired).bind(context)
+            .execute(&mut **tx).await?.rows_affected() > 0)
+    }
+
+    pub(crate) async fn resource_identity_context(
+        &self,
+        installation: Uuid,
+        activity: &ActivityAttribution,
+    ) -> Result<Value, PostgresStoreError> {
+        let Some(reference) = resource_ref(&activity.cloud, &activity.saas, &activity.agent) else {
+            return Ok(Value::Null);
+        };
+        // Rank before testing expiry/retirement so a newer empty/retired snapshot never
+        // resurrects an older identity. Tied snapshots are all retained to expose conflicts.
+        let rows: Vec<ResourceFact> = sqlx::query_as(
+            "WITH snapshots AS (SELECT f.*,dense_rank() OVER(PARTITION BY f.connector_instance_id ORDER BY f.observed_at DESC) AS rank FROM resource_identity_facts f JOIN identity_evidence_sources s ON s.installation_id=f.installation_id AND s.connector_instance_id=f.connector_instance_id LEFT JOIN connector_jobs j ON j.connector_instance_id=f.connector_instance_id WHERE f.installation_id=$1 AND f.resource_ref=$2 AND f.observed_at<=$3 AND COALESCE(j.status='enabled',true)) SELECT connector_instance_id,observation_id,observed_at,valid_until,retired,context FROM snapshots WHERE rank=1 ORDER BY connector_instance_id,observation_id LIMIT 101")
+            .bind(installation).bind(reference).bind(activity.observed_at).fetch_all(&self.pool).await?;
+        let truncated = rows.len() > 100;
+        let mut candidates = Vec::new();
+        let mut subjects = std::collections::BTreeSet::new();
+        let mut source_claims =
+            std::collections::BTreeMap::<Uuid, std::collections::BTreeSet<String>>::new();
+        for row in rows.into_iter().take(100) {
+            let active = !row.retired && row.valid_until > activity.observed_at;
+            let context = row.context;
+            source_claims
+                .entry(row.connector_instance_id)
+                .or_default()
+                .insert(if active {
+                    json!([context["identity"], context["role"]]).to_string()
+                } else {
+                    "inactive".into()
+                });
+            if !active {
+                continue;
+            }
+            let Ok(identity) =
+                serde_json::from_value::<IdentityObservation>(context["identity"].clone())
+            else {
+                continue;
+            };
+            if identity.subject_key.trim().is_empty() {
+                continue;
+            }
+            // A shared display name or email alone does not unify different principal scopes.
+            subjects.insert(
+                json!([
+                    identity.authority,
+                    identity.directory_key,
+                    identity.application_key,
+                    identity.subject_key
+                ])
+                .to_string(),
+            );
+            let directory = self
+                .directory_profile(installation, Some(&identity))
+                .await?;
+            candidates.push(json!({"identity":identity,"role":context["role"],
+                "connector":context["connector"],"connector_instance_id":row.connector_instance_id,
+                "observation_id":row.observation_id,"observed_at":row.observed_at,"valid_until":row.valid_until,
+                "source":context["source"],"directory":directory}));
+        }
+        let status = if truncated
+            || subjects.len() > 1
+            || source_claims.values().any(|claims| claims.len() > 1)
+        {
+            "ambiguous"
+        } else if subjects.len() == 1 {
+            "correlated"
+        } else {
+            "unresolved"
+        };
+        Ok(
+            json!({"status":status,"candidates":candidates,"truncated":truncated,
+            "rule":"exact_resource_configuration:v1","request_actor_inferred":false,
+            "reason":"Exact account/resource or scoped application/agent ID. Latest active configuration at event time, valid for at most 7 days. Associated identities do not establish who made a request."}),
+        )
+    }
+}

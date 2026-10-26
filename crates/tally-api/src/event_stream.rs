@@ -31,6 +31,10 @@ pub(super) struct StreamQuery {
     outcome: Option<String>,
     /// newest (default) or oldest, with observation ID as a deterministic tie breaker.
     sort: Option<String>,
+    /// Include event-time device correlation and related-user evidence for the agent map.
+    /// Opt-in and limited to 200 events per page; ordinary table reads remain inexpensive.
+    #[serde(default)]
+    include_identity: bool,
 }
 
 impl StreamQuery {
@@ -56,6 +60,7 @@ impl StreamQuery {
             || until < from
             || snapshot < 0
             || self.page == Some(0)
+            || (self.include_identity && self.page_size.unwrap_or(100) > 200)
             || self
                 .page_size
                 .is_some_and(|size| !(1..=500).contains(&size))
@@ -111,6 +116,8 @@ pub(super) struct StreamResponse {
     sources: Vec<StreamSource>,
     /// Current registry context linked to the exact events on this page.
     findings: Vec<EventFindingContext>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    identities: Option<std::collections::BTreeMap<uuid::Uuid, serde_json::Value>>,
 }
 
 #[utoipa::path(get, path = "/api/v1/tally/event-stream", params(StreamQuery), responses(
@@ -188,6 +195,11 @@ pub(super) async fn event_stream(
             .cmp(&b.label)
             .then(a.connector_id.cmp(&b.connector_id))
     });
+    let identities = if query.include_identity {
+        Some(event_identities(&state, identity.installation_id, &page.items).await?)
+    } else {
+        None
+    };
     Ok(Json(StreamResponse {
         items: page.items,
         total: page.total,
@@ -197,12 +209,167 @@ pub(super) async fn event_stream(
         snapshot: filter.snapshot,
         sources,
         findings,
+        identities,
     }))
+}
+
+async fn event_identities(
+    state: &AppState,
+    installation_id: uuid::Uuid,
+    items: &[Observation],
+) -> Result<std::collections::BTreeMap<uuid::Uuid, serde_json::Value>, ApiError> {
+    let mut contexts = std::collections::BTreeMap::new();
+    // Bound database concurrency and cancel pending work when the request is dropped.
+    for chunk in items.chunks(8) {
+        let mut tasks = tokio::task::JoinSet::new();
+        for event in chunk {
+            let store = state.postgres.clone();
+            let activity = tally_core::ActivityAttribution::from(event);
+            let (_, user_id, _) = tally_store_postgres::identity::identity_ids(event);
+            tasks.spawn(async move {
+                let mut context = store
+                    .activity_identity_context(installation_id, &activity)
+                    .await?;
+                context["source_user_id"] = serde_json::json!(user_id);
+                Ok::<_, tally_store_postgres::PostgresStoreError>((
+                    activity.observation_id,
+                    context,
+                ))
+            });
+        }
+        while let Some(result) = tasks.join_next().await {
+            let (id, context) = result
+                .map_err(ApiError::dependency)?
+                .map_err(ApiError::dependency)?;
+            contexts.insert(id, context);
+        }
+    }
+    Ok(contexts)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    #[ignore = "requires TALLY_DISPOSABLE_POSTGRES_URL pointing to a fresh database"]
+    #[allow(clippy::too_many_lines)] // One disposable installation exercises the full API contract.
+    async fn map_identity_is_opt_in_source_associated_and_installation_scoped() {
+        use std::sync::Arc;
+        use tally_core::{
+            ConnectorRef, DeviceIdentifierKind, DigestAlgorithm, EvidenceReceipt,
+            IdentityObservation, IdentityRole,
+        };
+        let store = Arc::new(
+            tally_store_postgres::PostgresStore::connect(
+                &std::env::var("TALLY_DISPOSABLE_POSTGRES_URL").unwrap(),
+            )
+            .await
+            .unwrap(),
+        );
+        store.migrate().await.unwrap();
+        let installation = store
+            .get_or_create_installation_identity()
+            .await
+            .unwrap()
+            .installation_id;
+        let source = uuid::Uuid::new_v4();
+        let at = Utc::now() - chrono::Duration::minutes(10);
+        let mut inventory = Observation::new(
+            installation,
+            at,
+            ConnectorRef {
+                instance_id: source,
+                connector_type: "host_identity_v1".into(),
+                implementation_version: "test".into(),
+                source_lineage_id: None,
+            },
+            ObservationKind::NetworkMapping,
+            EvidenceReceipt::RecordDigest {
+                algorithm: DigestAlgorithm::Sha256,
+                digest: "ab".repeat(32),
+            },
+        );
+        inventory.actor.device_key = Some("native-device".into());
+        inventory.actor.hostname = Some("map-laptop".into());
+        inventory.actor.identity = Some(IdentityObservation {
+            subject_key: "directory-user".into(),
+            email: Some("owner@example.test".into()),
+            source_subject: None,
+            source_subject_kind: None,
+            authority: None,
+            directory_key: None,
+            application_key: None,
+            display_label: None,
+        });
+        inventory.inventory.device_key_kind = Some(DeviceIdentifierKind::SourceNative);
+        inventory.inventory.user_role = Some(IdentityRole::PrimaryUser);
+        inventory.inventory.snapshot_at = Some(at);
+        inventory.inventory.valid_until = Some(at + chrono::Duration::hours(1));
+        store
+            .replace_identity_source_snapshot(installation, source, at, &[inventory.clone()])
+            .await
+            .unwrap();
+        let mut event = inventory.clone();
+        event.observation_id = uuid::Uuid::new_v4();
+        event.observed_at = at + chrono::Duration::minutes(1);
+        event.kind = ObservationKind::HttpMetadata;
+        event.actor.identity = None;
+        event.inventory.snapshot_at = None;
+        event.inventory.user_role = None;
+        let mut foreign = event.clone();
+        foreign.installation_id = uuid::Uuid::new_v4();
+        foreign.observation_id = uuid::Uuid::new_v4();
+        let state = crate::state_from_store(
+            store,
+            tally_config::SecretCipher::from_hex(&"11".repeat(32)).unwrap(),
+        )
+        .await
+        .unwrap();
+        state
+            .observations
+            .append_observations(&[event.clone(), foreign], &"ab".repeat(32))
+            .await
+            .unwrap();
+        let Json(ordinary) = event_stream(
+            axum::extract::State(state.clone()),
+            Query(StreamQuery::default()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(ordinary.total, 1);
+        assert!(
+            serde_json::to_value(ordinary)
+                .unwrap()
+                .get("identities")
+                .is_none()
+        );
+        let Json(enriched) = event_stream(
+            axum::extract::State(state),
+            Query(StreamQuery {
+                include_identity: true,
+                ..Default::default()
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(enriched.items.len(), 1);
+        assert!(enriched.items[0].actor.identity.is_none());
+        let contexts = enriched.identities.unwrap();
+        assert_eq!(contexts.len(), 1);
+        let context = &contexts[&event.observation_id];
+        assert_eq!(context["request_actor_inferred"], false);
+        assert_eq!(context["source_user_id"], serde_json::Value::Null);
+        assert_eq!(
+            context["related_users"][0]["identity"]["email"],
+            "owner@example.test"
+        );
+        assert_eq!(context["related_users"][0]["role"], "primary_user");
+        assert_eq!(
+            context["related_users"][0]["observation_id"],
+            inventory.observation_id.to_string()
+        );
+    }
+
     #[test]
     fn validates_bounds_and_literal_filters() {
         let id = uuid::Uuid::nil();
@@ -224,6 +391,11 @@ mod tests {
         assert_eq!(filter.query, "O'Reilly \\ %_");
         assert_eq!((filter.from, filter.until, filter.snapshot), (0, 123, 123));
         for query in [
+            StreamQuery {
+                include_identity: true,
+                page_size: Some(201),
+                ..Default::default()
+            },
             StreamQuery {
                 status: Some("allowed".into()),
                 ..Default::default()

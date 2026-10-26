@@ -1444,7 +1444,8 @@ fn admin_only(method: &Method, path: &str) -> bool {
     matches!(
         route,
         "audit" | "data" | "data/delete" | "connectors/schedules"
-    ) || route.starts_with("data/")
+    ) || route.starts_with("directory/")
+        || route.starts_with("data/")
         || route.starts_with("imports")
         || (route.starts_with("connectors/jobs/") && route.contains("/backfill"))
         || (route.starts_with("connectors/")
@@ -1708,6 +1709,10 @@ mod tests {
     #[test]
     fn administrator_only_routes_cover_admin_pages_credentials_and_bulk_changes() {
         for (method, path) in [
+            (Method::GET, "/api/v1/tally/directory/connections"),
+            (Method::POST, "/api/v1/tally/directory/connections"),
+            (Method::POST, "/api/v1/tally/directory/connections/id/token"),
+            (Method::DELETE, "/api/v1/tally/directory/connections/id"),
             (Method::GET, "/api/v1/tally/audit"),
             (Method::GET, "/api/v1/tally/data"),
             (Method::POST, "/api/v1/tally/data/delete"),

@@ -172,3 +172,29 @@ test("page and API access fail closed for absent, invalid, and unavailable sessi
     }
   } finally { globalThis.fetch = originalFetch; }
 });
+
+test("SCIM passes bearer provisioning without a browser session while directory administration stays protected", async () => {
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async () => { throw new Error("SCIM must not perform session authentication"); };
+    const scim = new NextRequest("https://tally.example.test/api/v1/tally/scim/v2/Users");
+    assert.equal((await proxy(scim)).headers.get("x-middleware-next"), "1");
+    for (const path of ["/api/v1/tally/directory/connections", "/api/v1/tally/scim/v20/Users"]) {
+      assert.equal((await proxy(new NextRequest(`https://tally.example.test${path}`))).status, 401);
+    }
+    let reached = false;
+    globalThis.fetch = async (target, options) => {
+      reached = true;
+      assert.equal(new URL(target).pathname, "/api/v1/tally/scim/v2/Users");
+      assert.equal(options.headers.get("authorization"), "Bearer provisioning-fixture");
+      return Response.json({ schemas: ["urn:ietf:params:scim:api:messages:2.0:Error"] }, { status: 401, headers: { "content-type": "application/scim+json" } });
+    };
+    const response = await tally.POST(request("tally.example.test", undefined, { authorization: "Bearer provisioning-fixture" }), { params: Promise.resolve({ path: ["scim", "v2", "Users"] }) });
+    assert.equal(reached, true);
+    assert.equal(response.status, 401);
+    assert.equal(response.headers.get("content-type"), "application/scim+json");
+    reached = false;
+    const blocked = await tally.POST(request("tally.example.test", undefined, { authorization: "Bearer provisioning-fixture" }), { params: Promise.resolve({ path: ["directory", "connections"] }) });
+    assert.equal(blocked.status, 403); assert.equal(reached, false);
+  } finally { globalThis.fetch = originalFetch; }
+});

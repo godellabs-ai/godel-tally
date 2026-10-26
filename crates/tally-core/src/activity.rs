@@ -148,6 +148,10 @@ pub struct ActivityAttribution {
     pub process: ProcessObservation,
     pub agent: crate::AgentObservation,
     pub workload: crate::WorkloadObservation,
+    #[serde(default, skip_serializing_if = "crate::CloudObservation::is_empty")]
+    pub cloud: crate::CloudObservation,
+    #[serde(default, skip_serializing_if = "crate::SaasObservation::is_empty")]
+    pub saas: crate::SaasObservation,
     pub network: crate::NetworkObservation,
     pub model: Option<String>,
     pub user_role: Option<IdentityRole>,
@@ -285,6 +289,8 @@ impl From<&crate::Observation> for ActivityAttribution {
             process: o.process.clone(),
             agent: o.agent.clone(),
             workload: o.workload.clone(),
+            cloud: o.cloud.clone(),
+            saas: o.saas.clone(),
             network: o.network.clone(),
             model: o.service.declared_model_id.clone(),
             user_role: o.inventory.user_role.clone().or_else(|| {

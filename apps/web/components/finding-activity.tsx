@@ -1,4 +1,7 @@
 "use client";
+import { DirectoryEvidence } from "./directory-evidence";
+import type { DirectoryContext, ResourceIdentityContext } from "../lib/event-stream";
+import { ResourceIdentityEvidence } from "./resource-identity-evidence";
 
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "./ui/button";
@@ -12,7 +15,7 @@ interface Activity {
   destination: { host?: string; ip?: string; port?: number };
   process: { executable?: string; pid?: string; unique_id?: string; started_at?: string; parent_executable?: string; parent_pid?: string };
   agent: { name?: string; attribution_confidence?: string; attribution_basis?: string };
-  enrichment?: { device: { device_id: string | null; hostname: string | null; status: string; reason: string; evidence: string[]; rule: string }; process?: { status: string; process: Activity["process"] | null; process_account: Activity["actor"]["identity"] | null; observation_id: string; reason: string }; related_users: Array<{ user_id: string; role: string; connector_instance_id: string; observation_id: string; valid_from: string; valid_until: string | null }> };
+  enrichment?: { resource?: ResourceIdentityContext | null; directory?: DirectoryContext | null; device: { device_id: string | null; hostname: string | null; status: string; reason: string; evidence: string[]; rule: string }; process?: { status: string; process: Activity["process"] | null; process_account: Activity["actor"]["identity"] | null; observation_id: string; reason: string }; related_users: Array<{ user_id: string; role: string; connector_instance_id: string; observation_id: string; valid_from: string; valid_until: string | null }> };
   source_revisions?: Array<{context: unknown; conflicts:string[]; created_at:string}>;
   fields?: { [field: string]: { basis: string; dataset: string; source_field: string; observed_at: string; rule: string | null } };
   model: string | null; user_role: string | null; source: unknown;
@@ -56,6 +59,8 @@ export function FindingActivity({ findingId, observationId }: { findingId: strin
         <dt>Source</dt><dd className="break-all">{item.connector.connector_type}</dd>
       </dl>
       {item.source_revisions?.some(revision=>revision.conflicts.length>0)&&<p className="text-xs text-destructive">Source revisions disagree. Review the evidence before relying on this attribution.</p>}
+      <DirectoryEvidence directory={item.enrichment?.directory}/>
+      <ResourceIdentityEvidence resource={item.enrichment?.resource}/>
       {item.enrichment?.process && <p className="text-xs text-muted-foreground">Process enrichment: {item.enrichment.process.status} · {item.enrichment.process.process?.executable ?? "Unresolved"} · {item.enrichment.process.reason}</p>}
       {item.enrichment && <div className="rounded border p-2 text-muted-foreground"><p>Inventory: {item.enrichment.device.status} · {item.enrichment.device.hostname ?? "No canonical device label"}</p><p>{item.enrichment.device.reason}</p>{item.enrichment.related_users.map(user => <p key={`${user.user_id}:${user.role}:${user.connector_instance_id}:${user.observation_id}`}>{user.role.replaceAll("_", " ")}: {user.user_id} · supporting relationship, not a request actor</p>)}</div>}
       {item.agent.attribution_basis && <p className="text-muted-foreground">{item.agent.attribution_confidence ?? "Source-reported"}: {item.agent.attribution_basis}</p>}

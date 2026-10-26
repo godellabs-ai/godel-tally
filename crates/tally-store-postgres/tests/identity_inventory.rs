@@ -240,6 +240,16 @@ async fn live_identity_inventory_activity_aliases_retirement_and_corrections() {
     assert_eq!(context["request_actor_inferred"], false);
     assert_eq!(context["process"]["process"]["executable"], "claude");
     assert_eq!(context["related_users"][0]["role"], "assigned_owner");
+    let labels = context["related_users"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|user| user["identity"]["email"].as_str().unwrap())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(
+        labels,
+        std::collections::BTreeSet::from(["owner@example.test", "second-owner@example.test"])
+    );
     assert_eq!(
         context["related_users"]
             .as_array()

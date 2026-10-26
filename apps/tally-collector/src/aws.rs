@@ -287,6 +287,9 @@ mod inventory {
                 };
                 agents.push(AwsAgent {
                     agent_id,
+                    agent_resource_role_arn: detail
+                        .agent()
+                        .map(|agent| agent.agent_resource_role_arn().to_owned()),
                     agent_name: summary.agent_name().to_owned(),
                     agent_status: summary.agent_status().as_str().to_owned(),
                     foundation_model,
@@ -740,6 +743,8 @@ mod inventory {
     struct AwsAgent {
         agent_id: String,
         agent_name: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        agent_resource_role_arn: Option<String>,
         agent_status: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         foundation_model: Option<String>,
