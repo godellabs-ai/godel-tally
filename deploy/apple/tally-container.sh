@@ -97,7 +97,7 @@ address() {
 postgres_ip="$(address "$prefix-postgres")"
 clickhouse_ip="$(address "$prefix-clickhouse")"
 
-managed='TALLY_CLICKHOUSE_URL TALLY_CLICKHOUSE_DATABASE TALLY_HTTP_BIND TALLY_POSTGRES_URL TALLY_LOG TALLY_LOG_FORMAT TALLY_URL TALLY_MAINTENANCE_DIR TALLY_UPGRADE_HOST_REQUIRED TALLY_UPGRADE_STATE_DIR TALLY_UPGRADE_WEB_ORIGIN TALLY_AI_LOG_RETENTION_DAYS NO_PROXY no_proxy'
+managed='TALLY_CLICKHOUSE_URL TALLY_CLICKHOUSE_DATABASE TALLY_HTTP_BIND TALLY_POSTGRES_URL TALLY_LOG TALLY_LOG_FORMAT TALLY_LOG_COLOR TALLY_URL TALLY_MAINTENANCE_DIR TALLY_UPGRADE_HOST_REQUIRED TALLY_UPGRADE_STATE_DIR TALLY_UPGRADE_WEB_ORIGIN TALLY_AI_LOG_RETENTION_DAYS NO_PROXY no_proxy'
 {
     for line in ${settings[@]+"${settings[@]}"}; do
         case " $managed " in *" ${line%%=*} "*) ;; *) printf '%s\n' "$line" ;; esac
@@ -109,7 +109,8 @@ managed='TALLY_CLICKHOUSE_URL TALLY_CLICKHOUSE_DATABASE TALLY_HTTP_BIND TALLY_PO
     # Generated passwords are hexadecimal. URL-encode manually supplied PostgreSQL passwords.
     printf 'TALLY_POSTGRES_URL=%s\n' "$(setting TALLY_POSTGRES_URL "postgres://tally:$(setting TALLY_POSTGRES_PASSWORD)@$postgres_ip:5432/tally")"
     printf 'TALLY_AI_LOG_RETENTION_DAYS=%s\n' "$(setting TALLY_AI_LOG_RETENTION_DAYS 90)"
-    printf 'TALLY_HTTP_BIND=0.0.0.0:2357\nTALLY_LOG=info,tower_http=info\nTALLY_LOG_FORMAT=json\n'
+    printf 'TALLY_HTTP_BIND=0.0.0.0:2357\nTALLY_LOG=%s\nTALLY_LOG_FORMAT=%s\nTALLY_LOG_COLOR=%s\n' \
+        "$(setting TALLY_LOG info,tower_http=info)" "$(setting TALLY_LOG_FORMAT pretty)" "$(setting TALLY_LOG_COLOR always)"
     printf 'TALLY_URL=%s\nTALLY_UPGRADE_WEB_ORIGIN=%s\n' "$url" "$url"
     printf 'TALLY_MAINTENANCE_DIR=/data/maintenance\nTALLY_UPGRADE_HOST_REQUIRED=1\nTALLY_UPGRADE_STATE_DIR=/data/upgrade\n'
 } > "$work/tallyd.env"

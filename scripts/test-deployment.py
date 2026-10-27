@@ -356,6 +356,8 @@ class Deployment(unittest.TestCase):
                      'TALLY_SECRET_KEY=s3cret-key','EMAIL_FROM=tally@example.test','TALLY_UPGRADE_WEB_ORIGIN=https://tally.example.test:9443']:
             self.assertIn(line,env)
         self.assertEqual([l for l in env if l.startswith('TALLY_HTTP_BIND=')],['TALLY_HTTP_BIND=0.0.0.0:2357'])
+        for key,value in [('TALLY_LOG','info,tower_http=info'),('TALLY_LOG_FORMAT','pretty'),('TALLY_LOG_COLOR','always')]:
+            self.assertEqual([l for l in env if l.startswith(key+'=')],[key+'='+value])
         for key in ['NO_PROXY', 'no_proxy']:
             self.assertEqual([l for l in env if l.startswith(key+'=')],
                              [key+'=localhost,127.0.0.1,::1,192.168.64.2,192.168.64.3,corp.example'])
@@ -363,6 +365,8 @@ class Deployment(unittest.TestCase):
         self.assertIn('POSTGRES_PASSWORD=pg-secret',(self.root/'container-env/godel-tally-stack-postgres').read_text())
         self.assertIn('CLICKHOUSE_PASSWORD=ch-secret',(self.root/'container-env/godel-tally-stack-clickhouse').read_text())
         # A rerun keeps the databases and their volumes, and recreates only the application.
+        with (work/'.env').open('a') as settings:
+            settings.write('TALLY_LOG=warn\nTALLY_LOG_FORMAT=json\nTALLY_LOG_COLOR=never\nNO_COLOR=1\n')
         (self.root/'commands').unlink()
         result=subprocess.run(['bash',str(script),'up'],cwd=work,env=self.env,text=True,capture_output=True)
         self.assertEqual(result.returncode,0,result.stdout+result.stderr)
@@ -370,6 +374,9 @@ class Deployment(unittest.TestCase):
         self.assertEqual([c[c.index('--name')+1] for c in commands if c[1]=='run'],['godel-tally-stack-tallyd'])
         self.assertIn(['container','delete','godel-tally-stack-tallyd'],commands)
         self.assertFalse(any(c[1:3]==['volume','create'] for c in commands))
+        env=(self.root/'container-env/godel-tally-stack-tallyd').read_text().splitlines()
+        for key,value in [('TALLY_LOG','warn'),('TALLY_LOG_FORMAT','json'),('TALLY_LOG_COLOR','never'),('NO_COLOR','1')]:
+            self.assertEqual([l for l in env if l.startswith(key+'=')],[key+'='+value])
     def test_apple_container_deployment_requires_secrets_in_env_file(self):
         self.env.update(TEST_OS='Darwin',TEST_ARCH='arm64')
         work=self.root/'apple';work.mkdir()

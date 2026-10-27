@@ -54,7 +54,9 @@ services:
       # Generated passwords are hexadecimal. URL-encode manually supplied PostgreSQL passwords.
       TALLY_POSTGRES_URL: ${TALLY_POSTGRES_URL:-postgres://tally:${TALLY_POSTGRES_PASSWORD}@postgres:5432/tally}
       TALLY_LOG: ${TALLY_LOG:-info,tower_http=info}
-      TALLY_LOG_FORMAT: json
+      TALLY_LOG_FORMAT: ${TALLY_LOG_FORMAT:-pretty}
+      # Docker captures stdout without a TTY; keep level colours in `docker compose logs`.
+      TALLY_LOG_COLOR: ${TALLY_LOG_COLOR:-always}
       TALLY_SECRET_KEY: ${TALLY_SECRET_KEY:?Set TALLY_SECRET_KEY in .env}
       TALLY_URL: ${TALLY_URL:-https://localhost:2357}
       TALLY_MAINTENANCE_DIR: /data/maintenance

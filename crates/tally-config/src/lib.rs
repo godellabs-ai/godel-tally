@@ -11,6 +11,7 @@ pub struct TallyConfig {
     pub postgres_url: SecretString,
     pub log_filter: String,
     pub log_format: LogFormat,
+    pub log_color: LogColor,
 }
 
 impl TallyConfig {
@@ -28,6 +29,7 @@ impl TallyConfig {
             )),
             log_filter: read_env("TALLY_LOG", "tally=info,tower_http=info"),
             log_format: parse_env("TALLY_LOG_FORMAT", "pretty")?,
+            log_color: parse_env("TALLY_LOG_COLOR", "auto")?,
         })
     }
 }
@@ -63,6 +65,27 @@ impl FromStr for LogFormat {
             "pretty" => Ok(Self::Pretty),
             "json" => Ok(Self::Json),
             _ => Err("expected pretty or json"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LogColor {
+    Auto,
+    Always,
+    Never,
+}
+
+impl FromStr for LogColor {
+    type Err = &'static str;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "auto" => Ok(Self::Auto),
+            "always" => Ok(Self::Always),
+            "never" => Ok(Self::Never),
+            _ => Err("expected auto, always or never"),
         }
     }
 }

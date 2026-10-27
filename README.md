@@ -196,6 +196,51 @@ With `--no-service`, run `bash ~/.godel-tally/app/tally.sh` and stop with Ctrl+C
 Private database logs are `~/.godel-tally/data/postgres.log` and `clickhouse.log`.
 See [service management](https://godel-labs.ai/docs/tally/operations) for details.
 
+### Application logs
+
+Tally's application log levels use red for **ERROR**, yellow for **WARN**, green for **INFO**,
+blue for **DEBUG**, and purple for **TRACE**. Level names remain visible without colour.
+`TALLY_LOG` controls which levels are emitted.
+
+Docker Compose and Apple container installations default to coloured, human-readable logs,
+including when the container has no terminal. Follow Docker logs with:
+
+```bash
+docker compose logs -f --tail=100 tallyd
+```
+
+Set `TALLY_LOG_COLOR=never` in the deployment `.env` for plain text, or `TALLY_LOG_FORMAT=json`
+for structured log collectors. JSON output never includes colour formatting. After changing
+`.env`, run `docker compose up -d tallyd` to recreate the application with the new settings.
+These defaults apply to an image built with this change; editing `.env` does not update an
+older binary or image.
+
+Native binaries default to `TALLY_LOG_COLOR=auto`: colours appear when stdout is a terminal,
+and turn off for files, pipes, and `TERM=dumb`. `always` enables colours even without a terminal;
+`never` disables them. A nonempty `NO_COLOR` disables colours in all modes, including containers
+(set it in the deployment `.env` so it reaches the application).
+
+For a native Linux user service, set these values in `~/.godel-tally/config/tally.env`
+(or your installation's configuration directory):
+
+```dotenv
+TALLY_LOG_FORMAT=pretty
+TALLY_LOG_COLOR=always
+```
+
+Then restart the service and follow new entries:
+
+```bash
+systemctl --user restart tally-server
+journalctl --user -u tally-server -f -o cat --no-pager
+```
+
+The journal retains the application's colour codes. Use `-o cat` to display those codes;
+the usual `journalctl` short view and `systemctl status` may strip them. See the
+[journalctl output modes](https://www.freedesktop.org/software/systemd/man/latest/journalctl.html#-o)
+for details. Existing entries keep their original formatting. On macOS, the same `always`
+setting works when following `~/.godel-tally/data/server.log` with `tail -f` after restarting Tally.
+
 ### Uninstall
 
 ```bash

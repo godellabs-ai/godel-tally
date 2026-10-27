@@ -47,6 +47,7 @@ LABEL org.opencontainers.image.source="https://github.com/godellabs-ai/godel-tal
 COPY --from=runtime-files /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=runtime-files /rootfs/ /
 ENV TALLY_UPGRADE_TALLY_ROOT=/opt/tally TALLY_BINARY=/usr/local/bin/tallyd HOME=/data SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+ENV TALLY_LOG_FORMAT=pretty TALLY_LOG_COLOR=always
 WORKDIR /data
 EXPOSE 2357
 # Starts as root only to stage a supplied certificate, then runs tallyd as 65532.

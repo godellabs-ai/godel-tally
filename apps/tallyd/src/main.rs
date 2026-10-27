@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{io::IsTerminal, sync::Arc};
 
 use anyhow::{Context, Result};
 use axum::{
@@ -8,7 +8,7 @@ use axum::{
     middleware::Next,
     response::{IntoResponse, Response},
 };
-use tally_config::{LogFormat, SecretCipher, TallyConfig};
+use tally_config::{LogColor, LogFormat, SecretCipher, TallyConfig};
 use tally_store_postgres::PostgresStore;
 use tokio::net::TcpListener;
 use tracing::info;
@@ -401,13 +401,25 @@ async fn block_auth_changes_during_upgrade(request: Request, next: Next) -> Resp
 
 fn init_tracing(config: &TallyConfig) -> Result<()> {
     let filter = EnvFilter::try_new(&config.log_filter).context("parse TALLY_LOG")?;
+    // Containers and systemd capture stdout without a TTY; `always` opts them in.
+    // NO_COLOR also overrides container defaults, while JSON never contains styling.
+    let ansi = std::env::var_os("NO_COLOR").is_none_or(|value| value.is_empty())
+        && match config.log_color {
+            LogColor::Auto => {
+                std::io::stdout().is_terminal() && std::env::var("TERM").as_deref() != Ok("dumb")
+            }
+            LogColor::Always => true,
+            LogColor::Never => false,
+        };
     match config.log_format {
         LogFormat::Pretty => tracing_subscriber::fmt()
+            .with_ansi(ansi)
             .with_env_filter(filter)
             .try_init()
             .map_err(|error| anyhow::anyhow!("initialize tracing: {error}"))?,
         LogFormat::Json => tracing_subscriber::fmt()
             .json()
+            .with_ansi(false)
             .with_env_filter(filter)
             .try_init()
             .map_err(|error| anyhow::anyhow!("initialize tracing: {error}"))?,
@@ -428,6 +440,76 @@ async fn shutdown_signal() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn log_colors_in_captured_output() {
+        // Exercise the real process configuration and global subscriber in a child so
+        // parallel tests do not race on environment variables or tracing initialization.
+        if std::env::var_os("TALLY_TEST_LOG_OUTPUT").is_some() {
+            let config = tally_config::TallyConfig::from_env().unwrap();
+            super::init_tracing(&config).unwrap();
+            let _span = tracing::info_span!("test_span", connector = "test").entered();
+            tracing::error!("test error");
+            tracing::warn!("test warning");
+            tracing::info!("test info");
+            tracing::debug!("test debug");
+            tracing::trace!("test trace");
+            return;
+        }
+
+        for (format, color, no_color, colored) in [
+            ("pretty", "always", "", true),
+            ("pretty", "auto", "", false),
+            ("pretty", "never", "", false),
+            ("pretty", "always", "1", false),
+            ("json", "always", "", false),
+        ] {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "tests::log_colors_in_captured_output",
+                    "--nocapture",
+                ])
+                .env("TALLY_TEST_LOG_OUTPUT", "1")
+                .env("TALLY_LOG", "trace")
+                .env("TALLY_LOG_FORMAT", format)
+                .env("TALLY_LOG_COLOR", color)
+                .env("NO_COLOR", no_color)
+                .env("TERM", "dumb")
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            let text = String::from_utf8(output.stdout).unwrap();
+            assert_eq!(text.contains('\u{1b}'), colored, "{text}");
+            for (level, code) in [
+                ("ERROR", 31),
+                ("WARN", 33),
+                ("INFO", 32),
+                ("DEBUG", 34),
+                ("TRACE", 35),
+            ] {
+                if colored {
+                    assert!(
+                        text.contains(&format!("\u{1b}[{code}m{level:>5}\u{1b}[0m")),
+                        "{text}"
+                    );
+                } else {
+                    assert!(text.contains(level), "{text}");
+                }
+            }
+            if format == "json" {
+                let events: Vec<serde_json::Value> = text
+                    .lines()
+                    .filter(|line| line.starts_with('{'))
+                    .map(|line| serde_json::from_str(line).unwrap())
+                    .collect();
+                assert_eq!(events.len(), 5);
+                assert_eq!(events[0]["level"], "ERROR");
+                assert_eq!(events[0]["span"]["connector"], "test");
+                assert!(!text.contains("\\u001b"), "{text}");
+            }
+        }
+    }
+
     pub(crate) fn auth_state() -> std::sync::Arc<super::auth::AuthState> {
         let cipher = tally_config::SecretCipher::from_bytes([7; 32]);
         std::sync::Arc::new(super::auth::AuthState {

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Colour application log levels and add `TALLY_LOG_COLOR=auto|always|never`, respecting `NO_COLOR`. Containers default to coloured text even without a terminal; `TALLY_LOG_FORMAT=json` retains structured output without colour codes. Document native systemd viewing with `journalctl -o cat`.
 - Validate normalized sign-in return URLs so tabs, newlines and backslashes cannot redirect to another site.
 - Handle expired sessions consistently on account reads and mutations, retaining the full return URL. Incorrect current-password submissions now return HTTP 400 rather than the HTTP 401 reserved for an expired or missing session on protected account routes.
 - Retry temporary current-user lookup failures and recover admin navigation without a reload.
