@@ -2,8 +2,20 @@
 
 ## Unreleased
 
+## [0.1.6] - 2026-10-27
+
+- Continue Tally-to-Gate upgrades across newer, older, equal, and unknown database schema versions. Initialize Gate's own schema, transfer compatible data, and report skipped records and incomplete account or registry transfers without blocking cutover. Retain source data and the full backup; registration, credentials, TLS, and service health checks remain required.
+- Use clear data-transfer notices and progress messages throughout the upgrade UI and logs.
+- Add SCIM directory provisioning and resource identity associations for supported endpoint, cloud, and SaaS sources, with scoped evidence and migration coverage.
+- Improve installation startup and runtime downloads, account forms, provider icons, and Overview navigation.
 - Withdraw Native Scanner from Connectors and remove its Rust execution engine, scan APIs, startup recovery, and evaluation-data generation pending a redesign. Preserve historical evidence and database migrations; retire unfinished legacy jobs during upgrade.
 - Colour application log levels and add `TALLY_LOG_COLOR=auto|always|never`, respecting `NO_COLOR`. Containers default to coloured text even without a terminal; `TALLY_LOG_FORMAT=json` retains structured output without colour codes. Document native systemd viewing with `journalctl -o cat`.
+
+## [0.1.5] - 2026-10-25
+
+- Add source-reported activity attribution and identity correlation for supported endpoint, gateway, and managed-device sources, with migration and replay coverage.
+- Update the embedded registry to 2026.10.1 and simplify the console around Overview findings, removing the separate inventory API and screen.
+- Support UI-driven container upgrades to Gödel Gate with Docker CLI/Compose and PostgreSQL clients in a slim Debian application image.
 - Validate normalized sign-in return URLs so tabs, newlines and backslashes cannot redirect to another site.
 - Handle expired sessions consistently on account reads and mutations, retaining the full return URL. Incorrect current-password submissions now return HTTP 400 rather than the HTTP 401 reserved for an expired or missing session on protected account routes.
 - Retry temporary current-user lookup failures and recover admin navigation without a reload.
@@ -93,3 +105,7 @@ Tally is alpha software. APIs, schemas, and operational behavior may change befo
 [0.1.3]: https://github.com/godellabs-ai/godel-tally/releases/tag/v0.1.3
 
 [0.1.4]: https://github.com/godellabs-ai/godel-tally/releases/tag/v0.1.4
+
+[0.1.5]: https://github.com/godellabs-ai/godel-tally/releases/tag/v0.1.5
+
+[0.1.6]: https://github.com/godellabs-ai/godel-tally/releases/tag/v0.1.6

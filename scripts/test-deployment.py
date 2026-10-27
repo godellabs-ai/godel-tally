@@ -490,6 +490,7 @@ class Deployment(unittest.TestCase):
             os.close(master);os.close(slave)
     def test_banner_adapts_to_terminal_width_and_plain_output(self):
         import pty
+        import select
         command=['bash','-c','source "$1"; installer_banner; installer_resources','test',str(ROOT/'install.sh')]
         result=subprocess.run(command,env=self.env,text=True,capture_output=True,check=True)
         self.assertNotIn('Talloween',result.stdout)
@@ -501,9 +502,24 @@ class Deployment(unittest.TestCase):
                 env=dict(self.env,TERM=term,COLUMNS=str(columns))
                 env.pop('NO_COLOR',None)
                 if disabled: env['NO_COLOR']=''
-                result=subprocess.run(command,env=env,stdout=slave,stderr=slave,timeout=10)
-                self.assertEqual(result.returncode,0)
-                output=os.read(master,16384)
+                # Drain the terminal while the installer runs: macOS can block
+                # a banner larger than the terminal's pending-output buffer.
+                process=subprocess.Popen(command,env=env,stdout=slave,stderr=slave)
+                output=bytearray()
+                deadline=time.monotonic()+10
+                try:
+                    while process.poll() is None:
+                        if time.monotonic() >= deadline:
+                            raise subprocess.TimeoutExpired(command,10)
+                        if select.select([master],[],[],0.1)[0]:
+                            output.extend(os.read(master,16384))
+                    while select.select([master],[],[],0)[0]:
+                        output.extend(os.read(master,16384))
+                    self.assertEqual(process.returncode,0)
+                finally:
+                    if process.poll() is None:
+                        process.kill()
+                    process.wait()
                 self.assertIn('Happy Talloween from Gödel Labs.'.encode(),output)
                 self.assertEqual(b'/_  __/' in output,columns==80)
                 self.assertEqual(b'\x1b[' in output,not disabled and term!='dumb')
