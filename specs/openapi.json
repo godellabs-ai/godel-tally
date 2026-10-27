@@ -1029,6 +1029,62 @@
         }
       }
     },
+    "/api/v1/tally/registry/mcp": {
+      "get": {
+        "tags": [
+          "mcp"
+        ],
+        "operationId": "registry",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tally/registry/mcp/sanctions": {
+      "post": {
+        "tags": [
+          "mcp"
+        ],
+        "operationId": "update",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/McpDecisionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/tally/registry/models": {
       "get": {
         "tags": [],
@@ -4123,6 +4179,10 @@
       "ImportAdapterInput": {
         "type": "string",
         "enum": [
+          "cloudflare_mcp",
+          "kong_mcp",
+          "mcpx",
+          "docker_mcp",
           "iru_inventory",
           "addigy_inventory",
           "intune_inventory",
@@ -4668,6 +4728,147 @@
           }
         ]
       },
+      "McpDecision": {
+        "type": "object",
+        "required": [
+          "server_key",
+          "server_name",
+          "decision_source"
+        ],
+        "properties": {
+          "decision_source": {
+            "type": "string"
+          },
+          "sanctioned": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "server_key": {
+            "type": "string"
+          },
+          "server_name": {
+            "type": "string"
+          },
+          "server_sanctioned": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "tool_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tool_override": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        }
+      },
+      "McpDecisionRequest": {
+        "type": "object",
+        "required": [
+          "server_keys"
+        ],
+        "properties": {
+          "sanctioned": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "null clears a decision. A tool then inherits its server's decision."
+          },
+          "server_keys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "tool_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "McpEvidence": {
+        "type": "string",
+        "enum": [
+          "catalog_contact",
+          "path_heuristic",
+          "configuration",
+          "process_signature",
+          "protocol",
+          "tool_listed",
+          "tool_call",
+          "tool_denied"
+        ]
+      },
+      "McpMethod": {
+        "type": "string",
+        "enum": [
+          "initialize",
+          "server/discover",
+          "tools/list",
+          "tools/call",
+          "resources/list",
+          "resources/read",
+          "prompts/list",
+          "prompts/get",
+          "notifications/initialized"
+        ]
+      },
+      "McpObservation": {
+        "type": "object",
+        "required": [
+          "server_key",
+          "server_name",
+          "evidence"
+        ],
+        "properties": {
+          "catalog_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "evidence": {
+            "$ref": "#/components/schemas/McpEvidence"
+          },
+          "method": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/McpMethod"
+              }
+            ]
+          },
+          "server_key": {
+            "type": "string",
+            "description": "Canonical catalog ID, or an installation-local pseudonym for an unknown server."
+          },
+          "server_name": {
+            "type": "string"
+          },
+          "tool_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
       "MdmProvider": {
         "type": "string",
         "enum": [
@@ -4827,6 +5028,16 @@
           },
           "kind": {
             "$ref": "#/components/schemas/ObservationKind"
+          },
+          "mcp": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/McpObservation"
+              }
+            ]
           },
           "network": {
             "$ref": "#/components/schemas/NetworkObservation"
@@ -5406,7 +5617,8 @@
           "total_pages",
           "snapshot",
           "sources",
-          "findings"
+          "findings",
+          "mcp_decisions"
         ],
         "properties": {
           "findings": {
@@ -5431,6 +5643,16 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/Observation"
+            }
+          },
+          "mcp_decisions": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/McpDecision"
+            },
+            "propertyNames": {
+              "type": "string",
+              "format": "uuid"
             }
           },
           "page": {

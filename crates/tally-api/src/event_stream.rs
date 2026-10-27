@@ -116,6 +116,7 @@ pub(super) struct StreamResponse {
     sources: Vec<StreamSource>,
     /// Current registry context linked to the exact events on this page.
     findings: Vec<EventFindingContext>,
+    mcp_decisions: std::collections::BTreeMap<uuid::Uuid, crate::mcp::McpDecision>,
     #[serde(skip_serializing_if = "Option::is_none")]
     identities: Option<std::collections::BTreeMap<uuid::Uuid, serde_json::Value>>,
 }
@@ -123,6 +124,7 @@ pub(super) struct StreamResponse {
 #[utoipa::path(get, path = "/api/v1/tally/event-stream", params(StreamQuery), responses(
     (status = 200, body = StreamResponse), (status = 400, body = ProblemDetails)
 ))]
+#[allow(clippy::too_many_lines)] // Keep exact paging and the shared authorization snapshot together.
 pub(super) async fn event_stream(
     axum::extract::State(state): axum::extract::State<AppState>,
     Query(query): Query<StreamQuery>,
@@ -133,6 +135,7 @@ pub(super) async fn event_stream(
         .await
         .map_err(ApiError::dependency)?;
     let mut filter = query.filter(identity.installation_id, Utc::now().timestamp_millis())?;
+    let mcp_rules = crate::mcp::rules(&state).await?;
     if let Some(status) = query.authorization_status()? {
         filter.authorization = Some(EventAuthorizationFilter {
             observation_ids: state
@@ -143,6 +146,12 @@ pub(super) async fn event_stream(
                 .into_iter()
                 .collect(),
             exclude: status == GovernanceFindingStatus::AuthorizationQueue,
+            mcp_rules: mcp_rules.clone(),
+            mcp_status: match status {
+                GovernanceFindingStatus::Sanctioned => Some(true),
+                GovernanceFindingStatus::Unsanctioned => Some(false),
+                GovernanceFindingStatus::AuthorizationQueue => None,
+            },
         });
     }
     let (page, connectors) = tokio::join!(
@@ -201,6 +210,23 @@ pub(super) async fn event_stream(
         None
     };
     Ok(Json(StreamResponse {
+        mcp_decisions: page
+            .items
+            .iter()
+            .filter_map(|observation| {
+                observation.mcp.as_ref().map(|mcp| {
+                    (
+                        observation.observation_id,
+                        crate::mcp::decision(
+                            &mcp_rules,
+                            &mcp.server_key,
+                            &mcp.server_name,
+                            mcp.tool_name.as_deref(),
+                        ),
+                    )
+                })
+            })
+            .collect(),
         items: page.items,
         total: page.total,
         page: page.page,

@@ -35,6 +35,18 @@ pub(crate) async fn update(
         .await
         .map_err(ApiError::dependency)?
         .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "estate_entity_not_found"))?;
+    if matches!(record.detail.kind.as_str(), "mcp_server" | "mcp_tool")
+        && record.detail.mcp_server_key.is_some()
+        && matches!(
+            request.action,
+            ReviewAction::Sanction | ReviewAction::Unsanction | ReviewAction::ClearSanction
+        )
+    {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "use_mcp_registry_decisions",
+        ));
+    }
     if matches!(
         request.action,
         ReviewAction::Sanction | ReviewAction::Unsanction | ReviewAction::ClearSanction

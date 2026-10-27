@@ -1,0 +1,2717 @@
+{
+  "version": "2026-10-27",
+  "source_url": "https://desktop.docker.com/mcp/catalog/v3/catalog.yaml",
+  "source_sha256": "6378dc362a003a9026c2a455caa38c48253cbeae7535871b44243b05923bd3f2",
+  "popularity_basis": "Top 100 packaged servers by Docker catalog image pulls, plus published remote servers. Pulls are an adoption proxy, not global MCP usage.",
+  "entries": [
+    {
+      "id": "mcp.SQLite",
+      "name": "SQLite (Archived)",
+      "aliases": [
+        "SQLite"
+      ],
+      "images": [
+        "mcp/sqlite"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/modelcontextprotocol/servers/tree/b4ee623039a6c60053ce67269701ad9e95073306/src/sqlite",
+      "docker_pulls": 75545,
+      "popularity_rank": 40
+    },
+    {
+      "id": "mcp.ais-fleet",
+      "name": "AIS Fleet",
+      "aliases": [
+        "ais-fleet"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "mcp.aisfleet.com",
+          "path": "/sse"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/ais-fleet",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.apify",
+      "name": "Apify Remote",
+      "aliases": [
+        "apify"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "mcp.apify.com",
+          "path": "/"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/apify",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.apify-mcp-server",
+      "name": "Apify",
+      "aliases": [
+        "apify-mcp-server"
+      ],
+      "images": [
+        "mcp/apify-mcp-server"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/apify/actors-mcp-server/tree/8e36bb38ea3967db4d97194e2068133a95d3ca71",
+      "docker_pulls": 37504,
+      "popularity_rank": 88
+    },
+    {
+      "id": "mcp.arxiv-mcp-server",
+      "name": "ArXiv",
+      "aliases": [
+        "arxiv-mcp-server"
+      ],
+      "images": [
+        "mcp/arxiv-mcp-server"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/jasonleinart/arxiv-mcp-server/tree/fe977e538dc24bb2da937c6c9e48febb54083226",
+      "docker_pulls": 112157,
+      "popularity_rank": 34
+    },
+    {
+      "id": "mcp.asana",
+      "name": "Asana",
+      "aliases": [
+        "asana"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "mcp.asana.com",
+          "path": "/sse"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/asana",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.ast-grep",
+      "name": "ast-grep",
+      "aliases": [
+        "ast-grep"
+      ],
+      "images": [
+        "mcp/ast-grep"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/dgageot/mcp-ast-grep/tree/c0a1edaf9cd6b168f2b59bc5a0161ad49a793099",
+      "docker_pulls": 101663,
+      "popularity_rank": 35
+    },
+    {
+      "id": "mcp.astro-docs",
+      "name": "Astro Docs",
+      "aliases": [
+        "astro-docs"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "mcp.docs.astro.build",
+          "path": "/mcp"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/astro-docs",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.atlassian",
+      "name": "Atlassian",
+      "aliases": [
+        "atlassian"
+      ],
+      "images": [
+        "mcp/atlassian"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/sooperset/mcp-atlassian/tree/35b1da00c920810e7d4119cdd9fcc5b46eec5b0e",
+      "docker_pulls": 170830,
+      "popularity_rank": 22
+    },
+    {
+      "id": "mcp.atlassian-remote",
+      "name": "Atlassian",
+      "aliases": [
+        "atlassian-remote"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "mcp.atlassian.com",
+          "path": "/v1/mcp"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/atlassian-remote",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.audiense-insights",
+      "name": "Audiense Insights",
+      "aliases": [
+        "audiense-insights"
+      ],
+      "images": [
+        "mcp/audiense-insights"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/AudienseCo/mcp-audiense-insights/tree/f18ffa6ddf944769f3c95944281f752bf6369fa5",
+      "docker_pulls": 41553,
+      "popularity_rank": 76
+    },
+    {
+      "id": "mcp.audioscrape",
+      "name": "Audioscrape",
+      "aliases": [
+        "audioscrape"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "mcp.audioscrape.com",
+          "path": "/"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/audioscrape",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.aws-api",
+      "name": "AWS API",
+      "aliases": [
+        "aws-api"
+      ],
+      "images": [
+        "mcp/aws-api-mcp-server"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/awslabs/mcp/tree/636aca8e109b5559006044f035bb89c16e9e5410/src/aws-api-mcp-server",
+      "docker_pulls": 35589,
+      "popularity_rank": 98
+    },
+    {
+      "id": "mcp.aws-cdk-mcp-server",
+      "name": "AWS CDK",
+      "aliases": [
+        "aws-cdk-mcp-server"
+      ],
+      "images": [
+        "mcp/aws-cdk-mcp-server"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/awslabs/mcp/tree/780e3f1d57c77f9c0b88279711c5b95e23cfb91d/src/cdk-mcp-server",
+      "docker_pulls": 49868,
+      "popularity_rank": 60
+    },
+    {
+      "id": "mcp.aws-core-mcp-server",
+      "name": "AWS Core",
+      "aliases": [
+        "aws-core-mcp-server"
+      ],
+      "images": [
+        "mcp/aws-core-mcp-server"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/awslabs/mcp/tree/780e3f1d57c77f9c0b88279711c5b95e23cfb91d/src/core-mcp-server",
+      "docker_pulls": 131483,
+      "popularity_rank": 31
+    },
+    {
+      "id": "mcp.aws-diagram",
+      "name": "AWS Diagram",
+      "aliases": [
+        "aws-diagram"
+      ],
+      "images": [
+        "mcp/aws-diagram"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/awslabs/mcp/tree/8f8460d377c692b27764daf20dfc3510706f98ca/src/aws-diagram-mcp-server",
+      "docker_pulls": 61341,
+      "popularity_rank": 48
+    },
+    {
+      "id": "mcp.aws-documentation",
+      "name": "AWS Documentation",
+      "aliases": [
+        "aws-documentation"
+      ],
+      "images": [
+        "mcp/aws-documentation"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/awslabs/mcp/tree/636aca8e109b5559006044f035bb89c16e9e5410/src/aws-documentation-mcp-server",
+      "docker_pulls": 122425,
+      "popularity_rank": 33
+    },
+    {
+      "id": "mcp.aws-terraform",
+      "name": "AWS Terraform",
+      "aliases": [
+        "aws-terraform"
+      ],
+      "images": [
+        "mcp/aws-terraform"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/awslabs/mcp/tree/780e3f1d57c77f9c0b88279711c5b95e23cfb91d/src/terraform-mcp-server",
+      "docker_pulls": 60004,
+      "popularity_rank": 50
+    },
+    {
+      "id": "mcp.awslabs-billing-cost-management",
+      "name": "AWS Billing and Cost Management",
+      "aliases": [
+        "awslabs-billing-cost-management"
+      ],
+      "images": [
+        "mcp/billing-cost-management-mcp-server"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/awslabs/mcp/tree/636aca8e109b5559006044f035bb89c16e9e5410/src/billing-cost-management-mcp-server",
+      "docker_pulls": 49807,
+      "popularity_rank": 61
+    },
+    {
+      "id": "mcp.awslabs-cloudwatch",
+      "name": "Amazon CloudWatch",
+      "aliases": [
+        "awslabs-cloudwatch"
+      ],
+      "images": [
+        "mcp/cloudwatch-mcp-server"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/awslabs/mcp/tree/636aca8e109b5559006044f035bb89c16e9e5410/src/cloudwatch-mcp-server",
+      "docker_pulls": 100411,
+      "popularity_rank": 36
+    },
+    {
+      "id": "mcp.beagle-security",
+      "name": "Beagle Security",
+      "aliases": [
+        "beagle-security"
+      ],
+      "images": [
+        "mcp/beagle-security-mcp-server"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/beaglesecurity/beagle-security-mcp-server/tree/4b0e0ee2f309d7fa0e19c9e63feee2a4ea2e9f3a",
+      "docker_pulls": 35295,
+      "popularity_rank": 99
+    },
+    {
+      "id": "mcp.bitrefill",
+      "name": "Bitrefill",
+      "aliases": [
+        "bitrefill"
+      ],
+      "images": [
+        "mcp/bitrefill"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/bitrefill/bitrefill-mcp-server/tree/3bc6123a829f1dae2f62bbf76dd2ee68a5546a50",
+      "docker_pulls": 39671,
+      "popularity_rank": 81
+    },
+    {
+      "id": "mcp.brave",
+      "name": "Brave Search",
+      "aliases": [
+        "brave"
+      ],
+      "images": [
+        "mcp/brave-search"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/brave/brave-search-mcp-server/tree/fd28e3e7b3e1911b4a2ba87a199feb86ec173c60",
+      "docker_pulls": 290591,
+      "popularity_rank": 16
+    },
+    {
+      "id": "mcp.brightdata",
+      "name": "Bright Data",
+      "aliases": [
+        "brightdata"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "mcp.brightdata.com",
+          "path": "/mcp"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/brightdata",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.browserbase",
+      "name": "Browserbase",
+      "aliases": [
+        "browserbase"
+      ],
+      "images": [
+        "mcp/browserbase"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/browserbase/mcp-server-browserbase/tree/1e196b3d3c4dc70944e0d19038dd9eb3608b207a",
+      "docker_pulls": 38542,
+      "popularity_rank": 84
+    },
+    {
+      "id": "mcp.camunda",
+      "name": "Camunda BPM Process Engine",
+      "aliases": [
+        "camunda"
+      ],
+      "images": [
+        "mcp/camunda"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/lepoco/mcp-camunda/tree/4b50f37af26a66cced81895ba9b6d71b382ff022",
+      "docker_pulls": 57833,
+      "popularity_rank": 54
+    },
+    {
+      "id": "mcp.carbon-voice",
+      "name": "Carbon Voice",
+      "aliases": [
+        "carbon-voice"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "mcp.carbonvoice.app",
+          "path": "/"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/carbon-voice",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.chroma",
+      "name": "Chroma",
+      "aliases": [
+        "chroma"
+      ],
+      "images": [
+        "mcp/chroma"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/chroma-core/chroma-mcp/tree/98ff67589bdcc31b730a5415ff9529433f949077",
+      "docker_pulls": 61534,
+      "popularity_rank": 47
+    },
+    {
+      "id": "mcp.circleci",
+      "name": "CircleCI",
+      "aliases": [
+        "circleci"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "mcp.circleci.com",
+          "path": "/v1/mcp"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/circleci",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.clickhouse",
+      "name": "Official ClickHouse",
+      "aliases": [
+        "clickhouse"
+      ],
+      "images": [
+        "mcp/clickhouse"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/ClickHouse/mcp-clickhouse/tree/21e6cb2b0758150e8fd0627b699fbfd78e31837b",
+      "docker_pulls": 379804,
+      "popularity_rank": 10
+    },
+    {
+      "id": "mcp.close",
+      "name": "Close",
+      "aliases": [
+        "close"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "mcp.close.com",
+          "path": "/mcp"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/close",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.cloud-run-mcp",
+      "name": "Cloud Run",
+      "aliases": [
+        "cloud-run-mcp"
+      ],
+      "images": [
+        "mcp/cloud-run-mcp"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/GoogleCloudPlatform/cloud-run-mcp/tree/674cee61086db512edfa9ab7a979a80b8f589a18",
+      "docker_pulls": 44300,
+      "popularity_rank": 70
+    },
+    {
+      "id": "mcp.cloudflare-ai-gateway",
+      "name": "Cloudflare AI Gateway",
+      "aliases": [
+        "cloudflare-ai-gateway"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "ai-gateway.mcp.cloudflare.com",
+          "path": "/sse"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/cloudflare-ai-gateway",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.cloudflare-audit-logs",
+      "name": "Cloudflare Audit Logs",
+      "aliases": [
+        "cloudflare-audit-logs"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "auditlogs.mcp.cloudflare.com",
+          "path": "/sse"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/cloudflare-audit-logs",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.cloudflare-autorag",
+      "name": "Cloudflare AutoRAG",
+      "aliases": [
+        "cloudflare-autorag"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "autorag.mcp.cloudflare.com",
+          "path": "/sse"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/cloudflare-autorag",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.cloudflare-browser-rendering",
+      "name": "Cloudflare Browser Rendering",
+      "aliases": [
+        "cloudflare-browser-rendering"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "browser.mcp.cloudflare.com",
+          "path": "/sse"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/cloudflare-browser-rendering",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.cloudflare-container",
+      "name": "Cloudflare Container",
+      "aliases": [
+        "cloudflare-container"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "containers.mcp.cloudflare.com",
+          "path": "/sse"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/cloudflare-container",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.cloudflare-digital-experience-monitoring",
+      "name": "Cloudflare Digital Experience Monitoring",
+      "aliases": [
+        "cloudflare-digital-experience-monitoring"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "dex.mcp.cloudflare.com",
+          "path": "/sse"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/cloudflare-digital-experience-monitoring",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.cloudflare-dns-analytics",
+      "name": "Cloudflare DNS Analytics",
+      "aliases": [
+        "cloudflare-dns-analytics"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "dns-analytics.mcp.cloudflare.com",
+          "path": "/sse"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/cloudflare-dns-analytics",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.cloudflare-docs",
+      "name": "Cloudflare Docs",
+      "aliases": [
+        "cloudflare-docs"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "docs.mcp.cloudflare.com",
+          "path": "/sse"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/cloudflare-docs",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.cloudflare-graphql",
+      "name": "Cloudflare GraphQL",
+      "aliases": [
+        "cloudflare-graphql"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "graphql.mcp.cloudflare.com",
+          "path": "/sse"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/cloudflare-graphql",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.cloudflare-logpush",
+      "name": "Cloudflare Logpush",
+      "aliases": [
+        "cloudflare-logpush"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "logs.mcp.cloudflare.com",
+          "path": "/sse"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/cloudflare-logpush",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.cloudflare-observability",
+      "name": "Cloudflare Observability",
+      "aliases": [
+        "cloudflare-observability"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "observability.mcp.cloudflare.com",
+          "path": "/sse"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/cloudflare-observability",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.cloudflare-one-casb",
+      "name": "Cloudflare One CASB",
+      "aliases": [
+        "cloudflare-one-casb"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "casb.mcp.cloudflare.com",
+          "path": "/sse"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/cloudflare-one-casb",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.cloudflare-radar",
+      "name": "Cloudflare Radar",
+      "aliases": [
+        "cloudflare-radar"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "radar.mcp.cloudflare.com",
+          "path": "/sse"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/cloudflare-radar",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.cloudflare-workers-bindings",
+      "name": "Cloudflare Workers Bindings",
+      "aliases": [
+        "cloudflare-workers-bindings"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "bindings.mcp.cloudflare.com",
+          "path": "/sse"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/cloudflare-workers-bindings",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.cloudflare-workers-builds",
+      "name": "Cloudflare Workers Builds",
+      "aliases": [
+        "cloudflare-workers-builds"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "builds.mcp.cloudflare.com",
+          "path": "/sse"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/cloudflare-workers-builds",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.context7",
+      "name": "Context7",
+      "aliases": [
+        "context7"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "mcp.context7.com",
+          "path": "/mcp"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/context7",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.couchbase",
+      "name": "Couchbase",
+      "aliases": [
+        "couchbase"
+      ],
+      "images": [
+        "mcp/couchbase"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/Couchbase-Ecosystem/mcp-server-couchbase/tree/1454b7b57b85fcb7fb1a72b8f248af9fbb0b5cdc",
+      "docker_pulls": 36932,
+      "popularity_rank": 91
+    },
+    {
+      "id": "mcp.cyreslab-ai-shodan",
+      "name": "Shodan",
+      "aliases": [
+        "cyreslab-ai-shodan"
+      ],
+      "images": [
+        "mcp/cyreslab-ai-shodan"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/Cyreslab-AI/shodan-mcp-server/tree/935f7044f60570cf2d094d94596eeea7872fb6be",
+      "docker_pulls": 46857,
+      "popularity_rank": 64
+    },
+    {
+      "id": "mcp.dappier-remote",
+      "name": "Dappier Remote",
+      "aliases": [
+        "dappier-remote"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "mcp.dappier.com",
+          "path": "/mcp"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/dappier-remote",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.deepwiki",
+      "name": "DeepWiki",
+      "aliases": [
+        "deepwiki"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "mcp.deepwiki.com",
+          "path": "/sse"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/deepwiki",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.desktop-commander",
+      "name": "Desktop Commander",
+      "aliases": [
+        "desktop-commander"
+      ],
+      "images": [
+        "mcp/desktop-commander"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/wonderwhy-er/DesktopCommanderMCP/tree/0ad919bc188947fc55b1bf269df62f4b14b3880c",
+      "docker_pulls": 240163,
+      "popularity_rank": 18
+    },
+    {
+      "id": "mcp.dialer",
+      "name": "Dialer",
+      "aliases": [
+        "dialer"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "getdialer.app",
+          "path": "/sse"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/dialer",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.docker-docs",
+      "name": "Docker Docs",
+      "aliases": [
+        "docker-docs"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "mcp-docs.docker.com",
+          "path": "/mcp"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/docker-docs",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.dockerhub",
+      "name": "Docker Hub",
+      "aliases": [
+        "dockerhub"
+      ],
+      "images": [
+        "mcp/dockerhub"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/docker/hub-mcp/tree/ad806e2cab0489a296aec0f32f3d3eea807d65c2",
+      "docker_pulls": 177650,
+      "popularity_rank": 21
+    },
+    {
+      "id": "mcp.dodo-payments",
+      "name": "Dodo Payments",
+      "aliases": [
+        "dodo-payments"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "mcp.dodopayments.com",
+          "path": "/sse"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/dodo-payments",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.duckduckgo",
+      "name": "Private Web Search",
+      "aliases": [
+        "duckduckgo"
+      ],
+      "images": [
+        "mcp/duckduckgo"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/nickclyde/duckduckgo-mcp-server/tree/8992977d65a086995c82826ceead42e890aa17c1",
+      "docker_pulls": 949653,
+      "popularity_rank": 6
+    },
+    {
+      "id": "mcp.dynatrace-mcp-server",
+      "name": "Dynatrace",
+      "aliases": [
+        "dynatrace-mcp-server"
+      ],
+      "images": [
+        "mcp/dynatrace-mcp-server"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/dynatrace-oss/dynatrace-mcp/tree/35db4695ce24f19d5326edee5a86e9ba39e13f69",
+      "docker_pulls": 307915,
+      "popularity_rank": 12
+    },
+    {
+      "id": "mcp.edubase",
+      "name": "EduBase",
+      "aliases": [
+        "edubase"
+      ],
+      "images": [
+        "mcp/edubase"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/EduBase/MCP/tree/327a66790b2aa4aa83be6303398145a3b5e520fc",
+      "docker_pulls": 62240,
+      "popularity_rank": 46
+    },
+    {
+      "id": "mcp.elasticsearch",
+      "name": "Elasticsearch",
+      "aliases": [
+        "elasticsearch"
+      ],
+      "images": [
+        "mcp/elasticsearch"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/elastic/mcp-server-elasticsearch/tree/b2912b2ba544060962c7fabf38eb36cc940e9098",
+      "docker_pulls": 47037,
+      "popularity_rank": 63
+    },
+    {
+      "id": "mcp.elevenlabs",
+      "name": "ElevenLabs",
+      "aliases": [
+        "elevenlabs"
+      ],
+      "images": [
+        "mcp/elevenlabs"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/elevenlabs/elevenlabs-mcp/tree/afc22357432db9e8b33991a83d41906001f6d759",
+      "docker_pulls": 51547,
+      "popularity_rank": 59
+    },
+    {
+      "id": "mcp.exa",
+      "name": "Exa",
+      "aliases": [
+        "exa"
+      ],
+      "images": [
+        "mcp/exa"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/exa-labs/exa-mcp-server/tree/9c69a3b45b228243215c59673e54c5bf321bb416",
+      "docker_pulls": 37068,
+      "popularity_rank": 89
+    },
+    {
+      "id": "mcp.excalidraw-remote",
+      "name": "Excalidraw",
+      "aliases": [
+        "excalidraw-remote"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "excalidraw-mcp-app.vercel.app",
+          "path": "/mcp"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/excalidraw-remote",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.fetch",
+      "name": "Fetch (Reference)",
+      "aliases": [
+        "fetch"
+      ],
+      "images": [
+        "mcp/fetch"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/modelcontextprotocol/servers/tree/d31124c982401739917fd817c2a59db344529c16/src/fetch",
+      "docker_pulls": 1945444,
+      "popularity_rank": 2
+    },
+    {
+      "id": "mcp.filesystem",
+      "name": "Filesystem (Reference)",
+      "aliases": [
+        "filesystem"
+      ],
+      "images": [
+        "mcp/filesystem"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/modelcontextprotocol/servers/tree/b4ee623039a6c60053ce67269701ad9e95073306",
+      "docker_pulls": 302750,
+      "popularity_rank": 14
+    },
+    {
+      "id": "mcp.find-a-domain",
+      "name": "Find-A-Domain",
+      "aliases": [
+        "find-a-domain"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "api.findadomain.dev",
+          "path": "/mcp"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/find-a-domain",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.firecrawl",
+      "name": "Firecrawl",
+      "aliases": [
+        "firecrawl"
+      ],
+      "images": [
+        "mcp/firecrawl"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/mendableai/firecrawl-mcp-server/tree/2bab1cc2f960e32a3071ec592c89e0c46731a45f",
+      "docker_pulls": 143522,
+      "popularity_rank": 30
+    },
+    {
+      "id": "mcp.firefly",
+      "name": "Firefly",
+      "aliases": [
+        "firefly"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "api.fireflies.ai",
+          "path": "/mcp"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/firefly",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.gemini-api-docs",
+      "name": "Gemini API Docs",
+      "aliases": [
+        "gemini-api-docs"
+      ],
+      "images": [
+        "mcp/gemini-api-docs-mcp"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/kgprs/gemini-api-docs-mcp/tree/8e8aa1543e1cb5f0bc0b1d5056da48f07a8e6332",
+      "docker_pulls": 40008,
+      "popularity_rank": 79
+    },
+    {
+      "id": "mcp.git",
+      "name": "Git (Reference)",
+      "aliases": [
+        "git"
+      ],
+      "images": [
+        "mcp/git"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/modelcontextprotocol/servers/tree/b4ee623039a6c60053ce67269701ad9e95073306/src/git",
+      "docker_pulls": 178678,
+      "popularity_rank": 20
+    },
+    {
+      "id": "mcp.github",
+      "name": "GitHub (Archived)",
+      "aliases": [
+        "github"
+      ],
+      "images": [
+        "mcp/github"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/modelcontextprotocol/servers/tree/b4ee623039a6c60053ce67269701ad9e95073306",
+      "docker_pulls": 153701,
+      "popularity_rank": 28
+    },
+    {
+      "id": "mcp.github-chat",
+      "name": "GitHub Chat",
+      "aliases": [
+        "github-chat"
+      ],
+      "images": [
+        "mcp/github-chat"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/AsyncFuncAI/github-chat-mcp/tree/8c1a390f10ab295ea7ce61c32461bbee06d2c654",
+      "docker_pulls": 46020,
+      "popularity_rank": 67
+    },
+    {
+      "id": "mcp.gitlab",
+      "name": "GitLab (Archived)",
+      "aliases": [
+        "gitlab"
+      ],
+      "images": [
+        "mcp/gitlab"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/modelcontextprotocol/servers/tree/b4ee623039a6c60053ce67269701ad9e95073306",
+      "docker_pulls": 83036,
+      "popularity_rank": 38
+    },
+    {
+      "id": "mcp.gitmcp",
+      "name": "GitMCP",
+      "aliases": [
+        "gitmcp"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "gitmcp.io",
+          "path": "/docs"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/gitmcp",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.globalping",
+      "name": "Globalping",
+      "aliases": [
+        "globalping"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "mcp.globalping.dev",
+          "path": "/sse"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/globalping",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.google-maps",
+      "name": "Google Maps (Archived)",
+      "aliases": [
+        "google-maps"
+      ],
+      "images": [
+        "mcp/google-maps"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/modelcontextprotocol/servers/tree/82064568802e542c3924560aef2cb421b4ce436c",
+      "docker_pulls": 84038,
+      "popularity_rank": 37
+    },
+    {
+      "id": "mcp.google-maps-comprehensive",
+      "name": "Google Maps Comprehensive",
+      "aliases": [
+        "google-maps-comprehensive"
+      ],
+      "images": [
+        "mcp/google-maps-comprehensive"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/vicpeacock/google-maps-comprehensive-mcp/tree/32d7f4c1f497f97f2cf9f4a74ed5f6ff6daca687",
+      "docker_pulls": 38922,
+      "popularity_rank": 83
+    },
+    {
+      "id": "mcp.grafana",
+      "name": "Grafana",
+      "aliases": [
+        "grafana"
+      ],
+      "images": [
+        "mcp/grafana"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/grafana/mcp-grafana/tree/76ed7dba5a18c9058d58a9ec037cc0e6a6febe49",
+      "docker_pulls": 1111491,
+      "popularity_rank": 4
+    },
+    {
+      "id": "mcp.grafbase",
+      "name": "Grafbase",
+      "aliases": [
+        "grafbase"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "api.grafbase.com",
+          "path": "/mcp"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/grafbase",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.granola-remote",
+      "name": "Granola",
+      "aliases": [
+        "granola-remote"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "mcp.granola.ai",
+          "path": "/mcp"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/granola-remote",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.hubspot",
+      "name": "HubSpot",
+      "aliases": [
+        "hubspot"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "app.hubspot.com",
+          "path": "/mcp/v1/http"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/hubspot",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.hugging-face",
+      "name": "Hugging Face",
+      "aliases": [
+        "hugging-face"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "huggingface.co",
+          "path": "/mcp"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/hugging-face",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.hyperbrowser",
+      "name": "Hyperbrowser",
+      "aliases": [
+        "hyperbrowser"
+      ],
+      "images": [
+        "mcp/hyperbrowser"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/hyperbrowserai/mcp/tree/7492e83cf1825b3cf9725bfa25c5086df702599a",
+      "docker_pulls": 41720,
+      "popularity_rank": 74
+    },
+    {
+      "id": "mcp.incident-io",
+      "name": "Incident.io",
+      "aliases": [
+        "incident-io"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "mcp.incident.io",
+          "path": "/mcp"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/incident-io",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.instant",
+      "name": "Instant",
+      "aliases": [
+        "instant"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "mcp.instantdb.com",
+          "path": "/mcp"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/instant",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.invideo",
+      "name": "InVideo",
+      "aliases": [
+        "invideo"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "mcp.invideo.io",
+          "path": "/sse"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/invideo",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.javadocs",
+      "name": "Javadocs",
+      "aliases": [
+        "javadocs"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "www.javadocs.dev",
+          "path": "/mcp"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/javadocs",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.jetbrains",
+      "name": "JetBrains",
+      "aliases": [
+        "jetbrains"
+      ],
+      "images": [
+        "mcp/jetbrains"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/GannaChernyshova/mcp-jetbrains/tree/cd2dcb76144c92b8e7b8d32ae354a5bcb672a07f",
+      "docker_pulls": 59716,
+      "popularity_rank": 51
+    },
+    {
+      "id": "mcp.kubernetes",
+      "name": "Kubernetes",
+      "aliases": [
+        "kubernetes"
+      ],
+      "images": [
+        "mcp/kubernetes"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/Flux159/mcp-server-kubernetes/tree/662a19193fa79de1e4fa4f53faa25191c41481dc",
+      "docker_pulls": 463095,
+      "popularity_rank": 8
+    },
+    {
+      "id": "mcp.linear",
+      "name": "Linear",
+      "aliases": [
+        "linear"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "mcp.linear.app",
+          "path": "/mcp"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/linear",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.llmtxt",
+      "name": "LLM Text",
+      "aliases": [
+        "llmtxt"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "mcp.llmtxt.dev",
+          "path": "/sse"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/llmtxt",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.manifold",
+      "name": "Manifold",
+      "aliases": [
+        "manifold"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "api.manifold.markets",
+          "path": "/v0/mcp"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/manifold",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.mapbox",
+      "name": "Mapbox",
+      "aliases": [
+        "mapbox"
+      ],
+      "images": [
+        "mcp/mapbox"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/mapbox/mcp-server/tree/ceb53a6704aa12985d342ffecd416f6b2baefd07",
+      "docker_pulls": 35987,
+      "popularity_rank": 95
+    },
+    {
+      "id": "mcp.markdownify",
+      "name": "Markdownify",
+      "aliases": [
+        "markdownify"
+      ],
+      "images": [
+        "mcp/markdownify"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/zcaceres/markdownify-mcp/tree/024f97cea9a94cd842c445eea4503c442c79bd71",
+      "docker_pulls": 73757,
+      "popularity_rank": 42
+    },
+    {
+      "id": "mcp.markitdown",
+      "name": "Markitdown",
+      "aliases": [
+        "markitdown"
+      ],
+      "images": [
+        "mcp/markitdown"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/microsoft/markitdown/tree/e144e0a2be95b34df17433bac904e635f2c5e551/packages/markitdown-mcp",
+      "docker_pulls": 164828,
+      "popularity_rank": 23
+    },
+    {
+      "id": "mcp.mcp-api-gateway",
+      "name": "API Gateway",
+      "aliases": [
+        "mcp-api-gateway"
+      ],
+      "images": [
+        "mcp/api-gateway"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/rflpazini/mcp-api-gateway/tree/f197f8db4f4990d76148342e27f005d9022df417",
+      "docker_pulls": 59439,
+      "popularity_rank": 52
+    },
+    {
+      "id": "mcp.mcp-code-interpreter",
+      "name": "Python Interpreter",
+      "aliases": [
+        "mcp-code-interpreter"
+      ],
+      "images": [
+        "mcp/mcp-code-interpreter"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/akuadane/mcp-code-interpreter/tree/209ddfca8c7a20cd44834a6217dfca358b532f90",
+      "docker_pulls": 58362,
+      "popularity_rank": 53
+    },
+    {
+      "id": "mcp.mcp-discord",
+      "name": "Discord",
+      "aliases": [
+        "mcp-discord"
+      ],
+      "images": [
+        "mcp/mcp-discord"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/slimslenderslacks/mcp-discord/tree/ab1e64668681448e1e7f3f63ad28d9ed54288508",
+      "docker_pulls": 41602,
+      "popularity_rank": 75
+    },
+    {
+      "id": "mcp.mcp-hackernews",
+      "name": "Hacker News",
+      "aliases": [
+        "mcp-hackernews"
+      ],
+      "images": [
+        "mcp/hackernews-mcp"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/AayushBahukhandi/hackernews-mcp/tree/b3d01052c2bc1f01d890b4e5d0d22a55fe5dadcd",
+      "docker_pulls": 74057,
+      "popularity_rank": 41
+    },
+    {
+      "id": "mcp.mcp-python-refactoring",
+      "name": "Python Refactoring Assistant",
+      "aliases": [
+        "mcp-python-refactoring"
+      ],
+      "images": [
+        "mcp/mcp-python-refactoring"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/slamer59/mcp-python-refactoring/tree/b66781d58674cd066e4ed8786215ab44ecc0b14b",
+      "docker_pulls": 37913,
+      "popularity_rank": 85
+    },
+    {
+      "id": "mcp.memory",
+      "name": "Memory (Reference)",
+      "aliases": [
+        "memory"
+      ],
+      "images": [
+        "mcp/memory"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/modelcontextprotocol/servers/tree/b4ee623039a6c60053ce67269701ad9e95073306/src/memory",
+      "docker_pulls": 563487,
+      "popularity_rank": 7
+    },
+    {
+      "id": "mcp.mercado-libre",
+      "name": "Mercado Libre",
+      "aliases": [
+        "mercado-libre"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "mcp.mercadolibre.com",
+          "path": "/"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/mercado-libre",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.mercado-pago",
+      "name": "Mercado Pago",
+      "aliases": [
+        "mercado-pago"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "mcp.mercadopago.com",
+          "path": "/"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/mercado-pago",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.metabase",
+      "name": "Metabase",
+      "aliases": [
+        "metabase"
+      ],
+      "images": [
+        "mcp/metabase"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/easecloudio/mcp-metabase-server/tree/8a4dfce8afd45ead9cc4c2764f41ace6f91adf66",
+      "docker_pulls": 51631,
+      "popularity_rank": 58
+    },
+    {
+      "id": "mcp.microsoft-learn",
+      "name": "Microsoft Learn",
+      "aliases": [
+        "microsoft-learn"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "learn.microsoft.com",
+          "path": "/api/mcp"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/microsoft-learn",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.minecraft-wiki",
+      "name": "Minecraft Wiki",
+      "aliases": [
+        "minecraft-wiki"
+      ],
+      "images": [
+        "mcp/minecraft-wiki"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/L3-N0X/Minecraft-Wiki-MCP/tree/7a753f50eab0ddf1f743d1cb1ab7edb7a9737ad2",
+      "docker_pulls": 35867,
+      "popularity_rank": 96
+    },
+    {
+      "id": "mcp.miro-remote",
+      "name": "Miro",
+      "aliases": [
+        "miro-remote"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "mcp.miro.com",
+          "path": "/mcp"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/miro-remote",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.monday",
+      "name": "Monday.com",
+      "aliases": [
+        "monday"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "mcp.monday.com",
+          "path": "/sse"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/monday",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.mongodb",
+      "name": "MongoDB",
+      "aliases": [
+        "mongodb"
+      ],
+      "images": [
+        "mcp/mongodb"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/mongodb-js/mongodb-mcp-server/tree/e99ccd0fde6b4c509d88d9941effa4847c2e93e9",
+      "docker_pulls": 157003,
+      "popularity_rank": 26
+    },
+    {
+      "id": "mcp.morningstar-mcp-server",
+      "name": "Morningstar",
+      "aliases": [
+        "morningstar-mcp-server"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "mcp.morningstar.com",
+          "path": "/mcp"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/morningstar-mcp-server",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.n8n",
+      "name": "n8n",
+      "aliases": [
+        "n8n"
+      ],
+      "images": [
+        "mcp/n8n"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/czlonkowski/n8n-mcp/tree/1bbfaabbc20f4989d81bc8a2cfc9f16795134ed8",
+      "docker_pulls": 158081,
+      "popularity_rank": 24
+    },
+    {
+      "id": "mcp.needle",
+      "name": "Needle Remote",
+      "aliases": [
+        "needle"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "mcp.needle.app",
+          "path": "/mcp"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/needle",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.neo4j",
+      "name": "Neo4j",
+      "aliases": [
+        "neo4j"
+      ],
+      "images": [
+        "mcp/neo4j"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/neo4j/mcp/tree/385f4ef1bc19f96765e1b31d6495927157eb1d8a",
+      "docker_pulls": 126560,
+      "popularity_rank": 32
+    },
+    {
+      "id": "mcp.neo4j-cypher",
+      "name": "Neo4j Cypher",
+      "aliases": [
+        "neo4j-cypher"
+      ],
+      "images": [
+        "mcp/neo4j-cypher"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/neo4j-contrib/mcp-neo4j/tree/dbc01ba78f171851f2d57dcd125b028c29912fd1/servers/mcp-neo4j-cypher",
+      "docker_pulls": 72653,
+      "popularity_rank": 43
+    },
+    {
+      "id": "mcp.neo4j-memory",
+      "name": "Neo4j Memory",
+      "aliases": [
+        "neo4j-memory"
+      ],
+      "images": [
+        "mcp/neo4j-memory"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/neo4j-contrib/mcp-neo4j/tree/dbc01ba78f171851f2d57dcd125b028c29912fd1/servers/mcp-neo4j-memory",
+      "docker_pulls": 40682,
+      "popularity_rank": 78
+    },
+    {
+      "id": "mcp.next-devtools-mcp",
+      "name": "Next.js DevTools",
+      "aliases": [
+        "next-devtools-mcp"
+      ],
+      "images": [
+        "mcp/next-devtools-mcp"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/kgprs/next-devtools-mcp/tree/9ed2aab35ef34d7e19707cf19fb49d6bfc1936f5",
+      "docker_pulls": 55806,
+      "popularity_rank": 57
+    },
+    {
+      "id": "mcp.node-code-sandbox",
+      "name": "Node.js Sandbox",
+      "aliases": [
+        "node-code-sandbox"
+      ],
+      "images": [
+        "mcp/node-code-sandbox"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/alfonsograziano/node-code-sandbox-mcp/tree/60f3e52c239f27e1528dbdf508875da574479ba5",
+      "docker_pulls": 157960,
+      "popularity_rank": 25
+    },
+    {
+      "id": "mcp.notion",
+      "name": "Notion",
+      "aliases": [
+        "notion"
+      ],
+      "images": [
+        "mcp/notion"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/makenotion/notion-mcp-server/tree/d7e3bbd62890f9efca2cd54449ac072f3bd1a4ba",
+      "docker_pulls": 274067,
+      "popularity_rank": 17
+    },
+    {
+      "id": "mcp.notion-remote",
+      "name": "Notion",
+      "aliases": [
+        "notion-remote"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "mcp.notion.com",
+          "path": "/mcp"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/notion-remote",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.npm-sentinel",
+      "name": "NPM Sentinel",
+      "aliases": [
+        "npm-sentinel"
+      ],
+      "images": [
+        "mcp/npm-sentinel"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/Nekzus/npm-sentinel-mcp/tree/a90c07650284aba60a398ae71945fdf7512caea6",
+      "docker_pulls": 61232,
+      "popularity_rank": 49
+    },
+    {
+      "id": "mcp.obsidian",
+      "name": "Obsidian",
+      "aliases": [
+        "obsidian"
+      ],
+      "images": [
+        "mcp/obsidian"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/docker/mcp-obsidian/tree/b20ad46eea43988a4c1a6f8ec7947ef4c6cbf9a9",
+      "docker_pulls": 146665,
+      "popularity_rank": 29
+    },
+    {
+      "id": "mcp.octagon",
+      "name": "Octagon",
+      "aliases": [
+        "octagon"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "mcp.octagonagents.com",
+          "path": "/mcp"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/octagon",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.onlyoffice-docspace",
+      "name": "ONLYOFFICE DocSpace",
+      "aliases": [
+        "onlyoffice-docspace"
+      ],
+      "images": [
+        "mcp/onlyoffice-docspace"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/ONLYOFFICE/docspace-mcp/tree/ece977d0e47e11bb6cd1aed8c3691308797206fa",
+      "docker_pulls": 56708,
+      "popularity_rank": 56
+    },
+    {
+      "id": "mcp.openapi",
+      "name": "OpenAPI Toolkit",
+      "aliases": [
+        "openapi"
+      ],
+      "images": [
+        "mcp/openapi"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/lepoco/openapi.client/tree/30bc5dfc95c789c0dadecf4816dcbf641b49aa3b",
+      "docker_pulls": 44135,
+      "popularity_rank": 71
+    },
+    {
+      "id": "mcp.openmesh",
+      "name": "OpenMesh",
+      "aliases": [
+        "openmesh"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "api.openmesh.dev",
+          "path": "/mcp"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/openmesh",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.openweather",
+      "name": "Openweather",
+      "aliases": [
+        "openweather"
+      ],
+      "images": [
+        "mcp/openweather"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/mschneider82/mcp-openweather/tree/e032683574a0723591445462ef7104d360ad0889",
+      "docker_pulls": 68026,
+      "popularity_rank": 44
+    },
+    {
+      "id": "mcp.openzeppelin-cairo",
+      "name": "OpenZeppelin Cairo Contracts",
+      "aliases": [
+        "openzeppelin-cairo"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "mcp.openzeppelin.com",
+          "path": "/contracts/cairo/mcp"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/openzeppelin-cairo",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.openzeppelin-solidity",
+      "name": "OpenZeppelin Solidity Contracts",
+      "aliases": [
+        "openzeppelin-solidity"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "mcp.openzeppelin.com",
+          "path": "/contracts/solidity/mcp"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/openzeppelin-solidity",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.openzeppelin-stellar",
+      "name": "OpenZeppelin Stellar Contracts",
+      "aliases": [
+        "openzeppelin-stellar"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "mcp.openzeppelin.com",
+          "path": "/contracts/stellar/mcp"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/openzeppelin-stellar",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.openzeppelin-stylus",
+      "name": "OpenZeppelin Stylus Contracts",
+      "aliases": [
+        "openzeppelin-stylus"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "mcp.openzeppelin.com",
+          "path": "/contracts/stylus/mcp"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/openzeppelin-stylus",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.osp_marketing_tools",
+      "name": "OSP Marketing Tools",
+      "aliases": [
+        "osp_marketing_tools"
+      ],
+      "images": [
+        "mcp/osp_marketing_tools"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/open-strategy-partners/osp_marketing_tools/tree/83f55198c4d4e7b315565f00792f63373ff9cc67",
+      "docker_pulls": 44564,
+      "popularity_rank": 69
+    },
+    {
+      "id": "mcp.oxylabs",
+      "name": "Oxylabs",
+      "aliases": [
+        "oxylabs"
+      ],
+      "images": [
+        "mcp/oxylabs"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/oxylabs/oxylabs-mcp/tree/0e738c89335e8e521a5b1b925f048ea075c8235b",
+      "docker_pulls": 39554,
+      "popularity_rank": 82
+    },
+    {
+      "id": "mcp.paper-search",
+      "name": "Paper Search",
+      "aliases": [
+        "paper-search"
+      ],
+      "images": [
+        "mcp/paper-search"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/openags/paper-search-mcp/tree/c8b642183bb725f0a7faec89e58b558df09079d1",
+      "docker_pulls": 46005,
+      "popularity_rank": 68
+    },
+    {
+      "id": "mcp.paypal",
+      "name": "PayPal",
+      "aliases": [
+        "paypal"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "mcp.paypal.com",
+          "path": "/sse"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/paypal",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.perplexity-ask",
+      "name": "Perplexity",
+      "aliases": [
+        "perplexity-ask"
+      ],
+      "images": [
+        "mcp/perplexity-ask"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/ppl-ai/modelcontextprotocol/tree/f0a927c250e04b389ff5c34f6a2a85ad625668e8",
+      "docker_pulls": 80991,
+      "popularity_rank": 39
+    },
+    {
+      "id": "mcp.playwright",
+      "name": "Playwright",
+      "aliases": [
+        "playwright"
+      ],
+      "images": [
+        "mcp/playwright"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/microsoft/playwright-mcp/tree/2d446f9e1b79886103c79406b81cc5408364487a",
+      "docker_pulls": 2564175,
+      "popularity_rank": 1
+    },
+    {
+      "id": "mcp.pluggedin-mcp-proxy",
+      "name": "Plugged.in Proxy",
+      "aliases": [
+        "pluggedin-mcp-proxy"
+      ],
+      "images": [
+        "mcp/pluggedin-mcp-proxy"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/VeriTeknik/pluggedin-mcp-proxy/tree/ea42ab826a97b0f6bd49a582d024d69d4957c868",
+      "docker_pulls": 36182,
+      "popularity_rank": 94
+    },
+    {
+      "id": "mcp.polar-signals",
+      "name": "Polar Signals",
+      "aliases": [
+        "polar-signals"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "api.polarsignals.com",
+          "path": "/api/mcp/"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/polar-signals",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.postman",
+      "name": "Postman",
+      "aliases": [
+        "postman"
+      ],
+      "images": [
+        "mcp/postman"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/postmanlabs/postman-mcp-server/tree/89d87667898d08443d2791fb19312b2f2084a697",
+      "docker_pulls": 46402,
+      "popularity_rank": 65
+    },
+    {
+      "id": "mcp.prisma-postgres",
+      "name": "Prisma Postgres",
+      "aliases": [
+        "prisma-postgres"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "mcp.prisma.io",
+          "path": "/mcp"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/prisma-postgres",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.proxmox",
+      "name": "Proxmox VE",
+      "aliases": [
+        "proxmox"
+      ],
+      "images": [
+        "mcp/proxmox"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/GethosTheWalrus/proxmox-mcp/tree/060b7f5bbbf14bb69f1dac928f1566125e0b03b5",
+      "docker_pulls": 37050,
+      "popularity_rank": 90
+    },
+    {
+      "id": "mcp.pulumi-remote",
+      "name": "Pulumi",
+      "aliases": [
+        "pulumi-remote"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "mcp.ai.pulumi.com",
+          "path": "/mcp"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/pulumi-remote",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.puppeteer",
+      "name": "Puppeteer (Archived)",
+      "aliases": [
+        "puppeteer"
+      ],
+      "images": [
+        "mcp/puppeteer"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/modelcontextprotocol/servers/tree/b4ee623039a6c60053ce67269701ad9e95073306",
+      "docker_pulls": 293656,
+      "popularity_rank": 15
+    },
+    {
+      "id": "mcp.quantconnect",
+      "name": "QuantConnect",
+      "aliases": [
+        "quantconnect"
+      ],
+      "images": [
+        "mcp/quantconnect"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/QuantConnect/mcp-server/tree/1f0fa4e4f465bae4cffb2d69eb4701ad1ddff20c",
+      "docker_pulls": 36645,
+      "popularity_rank": 92
+    },
+    {
+      "id": "mcp.ramparts",
+      "name": "Ramparts Security Scanner",
+      "aliases": [
+        "ramparts"
+      ],
+      "images": [
+        "mcp/ramparts"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/getjavelin/ramparts/tree/f206d33e6fe746aae1d58d00c56073c546189900",
+      "docker_pulls": 35624,
+      "popularity_rank": 97
+    },
+    {
+      "id": "mcp.redis",
+      "name": "Redis",
+      "aliases": [
+        "redis"
+      ],
+      "images": [
+        "mcp/redis"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/redis/mcp-redis/tree/53df2bcb7754a393f53b6c880ab710b95fefa343",
+      "docker_pulls": 157001,
+      "popularity_rank": 27
+    },
+    {
+      "id": "mcp.remote-mcp",
+      "name": "Remote MCP",
+      "aliases": [
+        "remote-mcp"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "mcp.remote-mcp.com",
+          "path": "/"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/remote-mcp",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.rube",
+      "name": "Rube",
+      "aliases": [
+        "rube"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "rube.app",
+          "path": "/mcp"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/rube",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.rust-mcp-filesystem",
+      "name": "Rust Filesystem",
+      "aliases": [
+        "rust-mcp-filesystem"
+      ],
+      "images": [
+        "mcp/rust-mcp-filesystem"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/rust-mcp-stack/rust-mcp-filesystem/tree/27e63b734d89b7a618a81c2a511ef34aab612011",
+      "docker_pulls": 43080,
+      "popularity_rank": 72
+    },
+    {
+      "id": "mcp.schogini-mcp-image-border",
+      "name": "Schogini Image Border",
+      "aliases": [
+        "schogini-mcp-image-border"
+      ],
+      "images": [
+        "mcp/schogini_mcp_image_border"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/schogini/schogini_mcp_image_border/tree/fc8aa52cec0f5ac9aeff2e57c16ffecd21bb12f7",
+      "docker_pulls": 36426,
+      "popularity_rank": 93
+    },
+    {
+      "id": "mcp.scorecard",
+      "name": "Scorecard",
+      "aliases": [
+        "scorecard"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "scorecard-mcp.dare-d5b.workers.dev",
+          "path": "/sse"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/scorecard",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.scrapezy",
+      "name": "Scrapezy",
+      "aliases": [
+        "scrapezy"
+      ],
+      "images": [
+        "mcp/scrapezy"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/Scrapezy/mcp/tree/a8d31506d1f962c384840773e1918a310ec17032",
+      "docker_pulls": 41241,
+      "popularity_rank": 77
+    },
+    {
+      "id": "mcp.securenote-link-mcp-server",
+      "name": "Securenote.link",
+      "aliases": [
+        "securenote-link-mcp-server"
+      ],
+      "images": [
+        "mcp/securenote-link-mcp-server"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/jackalterman/securenote-link-MCP-server/tree/bf6f679866785700057bba35b719e73a198440d2",
+      "docker_pulls": 37534,
+      "popularity_rank": 87
+    },
+    {
+      "id": "mcp.semgrep",
+      "name": "Semgrep",
+      "aliases": [
+        "semgrep"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "mcp.semgrep.ai",
+          "path": "/mcp"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/semgrep",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.sentry",
+      "name": "Sentry (Archived)",
+      "aliases": [
+        "sentry"
+      ],
+      "images": [
+        "mcp/sentry"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/modelcontextprotocol/servers/tree/b4ee623039a6c60053ce67269701ad9e95073306/src/sentry",
+      "docker_pulls": 67352,
+      "popularity_rank": 45
+    },
+    {
+      "id": "mcp.sentry-remote",
+      "name": "Sentry",
+      "aliases": [
+        "sentry-remote"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "mcp.sentry.dev",
+          "path": "/sse"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/sentry-remote",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.sequentialthinking",
+      "name": "Sequential Thinking (Reference)",
+      "aliases": [
+        "sequentialthinking"
+      ],
+      "images": [
+        "mcp/sequentialthinking"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/modelcontextprotocol/servers/tree/82064568802e542c3924560aef2cb421b4ce436c/src/sequentialthinking",
+      "docker_pulls": 429263,
+      "popularity_rank": 9
+    },
+    {
+      "id": "mcp.short-io",
+      "name": "Short.io",
+      "aliases": [
+        "short-io"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "ai-assistant.short.io",
+          "path": "/mcp"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/short-io",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.slack",
+      "name": "Slack (Archived)",
+      "aliases": [
+        "slack"
+      ],
+      "images": [
+        "mcp/slack"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/modelcontextprotocol/servers/tree/b4ee623039a6c60053ce67269701ad9e95073306",
+      "docker_pulls": 313748,
+      "popularity_rank": 11
+    },
+    {
+      "id": "mcp.sonarqube",
+      "name": "SonarQube",
+      "aliases": [
+        "sonarqube"
+      ],
+      "images": [
+        "mcp/sonarqube"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/SonarSource/sonarqube-mcp-server/tree/9721d0408bfe72709e28fa0b303b7b5b4ca8446f",
+      "docker_pulls": 1599430,
+      "popularity_rank": 3
+    },
+    {
+      "id": "mcp.stripe",
+      "name": "Stripe",
+      "aliases": [
+        "stripe"
+      ],
+      "images": [
+        "mcp/stripe"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/stripe/agent-toolkit/tree/5af4bcd15813cbcbd91baceeb5ec79cf975035f1/tools/modelcontextprotocol",
+      "docker_pulls": 46315,
+      "popularity_rank": 66
+    },
+    {
+      "id": "mcp.stripe-remote",
+      "name": "Stripe",
+      "aliases": [
+        "stripe-remote"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "mcp.stripe.com",
+          "path": "/"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/stripe-remote",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.tavily",
+      "name": "Tavily",
+      "aliases": [
+        "tavily"
+      ],
+      "images": [
+        "mcp/tavily"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/tavily-ai/tavily-mcp/tree/8c02eedf0fbfe9fe5fb87fb8f6e9fbd3aec157ff",
+      "docker_pulls": 56711,
+      "popularity_rank": 55
+    },
+    {
+      "id": "mcp.telnyx",
+      "name": "Telnyx",
+      "aliases": [
+        "telnyx"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "api.telnyx.com",
+          "path": "/v2/mcp"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/telnyx",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.temporal",
+      "name": "Temporal",
+      "aliases": [
+        "temporal"
+      ],
+      "images": [
+        "mcp/temporal"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/GethosTheWalrus/temporal-mcp/tree/1965fe11d6f3d0aefb95c145b82f724ec26003cb",
+      "docker_pulls": 41803,
+      "popularity_rank": 73
+    },
+    {
+      "id": "mcp.time",
+      "name": "Time (Reference)",
+      "aliases": [
+        "time"
+      ],
+      "images": [
+        "mcp/time"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/modelcontextprotocol/servers/tree/b4ee623039a6c60053ce67269701ad9e95073306/src/time",
+      "docker_pulls": 1039102,
+      "popularity_rank": 5
+    },
+    {
+      "id": "mcp.unreal-engine-mcp-server",
+      "name": "Unreal Engine",
+      "aliases": [
+        "unreal-engine-mcp-server"
+      ],
+      "images": [
+        "mcp/unreal-engine-mcp-server"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/ChiR24/Unreal_mcp/tree/8645bb8330b3b9ecbec78428d2621e4ddf274340",
+      "docker_pulls": 39697,
+      "popularity_rank": 80
+    },
+    {
+      "id": "mcp.vizro",
+      "name": "Vizro",
+      "aliases": [
+        "vizro"
+      ],
+      "images": [
+        "mcp/vizro"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/mckinsey/vizro/tree/c88f5e62478de3762402a759cec33e4e1f8d0ee0/vizro-mcp",
+      "docker_pulls": 37810,
+      "popularity_rank": 86
+    },
+    {
+      "id": "mcp.wayfound",
+      "name": "Wayfound",
+      "aliases": [
+        "wayfound"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "app.wayfound.ai",
+          "path": "/sse"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/wayfound",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.waystation",
+      "name": "WayStation",
+      "aliases": [
+        "waystation"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "waystation.ai",
+          "path": "/mcp"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/waystation",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.webflow-remote",
+      "name": "Webflow",
+      "aliases": [
+        "webflow-remote"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "mcp.webflow.com",
+          "path": "/sse"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/webflow-remote",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.wikipedia-mcp",
+      "name": "Wikipedia",
+      "aliases": [
+        "wikipedia-mcp"
+      ],
+      "images": [
+        "mcp/wikipedia-mcp"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/Rudra-ravi/wikipedia-mcp/tree/88579193daa42cd9c6d95492448a3b2785d4fbf9",
+      "docker_pulls": 187415,
+      "popularity_rank": 19
+    },
+    {
+      "id": "mcp.wix",
+      "name": "Wix",
+      "aliases": [
+        "wix"
+      ],
+      "images": [],
+      "endpoints": [
+        {
+          "host": "mcp.wix.com",
+          "path": "/sse"
+        }
+      ],
+      "source_url": "https://github.com/docker/mcp-registry/tree/main/servers/wix",
+      "docker_pulls": 0,
+      "popularity_rank": null
+    },
+    {
+      "id": "mcp.wolfram-alpha",
+      "name": "WolframAlpha",
+      "aliases": [
+        "wolfram-alpha"
+      ],
+      "images": [
+        "mcp/wolfram-alpha"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/SecretiveShell/MCP-wolfram-alpha/tree/0aa2530c8da8f3976a8c5383f9f9e1376bd337df",
+      "docker_pulls": 47948,
+      "popularity_rank": 62
+    },
+    {
+      "id": "mcp.youtube_transcript",
+      "name": "YouTube Transcripts",
+      "aliases": [
+        "youtube_transcript"
+      ],
+      "images": [
+        "mcp/youtube-transcript"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/jkawamoto/mcp-youtube-transcript/tree/0a42884fc8e5eb03dd331b6519411849bcd26a95",
+      "docker_pulls": 304260,
+      "popularity_rank": 13
+    },
+    {
+      "id": "mcp.zen",
+      "name": "Zen",
+      "aliases": [
+        "zen"
+      ],
+      "images": [
+        "mcp/zen"
+      ],
+      "endpoints": [],
+      "source_url": "https://github.com/beehiveinnovations/zen-mcp-server/tree/7afc7c1cc96e23992c8f105f960132c657883bb1",
+      "docker_pulls": 35243,
+      "popularity_rank": 100
+    }
+  ]
+}

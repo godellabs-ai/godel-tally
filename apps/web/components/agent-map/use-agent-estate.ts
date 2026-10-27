@@ -27,7 +27,7 @@ export function useAgentEstate(status: EventAuthorizationStatus, refreshToken: n
           if (!Array.isArray(page.items) || !Array.isArray(page.findings) || !Array.isArray(page.sources) || !Number.isFinite(page.total) || !Number.isFinite(page.snapshot)) throw new Error("The agent map received an invalid response.");
           combined = combined ? { ...page, items: [...new Map([...combined.items, ...page.items].map(event => [event.observation_id, event])).values()],
             findings: [...new Map([...combined.findings, ...page.findings].map(finding => [`${finding.observation_id}:${finding.finding_id}`, finding])).values()],
-            sources: [...new Map([...combined.sources, ...page.sources].map(source => [source.connector_id, source])).values()], identities: { ...combined.identities, ...page.identities } } : page;
+            sources: [...new Map([...combined.sources, ...page.sources].map(source => [source.connector_id, source])).values()], mcp_decisions: { ...combined.mcp_decisions, ...page.mcp_decisions }, identities: { ...combined.identities, ...page.identities } } : page;
           pages = page.page;
           if (pages >= page.total_pages) break;
         }

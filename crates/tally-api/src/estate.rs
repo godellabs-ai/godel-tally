@@ -48,9 +48,13 @@ fn retained_ai(
 ) -> Result<Vec<Observation>, ApiError> {
     let mut retained = Vec::new();
     for observation in observations {
+        let mut enriched = observation.clone();
+        tally_connectors::mcp::enrich(&mut enriched);
+        let observation = &enriched;
         if observation.service.ai_request_evaluated
             && !observation.service.ai_request
             && observation.agent.key.is_none()
+            && observation.mcp.is_none()
         {
             continue;
         }
@@ -88,6 +92,7 @@ fn retained_ai(
             && !cloud_ai
             && entry.is_none()
             && !observation.service.ai_request
+            && observation.mcp.is_none()
         {
             continue;
         }
@@ -245,6 +250,7 @@ pub async fn read_inventory(
 }
 
 #[utoipa::path(get, path = "/api/v1/tally/estate", responses((status = 200, body = serde_json::Value)))]
+#[allow(clippy::too_many_lines)] // Enrich one bounded inventory page under a single policy snapshot.
 pub(super) async fn inventory(
     axum::extract::State(state): axum::extract::State<AppState>,
     Query(query): Query<EstateQuery>,
@@ -271,6 +277,7 @@ pub(super) async fn inventory(
     let providers = providers.map_err(ApiError::dependency)?;
     let models = models?;
     let review_rows = estate_reviews(&state, &records).await?;
+    let mcp_rules = crate::mcp::rules(&state).await?;
     let records = records
         .into_iter()
         .map(|mut record| {
@@ -332,11 +339,29 @@ pub(super) async fn inventory(
             if let Some(decision) = review.and_then(|r| r.0) {
                 sanctioned = Some(decision);
             }
+            let mcp_decision = record.detail.mcp_server_key.as_ref().map(|key| {
+                crate::mcp::decision(
+                    &mcp_rules,
+                    key,
+                    &record.detail.name,
+                    if record.detail.kind == "mcp_tool" {
+                        record.detail.mcp_tool_name.as_deref()
+                    } else {
+                        None
+                    },
+                )
+            });
+            if matches!(record.detail.kind.as_str(), "mcp_server" | "mcp_tool")
+                && let Some(decision) = &mcp_decision
+            {
+                sanctioned = decision.sanctioned;
+            }
             let mut value = serde_json::to_value(record).map_err(ApiError::dependency)?;
             value["sanctioned"] = serde_json::json!(sanctioned);
             value["flagged"] = serde_json::json!(review.is_some_and(|r| r.1));
             value["review_sanctioned"] = serde_json::json!(review.and_then(|r| r.0));
             value["registry_id"] = serde_json::json!(registry_id);
+            value["mcp_decision"] = serde_json::json!(mcp_decision);
             Ok::<_, ApiError>(value)
         })
         .collect::<Result<Vec<_>, _>>()?;

@@ -14,7 +14,7 @@ import { isAuthPage, useCurrentUser } from "@/lib/current-user";
 const routes = [
   ["/", "Overview", "AI findings, authorization decisions and connections across your estate.", LayoutDashboard],
   ["/connectors", "Connectors", "Add and manage discovery sources.", Cable],
-  ["/registry", "AI Registry", "Manage provider and model sanctions.", Bot],
+  ["/registry", "AI Registry", "Manage provider, model and MCP sanctions.", Bot],
   ["/upgrade", "Upgrade", "Upgrade this Tally installation to Gödel Gate.", ArrowUpCircle],
   ["/audit", "Audit logs", "Administrative and operational changes.", ClipboardClock],
   ["/settings", "Settings", "Directory provisioning, email delivery and data management.", Settings],

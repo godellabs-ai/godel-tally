@@ -5,6 +5,7 @@ export type ConnectorCategoryId =
   | "infrastructure";
 
 export type ConnectorSchemaId =
+  | "cloudflare_mcp" | "kong_mcp" | "mcpx" | "docker_mcp"
   | "iru_inventory" | "addigy_inventory" | "intune_inventory" | "jamf_inventory"
   | "servicenow_agents"
   | "n8n_agents"
@@ -68,6 +69,10 @@ export const CONNECTOR_CATEGORIES: ReadonlyArray<{
 ];
 
 export const CONNECTOR_CATALOG: readonly ConnectorDefinition[] = [
+  { schemaId: "cloudflare_mcp", title: "Cloudflare MCP Portal logs", vendorIdentifier: "cloudflare", description: "Import or stream MCP Portal Logpush metadata: upstream server, reported tools and authenticated user. Separate from AI Gateway model logs.", category: "ai-gateways", connectorTypes: ["cloudflare_mcp_portal_v1"] },
+  { schemaId: "kong_mcp", title: "Kong MCP audit logs", vendorIdentifier: "kong", description: "Import or stream ai.mcp RPC and denied-tool audit metadata. Tool arguments, payloads and responses are discarded.", category: "ai-gateways", connectorTypes: ["kong_mcp_audit_v1"] },
+  { schemaId: "mcpx", title: "MCPX audit logs", vendorIdentifier: "mcpx", description: "Import or stream Lunar.dev MCPX tool_used and server-added audit events. Consumer tags remain client hints, not people.", category: "ai-gateways", connectorTypes: ["mcpx_audit_v1"] },
+  { schemaId: "docker_mcp", title: "Docker MCP inventory", vendorIdentifier: "docker", description: "Import a metadata-only projection of existing Docker MCP server configuration. Configuration does not prove a tool was invoked.", category: "ai-gateways", connectorTypes: ["docker_mcp_inventory_v1"] },
   { schemaId: "iru_inventory", title: "Iru device inventory", vendorIdentifier: "iru", description: "Read-only device and user inventory with source timestamps and explicit identity roles.", category: "infrastructure", connectorTypes: ["iru_inventory_v1"] },
   { schemaId: "addigy_inventory", title: "Addigy device inventory", vendorIdentifier: "addigy", description: "Read-only device and user inventory with source timestamps and explicit identity roles.", category: "infrastructure", connectorTypes: ["addigy_inventory_v1"] },
   { schemaId: "intune_inventory", title: "Microsoft Intune inventory", vendorIdentifier: "intune", description: "Read-only device and user inventory with source timestamps and explicit identity roles.", category: "infrastructure", connectorTypes: ["intune_inventory_v1"] },

@@ -10,6 +10,8 @@ import { authorizationReason, eventActivity, eventDestination, eventHandoff, eve
 import { formatDateTime } from "../lib/datetime";
 import { setRegistrySanction } from "../lib/tally";
 import { connectorTypeLabel } from "../lib/connector-catalog";
+import { mcpEvidenceLabel, saveMcpDecision } from "../lib/mcp";
+import { useCurrentUser } from "../lib/current-user";
 
 const statusStyle = {
   unsanctioned: { label: "Unsanctioned", icon: ShieldX, className: "border-red-500/25 bg-red-500/10 text-red-700 dark:text-red-400" },
@@ -50,14 +52,14 @@ function EventDetailsBody({ row, onInvestigate, onReviewed }: { row: EventRow; o
       <section data-drawer-section="Overview" className="grid gap-3 sm:grid-cols-2" aria-label="Activity overview">
         <Summary icon={UserRound} label={e.inventory?.user_role ? eventLabel(e.inventory.user_role) : "Source identity"} value={person ?? "Not identified"} secondary={e.actor?.identity?.source_subject_kind === "source_user_id" && !e.actor.identity.email ? "Source user ID" : undefined}/>
         <Summary icon={Laptop} label="Endpoint" value={e.actor?.hostname ?? ips[0] ?? "Not reported"} secondary={e.actor?.hostname ? ips.join(" · ") : undefined}/>
-        <Summary icon={Bot} label="AI provider / model" value={providers.join(", ") || "Provider not identified"} secondary={models.join(", ") || "Model not reported"}/>
+        <Summary icon={Bot} label={e.mcp ? "MCP server / tool" : "AI provider / model"} value={providers.join(", ") || "Provider not identified"} secondary={e.mcp ? e.mcp.tool_name ?? "Tool not reported" : models.join(", ") || "Model not reported"}/>
         <Summary icon={Plug} label="Connector" value={row.connector} secondary={connectorTypeLabel(e.connector.connector_type)}/>
       </section>
       <Section title="Authorization">
         <p className={`text-sm font-semibold leading-relaxed ${status === "unsanctioned" ? "text-red-700 dark:text-red-400" : "text-foreground"}`}>{authorizationReason(row)}</p>
         <p className="mt-2 text-xs leading-relaxed text-muted-foreground">Current registry decisions. The source-reported action below describes what happened at the time of this event.</p>
-        {row.findings.length ? <div className="mt-3 divide-y divide-border/50">{row.findings.map(f => <div key={f.finding_id} className="py-2.5 text-xs"><div className="flex items-center justify-between gap-3"><span className="font-semibold">{f.provider.name}{f.model ? ` / ${f.model.name}` : ""}</span><EventStatusBadge status={f.status}/></div><p className="mt-1.5 text-muted-foreground">Provider: {decision(f.provider.sanctioned)}{f.model ? ` · Model: ${decision(f.model.sanctioned)}` : ""}{f.model_version ? ` · Version: ${f.model_version}` : ""}</p></div>)}</div> : null}
-        {status === "authorization_queue" ? <ReviewDecisions row={row} onReviewed={onReviewed}/> : null}
+        {row.findings.length && !e.mcp ? <div className="mt-3 divide-y divide-border/50">{row.findings.map(f => <div key={f.finding_id} className="py-2.5 text-xs"><div className="flex items-center justify-between gap-3"><span className="font-semibold">{f.provider.name}{f.model ? ` / ${f.model.name}` : ""}</span><EventStatusBadge status={f.status}/></div><p className="mt-1.5 text-muted-foreground">Provider: {decision(f.provider.sanctioned)}{f.model ? ` · Model: ${decision(f.model.sanctioned)}` : ""}{f.model_version ? ` · Version: ${f.model_version}` : ""}</p></div>)}</div> : null}
+        {e.mcp ? <McpEventReview row={row} onReviewed={onReviewed}/> : status === "authorization_queue" ? <ReviewDecisions row={row} onReviewed={onReviewed}/> : null}
       </Section>
       <Section title="Person & endpoint">
         {!person ? <p className="mb-2 text-xs leading-relaxed text-muted-foreground">This source did not identify a person. Use the hostname, source IP, or workload to investigate ownership.</p> : null}
@@ -68,7 +70,8 @@ function EventDetailsBody({ row, onInvestigate, onReviewed }: { row: EventRow; o
         <dl>{field("Executable",e.process?.executable,true,true)}{field("Process ID",e.process?.pid,true)}{field("Native process ID",e.process?.unique_id,true)}{field("Process started",e.process?.started_at ? formatDateTime(e.process.started_at) : undefined)}{field("Parent executable",e.process?.parent_executable,true)}{field("Parent process ID",e.process?.parent_pid,true)}{field("Parent native ID",e.process?.parent_unique_id,true)}{field("User role",e.inventory?.user_role ? eventLabel(e.inventory.user_role) : "Source-reported association")}</dl>
         <p className="mt-2 text-xs text-muted-foreground">Client hints and assigned owners do not establish the initiating executable or request actor.</p>
       </Section>
-      {row.findings[0] && <section data-drawer-section="Linked attribution"><FindingActivity findingId={row.findings[0].finding_id} observationId={e.observation_id}/></section>}
+      {row.findings[0] && !e.mcp && <section data-drawer-section="Linked attribution"><FindingActivity findingId={row.findings[0].finding_id} observationId={e.observation_id}/></section>}
+      {e.mcp ? <Section title="MCP server & tool"><dl>{field("MCP server", e.mcp.server_name)}{field("MCP tool", e.mcp.tool_name ?? "Not reported")}{field("Method", e.mcp.method)}{field("MCP evidence", mcpEvidenceLabel(e.mcp.evidence))}{field("Decision source", row.mcp?.decision_source ? eventLabel(row.mcp.decision_source) : "Authorization Queue")}</dl><p className="mt-2 text-xs text-muted-foreground">Only identifiers are retained. Arguments, results and tool schemas are discarded.</p></Section> : null}
       <Section title="AI service & destination">
         <dl>{field("Provider", providers.join(", ") || undefined, false, true)}{field("Model", models.join(", ") || undefined, false, true)}{field("Reported model ID", e.service?.declared_model_id, true)}{field("Destination hostname", e.destination?.host ?? e.service?.tls_server_name, true, true)}{field("Destination IP", e.destination?.ip, true)}{field("Destination port", e.destination?.port ?? e.network?.destination_port)}{field("Service path", e.destination?.path_prefix, true)}{field("Application", e.service?.vendor_application_id)}</dl>
         {destination ? <div className="mt-3"><Pivot label="Destination activity" value={destination} onInvestigate={onInvestigate}/></div> : null}
@@ -86,6 +89,17 @@ function EventDetailsBody({ row, onInvestigate, onReviewed }: { row: EventRow; o
       <Button size="sm" onClick={() => void copy(eventHandoff(row), "Investigation details")}>{copyState === "Investigation details copied" ? <Check className="size-3.5"/> : <Copy className="size-3.5"/>}Copy investigation details</Button>
     </div>
   </>;
+}
+function McpEventReview({ row, onReviewed }: { row: EventRow; onReviewed?: (complete: boolean) => void }) {
+  const user = useCurrentUser();
+  const [busy, setBusy] = useState(false), [error, setError] = useState("");
+  async function save(value: boolean, tool?: string) {
+    setBusy(true); setError("");
+    try { await saveMcpDecision([row.event.mcp!.server_key], value, tool); onReviewed?.(true); }
+    catch (error) { setError(error instanceof Error ? error.message : "Could not save the decision."); }
+    finally { setBusy(false); }
+  }
+  return <div className="mt-3 space-y-3 rounded-lg border border-border p-3 text-xs"><p>Tools inherit the server decision. An explicit tool override takes precedence.</p>{user?.role === "admin" ? <><div className="flex flex-wrap gap-2"><Button size="sm" disabled={busy} onClick={() => void save(true)}>Sanction MCP server</Button><Button size="sm" variant="outline" disabled={busy} onClick={() => void save(false)}>Unsanction MCP server</Button></div>{row.event.mcp?.tool_name ? <div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" disabled={busy} onClick={() => void save(true, row.event.mcp?.tool_name)}>Sanction this tool</Button><Button size="sm" variant="outline" disabled={busy} onClick={() => void save(false, row.event.mcp?.tool_name)}>Unsanction this tool</Button></div> : null}</> : null}<Link href="/registry?tab=mcp" className="text-primary underline">Open MCP Registry</Link>{error ? <p role="alert" className="text-destructive">{error}</p> : null}</div>;
 }
 function ReviewDecisions({ row, onReviewed }: { row: EventRow; onReviewed?: (complete: boolean) => void }) {
   const [pending, setPending] = useState(false);

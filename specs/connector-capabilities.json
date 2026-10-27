@@ -1120,6 +1120,142 @@
         }
       ],
       "live_smoke_prerequisite": "Customer read-only tenant credentials and representative sanitized telemetry; unavailable in this development environment"
+    },
+    {
+      "catalog_id": "cloudflare_mcp",
+      "name": "Cloudflare MCP Portal logs",
+      "connector_types": [
+        "cloudflare_mcp_portal_v1"
+      ],
+      "evidence_family": "mcp_metadata",
+      "boundary": "Contact, configuration, process signatures, protocol and tool calls remain distinct. Arguments and results are discarded.",
+      "source_contract": "https://developers.cloudflare.com/changelog/post/2026-02-27-mcp-portal-logpush/",
+      "live_verification": "pending_customer_environment",
+      "transports_require_separate_verification": true,
+      "implementation": {
+        "collector": "apps/tally-collector/src/main.rs",
+        "normalizer": "crates/tally-connectors/src/mcp.rs",
+        "collection_tests": "apps/tally-collector/src/main.rs#tests",
+        "projection_tests": "crates/tally-connectors/src/mcp.rs#tests"
+      },
+      "fields": {
+        "user": "Cloudflare source-reported email only; consumer groups/tags are not users",
+        "device": "not supplied by these exports",
+        "process": "not supplied; use existing EDR connectors",
+        "agent": "recognized MCPX client hint only",
+        "model": "not inferred",
+        "mcp_server": "source identity or exact catalog endpoint/image",
+        "mcp_tool": "source-reported identifier only"
+      },
+      "transports": [
+        {
+          "connector_type": "cloudflare_mcp_portal_v1",
+          "status": "implemented; fixtures verified; customer live smoke pending"
+        }
+      ],
+      "compatibility": "Docker uses a documented Tally configuration projection; other adapters accept native JSON/NDJSON metadata. Continuous collection uses the existing authenticated receiver and log forwarding."
+    },
+    {
+      "catalog_id": "kong_mcp",
+      "name": "Kong MCP audit logs",
+      "connector_types": [
+        "kong_mcp_audit_v1"
+      ],
+      "evidence_family": "mcp_metadata",
+      "boundary": "Contact, configuration, process signatures, protocol and tool calls remain distinct. Arguments and results are discarded.",
+      "source_contract": "https://developer.konghq.com/ai-gateway/ai-audit-log-reference/",
+      "live_verification": "pending_customer_environment",
+      "transports_require_separate_verification": true,
+      "implementation": {
+        "collector": "apps/tally-collector/src/main.rs",
+        "normalizer": "crates/tally-connectors/src/mcp.rs",
+        "collection_tests": "apps/tally-collector/src/main.rs#tests",
+        "projection_tests": "crates/tally-connectors/src/mcp.rs#tests"
+      },
+      "fields": {
+        "user": "Cloudflare source-reported email only; consumer groups/tags are not users",
+        "device": "not supplied by these exports",
+        "process": "not supplied; use existing EDR connectors",
+        "agent": "recognized MCPX client hint only",
+        "model": "not inferred",
+        "mcp_server": "source identity or exact catalog endpoint/image",
+        "mcp_tool": "source-reported identifier only"
+      },
+      "transports": [
+        {
+          "connector_type": "kong_mcp_audit_v1",
+          "status": "implemented; fixtures verified; customer live smoke pending"
+        }
+      ],
+      "compatibility": "Docker uses a documented Tally configuration projection; other adapters accept native JSON/NDJSON metadata. Continuous collection uses the existing authenticated receiver and log forwarding."
+    },
+    {
+      "catalog_id": "mcpx",
+      "name": "MCPX audit logs",
+      "connector_types": [
+        "mcpx_audit_v1"
+      ],
+      "evidence_family": "mcp_metadata",
+      "boundary": "Contact, configuration, process signatures, protocol and tool calls remain distinct. Arguments and results are discarded.",
+      "source_contract": "https://docs.lunar.dev/mcpx/audit_logs",
+      "live_verification": "pending_customer_environment",
+      "transports_require_separate_verification": true,
+      "implementation": {
+        "collector": "apps/tally-collector/src/main.rs",
+        "normalizer": "crates/tally-connectors/src/mcp.rs",
+        "collection_tests": "apps/tally-collector/src/main.rs#tests",
+        "projection_tests": "crates/tally-connectors/src/mcp.rs#tests"
+      },
+      "fields": {
+        "user": "Cloudflare source-reported email only; consumer groups/tags are not users",
+        "device": "not supplied by these exports",
+        "process": "not supplied; use existing EDR connectors",
+        "agent": "recognized MCPX client hint only",
+        "model": "not inferred",
+        "mcp_server": "source identity or exact catalog endpoint/image",
+        "mcp_tool": "source-reported identifier only"
+      },
+      "transports": [
+        {
+          "connector_type": "mcpx_audit_v1",
+          "status": "implemented; fixtures verified; customer live smoke pending"
+        }
+      ],
+      "compatibility": "Docker uses a documented Tally configuration projection; other adapters accept native JSON/NDJSON metadata. Continuous collection uses the existing authenticated receiver and log forwarding."
+    },
+    {
+      "catalog_id": "docker_mcp",
+      "name": "Docker MCP inventory",
+      "connector_types": [
+        "docker_mcp_inventory_v1"
+      ],
+      "evidence_family": "mcp_metadata",
+      "boundary": "Contact, configuration, process signatures, protocol and tool calls remain distinct. Arguments and results are discarded.",
+      "source_contract": "https://github.com/docker/mcp-gateway/blob/main/docs/server-entry-spec.md",
+      "live_verification": "pending_customer_environment",
+      "transports_require_separate_verification": true,
+      "implementation": {
+        "collector": "apps/tally-collector/src/main.rs",
+        "normalizer": "crates/tally-connectors/src/mcp.rs",
+        "collection_tests": "apps/tally-collector/src/main.rs#tests",
+        "projection_tests": "crates/tally-connectors/src/mcp.rs#tests"
+      },
+      "fields": {
+        "user": "Cloudflare source-reported email only; consumer groups/tags are not users",
+        "device": "not supplied by these exports",
+        "process": "not supplied; use existing EDR connectors",
+        "agent": "recognized MCPX client hint only",
+        "model": "not inferred",
+        "mcp_server": "source identity or exact catalog endpoint/image",
+        "mcp_tool": "source-reported identifier only"
+      },
+      "transports": [
+        {
+          "connector_type": "docker_mcp_inventory_v1",
+          "status": "implemented; fixtures verified; customer live smoke pending"
+        }
+      ],
+      "compatibility": "Docker uses a documented Tally configuration projection; other adapters accept native JSON/NDJSON metadata. Continuous collection uses the existing authenticated receiver and log forwarding."
     }
   ],
   "additional_surfaces": [

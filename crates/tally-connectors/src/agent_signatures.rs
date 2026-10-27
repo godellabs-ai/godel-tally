@@ -21,6 +21,19 @@ pub fn identify(file: &str, command: &str) -> Option<(&'static str, String)> {
     if let Some(name) = name {
         return Some(("agent", name.into()));
     }
+    if matches!(
+        file.as_str(),
+        "docker" | "docker.exe" | "podman" | "podman.exe"
+    ) && command
+        .split_whitespace()
+        .any(|token| matches!(token, "run" | "create"))
+    {
+        for token in command.split_whitespace().take(512) {
+            if let Some(entry) = crate::mcp::match_image(token.trim_matches(['\'', '"'])) {
+                return Some(("mcp_server", entry.id.clone()));
+            }
+        }
+    }
     for token in cmd.split_whitespace().take(512) {
         let token = token.trim_matches(['\'', '"']);
         if (token.starts_with("@modelcontextprotocol/server-")

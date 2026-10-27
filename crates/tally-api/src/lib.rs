@@ -6,6 +6,7 @@ mod data_preview;
 mod estate;
 mod event_stream;
 mod identity;
+mod mcp;
 mod sample_data;
 pub mod scim;
 pub use estate::{read_inventory as estate_inventory, retain_ai_observations, with_clickhouse};
@@ -312,6 +313,8 @@ pub fn routes(state: AppState) -> Router {
             post(estate::review::update),
         )
         .route("/api/v1/tally/registry/providers", get(registry_providers))
+        .route("/api/v1/tally/registry/mcp", get(mcp::registry))
+        .route("/api/v1/tally/registry/mcp/sanctions", post(mcp::update))
         .route(
             "/api/v1/tally/registry/provider-domains",
             get(registry_provider_domains),
@@ -6765,6 +6768,10 @@ fn import_preview_response(
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ImportAdapterInput {
+    CloudflareMcp,
+    KongMcp,
+    Mcpx,
+    DockerMcp,
     IruInventory,
     AddigyInventory,
     IntuneInventory,
@@ -6822,6 +6829,10 @@ pub enum ImportAdapterInput {
 impl ImportAdapterInput {
     fn descriptor(self) -> ConnectorDescriptor {
         match self {
+            Self::CloudflareMcp => tally_connectors::mcp::McpSource::Cloudflare.descriptor(),
+            Self::KongMcp => tally_connectors::mcp::McpSource::Kong.descriptor(),
+            Self::Mcpx => tally_connectors::mcp::McpSource::Mcpx.descriptor(),
+            Self::DockerMcp => tally_connectors::mcp::McpSource::Docker.descriptor(),
             Self::IruInventory => tally_connectors::MdmProvider::Iru.descriptor(),
             Self::AddigyInventory => tally_connectors::MdmProvider::Addigy.descriptor(),
             Self::IntuneInventory => tally_connectors::MdmProvider::Intune.descriptor(),
@@ -6932,6 +6943,26 @@ impl ImportAdapterInput {
         config: &VendorImportConfig,
     ) -> Result<VendorImportOutcome, ApiError> {
         let outcome = match self {
+            Self::CloudflareMcp => tally_connectors::mcp::import_mcp_json(
+                input,
+                tally_connectors::mcp::McpSource::Cloudflare,
+                config,
+            ),
+            Self::KongMcp => tally_connectors::mcp::import_mcp_json(
+                input,
+                tally_connectors::mcp::McpSource::Kong,
+                config,
+            ),
+            Self::Mcpx => tally_connectors::mcp::import_mcp_json(
+                input,
+                tally_connectors::mcp::McpSource::Mcpx,
+                config,
+            ),
+            Self::DockerMcp => tally_connectors::mcp::import_mcp_json(
+                input,
+                tally_connectors::mcp::McpSource::Docker,
+                config,
+            ),
             Self::DefenderStream => tally_connectors::import_defender_stream_json(input, config),
             Self::ServicenowAgents
             | Self::N8nAgents
@@ -9764,6 +9795,8 @@ pub enum OverviewState {
         event_stream::event_stream,
         estate::activity_records,
         estate::review::update,
+        mcp::registry,
+        mcp::update,
         live,
         ready,
         version,
@@ -10637,6 +10670,8 @@ mod tests {
             "/api/v1/tally/registry/sanctions",
             "/api/v1/tally/registry/models",
             "/api/v1/tally/registry/providers",
+            "/api/v1/tally/registry/mcp",
+            "/api/v1/tally/registry/mcp/sanctions",
             "/api/v1/tally/version",
         ];
         assert_eq!(paths.len(), expected.len());

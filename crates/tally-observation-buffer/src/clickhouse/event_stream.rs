@@ -6,6 +6,49 @@ use crate::{
 use serde::de::DeserializeOwned;
 use std::fmt::Write;
 
+struct AuthorizationData {
+    observations: String,
+    mcp: String,
+}
+
+fn mcp_authorization_predicate(status: Option<bool>) -> String {
+    let tool = "tuple(JSONExtractString(payload,'mcp','server_key'),JSONExtractString(payload,'mcp','tool_name'))";
+    let parent = "tuple(JSONExtractString(payload,'mcp','server_key'),'')";
+    let state = format!(
+        "multiIf({tool} IN (SELECT server_key,tool_name FROM mcp_authorization WHERE tool_name!='' AND sanctioned=1),1,{tool} IN (SELECT server_key,tool_name FROM mcp_authorization WHERE tool_name!='' AND sanctioned=0),0,{parent} IN (SELECT server_key,tool_name FROM mcp_authorization WHERE sanctioned=1),1,{parent} IN (SELECT server_key,tool_name FROM mcp_authorization WHERE sanctioned=0),0,2)"
+    );
+    format!("({state})={}", status.map_or(2, u8::from))
+}
+
+fn authorization_data(
+    authorization: &crate::event_stream::EventAuthorizationFilter,
+) -> AuthorizationData {
+    let mut observations = String::new();
+    for id in &authorization.observation_ids {
+        let _ = writeln!(observations, "{id}");
+    }
+    let mut mcp = String::new();
+    for (server, rules) in &authorization.mcp_rules {
+        for (tool, sanctioned) in rules {
+            let escape = |value: &str| {
+                value
+                    .replace('\\', "\\\\")
+                    .replace('\t', "\\t")
+                    .replace('\n', "\\n")
+                    .replace('\r', "\\r")
+            };
+            let _ = writeln!(
+                mcp,
+                "{}\t{}\t{}",
+                escape(server),
+                escape(tool),
+                u8::from(*sanctioned)
+            );
+        }
+    }
+    AuthorizationData { observations, mcp }
+}
+
 fn json_field(path: &[&str]) -> String {
     format!(
         "JSONExtractString(payload, {})",
@@ -61,15 +104,9 @@ impl ClickHouse {
             } else {
                 "IN"
             };
-            let _ = write!(
-                predicate,
-                " AND observation_id {operator} (SELECT observation_id FROM event_authorization)"
-            );
-            let mut data = String::new();
-            for id in &authorization.observation_ids {
-                let _ = writeln!(data, "{id}");
-            }
-            data
+            let mcp = mcp_authorization_predicate(authorization.mcp_status);
+            let _ = write!(predicate, " AND if(JSONExtractString(payload,'mcp','server_key')!='', {mcp}, observation_id {operator} (SELECT observation_id FROM event_authorization))");
+            authorization_data(authorization)
         });
         if !filter.kind.is_empty() {
             predicate.push_str(" AND JSONExtractString(payload, 'kind') = {kind:String}");
@@ -102,7 +139,7 @@ impl ClickHouse {
         let total = store
             .stream_rows::<Count>(
                 &format!("SELECT count() AS count FROM tally_ai_events FINAL WHERE {predicate}"),
-                authorization_data.as_deref(),
+                authorization_data.as_ref(),
             )
             .await?
             .first()
@@ -110,7 +147,7 @@ impl ClickHouse {
         let (page, page_size, total_pages) = page_bounds(total, page, size);
         let offset = (page - 1) * u64::from(page_size);
         let direction = if filter.oldest_first { "ASC" } else { "DESC" };
-        let rows = store.stream_rows::<Payload>(&format!("SELECT payload FROM tally_ai_events FINAL WHERE {predicate} ORDER BY observed_at {direction}, observation_id {direction} LIMIT {page_size} OFFSET {offset}"), authorization_data.as_deref()).await?;
+        let rows = store.stream_rows::<Payload>(&format!("SELECT payload FROM tally_ai_events FINAL WHERE {predicate} ORDER BY observed_at {direction}, observation_id {direction} LIMIT {page_size} OFFSET {offset}"), authorization_data.as_ref()).await?;
         let items = rows
             .into_iter()
             .map(|row| serde_json::from_str(&row.payload).map_err(Into::into))
@@ -129,7 +166,7 @@ impl ClickHouse {
     async fn stream_rows<T: DeserializeOwned>(
         &self,
         sql: &str,
-        authorization_data: Option<&str>,
+        authorization_data: Option<&AuthorizationData>,
     ) -> Result<Vec<T>, ObservationBufferError> {
         let Some(data) = authorization_data else {
             return self.rows(sql).await;
@@ -138,11 +175,22 @@ impl ClickHouse {
         url.query_pairs_mut()
             .append_pair("query", &format!("{sql} FORMAT JSONEachRow"))
             .append_pair("event_authorization_structure", "observation_id UUID")
-            .append_pair("event_authorization_format", "TabSeparated");
-        let form = reqwest::multipart::Form::new().part(
-            "event_authorization",
-            reqwest::multipart::Part::text(data.to_owned()).file_name("event_authorization.tsv"),
-        );
+            .append_pair("event_authorization_format", "TabSeparated")
+            .append_pair(
+                "mcp_authorization_structure",
+                "server_key String,tool_name String,sanctioned UInt8",
+            )
+            .append_pair("mcp_authorization_format", "TabSeparated");
+        let form = reqwest::multipart::Form::new()
+            .part(
+                "event_authorization",
+                reqwest::multipart::Part::text(data.observations.clone())
+                    .file_name("event_authorization.tsv"),
+            )
+            .part(
+                "mcp_authorization",
+                reqwest::multipart::Part::text(data.mcp.clone()).file_name("mcp_authorization.tsv"),
+            );
         let response = self
             .client
             .post(url)

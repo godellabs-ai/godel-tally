@@ -16,6 +16,7 @@ mod defender;
 mod enterprise;
 mod flow;
 mod gateway;
+pub mod mcp;
 pub mod purview;
 mod vendor;
 
@@ -180,6 +181,9 @@ impl ObservationBatch {
         let implementation_version = first.connector.implementation_version.clone();
 
         for observation in &observations {
+            if observation.mcp.as_ref().is_some_and(|mcp| !mcp.is_valid()) {
+                return Err(AdmissionError::InvalidMcpMetadata);
+            }
             if observation.schema_version != OBSERVATION_SCHEMA_VERSION {
                 return Err(AdmissionError::UnsupportedSchema);
             }
@@ -523,6 +527,8 @@ fn validate_token(value: Option<&str>, row: usize) -> Result<(), DnsImportError>
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum AdmissionError {
+    #[error("observation contains invalid MCP metadata")]
+    InvalidMcpMetadata,
     #[error("observation batch is empty")]
     EmptyBatch,
     #[error("observation batch contains {0} records; maximum is {MAX_BATCH_OBSERVATIONS}")]

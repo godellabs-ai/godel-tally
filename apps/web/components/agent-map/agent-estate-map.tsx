@@ -1,12 +1,12 @@
 "use client";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
-import { Bot, Boxes, BriefcaseBusiness, Building2, ChevronRight, ChevronsDownUp, ChevronsUpDown, Cloud, Crosshair, Expand, Fingerprint, Globe, Info, Laptop, Maximize, Minus, Plus, Plug, Search, Terminal, UserRound } from "lucide-react";
+import { Bot, Boxes, BriefcaseBusiness, Building2, ChevronRight, ChevronsDownUp, ChevronsUpDown, Cloud, Crosshair, Expand, Fingerprint, Globe, Info, Laptop, Maximize, Minus, Plus, Plug, Search, Terminal, UserRound, Wrench } from "lucide-react";
 import { agentColumns, agentStats, agentTree, flattenAgentTree, layoutAgentTree, searchAgentPaths, type AgentNode, type AgentPath } from "../../lib/agent-estate";
 import { eventPerson, eventStatus } from "../../lib/event-stream";
 import { agentLogo, nodeColors } from "./agent-logos";
 import styles from "./agent-map.module.css";
 
-const icons = { organisation: Building2, surface: BriefcaseBusiness, person: UserRound, identity: Fingerprint, device: Laptop, workload: Boxes, agent: Bot, client: Terminal, process: Terminal, unknown: Bot, mcp: Plug, destination: Globe };
+const icons = { organisation: Building2, surface: BriefcaseBusiness, person: UserRound, identity: Fingerprint, device: Laptop, workload: Boxes, agent: Bot, client: Terminal, process: Terminal, unknown: Bot, mcp: Plug, tool: Wrench, destination: Globe };
 const short = (value: string, max = 25) => value.length > max ? `${value.slice(0, max - 1)}…` : value;
 const activate = (event: KeyboardEvent, action: () => void) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); action(); } };
 export function AgentEstateMap({ paths, loading, onDetails, onReview, renderToolbar, freshness }: { paths: AgentPath[]; loading?: boolean; onDetails: (node: AgentNode) => void; onReview?: (node: AgentNode) => void; renderToolbar: (search: ReactNode) => ReactNode; freshness?: ReactNode }) {

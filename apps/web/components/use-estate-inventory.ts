@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { tallyFetch, setRegistrySanction } from "../lib/tally";
+import { saveMcpDecision } from "../lib/mcp";
 import { estateRecordIds, type EstateRecord, type EstateResponse, type EstateReviewAction } from "../lib/estate";
 
 export function useEstateInventory(path = "/estate") {
@@ -42,7 +43,9 @@ export function useEstateInventory(path = "/estate") {
     return () => { window.clearTimeout(timer); pending.current?.abort(); };
   }, [load]);
   const review = async (record: EstateRecord, action: EstateReviewAction) => {
-    if (record.registry_id && (action === "sanction" || action === "unsanction")) {
+    if (record.detail.mcp_server_key && ["mcp_server", "mcp_tool"].includes(record.detail.kind) && ["sanction", "unsanction", "clear_sanction"].includes(action)) {
+      await saveMcpDecision([record.detail.mcp_server_key], action === "clear_sanction" ? null : action === "sanction", record.detail.kind === "mcp_tool" ? record.detail.mcp_tool_name : undefined);
+    } else if (record.registry_id && (action === "sanction" || action === "unsanction")) {
       const result = await setRegistrySanction(record.detail.kind === "model" ? "model" : "provider", [record.registry_id], action === "sanction");
       if (!result.ok) throw new Error(result.error);
     } else {

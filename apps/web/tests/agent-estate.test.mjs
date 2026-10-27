@@ -126,7 +126,7 @@ test('MCP and subagent relationships preserve the source-reported parent', () =>
 test('MCP configuration is not labelled as runtime activity', () => {
  const paths=agentPaths(data([{...base,kind:'agent_activity',agent:{name:'GitHub MCP',kind:'mcp_config'}}]));
  assert.equal(isConfiguration(paths[0]),true);
- assert.equal(paths[0].nodes.find(n=>n.kind==='mcp').hint,'Configured MCP server');
+ assert.equal(paths[0].nodes.find(n=>n.kind==='mcp').hint,'MCP configuration file · server not identified');
 });
 
 test('SCIM profiles enrich observed people and department search without manufacturing activity', () => {

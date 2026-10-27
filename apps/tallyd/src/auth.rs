@@ -1443,7 +1443,7 @@ fn admin_only(method: &Method, path: &str) -> bool {
     };
     matches!(
         route,
-        "audit" | "data" | "data/delete" | "connectors/schedules"
+        "audit" | "data" | "data/delete" | "connectors/schedules" | "registry/mcp/sanctions"
     ) || route.starts_with("directory/")
         || route.starts_with("data/")
         || route.starts_with("imports")
@@ -1708,6 +1708,11 @@ mod tests {
 
     #[test]
     fn administrator_only_routes_cover_admin_pages_credentials_and_bulk_changes() {
+        assert!(admin_only(
+            &Method::POST,
+            "/api/v1/tally/registry/mcp/sanctions"
+        ));
+        assert!(!admin_only(&Method::GET, "/api/v1/tally/registry/mcp"));
         for (method, path) in [
             (Method::GET, "/api/v1/tally/directory/connections"),
             (Method::POST, "/api/v1/tally/directory/connections"),

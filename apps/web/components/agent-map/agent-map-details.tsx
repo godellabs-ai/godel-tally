@@ -6,6 +6,7 @@ import { Drawer, DrawerContent, DrawerDescription, DrawerTitle } from "@/compone
 import { Button } from "@/components/ui/button";
 import { agentIdentityEvidence, agentStats, identityLabel, isConfiguration, type AgentNode } from "../../lib/agent-estate";
 import { eventActivity, eventDestination, eventLabel, eventPerson, eventStatus, sourceAddresses, type EventRow } from "../../lib/event-stream";
+import { mcpEvidenceLabel } from "../../lib/mcp";
 import { formatDateTime } from "../../lib/datetime";
 import { DirectoryEvidence } from "../directory-evidence";
 import { ResourceIdentityEvidence } from "../resource-identity-evidence";
@@ -23,7 +24,7 @@ function Body({ node, onEvent, onInvestigate }: { node: AgentNode; onEvent: (row
     <div className="border-b border-border p-6 pr-12"><p className="mb-2 text-[10px] font-bold uppercase tracking-widest text-primary">Agent estate · {eventLabel(node.kind)}</p><div className="flex items-center gap-3">{logo ? <Image src={logo} alt="" width={36} height={36} unoptimized className="size-9 shrink-0 rounded-lg bg-white object-contain p-1"/> : null}<DrawerTitle>{node.label}</DrawerTitle></div><DrawerDescription className="mt-2 text-xs">{node.hint}. Relationships below are supported by the listed source observations.</DrawerDescription></div>
     <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
       <div className="grid grid-cols-3 gap-2">{[[Bot, stats.agents, "Agents"], [Laptop, stats.devices, "Identified devices"], [Users, stats.people, "Source identities"]].map(([Icon, value, label]) => { const Symbol = Icon as typeof Bot; return <div key={String(label)} className="rounded-lg border border-border bg-card p-3"><Symbol className="mb-2 size-4 text-primary"/><p className="font-semibold">{String(value)}</p><p className="text-[11px] text-muted-foreground">{String(label)}</p></div>; })}</div>
-      <p className="text-xs leading-relaxed text-muted-foreground">{stats.events} loaded events. Provider and model authorization comes from AI Registry. An observed process or client hint does not by itself identify an AI agent. Device ownership does not establish who made a request.</p>
+      <p className="text-xs leading-relaxed text-muted-foreground">{stats.events} loaded events. Provider, model and MCP authorization comes from AI Registry. An observed process or client hint does not by itself identify an AI agent. Device ownership does not establish who made a request.</p>
       <h3 className="text-sm font-semibold">Source evidence</h3>
       {node.paths.slice(0, limit).map(path => {
         const { row, identity } = path, e = row.event;
@@ -40,6 +41,7 @@ function Body({ node, onEvent, onInvestigate }: { node: AgentNode; onEvent: (row
             <Field label="Device" value={e.actor?.hostname ?? identity?.device.hostname ?? "Not reported"}/><Field label="Source IP" value={sourceAddresses(e).join(", ") || "Not reported"}/>
             <Field label="Agent" value={e.agent?.name ?? "Not identified"}/><Field label="Agent evidence" value={e.agent?.attribution_basis ?? e.agent?.attribution_confidence}/>
             <Field label="Process" value={process ?? "Not reported"}/><Field label="Process evidence" value={e.process?.executable ? "Observed by source" : process ? "Correlated by native process identity" : undefined}/><Field label="Client hint" value={e.actor?.request_client?.name}/>
+            <Field label="MCP server" value={e.mcp?.server_name}/><Field label="MCP tool" value={e.mcp?.tool_name}/><Field label="MCP evidence" value={e.mcp ? mcpEvidenceLabel(e.mcp.evidence) : undefined}/>
             <Field label="Destination" value={eventDestination(e) ?? "Not reported"}/><Field label={isConfiguration(path) ? "Configured model" : "Reported model"} value={e.service?.declared_model_id ?? "Not reported"}/>
           </dl>
           <DirectoryEvidence directory={identity?.directory}/>

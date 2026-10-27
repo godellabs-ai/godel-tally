@@ -576,6 +576,10 @@ fn match_runtime(
     let mut matches = BTreeSet::new();
     let mut matched_images = BTreeSet::new();
     for image in images {
+        if let Some(entry) = crate::mcp::match_image(image) {
+            matches.insert(entry.id.as_str());
+            matched_images.insert(image.as_str());
+        }
         let normalized = image.to_ascii_lowercase();
         if normalized.contains("ollama/ollama") {
             matches.insert("runtime.ollama");

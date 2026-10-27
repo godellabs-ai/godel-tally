@@ -166,7 +166,7 @@ export interface AuditResponse {
 }
 export type AuditEvent = AuditResponse["items"][number];
 
-export type ImportAdapter = "openai_agents" | "claude_agents" | "gemini_agents" | "defender_stream" | "servicenow_agents" | "n8n_agents" | "nextdns" | "cloudflare_gateway" | "zscaler" | "palo_alto" | "aws_managed_ai" | "azure_openai" | "azure_ai_foundry" | "gcp_vertex_ai" | "aws_cloud_flow" | "aws_network_mapping" | "azure_cloud_flow" | "azure_network_mapping" | "gcp_cloud_flow" | "gcp_network_mapping" | "cloudflare_casb" | "kubernetes_api" | "litellm" | "cloudflare_ai_gateway";
+export type ImportAdapter = "cloudflare_mcp" | "kong_mcp" | "mcpx" | "docker_mcp" | "openai_agents" | "claude_agents" | "gemini_agents" | "defender_stream" | "servicenow_agents" | "n8n_agents" | "nextdns" | "cloudflare_gateway" | "zscaler" | "palo_alto" | "aws_managed_ai" | "azure_openai" | "azure_ai_foundry" | "gcp_vertex_ai" | "aws_cloud_flow" | "aws_network_mapping" | "azure_cloud_flow" | "azure_network_mapping" | "gcp_cloud_flow" | "gcp_network_mapping" | "cloudflare_casb" | "kubernetes_api" | "litellm" | "cloudflare_ai_gateway";
 export interface ImportPreviewResponse {
   descriptor: { connector_type: string; display_name: string; source_vendor: string; source_product: string; transport: string; required_permissions: string[]; requested_fields: string[]; prohibited_fields: string[]; privacy_contract: string };
   records_read: number;

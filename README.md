@@ -27,6 +27,12 @@ what is sanctioned, what needs review, and which source supplied the evidence.
 
 The standalone overview now uses an expandable [agent estate map](docs/agent-estate-map.md), with source evidence and device correlation alongside the findings table.
 
+[Passive MCP discovery](docs/mcp-discovery.md) adds a dedicated **AI Registry → MCP** tab,
+server decisions with tool overrides, and MCP server/tool nodes on the canvas. Existing
+proxy, EDR and Kubernetes evidence is matched against a dated 177-server catalog;
+Cloudflare MCP Portal, Kong and MCPX logs plus Docker configuration projections supply
+additional metadata through imports or the existing authenticated collector receiver.
+
 ## What can you answer?
 
 | Question | What Tally gives you |

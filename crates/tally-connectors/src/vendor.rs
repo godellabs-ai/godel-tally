@@ -1425,6 +1425,7 @@ fn normalize_cloudflare_http(
     let source_record_id = validate_record_id(record.request_id.as_deref(), row)?;
     let (ai_request_evaluated, ai_request, declared_model_id) =
         ai_request_signature(record.url.as_deref(), None, None);
+    let mcp_url = record.url.as_deref().map(str::to_owned);
     let safe = SafeRecord {
         request_client,
         observed_at,
@@ -1454,12 +1455,10 @@ fn normalize_cloudflare_http(
         ai_request_evaluated,
         declared_model_id: declared_model_id.as_deref(),
     };
-    Ok(Some(observation_from_safe(
-        &safe,
-        config,
-        connector_type,
-        ObservationKind::HttpMetadata,
-    )?))
+    let mut observation =
+        observation_from_safe(&safe, config, connector_type, ObservationKind::HttpMetadata)?;
+    crate::mcp::enrich_url(&mut observation, mcp_url.as_deref());
+    Ok(Some(observation))
 }
 
 #[derive(Debug, Deserialize)]
@@ -1613,6 +1612,7 @@ fn normalize_zscaler(
         .filter(|value| !value.trim().is_empty())
         .map(|value| config.pseudonymization_key.pseudonym("device", value));
     let source_record_id = validate_record_id(record.record_id.as_deref(), row)?;
+    let mcp_url = record.url.as_deref().map(str::to_owned);
     let safe = SafeRecord {
         request_client,
         observed_at,
@@ -1642,12 +1642,14 @@ fn normalize_zscaler(
         ai_request_evaluated,
         declared_model_id: declared_model_id.as_deref(),
     };
-    Ok(Some(observation_from_safe(
+    let mut observation = observation_from_safe(
         &safe,
         config,
         "zscaler_zia_nss_web_v1",
         ObservationKind::HttpMetadata,
-    )?))
+    )?;
+    crate::mcp::enrich_url(&mut observation, mcp_url.as_deref());
+    Ok(Some(observation))
 }
 
 #[derive(Debug, Deserialize)]
@@ -1765,6 +1767,7 @@ fn normalize_palo_alto(
     row: usize,
     config: &VendorImportConfig,
 ) -> Result<Option<Observation>, VendorImportError> {
+    let mcp_url = record.url.clone();
     let request_client = record
         .user_agent
         .as_deref()
@@ -1859,7 +1862,7 @@ fn normalize_palo_alto(
         ai_request_evaluated,
         declared_model_id: declared_model_id.as_deref(),
     };
-    Ok(Some(observation_from_safe(
+    let mut observation = observation_from_safe(
         &safe,
         config,
         "palo_alto_strata_https_v1",
@@ -1868,7 +1871,9 @@ fn normalize_palo_alto(
         } else {
             ObservationKind::NetworkFlow
         },
-    )?))
+    )?;
+    crate::mcp::enrich_url(&mut observation, mcp_url.as_deref());
+    Ok(Some(observation))
 }
 
 fn palo_source_identity(record: &PaloAltoRecord) -> Option<(String, IdentitySubjectKind)> {
@@ -2326,7 +2331,7 @@ fn ai_model_from_object(object: &serde_json::Map<String, serde_json::Value>) -> 
         .map(str::to_owned)
 }
 
-fn recognized_email(value: &str) -> Option<String> {
+pub(crate) fn recognized_email(value: &str) -> Option<String> {
     let value = value.trim().to_ascii_lowercase();
     let (local, domain) = value.split_once('@')?;
     if value.len() > 254

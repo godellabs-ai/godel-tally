@@ -28,6 +28,16 @@
     "kind": {
       "$ref": "#/$defs/ObservationKind"
     },
+    "mcp": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/McpObservation"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "network": {
       "$ref": "#/$defs/NetworkObservation"
     },
@@ -784,6 +794,92 @@
         }
       },
       "additionalProperties": false
+    },
+    "McpEvidence": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "configuration",
+            "process_signature",
+            "protocol",
+            "tool_listed",
+            "tool_call"
+          ]
+        },
+        {
+          "description": "DNS/SNI contact with a dedicated catalog host. Does not confirm MCP or a tool call.",
+          "type": "string",
+          "const": "catalog_contact"
+        },
+        {
+          "description": "A path-shaped hint from proxy telemetry; MCP has not been confirmed.",
+          "type": "string",
+          "const": "path_heuristic"
+        },
+        {
+          "description": "Source rejected the request before dispatch. It does not prove tool execution.",
+          "type": "string",
+          "const": "tool_denied"
+        }
+      ]
+    },
+    "McpMethod": {
+      "type": "string",
+      "enum": [
+        "initialize",
+        "server/discover",
+        "tools/list",
+        "tools/call",
+        "resources/list",
+        "resources/read",
+        "prompts/list",
+        "prompts/get",
+        "notifications/initialized"
+      ]
+    },
+    "McpObservation": {
+      "type": "object",
+      "properties": {
+        "catalog_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "evidence": {
+          "$ref": "#/$defs/McpEvidence"
+        },
+        "method": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/McpMethod"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "server_key": {
+          "description": "Canonical catalog ID, or an installation-local pseudonym for an unknown server.",
+          "type": "string"
+        },
+        "server_name": {
+          "type": "string"
+        },
+        "tool_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "server_key",
+        "server_name",
+        "evidence"
+      ]
     },
     "NetworkObservation": {
       "type": "object",

@@ -1,6 +1,7 @@
 import { eventDestination, eventLabel, eventPerson, eventStatus, unique, type EventIdentityContext, type EventObservation, type EventRow, type EventStreamResponse } from "./event-stream";
+import { mcpEvidenceLabel } from "./mcp";
 
-export type AgentNodeKind = "organisation" | "surface" | "person" | "identity" | "device" | "workload" | "agent" | "client" | "process" | "unknown" | "mcp" | "destination";
+export type AgentNodeKind = "organisation" | "surface" | "person" | "identity" | "device" | "workload" | "agent" | "client" | "process" | "unknown" | "mcp" | "tool" | "destination";
 export interface AgentPath {
   id: string; row: EventRow; identity?: EventIdentityContext;
   nodes: Array<{ key: string; kind: AgentNodeKind; label: string; hint: string; associated?: boolean }>;
@@ -12,7 +13,7 @@ export interface AgentNode {
 }
 const key = (...values: (string | undefined)[]) => JSON.stringify(values);
 const discoveryKinds = new Set(["cloud_resource", "saas_capability", "kubernetes_resource", "scan_fingerprint", "registry_pull", "network_mapping"]);
-const configuredEvent = (event: EventObservation) => discoveryKinds.has(event.kind) || event.agent?.state === "declared" || event.agent?.kind === "mcp_config";
+const configuredEvent = (event: EventObservation) => discoveryKinds.has(event.kind) || event.mcp?.evidence === "configuration" || event.agent?.state === "declared" || event.agent?.kind === "mcp_config";
 export const isConfiguration = (path: AgentPath) => configuredEvent(path.row.event);
 export const identityLabel = (identity: NonNullable<AgentPath["row"]["event"]["actor"]>["identity"] | null) => identity?.email ?? identity?.display_label ?? identity?.source_subject;
 
@@ -28,7 +29,7 @@ export function agentIdentityEvidence(event: EventObservation) {
 }
 
 /** Each path comes from ONE observation. Finding summaries are never multiplied into relationships. */
-export function agentPaths(data: Pick<EventStreamResponse, "items" | "findings" | "sources" | "identities">): AgentPath[] {
+export function agentPaths(data: Pick<EventStreamResponse, "items" | "findings" | "sources" | "identities" | "mcp_decisions">): AgentPath[] {
   const findings = new Map<string, EventRow["findings"]>();
   for (const finding of data.findings) findings.set(finding.observation_id, [...(findings.get(finding.observation_id) ?? []), finding]);
   const sources = new Map(data.sources.map(source => [source.connector_id, source.label]));
@@ -36,7 +37,7 @@ export function agentPaths(data: Pick<EventStreamResponse, "items" | "findings" 
     const source = event.connector.instance_id;
     const scope = key(source, event.saas?.tenant_key, event.cloud?.account_key);
     const identity = data.identities?.[event.observation_id];
-    const row: EventRow = { event, findings: findings.get(event.observation_id) ?? [], connector: sources.get(source) ?? eventLabel(event.connector.connector_type) };
+    const row: EventRow = { event, findings: findings.get(event.observation_id) ?? [], connector: sources.get(source) ?? eventLabel(event.connector.connector_type), mcp: data.mcp_decisions?.[event.observation_id] };
     const nodes: AgentPath["nodes"] = [{ key: "organisation", kind: "organisation", label: "AI estate", hint: "Connected evidence" }];
     const cloud = Boolean(event.cloud?.provider) || event.kind === "kubernetes_resource";
     const saas = !cloud && (event.kind === "saas_capability" || Boolean(event.saas?.application_key));
@@ -78,7 +79,7 @@ export function agentPaths(data: Pick<EventStreamResponse, "items" | "findings" 
     }
     const correlatedProcess = identity?.process?.status === "correlated" ? identity.process.process?.executable : undefined;
     const process = event.process?.executable ?? correlatedProcess;
-    const mcp = ["mcp_server", "mcp_config"].includes(event.agent?.kind ?? "");
+    const mcp = Boolean(event.mcp) || ["mcp_server", "mcp_config"].includes(event.agent?.kind ?? "");
     const agent = mcp ? undefined : event.agent?.name;
     const client = event.actor?.request_client?.name;
     const agentKey = event.agent?.key ?? agent;
@@ -89,7 +90,8 @@ export function agentPaths(data: Pick<EventStreamResponse, "items" | "findings" 
     const parentAgentId = event.agent?.parent_key ? key(location, event.agent.parent_key) : undefined;
     if (parentAgentId) nodes.push({ key: scopedNodeKey("agent", event.agent!.parent_key), kind: "agent", label: event.agent!.parent_name ?? "Parent agent", hint: "Source-reported parent agent" });
     if (!mcp || !parentAgentId) nodes.push({ key: scopedNodeKey(agent ? "agent" : process ? "process" : client ? "client" : "unknown", agentKey ?? process ?? client ?? "unknown"), kind: agent ? "agent" : process ? "process" : client ? "client" : "unknown", label: agent ?? process ?? (client ? eventLabel(client) : "Unknown agent"), hint: agent ? configuredEvent(event) ? "Configured agent" : "Identified agent" : process ? correlatedProcess && !event.process?.executable ? "Correlated process" : "Observed process" : client ? "Client hint · source reported" : "Agent not reported" });
-    if (mcp) nodes.push({ key: scopedNodeKey("mcp", event.agent?.key ?? event.agent?.name), kind: "mcp", label: event.agent?.name ?? "MCP server", hint: event.agent?.kind === "mcp_config" ? "Configured MCP server" : "Observed MCP connection" });
+    if (mcp) nodes.push({ key: scopedNodeKey("mcp", event.mcp?.server_key ?? event.agent?.key ?? event.agent?.name), kind: "mcp", label: event.mcp?.server_name ?? event.agent?.name ?? "MCP server", hint: event.mcp ? mcpEvidenceLabel(event.mcp.evidence) : event.agent?.kind === "mcp_config" ? "MCP configuration file · server not identified" : "MCP source hint" });
+    if (event.mcp?.tool_name) nodes.push({ key: scopedNodeKey("mcp-tool", event.mcp.server_key, event.mcp.tool_name), kind: "tool", label: event.mcp.tool_name, hint: mcpEvidenceLabel(event.mcp.evidence) });
     const destination = eventDestination(event);
     // A configured model is displayed as configuration; a vendor domain never proves a model.
     const model = event.service?.declared_model_id;
@@ -129,7 +131,7 @@ export function searchAgentPaths(paths: AgentPath[], query: string) {
 export function flattenAgentTree(root: AgentNode): AgentNode[] { return [root, ...root.children.flatMap(flattenAgentTree)]; }
 export interface PositionedAgentNode { node: AgentNode; x: number; y: number; hidden: number }
 export function agentColumns(nodes: PositionedAgentNode[]) {
-  const labels: Record<AgentNodeKind, string> = { organisation: "ORGANISATION", surface: "PLATFORM", person: "PERSON", identity: "IDENTITY", device: "DEVICE", workload: "WORKLOAD", agent: "AGENT", client: "CLIENT", process: "PROCESS", unknown: "AGENT", mcp: "MCP", destination: "DESTINATION" };
+  const labels: Record<AgentNodeKind, string> = { organisation: "ORGANISATION", surface: "PLATFORM", person: "PERSON", identity: "IDENTITY", device: "DEVICE", workload: "WORKLOAD", agent: "AGENT", client: "CLIENT", process: "PROCESS", unknown: "AGENT", mcp: "MCP SERVER", tool: "MCP TOOL", destination: "DESTINATION" };
   const columns = new Map<number, Set<string>>();
   for (const { node, x } of nodes) {
     const column = columns.get(x) ?? new Set<string>();

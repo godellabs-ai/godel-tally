@@ -162,7 +162,7 @@ const GOVERNANCE_FINDINGS_SQL: &str = r"
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations/postgres");
 
 /// Latest `PostgreSQL` schema version understood by this Tally binary.
-pub const POSTGRES_MIGRATION_HEAD: i64 = 18;
+pub const POSTGRES_MIGRATION_HEAD: i64 = 19;
 
 const RELATIONSHIP_JSON_SELECT: &str = r"
     SELECT jsonb_build_object(
@@ -850,6 +850,10 @@ impl PostgresStore {
             (
                 "estate_reviews",
                 "SELECT jsonb_build_array(entity_id,sanctioned,flagged,updated_at)::text FROM tally_estate_reviews WHERE installation_id=$1 ORDER BY entity_id",
+            ),
+            (
+                "mcp_decisions",
+                "SELECT jsonb_build_array(server_key,tool_name,sanctioned,updated_at)::text FROM tally_mcp_decisions WHERE installation_id=$1 ORDER BY server_key,tool_name",
             ),
             (
                 "audit_records",
@@ -1947,6 +1951,7 @@ impl PostgresStore {
             "DELETE FROM identity_corrections WHERE installation_id=$1",
             "DELETE FROM identity_replay_jobs WHERE installation_id=$1",
             "DELETE FROM identity_enrichments WHERE installation_id=$1",
+            "DELETE FROM tally_mcp_decisions WHERE installation_id=$1",
         ] {
             sqlx::query(statement)
                 .bind(installation_id)
@@ -6482,6 +6487,7 @@ impl PostgresStore {
                 (SELECT count(*) FROM ai_providers WHERE sanctioned IS DISTINCT FROM (catalog AND tally_default_provider_sanction(key)))
                 + (SELECT count(*) FROM ai_models WHERE sanctioned IS DISTINCT FROM (catalog AND tally_default_provider_sanction((SELECT key FROM ai_providers WHERE provider_id = ai_models.owner_provider_id))))
                 + (SELECT count(*) FROM tally_estate_reviews WHERE installation_id=$1 AND (sanctioned IS NOT NULL OR flagged))
+                + (SELECT count(*) FROM tally_mcp_decisions WHERE installation_id=$1)
             ",
         )
         .bind(installation)
@@ -6605,6 +6611,9 @@ impl PostgresStore {
                     .rows_affected();
         }
         if all || scopes.iter().any(|scope| scope == "registry_sanctions") {
+            sqlx::query("DELETE FROM tally_mcp_decisions WHERE installation_id=$3 AND ($1::boolean OR updated_at < $2)")
+                .bind(before.is_none()).bind(cutoff).bind(installation)
+                .execute(&mut *transaction).await?;
             sqlx::query("DELETE FROM tally_estate_reviews WHERE installation_id=$3 AND ($1::boolean OR updated_at < $2)")
                 .bind(before.is_none())
                 .bind(cutoff)

@@ -47,6 +47,12 @@ pub struct EstateDetail {
     pub model_providers: Option<Vec<String>>,
     pub evidence_sources: Option<Vec<String>>,
     pub additional_source_ips: Option<Vec<String>>,
+    #[serde(default)]
+    pub mcp_server_key: Option<String>,
+    #[serde(default)]
+    pub mcp_tool_name: Option<String>,
+    #[serde(default)]
+    pub mcp_evidence: Option<tally_core::McpEvidence>,
 }
 
 /// Deterministic identities never join people using an IP address. An Entra object ID is used
@@ -112,14 +118,38 @@ pub fn project(observation: &Observation) -> Vec<EstateRecord> {
             None,
         )
     });
-    let runtime = agent.key.as_deref().map(|key| {
-        graph.node(
-            agent.kind.as_deref().unwrap_or("agent"),
-            key,
-            agent.name.as_deref().unwrap_or("AI agent"),
-            None,
-        )
-    });
+    let runtime = observation
+        .mcp
+        .as_ref()
+        .map(|mcp| {
+            graph.node(
+                "mcp_server",
+                &mcp.server_key,
+                &mcp.server_name,
+                mcp.catalog_id.as_deref(),
+            )
+        })
+        .or_else(|| {
+            agent.key.as_deref().map(|key| {
+                graph.node(
+                    agent.kind.as_deref().unwrap_or("agent"),
+                    key,
+                    agent.name.as_deref().unwrap_or("AI agent"),
+                    None,
+                )
+            })
+        });
+    if let (Some(server), Some(mcp)) = (runtime, observation.mcp.as_ref())
+        && let Some(tool) = &mcp.tool_name
+    {
+        let tool_id = graph.node(
+            "mcp_tool",
+            &format!("{}:{tool}", mcp.server_key),
+            tool,
+            mcp.catalog_id.as_deref(),
+        );
+        graph.edge(server, tool_id, "exposes");
+    }
     let cloud_runtime =
         if runtime.is_none() && observation.cloud.resource_kind == Some(CloudResourceKind::Agent) {
             observation
@@ -143,7 +173,7 @@ pub fn project(observation: &Observation) -> Vec<EstateRecord> {
         graph.edge(
             parent,
             child,
-            if agent.kind.as_deref() == Some("mcp_server") {
+            if observation.mcp.is_some() || agent.kind.as_deref() == Some("mcp_server") {
                 "calls"
             } else {
                 "spawns"
@@ -331,6 +361,9 @@ impl Projection<'_> {
                     .map(|ip| ip.as_str().to_owned())
                     .collect(),
             ),
+            mcp_server_key: o.mcp.as_ref().map(|mcp| mcp.server_key.clone()),
+            mcp_tool_name: o.mcp.as_ref().and_then(|mcp| mcp.tool_name.clone()),
+            mcp_evidence: o.mcp.as_ref().map(|mcp| mcp.evidence),
             ..EstateDetail::default()
         }
     }
@@ -350,6 +383,9 @@ impl Projection<'_> {
         kind.clone_into(&mut detail.kind);
         detail.name = name.chars().take(256).collect();
         detail.registry_entry_id = registry.map(str::to_owned);
+        if kind == "mcp_server" {
+            detail.mcp_tool_name = None;
+        }
         self.push(id, "node", detail);
         id
     }

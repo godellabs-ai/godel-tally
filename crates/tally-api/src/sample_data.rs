@@ -51,6 +51,10 @@ pub(crate) struct RemoveSampleDataRequest {
 
 fn sample_descriptors() -> Vec<ConnectorDescriptor> {
     let adapters = [
+        ImportAdapterInput::CloudflareMcp,
+        ImportAdapterInput::KongMcp,
+        ImportAdapterInput::Mcpx,
+        ImportAdapterInput::DockerMcp,
         ImportAdapterInput::IruInventory,
         ImportAdapterInput::AddigyInventory,
         ImportAdapterInput::IntuneInventory,
@@ -194,6 +198,85 @@ impl SamplePlan {
     }
 }
 
+fn mcp_sample_observations(
+    plan: &SamplePlan,
+    installation: Uuid,
+    descriptor: &ConnectorDescriptor,
+    connector: Uuid,
+) -> Option<Vec<Observation>> {
+    use tally_connectors::{
+        Cursor, PseudonymizationKey, VendorImportConfig,
+        mcp::{McpSource, import_mcp_json},
+    };
+    let (source, input): (_, &[u8]) = match descriptor.connector_type.as_str() {
+        "cloudflare_mcp_portal_v1" => (
+            McpSource::Cloudflare,
+            include_bytes!("../../../testing/fixtures/mcp/cloudflare.ndjson"),
+        ),
+        "kong_mcp_audit_v1" => (
+            McpSource::Kong,
+            include_bytes!("../../../testing/fixtures/mcp/kong.ndjson"),
+        ),
+        "mcpx_audit_v1" => (
+            McpSource::Mcpx,
+            include_bytes!("../../../testing/fixtures/mcp/mcpx.ndjson"),
+        ),
+        "docker_mcp_inventory_v1" => (
+            McpSource::Docker,
+            include_bytes!("../../../testing/fixtures/mcp/docker.ndjson"),
+        ),
+        _ => return None,
+    };
+    let ns = format!("sample.{}", plan.dataset_id.simple());
+    let key = Sha256::digest(plan.dataset_id.as_bytes());
+    let config = VendorImportConfig {
+        installation_id: installation,
+        connector_instance_id: connector,
+        implementation_version: descriptor.implementation_version.clone(),
+        source_lineage_id: Some(ns.clone()),
+        received_at: plan
+            .created_at
+            .max("2026-10-27T12:00:00Z".parse().expect("fixture time")),
+        checkpoint: Cursor("evaluation".into()),
+        pseudonymization_key: PseudonymizationKey::new(&key).expect("digest key"),
+    };
+    let mut observations = import_mcp_json(input, source, &config)
+        .expect("checked MCP fixture")
+        .batch
+        .observations;
+    for (index, observation) in observations.iter_mut().enumerate() {
+        observation.observation_id = plan.id(&format!("mcp:{connector}:{index}"));
+        observation.observed_at = plan.created_at
+            - chrono::Duration::minutes(i64::try_from(index).expect("bounded fixture"));
+        observation.received_at = observation.observed_at;
+        let mcp = observation.mcp.as_mut().expect("MCP fixture metadata");
+        // Synthetic inventory must never share keys or policies with real catalog discoveries.
+        mcp.server_key = format!("{ns}.{}", mcp.server_key);
+        mcp.catalog_id = None;
+        if observation.destination.host.is_some() {
+            observation.destination.host = Some(
+                Hostname::parse(&format!(
+                    "mcp-{}.northstar.example",
+                    plan.dataset_id.simple()
+                ))
+                .expect("private evaluation host"),
+            );
+        }
+        if let Some(identity) = &mut observation.actor.identity {
+            identity.subject_key = format!("{ns}.mcp-user");
+            identity.email = Some(format!(
+                "mcp-user@{}.northstar.example",
+                plan.dataset_id.simple()
+            ));
+        }
+        observation.source = EvidenceReceipt::ExternalPointer {
+            source_record_id: format!("sample:{}", observation.observation_id),
+            location_hint: Some(format!("{} / Evaluation", descriptor.display_name)),
+        };
+    }
+    Some(observations)
+}
+
 #[allow(clippy::too_many_lines)] // The manifest is deliberately assembled together for auditable ownership.
 fn build_plan(installation: Uuid, created_at: DateTime<Utc>) -> SamplePlan {
     let mut plan = SamplePlan {
@@ -244,6 +327,12 @@ fn build_plan(installation: Uuid, created_at: DateTime<Utc>) -> SamplePlan {
             "records_read":3,"accepted":3,"ignored":0,"rejected":0,"deduplicated":0,"batch_id":batch,"redaction_digest":digest}));
         plan.push("ingestion_batches", serde_json::json!({"batch_id":batch,"connector_instance_id":connector,"installation_id":installation,
             "batch_digest":digest,"observation_count":3,"checkpoint":timestamp.timestamp().to_string(),"status":"completed","accepted_at":timestamp,"completed_at":timestamp}));
+        if let Some(observations) =
+            mcp_sample_observations(&plan, installation, &descriptor, connector)
+        {
+            plan.observations.extend(observations);
+            continue;
+        }
         for scenario in 0..3 {
             let key = format!("{index}:{scenario}");
             let observation_id = plan.id(&format!("observation:{key}"));
@@ -1031,6 +1120,7 @@ mod tests {
             "device",
             "agent",
             "mcp_server",
+            "mcp_tool",
             "mcp_config",
             "workload",
             "model",
@@ -1094,6 +1184,15 @@ mod tests {
                 continue;
             }
 
+            if let Some(mcp) = &o.mcp {
+                assert!(mcp.is_valid());
+                assert!(mcp.server_key.starts_with("sample."));
+                assert!(mcp.catalog_id.is_none());
+                assert!(o.service.vendor_application_id.is_none());
+                assert!(o.service.declared_model_id.is_none());
+                assert!(!o.service.ai_request);
+                continue;
+            }
             assert!(!o.agent.name.as_deref().unwrap().contains("Sample"));
             if let Some(workload) = &o.workload.workload_name {
                 assert!(!workload.contains("sample"));

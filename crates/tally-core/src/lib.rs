@@ -13,7 +13,9 @@ mod attribution;
 mod claim;
 mod entity;
 mod integration;
+mod mcp;
 mod observation;
+pub use mcp::{McpEvidence, McpMethod, McpObservation, valid_mcp_identifier};
 
 pub use attribution::{
     AttributionConflict, AttributionConflictStatus, AttributionConflictType,

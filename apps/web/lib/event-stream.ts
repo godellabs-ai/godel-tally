@@ -1,4 +1,5 @@
 import { formatDateTime } from "./datetime";
+import type { McpDecision } from "./mcp";
 export interface EventWorkload {
   namespace_name?: string; workload_name?: string; workload_kind?: string; runtime_image?: string;
 }
@@ -21,6 +22,7 @@ export interface EventObservation {
   process?: { executable?: string; pid?: string; unique_id?: string; started_at?: string; parent_executable?: string; parent_pid?: string; parent_unique_id?: string };
   inventory?: { user_role?: string; device_key_kind?: string };
   agent?: { key?: string; name?: string; platform?: string; kind?: string; state?: string; process_id?: string; parent_key?: string; parent_name?: string; identity_kind?: string; attribution_confidence?: string; attribution_basis?: string };
+  mcp?: { server_key: string; server_name: string; catalog_id?: string; evidence: string; method?: string; tool_name?: string };
   saas?: { tenant_key?: string; application_key?: string; capability_state?: string; sanction_status?: string };
   outcome?: { action?: string; result?: string; response_code?: string };
   source?: { type: string; source_record_id?: string; probe_id?: string };
@@ -48,6 +50,7 @@ export interface EventStreamResponse {
   sources: Array<{ connector_id: string; label: string }>;
   findings: EventFindingContext[];
   identities?: Record<string, EventIdentityContext>;
+  mcp_decisions?: Record<string, McpDecision>;
 }
 export interface DirectoryContext {
   status: "matched" | "ambiguous"; basis: string; scope: "current_directory_profile"; request_actor_inferred: false;
@@ -72,7 +75,7 @@ export interface ResourceIdentityContext {
     observed_at: string; valid_until: string; directory?: DirectoryContext | null;
   }>;
 }
-export interface EventRow { event: EventObservation; findings: EventFindingContext[]; connector: string }
+export interface EventRow { event: EventObservation; findings: EventFindingContext[]; connector: string; mcp?: McpDecision }
 export const eventKinds = ["agent_activity", "dns_query", "http_metadata", "network_flow", "network_mapping", "scan_fingerprint", "cloud_resource", "cloud_usage", "saas_capability", "kubernetes_resource", "registry_pull", "connector_health"];
 const labels: Record<string, string> = {
   authorization_queue: "Authorization Queue",
@@ -88,19 +91,21 @@ const labels: Record<string, string> = {
 };
 export const eventLabel = (value: string) => labels[value] ?? value.replaceAll("_", " ").replace(/^./, char => char.toUpperCase());
 export const unique = (values: (string | undefined | null)[]) => [...new Set(values.filter((value): value is string => Boolean(value)))];
-export const eventStatus = (row: EventRow): EventStatus => row.findings.some(f => f.status === "unsanctioned") ? "unsanctioned" : !row.findings.length || row.findings.some(f => f.status === "authorization_queue") ? "authorization_queue" : "sanctioned";
+export const eventStatus = (row: EventRow): EventStatus => row.event.mcp ? row.mcp?.sanctioned == null ? "authorization_queue" : row.mcp.sanctioned ? "sanctioned" : "unsanctioned" : row.findings.some(f => f.status === "unsanctioned") ? "unsanctioned" : !row.findings.length || row.findings.some(f => f.status === "authorization_queue") ? "authorization_queue" : "sanctioned";
 export const eventPerson = (event: EventObservation) => event.actor?.identity?.email ?? event.actor?.identity?.source_subject ?? event.actor?.identity?.display_label;
 export const sourceAddresses = (event: EventObservation) => unique([event.actor?.source_ip, ...(event.actor?.additional_source_ips ?? [])]);
 export const eventDestination = (event: EventObservation) => event.destination?.host ?? event.service?.tls_server_name ?? event.destination?.ip;
-export const eventProviders = (row: EventRow) => unique(row.findings.map(f => f.provider.name));
-export const eventModels = (row: EventRow) => row.event.kind === "network_flow" && !row.event.service?.declared_model_id ? [] : unique([...row.findings.map(f => f.model?.name), ...(!row.findings.some(f => f.model) ? [row.event.service?.declared_model_id] : [])]);
+export const eventProviders = (row: EventRow) => row.event.mcp ? [row.event.mcp.server_name] : unique(row.findings.map(f => f.provider.name));
+export const eventModels = (row: EventRow) => row.event.mcp || row.event.kind === "network_flow" && !row.event.service?.declared_model_id ? [] : unique([...row.findings.map(f => f.model?.name), ...(!row.findings.some(f => f.model) ? [row.event.service?.declared_model_id] : [])]);
 export function eventActivity(row: EventRow) {
   const event = row.event;
+  if (event.mcp) return ({ tool_call: "MCP tool call", tool_denied: "MCP tool request denied", tool_listed: "MCP tool advertised", configuration: "MCP configuration", process_signature: "MCP process observed", catalog_contact: "MCP catalog contact", path_heuristic: "Possible MCP contact", protocol: "MCP protocol activity" }[event.mcp.evidence] ?? "MCP evidence");
   if (["cloud_resource", "kubernetes_resource", "scan_fingerprint", "saas_capability", "network_mapping", "registry_pull", "connector_health"].includes(event.kind)) return eventLabel(event.kind);
   if (event.service?.ai_request || row.findings.some(f => f.evidence_kind === "ai_usage")) return "AI request";
   return eventLabel(event.kind);
 }
 export function authorizationReason(row: EventRow) {
+  if (row.event.mcp) return `MCP authorization ${row.mcp?.decision_source === "tool_override" ? "uses a tool override" : "inherits the server decision"} in AI Registry → MCP. ${eventStatus(row) === "authorization_queue" ? "An admin decision is required." : "Tally records this decision; the external gateway enforces access."}`;
   const rejected = unique(row.findings.flatMap(f => [f.provider.sanctioned === false ? f.provider.name : null, f.model?.sanctioned === false ? f.model.name : null]));
   if (rejected.length) return `${rejected.join(", ")} ${rejected.length === 1 ? "is" : "are"} marked unsanctioned in AI Registry.`;
   if (!row.findings.length) return "This event has no linked provider or model decision yet. Review the destination and source evidence to identify the AI service.";
@@ -115,6 +120,7 @@ export function eventHandoff(row: EventRow) {
     `AI provider: ${eventProviders(row).join(", ") || "Not identified"}`, `Model: ${eventModels(row).join(", ") || "Not reported"}`,
     `Destination: ${eventDestination(e) ?? "Not reported"}${e.destination?.port ? `:${e.destination.port}` : ""}`,
     `Activity: ${eventActivity(row)}`, `Connector: ${row.connector}`, `Source action: ${e.outcome?.action ?? "Not reported"}`,
+    ...(e.mcp ? [`MCP server: ${e.mcp.server_name}`, `MCP tool: ${e.mcp.tool_name ?? "Not reported"}`, `MCP evidence: ${eventLabel(e.mcp.evidence)}`] : []),
     `Source result: ${e.outcome?.result ?? "Not reported"}`, `Event ID: ${e.observation_id}`,
     ...(e.source?.source_record_id ? [`Source record ID: ${e.source.source_record_id}`] : []),
     "Review with the device, network, or application owner. Enforcement is performed in the external system.",

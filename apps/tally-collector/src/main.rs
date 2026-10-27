@@ -533,6 +533,10 @@ struct ReceiverArgs {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum VendorAdapter {
+    CloudflareMcp,
+    KongMcp,
+    Mcpx,
+    DockerMcp,
     IruInventory,
     AddigyInventory,
     IntuneInventory,
@@ -590,6 +594,10 @@ enum VendorAdapter {
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
 enum PushAdapter {
+    CloudflareMcp,
+    KongMcp,
+    Mcpx,
+    DockerMcp,
     DefenderStream,
     CloudflareGateway,
     Zscaler,
@@ -599,6 +607,10 @@ enum PushAdapter {
 impl PushAdapter {
     const fn vendor(self) -> VendorAdapter {
         match self {
+            Self::CloudflareMcp => VendorAdapter::CloudflareMcp,
+            Self::KongMcp => VendorAdapter::KongMcp,
+            Self::Mcpx => VendorAdapter::Mcpx,
+            Self::DockerMcp => VendorAdapter::DockerMcp,
             Self::DefenderStream => VendorAdapter::DefenderStream,
             Self::CloudflareGateway => VendorAdapter::CloudflareGateway,
             Self::Zscaler => VendorAdapter::Zscaler,
@@ -608,8 +620,18 @@ impl PushAdapter {
 }
 
 impl VendorAdapter {
+    const fn is_mcp(self) -> bool {
+        matches!(
+            self,
+            Self::CloudflareMcp | Self::KongMcp | Self::Mcpx | Self::DockerMcp
+        )
+    }
     const fn key(self) -> &'static str {
         match self {
+            Self::CloudflareMcp => "cloudflare_mcp",
+            Self::KongMcp => "kong_mcp",
+            Self::Mcpx => "mcpx",
+            Self::DockerMcp => "docker_mcp",
             Self::IruInventory => "iru_inventory",
             Self::AddigyInventory => "addigy_inventory",
             Self::IntuneInventory => "intune_inventory",
@@ -668,6 +690,10 @@ impl VendorAdapter {
 
     fn from_key(value: &str) -> Option<Self> {
         match value {
+            "cloudflare_mcp" => Some(Self::CloudflareMcp),
+            "kong_mcp" => Some(Self::KongMcp),
+            "mcpx" => Some(Self::Mcpx),
+            "docker_mcp" => Some(Self::DockerMcp),
             "iru_inventory" => Some(Self::IruInventory),
             "addigy_inventory" => Some(Self::AddigyInventory),
             "intune_inventory" => Some(Self::IntuneInventory),
@@ -727,6 +753,10 @@ impl VendorAdapter {
 
     fn descriptor(self) -> ConnectorDescriptor {
         match self {
+            Self::CloudflareMcp => tally_connectors::mcp::McpSource::Cloudflare.descriptor(),
+            Self::KongMcp => tally_connectors::mcp::McpSource::Kong.descriptor(),
+            Self::Mcpx => tally_connectors::mcp::McpSource::Mcpx.descriptor(),
+            Self::DockerMcp => tally_connectors::mcp::McpSource::Docker.descriptor(),
             Self::IruInventory => tally_connectors::MdmProvider::Iru.descriptor(),
             Self::AddigyInventory => tally_connectors::MdmProvider::Addigy.descriptor(),
             Self::IntuneInventory => tally_connectors::MdmProvider::Intune.descriptor(),
@@ -786,6 +816,30 @@ impl VendorAdapter {
     #[allow(clippy::too_many_lines)] // Keep provider dispatch a flat, auditable table.
     fn normalize(self, input: &[u8], config: &VendorImportConfig) -> Result<VendorImportOutcome> {
         match self {
+            Self::CloudflareMcp => tally_connectors::mcp::import_mcp_json(
+                input,
+                tally_connectors::mcp::McpSource::Cloudflare,
+                config,
+            )
+            .map_err(Into::into),
+            Self::KongMcp => tally_connectors::mcp::import_mcp_json(
+                input,
+                tally_connectors::mcp::McpSource::Kong,
+                config,
+            )
+            .map_err(Into::into),
+            Self::Mcpx => tally_connectors::mcp::import_mcp_json(
+                input,
+                tally_connectors::mcp::McpSource::Mcpx,
+                config,
+            )
+            .map_err(Into::into),
+            Self::DockerMcp => tally_connectors::mcp::import_mcp_json(
+                input,
+                tally_connectors::mcp::McpSource::Docker,
+                config,
+            )
+            .map_err(Into::into),
             Self::DefenderStream => {
                 tally_connectors::import_defender_stream_json(input, config).map_err(Into::into)
             }
@@ -2610,21 +2664,34 @@ async fn receive_push(
         return Ok(StatusCode::NO_CONTENT);
     }
     let received_at = Utc::now();
-    let provisional = state
-        .adapter
-        .normalize(
-            &input,
-            &VendorImportConfig {
-                installation_id: state.installation_id,
-                connector_instance_id: state.connector_instance_id,
-                implementation_version: env!("CARGO_PKG_VERSION").to_owned(),
-                source_lineage_id: Some(state.source_lineage_id.clone()),
-                received_at,
-                checkpoint: Cursor("push-preview-v1".into()),
-                pseudonymization_key: state.pseudonymization_key.clone(),
-            },
-        )
-        .map_err(|_| ReceiverFailure::PayloadInvalid)?;
+    let provisional = match state.adapter.normalize(
+        &input,
+        &VendorImportConfig {
+            installation_id: state.installation_id,
+            connector_instance_id: state.connector_instance_id,
+            implementation_version: env!("CARGO_PKG_VERSION").to_owned(),
+            source_lineage_id: Some(state.source_lineage_id.clone()),
+            received_at,
+            checkpoint: Cursor("push-preview-v1".into()),
+            pseudonymization_key: state.pseudonymization_key.clone(),
+        },
+    ) {
+        Ok(outcome) => outcome,
+        Err(error)
+            if state.adapter.is_mcp()
+                && error
+                    .downcast_ref::<tally_connectors::VendorImportError>()
+                    .is_some_and(|error| {
+                        matches!(
+                            error,
+                            tally_connectors::VendorImportError::NoAcceptedRecords
+                        )
+                    }) =>
+        {
+            return Ok(StatusCode::NO_CONTENT);
+        }
+        Err(_) => return Err(ReceiverFailure::PayloadInvalid),
+    };
     let expected_canonical_digest = provisional.batch.receipt.canonical_digest.clone();
     drop(provisional);
     let checkpoint = format!("canonical:{expected_canonical_digest}");
@@ -6175,6 +6242,44 @@ mod tests {
         );
         assert!(!receiver_authorized(&headers, &expected));
         assert!(!format!("{:?}", ReceiverFailure::Unauthorized).contains("receiver-secret"));
+    }
+
+    #[tokio::test]
+    async fn mcp_receiver_authenticates_and_ignores_unrelated_audit_events() {
+        let authorization = "Bearer mcp-receiver-fixture";
+        let state = ReceiverState {
+            client: reqwest::Client::new(),
+            api_base: Url::parse("http://127.0.0.1:9/api/v1/tally/").unwrap(),
+            adapter: VendorAdapter::Mcpx,
+            installation_id: Uuid::nil(),
+            connector_instance_id: Uuid::from_u128(701),
+            source_lineage_id: "mcp-fixture".into(),
+            pseudonymization_key: PseudonymizationKey::new(&[7; 32]).unwrap(),
+            authorization_sha256: Sha256::digest(authorization.as_bytes()).into(),
+        };
+        let input = Bytes::from_static(br#"{"timestamp":"2026-10-26T10:00:00Z","eventType":"agent_permission_updated","payload":{"args":"PRIVATE_CANARY"}}"#);
+        assert!(matches!(
+            receive_push(State(state.clone()), HeaderMap::new(), input.clone()).await,
+            Err(ReceiverFailure::Unauthorized)
+        ));
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            reqwest::header::AUTHORIZATION,
+            HeaderValue::from_static(authorization),
+        );
+        assert_eq!(
+            receive_push(State(state), headers, input).await.unwrap(),
+            StatusCode::NO_CONTENT
+        );
+        for (adapter, key) in [
+            (VendorAdapter::CloudflareMcp, "cloudflare_mcp"),
+            (VendorAdapter::KongMcp, "kong_mcp"),
+            (VendorAdapter::Mcpx, "mcpx"),
+            (VendorAdapter::DockerMcp, "docker_mcp"),
+        ] {
+            assert!(adapter.is_mcp());
+            assert_eq!(VendorAdapter::from_key(key).unwrap().key(), key);
+        }
     }
 
     #[test]

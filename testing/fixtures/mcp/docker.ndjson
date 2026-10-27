@@ -1,0 +1,1 @@
+{"schema_version":"docker_mcp_inventory_v1","observed_at":"2026-10-26T10:00:04Z","server":"playwright","image":"mcp/playwright:latest","tools":["browser_navigate","browser_click"],"env":{"API_KEY":"MCP_SECRET_CANARY"}}

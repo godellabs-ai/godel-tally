@@ -3,25 +3,23 @@
 import {
   Brain,
   Briefcase,
-  Check,
   Cloud,
   Cpu,
   ImageIcon,
-  LoaderCircle,
   Network,
+  Plug,
   Server,
   SlidersHorizontal,
   Terminal,
-  X,
   type LucideIcon,
 } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
+import { McpRegistryWorkspace } from "./mcp-registry";
+import { RegistrySelectionActions, SANCTION_OPTIONS, SanctionSwitch } from "./registry-controls";
 import { CustomTable, type Column } from "@/components/ui/custom-table";
 import { SearchableDropdown } from "@/components/ui/searchable-dropdown";
-import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import {
@@ -53,13 +51,6 @@ const PROVIDER_TABS: Array<{
   { value: "inference_server", label: "Inference servers", icon: Server },
 ];
 
-const SANCTION_OPTIONS = [
-  { value: "all", label: "All sanction statuses" },
-  { value: "sanctioned", label: "Sanctioned" },
-  { value: "unsanctioned", label: "Unsanctioned" },
-  { value: "undecided", label: "Authorization Queue" },
-];
-
 const CAPABILITY_OPTIONS = [
   { value: "all", label: "All capabilities" },
   { value: "image_generation", label: "Image generation" },
@@ -77,9 +68,11 @@ export function RegistryWorkspace({
   onChanged,
   extensions = [],
   enforcementAvailable = false,
+  initialTab = "direct_provider",
 }: {
   initialProviders: RegistryProvider[];
   initialModels: RegistryModel[];
+  initialTab?: string;
   /** Reviewed hostnames, keyed by provider key. */
   providerDomains?: Record<string, string[]>;
   canWrite?: boolean;
@@ -91,7 +84,7 @@ export function RegistryWorkspace({
 }) {
   const [providers, setProviders] = useState(initialProviders);
   const [models, setModels] = useState(initialModels);
-  const [tab, setTab] = useState<RegistryTab>("direct_provider");
+  const [tab, setTab] = useState<RegistryTab>(initialTab);
   const [query, setQuery] = useState("");
   const [sanctionFilter, setSanctionFilter] = useState<SanctionFilter>("all");
   const [capability, setCapability] = useState("all");
@@ -400,13 +393,14 @@ export function RegistryWorkspace({
                 {extension.label}
               </TabsTrigger>
             ))}
+            <TabsTrigger value="mcp" className="group h-auto flex-none shrink-0 whitespace-nowrap gap-1.5 rounded-md px-3.5 py-1.5 text-xs font-semibold text-muted-foreground transition-all duration-150 hover:bg-muted/70 hover:text-foreground data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-xs dark:data-[state=active]:border-transparent dark:data-[state=active]:bg-primary dark:data-[state=active]:text-primary-foreground cursor-pointer"><Plug className="size-3.5"/>MCP</TabsTrigger>
           </TabsList>
         </div>
 
-        <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
+        {tab !== "mcp" ? <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
           Providers and models start unsanctioned, except for the enterprise provider defaults.
           Sanction decisions can be changed below.
-        </p>
+        </p> : null}
 
         {/* Action Notice */}
         {notice ? (
@@ -421,7 +415,8 @@ export function RegistryWorkspace({
             {extension.content}
           </TabsContent>
         ))}
-        {tab !== "models" && !extensionValues.has(tab) ? (
+        <TabsContent value="mcp" className="mt-4"><McpRegistryWorkspace canWrite={canWrite}/></TabsContent>
+        {tab !== "models" && tab !== "mcp" && !extensionValues.has(tab) ? (
           <TabsContent value={tab} className="mt-4">
             {providerDomains ? (
               <p role="note" className="mb-3 rounded-lg border border-border bg-muted/25 px-4 py-3 text-xs leading-relaxed text-muted-foreground">
@@ -468,29 +463,12 @@ export function RegistryWorkspace({
               emptyStateDescription="Try adjusting your search query or sanction status."
               filters={
                 canWrite && selected.size > 0 ? (
-                  <div className="flex flex-1 items-center justify-between gap-3">
-                    <span className="text-xs font-bold text-primary">{selected.size} providers selected</span>
-                    <div className="flex items-center gap-2">
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={pending}
-                        onClick={() => void apply(selectedList, true)}
-                        className="h-8 gap-1.5 text-xs font-bold text-emerald-600 dark:text-emerald-400"
-                      >
-                        <Check className="size-3.5" /> Sanction selected
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={pending}
-                        onClick={() => void apply(selectedList, false)}
-                        className="h-8 gap-1.5 text-xs font-bold text-red-600 dark:text-red-400"
-                      >
-                        <X className="size-3.5" /> Unsanction selected
-                      </Button>
-                    </div>
-                  </div>
+                  <RegistrySelectionActions
+                    count={selected.size}
+                    itemsName="providers"
+                    pending={pending}
+                    onApply={(sanctioned) => void apply(selectedList, sanctioned)}
+                  />
                 ) : (
                   <div className="flex flex-wrap items-center gap-2">
                     <div className="w-48">
@@ -557,29 +535,12 @@ export function RegistryWorkspace({
             emptyStateDescription="Try adjusting your search query, capabilities filter, or sanction status."
             filters={
               canWrite && selected.size > 0 ? (
-                <div className="flex flex-1 items-center justify-between gap-3">
-                  <span className="text-xs font-bold text-primary">{selected.size} models selected</span>
-                  <div className="flex items-center gap-2">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={pending}
-                      onClick={() => void apply(selectedList, true)}
-                      className="h-8 gap-1.5 text-xs font-bold text-emerald-600 dark:text-emerald-400"
-                    >
-                      <Check className="size-3.5" /> Sanction selected
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={pending}
-                      onClick={() => void apply(selectedList, false)}
-                      className="h-8 gap-1.5 text-xs font-bold text-red-600 dark:text-red-400"
-                    >
-                      <X className="size-3.5" /> Unsanction selected
-                    </Button>
-                  </div>
-                </div>
+                <RegistrySelectionActions
+                  count={selected.size}
+                  itemsName="models"
+                  pending={pending}
+                  onApply={(sanctioned) => void apply(selectedList, sanctioned)}
+                />
               ) : (
                 <div className="flex flex-wrap items-center gap-2">
                   <div className="w-48">
@@ -625,37 +586,6 @@ export function RegistryWorkspace({
           />
         </TabsContent>
       </Tabs>
-    </div>
-  );
-}
-
-function SanctionSwitch({
-  sanctioned,
-  pending,
-  readOnly,
-  onChange,
-}: {
-  sanctioned: boolean | null;
-  pending: boolean;
-  readOnly: boolean;
-  onChange: (value: boolean) => void;
-}) {
-  return (
-    <div className="flex min-w-[160px] items-center justify-end gap-2">
-      {!readOnly ? (
-        <Switch
-          checked={sanctioned === true}
-          disabled={pending}
-          onCheckedChange={onChange}
-          aria-label={`Mark ${sanctioned === true ? "unsanctioned" : "sanctioned"}`}
-        />
-      ) : null}
-      <Badge
-        variant={sanctioned === true ? "success" : sanctioned === false ? "destructive" : "warning"}
-        className="min-w-[92px] justify-center"
-      >
-        {pending ? <LoaderCircle className="size-3 animate-spin" /> : sanctioned === true ? "Sanctioned" : sanctioned === false ? "Unsanctioned" : "Undecided"}
-      </Badge>
     </div>
   );
 }

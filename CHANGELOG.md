@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add passive MCP server/tool discovery, a dated catalog covering 100 packaged servers by Docker pulls plus 77 remote servers, dedicated MCP registry controls, inherited server decisions with tool overrides, and matching Authorization Queue filters and canvas nodes. Add Cloudflare MCP Portal, Kong and MCPX log adapters plus Docker configuration projections for file and continuous collector ingestion. Preserve content-free evidence and label fixtures separately from live gateway verification.
+
 ## [0.1.6] - 2026-10-27
 
 - Continue Tally-to-Gate upgrades across newer, older, equal, and unknown database schema versions. Initialize Gate's own schema, transfer compatible data, and report skipped records and incomplete account or registry transfers without blocking cutover. Retain source data and the full backup; registration, credentials, TLS, and service health checks remain required.

@@ -40,6 +40,8 @@ pub struct Observation {
     pub process: ProcessObservation,
     #[serde(default, skip_serializing_if = "InventoryObservation::is_empty")]
     pub inventory: InventoryObservation,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp: Option<crate::McpObservation>,
     pub source: EvidenceReceipt,
 }
 
@@ -70,6 +72,7 @@ impl Observation {
             agent: AgentObservation::default(),
             process: ProcessObservation::default(),
             inventory: InventoryObservation::default(),
+            mcp: None,
             source,
         }
     }
