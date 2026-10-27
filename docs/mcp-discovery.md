@@ -60,9 +60,12 @@ MCPX consumer tag is not treated as a human identity.
 | Lunar.dev MCPX audit logs | Native JSONL `tool_used` and `target_server_added` | Docker/Kubernetes MCP proxy. Arguments are discarded. Consumer tags are recognized client hints only. Aggregate Prometheus counters cannot identify individual calls or users. |
 | Docker MCP Gateway | `docker_mcp_inventory_v1` metadata projection of existing configuration | Workstations and containers. This is configuration import, not an undocumented native audit-log adapter or a tool execution detector. |
 
-These adapters are fixture verified. No customer gateway credentials or live gateway
-were supplied, so compatibility with an actual deployment still needs a sanitized live
-export. Version-specific fields outside these contracts are discarded, not guessed.
+All four adapters have fixture coverage. [Local gateway verification](mcp-local-verification.md)
+also exercised MCPX 0.4.55 native audit ingestion and Docker MCP Gateway's remote-server
+mode with configuration projections. Kong 3.14.0.16 passed ordinary proxy traffic, but
+its native MCP plugin requires an AI license and remains unverified. Cloudflare MCP
+Portal still needs a real account/export. Version-specific fields outside these
+contracts are discarded, not guessed.
 
 Primary references:
 
