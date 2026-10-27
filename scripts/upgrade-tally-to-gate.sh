@@ -259,74 +259,82 @@ EOF
 }
 tally_count() { tally_query "SELECT count(*) FROM $1"; }
 gate_count() { compose_gate exec -T postgres psql -U ggate -d ggate -Atc "SELECT count(*) FROM $1"; }
+transfer_warning() {
+    if ! grep -Fxq -- "$*" "$state_dir/migration_warning" 2>/dev/null; then
+        printf '%s\n' "$*" >> "$state_dir/migration_warning"
+        chmod 600 "$state_dir/migration_warning"
+        progress "$*"
+    fi
+    echo "WARNING: $*"
+}
 check_migration_versions() {
     local source_head gate_head warning
-    source_head="$(tally_query 'SELECT max(version) FROM _sqlx_migrations WHERE success')"
+    source_head="$(tally_query 'SELECT max(version) FROM _sqlx_migrations WHERE success' 2>/dev/null || true)"
     gate_head="$(cat "$(read_record gate_dir)/console-config/tally-schema-head.txt" 2>/dev/null || true)"
     record source_schema_head "$source_head"
     record gate_schema_head "$gate_head"
     rm -f "$state_dir/migration_warning"
     if [[ ! "$source_head" =~ ^[0-9]+$ ]] || [[ ! "$gate_head" =~ ^[0-9]+$ ]]; then
-        fail "Cannot verify Tally/Gate schema compatibility. Use a Gate release that publishes its supported Tally schema head."
-    fi
-    if [ "$source_head" -ge 13 ] && [ "$gate_head" -lt 13 ]; then
-        fail "This Gate release does not support Tally attribution/inventory schema 13. Use a Gate release containing the new Tally migrations before retrying. Tally writers have not been paused."
-    fi
-
-    if [[ ! "$source_head" =~ ^[0-9]+$ ]] || [[ ! "$gate_head" =~ ^[0-9]+$ ]]; then
-        warning="PostgreSQL migration versions could not be compared; continuing with best-effort data transfer."
+        warning="Database schema version information is unavailable. Data transfer will continue."
     elif [ "$source_head" = "$gate_head" ]; then
         echo "Tally schema version $source_head matches the Gate release"
         progress "Tally schema matches the Gate release"
         return 0
     else
-        warning="PostgreSQL migrations differ (Tally $source_head, Gate $gate_head); continuing with best-effort data transfer."
+        warning="Database schema versions differ (Tally $source_head, Gate $gate_head). Data transfer will continue."
     fi
-    record migration_warning "$warning"
-    echo "WARNING: $warning"
-    progress "$warning"
+    transfer_warning "$warning"
 }
-prepare_imported_migration_ledger() {
-    local source_head gate_head
-    source_head="$(read_record source_schema_head)"
-    gate_head="$(read_record gate_schema_head)"
-    # Older Tally dumps are upgraded by Gate's normal migrator. For newer dumps,
-    # SQLx rejects versions absent from Gate's bundle even if its schema works.
-    # Archive only those successful entries in the restored Gate copy. Never
-    # clear the ledger or change checksums, tables, or the source Tally database.
-    [[ "$source_head" =~ ^[0-9]+$ ]] && [[ "$gate_head" =~ ^[0-9]+$ ]] || return 0
-    [ "$source_head" -gt "$gate_head" ] || return 0
-    progress "Preserving newer Tally migration history in the Gate copy"
-    compose_gate exec -T postgres psql -U ggate -d ggate -v ON_ERROR_STOP=1 -q <<SQL
-BEGIN;
-LOCK TABLE _sqlx_migrations IN ACCESS EXCLUSIVE MODE;
-CREATE TABLE IF NOT EXISTS tally_upgrade_newer_migrations
-    (LIKE _sqlx_migrations INCLUDING ALL);
-WITH newer AS (
-    DELETE FROM _sqlx_migrations WHERE version > $gate_head AND success RETURNING *
-)
-INSERT INTO tally_upgrade_newer_migrations SELECT * FROM newer;
-COMMIT;
-SQL
-    progress "Newer Tally tables and data retained; Gate will validate its supported migrations"
+restore_tally_data() {
+    local table selected=0 toc="$state_dir/data-import.toc"
+    local restore=(exec -T postgres pg_restore -U ggate -d ggate --data-only --no-owner --no-acl)
+    # Gate owns its schema and migration history. Restore data only, continuing
+    # after incompatible tables, columns, constraints or rows. A failed COPY can
+    # skip a whole table; the original full backup remains available for recovery.
+    if ! compose_gate exec -T postgres pg_restore --list < "$1" > "$toc" 2> "$state_dir/data-import.log"; then
+        transfer_warning "The Tally backup could not be read for data transfer. Details: data-import.log."
+        return 0
+    fi
+    # pg_restore has no table-exclusion flag. Select table data and sequences
+    # from the archive's TOC, excluding both migration ledgers and upgrade state.
+    while IFS= read -r table; do
+        restore+=(--table="$table")
+        selected=$((selected + 1))
+    done < <(awk '
+        $4 == "TABLE" && $5 == "DATA" && $7 != "_sqlx_migrations" && $7 != "schema_migrations" && $7 !~ /^tally_upgrade_/ { print $7 }
+        $4 == "SEQUENCE" && $5 == "SET" && $7 !~ /^tally_upgrade_/ { print $7 }
+    ' "$toc")
+    if [ "$selected" = 0 ]; then
+        transfer_warning "The Tally backup contains no transferable table data."
+        return 0
+    fi
+    if ! compose_gate "${restore[@]}" < "$1" > "$state_dir/data-import.log" 2>&1; then
+        transfer_warning "Some Tally data was not transferred. The upgrade will continue. See data-import.log for details."
+    fi
 }
 import_users() {
     local unsupported
-    unsupported="$(compose_gate exec -T postgres psql -U ggate -d ggate -Atc '
-        SELECT count(*) FROM tally_auth_users WHERE password_hash IS NULL')"
-    [ "$unsupported" = 0 ] || fail "A Tally account has no password. Send it a password link from Users, then retry the upgrade"
+    if ! unsupported="$(compose_gate exec -T postgres psql -U ggate -d ggate -Atc '
+        SELECT count(*) FROM tally_auth_users WHERE password_hash IS NULL')"; then
+        transfer_warning "Tally accounts could not be read; continuing without importing accounts."
+        return 0
+    fi
+    if [ "$unsupported" != 0 ]; then
+        transfer_warning "Some Tally accounts have no password; account import was skipped. Set up accounts in Gate."
+        return 0
+    fi
     if ! (umask 077; compose_gate exec -T postgres psql -U ggate -d ggate \
         -v ON_ERROR_STOP=1 -q < "$root/scripts/import-tally-users-to-gate.sql" \
         > "$state_dir/user-import.log" 2>&1); then
-        fail "Gate user import failed; inspect $state_dir/user-import.log on the host"
+        transfer_warning "Tally account import was incomplete; set up missing accounts in Gate. Details: user-import.log."
     fi
 }
 verify_users() {
     local source target mismatched receipt
-    source="$(gate_count tally_auth_users)"
-    target="$(compose_gate exec -T postgres psql -U ggate -d ggate -Atc '
-        SELECT count(*) FROM tally_auth_users a JOIN users g ON g.id = a.user_id')"
-    mismatched="$(compose_gate exec -T postgres psql -U ggate -d ggate -Atc '
+    if ! source="$(gate_count tally_auth_users)" \
+        || ! target="$(compose_gate exec -T postgres psql -U ggate -d ggate -Atc '
+        SELECT count(*) FROM tally_auth_users a JOIN users g ON g.id = a.user_id')" \
+        || ! mismatched="$(compose_gate exec -T postgres psql -U ggate -d ggate -Atc '
         SELECT count(*) FROM tally_auth_users a
         LEFT JOIN users g ON g.id = a.user_id
         LEFT JOIN roles r ON r.id = g.role_id
@@ -334,9 +342,14 @@ verify_users() {
            OR g.password_hash IS DISTINCT FROM a.password_hash
            OR g.is_active IS DISTINCT FROM (a.disabled_at IS NULL)
            OR r.name IS DISTINCT FROM
-              (CASE a.role WHEN '\''admin'\'' THEN '\''super_admin'\'' ELSE '\''member'\'' END)')"
-    [ "$source" = "$target" ] && [ "$mismatched" = 0 ] \
-        || fail "Gate IAM user verification failed: $target of $source accounts present, $mismatched mismatched"
+              (CASE a.role WHEN '\''admin'\'' THEN '\''super_admin'\'' ELSE '\''member'\'' END)')"; then
+        transfer_warning "Transferred Tally accounts could not be verified; review accounts in Gate."
+        return 0
+    fi
+    if [ "$source" != "$target" ] || [ "$mismatched" != 0 ]; then
+        transfer_warning "Gate IAM account transfer is incomplete: $target of $source accounts present, $mismatched mismatched."
+        return 0
+    fi
     receipt="$state_dir/verification.txt"
     if [ -f "$receipt" ]; then
         grep -v '^tally_users=' "$receipt" > "$receipt.tmp" || true
@@ -350,30 +363,42 @@ reconcile_registry() {
     if ! (umask 077; compose_gate exec -T postgres psql -U ggate -d ggate \
         -v ON_ERROR_STOP=1 -q < "$root/scripts/import-tally-registry-to-gate.sql" \
         > "$state_dir/registry-import.log" 2>&1); then
-        fail "Gate registry reconciliation failed; inspect $state_dir/registry-import.log on the host"
+        transfer_warning "Tally registry decisions were not fully reconciled; review them in Gate. Details: registry-import.log."
     fi
 }
 verify_registry() {
     local table source_rows gate_rows missing source_count cursor_decision cursor_match
     for table in ai_providers ai_models; do
-        source_rows="$(tally_query \
-            "SELECT key, COALESCE(sanctioned::text, 'null') FROM $table")"
-        gate_rows="$(compose_gate exec -T postgres psql -U ggate -d ggate -Atc \
-            "SELECT key, COALESCE(sanctioned::text, 'null') FROM $table")"
+        if ! source_rows="$(tally_query \
+            "SELECT key, COALESCE(sanctioned::text, 'null') FROM $table")" \
+            || ! gate_rows="$(compose_gate exec -T postgres psql -U ggate -d ggate -Atc \
+            "SELECT key, COALESCE(sanctioned::text, 'null') FROM $table")" \
+            || ! source_count="$(tally_count "$table")"; then
+            transfer_warning "$table registry decisions could not be compared; review them in Gate."
+            continue
+        fi
         missing="$(LC_ALL=C comm -23 \
             <(printf '%s\n' "$source_rows" | LC_ALL=C sort) \
             <(printf '%s\n' "$gate_rows" | LC_ALL=C sort) | wc -l | tr -d ' ')"
-        [ "$missing" = 0 ] || fail "$table registry decisions differ between Tally and Gate ($missing missing or changed)"
-        source_count="$(tally_count "$table")"
+        if [ "$missing" != 0 ]; then
+            transfer_warning "$table registry decisions differ between Tally and Gate ($missing missing or changed)."
+            continue
+        fi
         printf '%s=%s\n' "$table" "$source_count" >> "$state_dir/verification.txt"
         echo "Verified $table registry decisions: $source_count entries"
     done
-    cursor_decision="$(compose_gate exec -T postgres psql -U ggate -d ggate -Atc \
-        "SELECT COALESCE(sanctioned::text, 'null') FROM ai_providers WHERE key = 'cursor'")"
+    if ! cursor_decision="$(compose_gate exec -T postgres psql -U ggate -d ggate -Atc \
+        "SELECT COALESCE(sanctioned::text, 'null') FROM ai_providers WHERE key = 'cursor'")"; then
+        transfer_warning "The transferred Cursor registry decision could not be verified."
+        return 0
+    fi
     if [ "$cursor_decision" != null ]; then
-        cursor_match="$(compose_gate exec -T postgres psql -U ggate -d ggate -Atc \
-            "SELECT count(*) FROM ai_providers p JOIN ai_agent_registry a ON a.agent_key = p.key WHERE p.key = 'cursor' AND a.sanctioned IS NOT DISTINCT FROM p.sanctioned")"
-        [ "$cursor_match" = 1 ] || fail "Gate Cursor coding-agent decision does not match the Tally provider decision"
+        if ! cursor_match="$(compose_gate exec -T postgres psql -U ggate -d ggate -Atc \
+            "SELECT count(*) FROM ai_providers p JOIN ai_agent_registry a ON a.agent_key = p.key WHERE p.key = 'cursor' AND a.sanctioned IS NOT DISTINCT FROM p.sanctioned")" \
+            || [ "$cursor_match" != 1 ]; then
+            transfer_warning "Gate Cursor coding-agent decision does not match the Tally provider decision."
+            return 0
+        fi
         printf 'cursor_agent_decision=verified\n' >> "$state_dir/verification.txt"
     fi
 }
@@ -386,15 +411,14 @@ verify_counts() {
         printf 'tally_schema_head=%s\ngate_schema_head=%s\n' \
             "$(read_record source_schema_head)" "$(read_record gate_schema_head)" >> "$state_dir/verification.txt"
     fi
-    local source_head tables
-    tables=(installations connector_states connector_jobs connector_runs ingestion_batches findings finding_observations endpoint_hosts endpoint_users audit_log)
-    source_head="$(cat "$state_dir/source_schema_head" 2>/dev/null || printf '0')"
-    if [[ "$source_head" =~ ^[0-9]+$ ]] && [ "$source_head" -ge 13 ]; then
-        tables+=(finding_activity finding_activity_revisions identity_facts identity_device_aliases endpoint_process_facts inventory_source_presence inventory_sync_status inventory_presence_events identity_links identity_corrections identity_replay_jobs identity_enrichments)
-    fi
+    local tables
+    tables=(installations connector_states connector_jobs connector_runs ingestion_batches findings finding_observations endpoint_hosts endpoint_users audit_log
+        finding_activity finding_activity_revisions identity_facts identity_device_aliases endpoint_process_facts inventory_source_presence inventory_sync_status inventory_presence_events identity_links identity_corrections identity_replay_jobs identity_enrichments)
     for table in "${tables[@]}"; do
-        source="$(tally_count "$table")"
-        target="$(gate_count "$table")"
+        if ! source="$(tally_count "$table")" || ! target="$(gate_count "$table")"; then
+            transfer_warning "$table is unavailable in Tally or Gate; skipping its data check."
+            continue
+        fi
         # Gate's worker is already running during preparation and can add runs,
         # audit records and findings. Verify the copied identities in both phases.
         case "$table" in
@@ -422,33 +446,35 @@ verify_counts() {
 
         esac
         # Process substitutions do not propagate a failed database query. Stage
-        # each key stream separately so an unavailable database cannot pass.
+        # each key stream separately so a failed check is reported as a warning.
         if ! tally_query "SELECT ($key)::text FROM $table" \
             | LC_ALL=C sort > "$keys_dir/tally"; then
-            rm -rf -- "$keys_dir"
-            fail "could not read Tally $table primary keys"
+            transfer_warning "Could not read Tally $table primary keys; skipping its data check."
+            continue
         fi
         if ! compose_gate exec -T postgres psql -U ggate -d ggate -Atc "SELECT ($key)::text FROM $table" \
             | LC_ALL=C sort > "$keys_dir/gate"; then
-            rm -rf -- "$keys_dir"
-            fail "could not read Gate $table primary keys"
+            transfer_warning "Could not read Gate $table primary keys; skipping its data check."
+            continue
         fi
         missing="$(LC_ALL=C comm -23 "$keys_dir/tally" "$keys_dir/gate" | wc -l | tr -d ' ')"
         if [ "$missing" != 0 ]; then
-            rm -rf -- "$keys_dir"
-            fail "$table is missing $missing copied Tally rows in Gate"
+            transfer_warning "$table is missing $missing copied Tally rows in Gate."
+            continue
         fi
         if [ "$target" -lt "$source" ]; then
-            rm -rf -- "$keys_dir"
-            fail "$table row count is lower in Gate: Tally $source, Gate $target"
+            transfer_warning "$table row count is lower in Gate: Tally $source, Gate $target."
+            continue
         fi
         echo "Verified $table: $source Tally rows present in $target Gate rows"
         printf '%s=%s\n' "$table" "$source" >> "$state_dir/verification.txt"
     done
     rm -rf -- "$keys_dir"
-    source="$(tally_count tally_auth_users)"
-    target="$(gate_count tally_auth_users)"
-    [ "$source" = "$target" ] || fail "Tally authentication user count differs: Tally $source, Gate $target"
+    if ! source="$(tally_count tally_auth_users)" || ! target="$(gate_count tally_auth_users)"; then
+        transfer_warning "Tally authentication user counts could not be compared."
+    elif [ "$source" != "$target" ]; then
+        transfer_warning "Tally authentication user count differs: Tally $source, Gate $target."
+    fi
     verify_users
     verify_registry
 }
@@ -646,9 +672,8 @@ if [ "$phase" = prepare ]; then
     record status staging
     progress "Starting the Gate import database"
     # The installer normally mounts Gate SQL into Postgres's first-boot init directory.
-    # Gate migration 042 references Tally tables, which do not exist until the dump is
-    # restored. Stage an empty database; the Gate worker applies Tally then Gate
-    # migrations in order when the full stack starts after the import.
+    # Gate migration 042 references Tally tables. Stage an empty database, then
+    # let Gate's worker apply its own Tally and Gate migrations before data import.
     empty_initdb="$staging_dir/empty-initdb"
     mkdir -p "$empty_initdb"
     if GGATE_DB_MIGRATIONS_DIR="$empty_initdb" sh "$installer" --console-url "$temp_url" --tls-cert "$cert" --tls-key "$key" \
@@ -671,6 +696,15 @@ if [ "$phase" = prepare ]; then
 
     check_migration_versions
 
+    progress "Initializing the Gate database for data transfer"
+    set_gate_env GGATE_TALLY_MIGRATION_MODE 1
+    # Retain the staging PostgreSQL port while starting only the worker and its
+    # dependencies. Import mode keeps schedulers paused. Stop it before copying
+    # data so no application can read credentials until they are re-encrypted.
+    compose_gate -f docker-compose.yml -f docker-compose.tally-import.yml \
+        up -d --no-build --wait --wait-timeout 300 worker
+    compose_gate stop worker
+
     record status copying
     progress "Pausing Tally writers and saving a database backup"
     trap 'if [ -f "$state_dir/writers-paused" ]; then record status failed; resume_tally; fi' EXIT
@@ -690,11 +724,8 @@ if [ "$phase" = prepare ]; then
     record backup_sha256 "$(sha256_file "$backup")"
     echo "Tally backup saved and checksummed at $backup"
     progress "Tally database backup saved and checksummed"
-    compose_gate exec -T postgres dropdb -U ggate --if-exists --force ggate
-    compose_gate exec -T postgres createdb -U ggate ggate
-    compose_gate exec -T postgres pg_restore -U ggate -d ggate --no-owner --no-acl --exit-on-error < "$backup"
-    prepare_imported_migration_ledger
-    progress "Tally data restored to Gate PostgreSQL"
+    restore_tally_data "$backup"
+    progress "Tally data transfer completed"
     if [ "${TALLY_UPGRADE_EXECUTOR:-0}" = 1 ]; then
         gate_postgres="$(compose_gate ps -q postgres)"
         gate_network="$(docker inspect --format '{{range $name, $value := .NetworkSettings.Networks}}{{println $name}}{{end}}' "$gate_postgres" | head -n 1)"
@@ -712,15 +743,15 @@ if [ "$phase" = prepare ]; then
     progress "Gate services started on review HTTPS port $stage_port"
     progress "Importing standalone Tally accounts into Gate IAM"
     import_users
-    progress "Tally accounts imported into Gate IAM"
+    progress "Tally account import finished"
     progress "Reconciling Tally AI Registry decisions in Gate"
     reconcile_registry
     verify_url "$temp_url" "$cert"
     verify_counts
-    progress "Gate health and Tally record counts verified"
+    progress "Gate health verified and data transfer reviewed"
     record status ready_for_cutover
     trap - EXIT
-    echo "Gate is healthy at $temp_url and Tally data was copied. Tally remains read-only. Open Gate and review it before cutover."
+    echo "Gate is ready for review at $temp_url. Data transfer has completed. Review any transfer notices and the transferred data before cutover. Tally remains read-only."
 elif [ "$phase" = cutover ]; then
     [ "${1:-}" = "--final-url" ] || fail "expected --final-url URL"; final_url="${2:-}"; shift 2
     [ "${1:-}" = "--tls-cert" ] || fail "expected --tls-cert"; cert="${2:-}"; shift 2
@@ -759,7 +790,7 @@ elif [ "$phase" = cutover ]; then
     verify_url "$(read_record temp_url)" "$(read_record staging_cert)"
     progress "Re-checking copied Tally records before cutover"
     verify_counts
-    progress "Copied Tally records remain present in Gate"
+    progress "Data transfer review completed"
     gate_certs="$(read_record gate_dir)/certs"
     backup="$state_dir/cutover-review-backup"
     mkdir -p "$backup"
@@ -873,7 +904,7 @@ elif [ "$phase" = import-users ]; then
     import_users
     verify_users
     rm -f "$state_dir/failure_reason"
-    progress "Verified Tally accounts in live Gate IAM"
+    progress "Tally account import and checks completed; review any transfer warnings"
 elif [ "$phase" = cleanup ]; then
     [ "$(read_record status)" = gate_live ] \
         || fail "only a completed Gate upgrade can be cleaned"

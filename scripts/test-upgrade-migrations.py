@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise upgrade migration handling; optionally use a disposable Postgres container."""
+"""Exercise data transfer across database schema versions, optionally using disposable PostgreSQL."""
 import argparse
 import os
 from pathlib import Path
@@ -14,20 +14,7 @@ compose_tally() {
     [ "$TEST_CASE" != source-query-failed ] || return 1
     printf '%s\n' "$TEST_SOURCE_HEAD"
 }
-compose_gate() {
-    cat > "$state_dir/ledger.sql"
-    [ "$TEST_CASE" != archive-failed ]
-}
 check_migration_versions
-prepare_imported_migration_ledger
-'''
-postgres_fixture = r'''
-compose_tally() { shift 3; docker exec -i "$TEST_POSTGRES_CONTAINER" "$@"; }
-compose_gate() { shift 3; docker exec -i "$TEST_POSTGRES_CONTAINER" "$@"; }
-check_migration_versions
-compose_tally exec -T postgres pg_dump -Fc --no-owner -U tally tally > "$state_dir/backup.dump"
-compose_gate exec -T postgres pg_restore -U ggate -d ggate --no-owner --no-acl --exit-on-error < "$state_dir/backup.dump"
-prepare_imported_migration_ledger
 '''
 
 
@@ -42,9 +29,12 @@ def run_fixture(root, case, source_head, gate_head, body, **extra_env):
     (state / "gate_dir").write_text(str(gate))
     runner = root / "scripts/verify.sh"
     runner.write_text(definitions + body)
+    environment = {key: value for key, value in os.environ.items()
+                   if not key.startswith(("TALLY_", "PG"))}
     result = subprocess.run(
         ["bash", str(runner), "fixture"], capture_output=True, text=True,
-        env={**os.environ, "TALLY_UPGRADE_STATE_DIR": str(state.parent), "TEST_CASE": case,
+        env={**environment, "TALLY_UPGRADE_STATE_DIR": str(state.parent),
+             "TALLY_RUNTIME_MODE": "legacy", "TEST_CASE": case,
              "TEST_SOURCE_HEAD": source_head, **extra_env}, timeout=30,
     )
     return result, state
@@ -52,90 +42,126 @@ def run_fixture(root, case, source_head, gate_head, body, **extra_env):
 
 def check_versions():
     cases = [
-        ("equal", "18", "18", False, False, True),
-        ("inventory-target-too-old", "13", "12", False, False, False),
-        ("older", "16", "18", True, False, True),
-        ("newer", "18", "17", True, True, True),
-        ("missing-head", "18", None, False, False, False),
-        ("invalid-head", "18", "17; DROP TABLE findings", False, False, False),
-        ("empty-source-head", "", "18", False, False, False),
-        ("source-query-failed", "18", "17", False, False, False),
-        ("archive-failed", "18", "17", True, True, False),
+        ("equal", "18", "18", False),
+        ("inventory-target-too-old", "13", "12", True),
+        ("older", "16", "18", True),
+        ("newer", "18", "17", True),
+        ("missing-head", "18", None, True),
+        ("invalid-head", "18", "17; DROP TABLE findings", True),
+        ("empty-source-head", "", "18", True),
+        ("invalid-source-head", "unknown", "18", True),
+        ("source-query-failed", "18", "17", True),
     ]
     with tempfile.TemporaryDirectory(prefix="tally-upgrade-migrations-") as directory:
         root = Path(directory)
         (root / "scripts").mkdir()
-        for case, tally, gate, warning, archive, success in cases:
+        for case, tally, gate, warning in cases:
             result, state = run_fixture(root, case, tally, gate, fixture)
-            assert (result.returncode == 0) == success, result.stdout + result.stderr
+            assert result.returncode == 0, result.stdout + result.stderr
             assert (state / "migration_warning").exists() == warning, case
-            assert (state / "ledger.sql").exists() == archive, case
+            assert not (state / "failure_reason").exists(), case
             if warning:
-                assert "best-effort data transfer" in (state / "migration_warning").read_text()
-            if archive:
-                sql = (state / "ledger.sql").read_text()
-                assert "BEGIN;" in sql and "COMMIT;" in sql
-                assert f"WHERE version > {gate} AND success RETURNING *" in sql
-                assert "INSERT INTO tally_upgrade_newer_migrations SELECT * FROM newer" in sql
+                assert "Data transfer will continue." in (state / "migration_warning").read_text()
             print(f"PASS: {case}")
 
 
-def check_postgres(container):
-    def command(*args, input=None):
-        result = subprocess.run(["docker", "exec", "-i", container, *args],
-                                input=input, capture_output=True, text=True, timeout=30)
-        assert result.returncode == 0, result.stdout + result.stderr
-        return result.stdout.strip()
-
+def check_restore(command, environment):
     def query(db, sql):
-        return command("psql", "-U", db, "-d", db, "-At", "-v", "ON_ERROR_STOP=1", input=sql)
+        return command("psql", "-U", db, "-d", db, "-AtX",
+                       "-v", "ON_ERROR_STOP=1", input=sql)
 
     query("postgres", """
         DO $$ BEGIN
             IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='tally') THEN CREATE ROLE tally LOGIN; END IF;
-            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='ggate') THEN CREATE ROLE ggate LOGIN; END IF;
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='ggate') THEN CREATE ROLE ggate LOGIN SUPERUSER; END IF;
         END $$;
     """)
-    with tempfile.TemporaryDirectory(prefix="tally-upgrade-postgres-") as directory:
+    with tempfile.TemporaryDirectory(prefix="tally-upgrade-restore-") as directory:
         root = Path(directory)
         (root / "scripts").mkdir()
-        for case, head in [("newer", "17"), ("equal", "18"), ("older", "19"), ("archive-conflict", "17")]:
-            for db in ["tally", "ggate"]:
+        for case, source_head, gate_head in [
+            ("equal", "18", "18"), ("newer", "18", "12"),
+            ("older", "12", "18"), ("unknown", "18", None),
+        ]:
+            for db in ("tally", "ggate"):
                 command("dropdb", "-U", "postgres", "--if-exists", db)
                 command("createdb", "-U", "postgres", "-O", db, db)
-            query("tally", """
-                CREATE TABLE _sqlx_migrations (
-                    version BIGINT PRIMARY KEY, description TEXT NOT NULL,
-                    installed_on TIMESTAMPTZ NOT NULL DEFAULT now(), success BOOLEAN NOT NULL,
-                    checksum BYTEA NOT NULL, execution_time BIGINT NOT NULL);
-                INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time)
-                    SELECT n, 'migration ' || n, n < 19, decode(repeat('ab', 48), 'hex'), 0
-                    FROM generate_series(0,19) n;
-                CREATE TABLE newer_tally_data (id INT PRIMARY KEY, value TEXT);
-                INSERT INTO newer_tally_data VALUES (1, 'retain this newer-schema record');
-            """)
-            if case == "archive-conflict":
-                query("tally", """
-                    CREATE TABLE tally_upgrade_newer_migrations (LIKE _sqlx_migrations INCLUDING ALL);
-                    INSERT INTO tally_upgrade_newer_migrations SELECT * FROM _sqlx_migrations WHERE version=18;
+            for db, head, checksum in [("tally", source_head, "ab"),
+                                       ("ggate", gate_head or "12", "cd")]:
+                query(db, f"""
+                    CREATE TABLE _sqlx_migrations (
+                        version BIGINT PRIMARY KEY, checksum TEXT NOT NULL, success BOOLEAN NOT NULL);
+                    INSERT INTO _sqlx_migrations VALUES ({head}, '{checksum}', true);
+                    CREATE TABLE schema_migrations (filename TEXT PRIMARY KEY);
+                    INSERT INTO schema_migrations VALUES ('{db}-migration.sql');
+                    CREATE TABLE compatible (id INT PRIMARY KEY, value TEXT);
+                    CREATE TABLE extra_column (id INT PRIMARY KEY);
+                    CREATE TABLE type_change (id INT PRIMARY KEY, value {'TEXT' if db == 'tally' else 'INT'});
+                    CREATE TABLE constrained (id INT PRIMARY KEY CHECK (id > {0 if db == 'tally' else 1}));
+                    CREATE TABLE seeded (id INT PRIMARY KEY, value TEXT);
+                    CREATE TABLE sequenced (id SERIAL PRIMARY KEY);
                 """)
-            snapshot_sql = "SELECT md5(string_agg(row_to_json(m)::text, ',' ORDER BY version)) FROM _sqlx_migrations m;"
+            query("tally", """
+                INSERT INTO compatible VALUES (1, 'preserved');
+                ALTER TABLE extra_column ADD COLUMN new_field TEXT;
+                INSERT INTO extra_column VALUES (1, 'newer schema');
+                INSERT INTO type_change VALUES (1, 'incompatible');
+                INSERT INTO constrained VALUES (1);
+                INSERT INTO seeded VALUES (1, 'source default');
+                INSERT INTO sequenced DEFAULT VALUES;
+                CREATE TABLE unsupported (id INT);
+                INSERT INTO unsupported VALUES (1);
+                CREATE TABLE tally_upgrade_newer_migrations (version INT);
+                INSERT INTO tally_upgrade_newer_migrations VALUES (999);
+                CREATE TABLE tail_compatible (id INT PRIMARY KEY);
+                INSERT INTO tail_compatible VALUES (42);
+            """)
+            query("ggate", "INSERT INTO seeded VALUES (1, 'Gate default'); CREATE TABLE tail_compatible (id INT PRIMARY KEY);")
+            snapshot_sql = "SELECT row_to_json(m) FROM _sqlx_migrations m ORDER BY version;"
             original = query("tally", snapshot_sql)
-            result, state = run_fixture(root, case, "18", head, postgres_fixture,
-                                        TEST_POSTGRES_CONTAINER=container)
-            assert (result.returncode == 0) == (case != "archive-conflict"), result.stdout + result.stderr
+            target_ledger = query("ggate", snapshot_sql)
+            backup = root / f"{case}.dump"
+            backup.write_bytes(command("pg_dump", "-U", "tally", "-d", "tally", "-Fc", "--no-owner", binary=True))
+            body = fixture + r'''
+compose_gate() {
+    shift 3
+    docker exec -i "$TEST_POSTGRES_CONTAINER" "$@"
+}
+restore_tally_data "$TEST_BACKUP"
+'''
+            result, state = run_fixture(root, case, source_head, gate_head, body,
+                                        TEST_BACKUP=str(backup), **environment)
+            assert result.returncode == 0, result.stdout + result.stderr
+            assert not (state / "failure_reason").exists()
+            assert "Some Tally data was not transferred" in (state / "migration_warning").read_text()
+            log = (state / "data-import.log").read_text()
+            assert 'relation "public.unsupported" does not exist' in log, log
+            assert 'column "new_field"' in log, log
+            assert 'invalid input syntax for type integer' in log, log
+            assert 'violates check constraint' in log, log
+            assert 'duplicate key value' in log, log
             assert query("tally", snapshot_sql) == original, "source ledger changed"
-            assert query("ggate", "SELECT value FROM newer_tally_data WHERE id=1;") == "retain this newer-schema record"
-            assert query("ggate", "SELECT success FROM _sqlx_migrations WHERE version=19;") == "f", "dirty entry bypassed"
-            if case == "newer":
-                assert query("ggate", "SELECT max(version) FROM _sqlx_migrations WHERE success;") == "17"
-                assert query("ggate", "SELECT version FROM tally_upgrade_newer_migrations;") == "18"
-                supported = "SELECT md5(string_agg(row_to_json(m)::text, ',' ORDER BY version)) FROM _sqlx_migrations m WHERE version<=17;"
-                assert query("ggate", supported) == query("tally", supported), "supported checksums changed"
-            else:
-                assert query("ggate", snapshot_sql) == original, "unchanged or rolled-back ledger differs"
-            assert (state / "backup.dump").stat().st_size > 0
-            print(f"PASS: PostgreSQL {case}: data, checksums, source ledger and dirty entries preserved")
+            assert query("ggate", snapshot_sql) == target_ledger, "Gate migration ledger changed"
+            assert query("ggate", "SELECT filename FROM schema_migrations;") == "ggate-migration.sql"
+            assert query("ggate", "SELECT to_regclass('tally_upgrade_newer_migrations') IS NULL;") == "t"
+            assert query("ggate", "SELECT value FROM compatible WHERE id=1;") == "preserved"
+            assert query("ggate", "SELECT id FROM tail_compatible;") == "42", "restore stopped after an earlier table failed"
+            assert query("ggate", "INSERT INTO sequenced DEFAULT VALUES RETURNING id;").splitlines()[0] == "2", "sequence was not restored"
+            assert query("ggate", "SELECT value FROM seeded WHERE id=1;") == "Gate default"
+            assert query("ggate", "SELECT count(*) FROM extra_column;") == "0"
+            assert query("ggate", "SELECT count(*) FROM type_change;") == "0"
+            assert query("ggate", "SELECT count(*) FROM constrained;") == "0"
+            print(f"PASS: PostgreSQL {case}: compatible data copied, incompatible data skipped, Gate schema and ledgers retained")
+
+
+def check_container_postgres(container):
+    def command(*args, input=None, binary=False):
+        result = subprocess.run(["docker", "exec", "-i", container, *args], input=input,
+                                capture_output=True, text=not binary, timeout=30)
+        assert result.returncode == 0, result.stdout + result.stderr
+        return result.stdout if binary else result.stdout.strip()
+
+    check_restore(command, {"TEST_POSTGRES_CONTAINER": container})
 
 
 if __name__ == "__main__":
@@ -144,4 +170,4 @@ if __name__ == "__main__":
     args = parser.parse_args()
     check_versions()
     if args.postgres_container:
-        check_postgres(args.postgres_container)
+        check_container_postgres(args.postgres_container)

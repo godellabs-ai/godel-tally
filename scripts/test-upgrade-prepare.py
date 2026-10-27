@@ -19,9 +19,9 @@ curl() {
     while [ "$#" -gt 0 ]; do if [ "$1" = -o ]; then output="$2"; break; fi; shift; done
     cp "$TEST_INSTALLER" "$output"
 }
-tally_query() { printf '1\n'; }
-check_migration_versions() { :; }
-prepare_imported_migration_ledger() { :; }
+tally_query() {
+    case "$1" in *max\(version\)*) printf '%s\n' "$TEST_SOURCE_HEAD" ;; *) printf '1\n' ;; esac
+}
 pause_combined_writers() {
     [ -f "$maintenance_dir/read-only" ] || exit 1
     [ "$TEST_CASE" != drain-failed ] || fail 'fixture drain timeout'
@@ -30,12 +30,19 @@ pause_combined_writers() {
 tally_dump() { grep -q '^drained$' "$state_dir/events" || exit 1; printf 'fixture-backup'; }
 compose_gate() {
     printf 'gate %s\n' "$*" >> "$state_dir/events"
-    case "$*" in *pg_restore*) cat > "$state_dir/restored" ;; esac
+    case "$*" in
+        *'pg_restore --list') cat > /dev/null; printf '1; 0 1 TABLE DATA public compatible tally\n' ;;
+        *pg_restore*) cat > "$state_dir/restored"; [ "$TEST_CASE" != restore-failed ] ;;
+        *'up '*worker)
+            grep -qx 'GGATE_TALLY_MIGRATION_MODE=1' "$(read_record gate_dir)/.env" || exit 1
+            [ ! -f "$maintenance_dir/read-only" ] || exit 1
+            [ "$TEST_CASE" != schema-init-failed ] ;;
+    esac
 }
 import_users() { :; }
 reconcile_registry() { :; }
-verify_url() { :; }
-verify_counts() { [ "$TEST_CASE" != verify-failed ] || fail 'fixture verification failed'; }
+verify_url() { [ "$TEST_CASE" != health-failed ] || fail 'fixture health check failed'; }
+verify_counts() { :; }
 '''
 installer = '''#!/bin/sh
 while [ "$#" -gt 0 ]; do
@@ -44,9 +51,14 @@ while [ "$#" -gt 0 ]; do
 done
 mkdir -p "$gate"
 printf 'JWT_SECRET=fixture-gate-key\n' > "$gate/.env"
+mkdir -p "$gate/console-config"
+if [ "$TEST_CASE" != unknown-version ]; then
+    printf '%s' "$TEST_GATE_HEAD" > "$gate/console-config/tally-schema-head.txt"
+fi
 '''
 
-for case in ['success', 'drain-failed', 'rekey-failed', 'verify-failed']:
+success = {'success', 'newer-version', 'older-version', 'unknown-version', 'restore-failed'}
+for case in [*sorted(success), 'drain-failed', 'rekey-failed', 'health-failed', 'schema-init-failed']:
     with tempfile.TemporaryDirectory(prefix='tally-prepare-fixture-') as temporary:
         root = Path(temporary)
         (root/'scripts').mkdir()
@@ -68,24 +80,30 @@ grep -qx 'TALLY_SECRET_KEY=fixture-source-key' "$TALLY_UPGRADE_SOURCE_ENV"
         env = {k: v for k, v in os.environ.items() if not k.startswith(('TALLY_', 'TALLY_UPGRADE_'))}
         state = root/'state/gate-upgrade'
         maintenance = root/'maintenance'
+        source_head, gate_head = ('13', '12') if case == 'newer-version' else ('12', '18') if case == 'older-version' else ('18', '18')
         env.update(TALLY_RUNTIME_MODE='combined', TALLY_POSTGRES_MODE='native', TALLY_BINARY=str(binary),
                    TALLY_SECRET_KEY='fixture-source-key', TALLY_UPGRADE_STATE_DIR=str(state.parent),
-                   TALLY_MAINTENANCE_DIR=str(maintenance), TEST_INSTALLER=str(payload), TEST_CASE=case)
+                   TALLY_MAINTENANCE_DIR=str(maintenance), TEST_INSTALLER=str(payload), TEST_CASE=case,
+                   TEST_SOURCE_HEAD=source_head, TEST_GATE_HEAD=gate_head)
         result = subprocess.run(['bash', str(runner), 'prepare', '--console-url', 'https://gate.example:9443',
                                  '--registration-key-file', str(key), '--gate-dir', str(root/'gate'),
                                  '--release-version', '1.2.3', '--installer-sha256', checksum],
                                 env=env, text=True, capture_output=True, timeout=10)
         output = result.stdout + result.stderr
-        assert (result.returncode == 0) == (case == 'success'), output
+        assert (result.returncode == 0) == (case in success), output
         assert (state/'mode').read_text() == 'combined', output
         assert (state/'tally.env').stat().st_mode & 0o777 == 0o600
         events = (state/'events').read_text()
         assert 'docker info' in events and 'docker compose version' in events
         assert 'stop postgres' not in events and ' down' not in events
-        if case == 'success':
+        assert 'dropdb' not in events and 'createdb' not in events, events
+        if case in success:
             assert (state/'status').read_text() == 'ready_for_cutover', output
             assert (maintenance/'read-only').exists() and (state/'writers-paused').exists()
             assert (state/'restored').read_bytes() == (state/'tally-before-gate.dump').read_bytes()
+            assert events.index('gate stop worker') < events.index('drained') < events.index('pg_restore')
+            assert not (state/'failure_reason').exists(), output
+            assert (state/'migration_warning').exists() == (case != 'success'), output
         else:
             assert (state/'status').read_text() == 'failed', output
             assert not (maintenance/'read-only').exists() and not (state/'writers-paused').exists()

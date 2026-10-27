@@ -130,12 +130,14 @@ test("incomplete router recovery does not advertise the Gate review console as a
 });
 
 test("migration mismatch warns and still offers Gate review and cutover", async ({ page }) => {
-  const warning = "PostgreSQL migrations differ (Tally 18, Gate 17); continuing with best-effort data transfer.";
+  const warning = "Database schema versions differ (Tally 13, Gate 12). Data transfer will continue.";
   await mockUpgrade(page, "ready_for_cutover", {
     temporary_url: "https://gate.example.test:8443", migration_warning: warning,
   });
-  await expect(page.getByText("Best-effort data transfer", { exact: true })).toBeVisible();
+  await expect(page.getByText("Data transfer notices", { exact: true })).toBeVisible();
   await expect(page.getByText(warning, { exact: true })).toBeVisible();
+  await expect(page.getByText("Some records may not have transferred.", { exact: false }).first()).toBeVisible();
+  await expect(page.getByText("Gate has passed its health checks.", { exact: false })).toBeVisible();
   await expect(page.getByRole("link", { name: "https://gate.example.test:8443", exact: true })).toBeVisible();
   await page.getByLabel("I signed in and reviewed Gate").check();
   await page.getByLabel("Production TLS full-chain path on this host").fill("/tmp/fullchain.pem");
