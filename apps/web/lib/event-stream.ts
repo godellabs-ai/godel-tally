@@ -75,6 +75,7 @@ export interface ResourceIdentityContext {
 export interface EventRow { event: EventObservation; findings: EventFindingContext[]; connector: string }
 export const eventKinds = ["agent_activity", "dns_query", "http_metadata", "network_flow", "network_mapping", "scan_fingerprint", "cloud_resource", "cloud_usage", "saas_capability", "kubernetes_resource", "registry_pull", "connector_health"];
 const labels: Record<string, string> = {
+  authorization_queue: "Authorization Queue",
   cloud_iam: "Cloud IAM",
   openai: "OpenAI", anthropic: "Anthropic", claude: "Claude", gemini: "Gemini", google_ai: "Google AI",
   servicenow: "ServiceNow", copilot_studio: "Microsoft Copilot Studio", dify: "Dify", n8n: "n8n",

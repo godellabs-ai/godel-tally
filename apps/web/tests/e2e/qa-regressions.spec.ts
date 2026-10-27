@@ -202,25 +202,22 @@ test("mobile overview remains scrollable and retains its loading space (018, 021
   await setup(page); await page.setViewportSize({ width: 390, height: 844 });
   let ready!: () => void;
   const gate = new Promise<void>(resolve => { ready = resolve; });
-  await page.route("**/api/v1/tally/findings", async route => { await gate; await route.fulfill({ json: findingsFixture() }); });
-  await page.route("**/api/v1/tally/estate?**", async route => { await gate; await route.fulfill({ json: fixture() }); });
+  await page.route("**/api/v1/tally/event-stream?**", async route => { await gate; await route.fulfill({ json: eventStreamFixture(new URL(route.request().url()).searchParams) }); });
   await page.goto("/");
   const findings = page.getByRole("region", { name: "Overview findings" });
-  await expect(page.getByText("Loading overview…")).toBeVisible();
+  const canvas = page.getByRole("region", { name: "Agent estate map", exact: true });
+  await expect(canvas.getByText("Loading event and identity evidence…", { exact: true })).toBeVisible();
   const before = (await findings.boundingBox())!.y;
+  const beforeHeight = (await canvas.boundingBox())!.height;
   ready();
-  const canvas = page.locator("[data-overview-canvas]");
-  await expect(canvas.locator(".flow-node").first()).toBeVisible();
-  await expect(page.getByText("Loading overview…")).toHaveCount(0);
+  await expect(canvas.getByRole("button", { name: /^AI estate / })).toBeVisible();
+  await expect(canvas.getByText("Loading event and identity evidence…", { exact: true })).toHaveCount(0);
   expect(Math.abs((await findings.boundingBox())!.y - before)).toBeLessThanOrEqual(1);
-  const measured = await canvas.evaluate(element => {
-    element.scrollLeft = element.scrollWidth;
-    return { scrollLeft: element.scrollLeft, width: element.clientWidth, content: element.scrollWidth,
-      fonts: [...element.querySelectorAll(".flow-txt strong, .flow-txt span")].map(node => parseFloat(getComputedStyle(node).fontSize)) };
-  });
-  expect(measured.scrollLeft).toBeGreaterThan(0);
-  expect(measured.scrollLeft + measured.width).toBe(measured.content);
-  expect(Math.min(...measured.fonts)).toBeGreaterThanOrEqual(12);
+  expect((await canvas.boundingBox())!.height).toBe(beforeHeight);
+  await canvas.getByRole("button", { name: "Zoom in" }).click();
+  await canvas.getByRole("button", { name: "Fit map" }).click();
+  await findings.scrollIntoViewIfNeeded();
+  await expect(findings.getByRole("table")).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   await info.attach("mobile-overview.png", { body: await page.screenshot({ fullPage: true, path: info.outputPath("verified.png") }), contentType: "image/png" });
 });

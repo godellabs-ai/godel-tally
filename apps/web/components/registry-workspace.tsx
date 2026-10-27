@@ -57,7 +57,7 @@ const SANCTION_OPTIONS = [
   { value: "all", label: "All sanction statuses" },
   { value: "sanctioned", label: "Sanctioned" },
   { value: "unsanctioned", label: "Unsanctioned" },
-  { value: "undecided", label: "Needs sanction decision" },
+  { value: "undecided", label: "Authorization Queue" },
 ];
 
 const CAPABILITY_OPTIONS = [

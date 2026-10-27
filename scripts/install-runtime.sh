@@ -102,6 +102,7 @@ progress "Installing application files in $TALLY_INSTALL_DIR"
 umask 077
 mkdir -p "$TALLY_INSTALL_DIR/scripts" "$TALLY_CONFIG_DIR" "$TALLY_DATA_DIR"
 chmod 700 "$TALLY_CONFIG_DIR" "$TALLY_DATA_DIR"
+install_log_file="$(mktemp "$TALLY_DATA_DIR/install.XXXXXX")"
 # Copy atomically so a running Tally executable is never truncated during upgrade.
 cp "$bundle/tallyd" "$TALLY_INSTALL_DIR/tallyd.new"
 chmod 755 "$TALLY_INSTALL_DIR/tallyd.new"
@@ -181,7 +182,7 @@ if [ "$pg_mode" = native ]; then
     if [ ! -f "$TALLY_DATA_DIR/postgres/PG_VERSION" ]; then
         password_file="$(mktemp "$TALLY_DATA_DIR/.pg-password.XXXXXX")"
         printf '%s\n' "$TALLY_POSTGRES_PASSWORD" > "$password_file"
-        "$TALLY_PG_BIN/initdb" -D "$TALLY_DATA_DIR/postgres" -U tally --auth=scram-sha-256 --encoding=UTF8 --locale=C --pwfile="$password_file" || { rm -f "$password_file"; fail 'Could not prepare PostgreSQL. Check the error above.'; }
+        installer_run 'Prepare PostgreSQL' "$TALLY_PG_BIN/initdb" -D "$TALLY_DATA_DIR/postgres" -U tally --auth=scram-sha-256 --encoding=UTF8 --locale=C --pwfile="$password_file" || { rm -f "$password_file"; fail 'Could not prepare PostgreSQL. Check the error above.'; }
         rm -f "$password_file"
     fi
     success 'Settings storage is prepared. It will run with Tally.'
@@ -241,10 +242,10 @@ if [ "${#legacy_units[@]}" -gt 0 ]; then
     done
 fi
 # Container/existing modes retain their explicit external lifecycle; native mode is supervised.
-bash "$TALLY_INSTALL_DIR/scripts/data-services.sh" up
+installer_run 'Prepare database services' bash "$TALLY_INSTALL_DIR/scripts/data-services.sh" up
 installer_step 6 'Secure the browser connection' 'Check the certificate error above. If you supplied a certificate, check its hostname, expiry, and matching key; otherwise check your OpenSSL installation. Then rerun the installer.'
 progress 'Preparing the certificate that protects your browser connection (HTTPS)...'
-bash "$TALLY_INSTALL_DIR/scripts/ensure-tally-tls.sh"
+installer_run 'Prepare HTTPS certificate' bash "$TALLY_INSTALL_DIR/scripts/ensure-tally-tls.sh"
 export TALLY_TLS_CERT_FILE="${TALLY_TLS_CERT_FILE:-$TALLY_TLS_DIR/tally.crt}"
 export TALLY_TLS_KEY_FILE="${TALLY_TLS_KEY_FILE:-$TALLY_TLS_DIR/tally.key}"
 if ! grep -q '^TALLY_TLS_CERT_FILE=' "$TALLY_ENV_FILE"; then write_env TALLY_TLS_CERT_FILE TALLY_TLS_KEY_FILE >> "$TALLY_ENV_FILE"; fi
@@ -262,6 +263,9 @@ if ! grep -q '^TALLY_TLS_CERT_FILE=' "$TALLY_ENV_FILE"; then write_env TALLY_TLS
 } > "$TALLY_INSTALL_DIR/tally.sh"
 chmod 700 "$TALLY_INSTALL_DIR/tally.sh"
 success 'Secure browser connection configured.'
+if [ "$TALLY_TLS_CERT_FILE" = "$TALLY_TLS_DIR/tally.crt" ]; then
+    notice 'Your browser may show a certificate warning. Check that you opened your Tally address before accepting it.'
+fi
 installer_step 7 'Finish setup' 'Check the startup error above, then rerun the installer.'
 installer_service_hint server
 if [ "$no_service" = 0 ]; then
@@ -273,7 +277,7 @@ if [ "$no_service" = 0 ]; then
             launchctl bootout "gui/$(id -u)/ai.godel.tally.server" >/dev/null 2>&1 || true
             wait_for_launchd_removal server || fail 'The running Tally service did not stop within two minutes.'
         else systemctl --user stop tally-server.service >/dev/null 2>&1 || true; fi
-        start_service server
+        installer_run 'Start Tally service' start_service server
         ready=0
         for attempt in $(seq 1 120); do
             if curl --fail --silent --max-time 3 --cacert "$TALLY_TLS_CERT_FILE" --connect-to "::127.0.0.1:${TALLY_HTTP_BIND##*:}" "$TALLY_URL/api/v1/tally/health/ready" >/dev/null 2>&1; then ready=1; break; fi
@@ -283,6 +287,7 @@ if [ "$no_service" = 0 ]; then
         [ "$ready" = 1 ] || fail 'Tally was installed, but its browser console did not become ready.'
     fi
 fi
+installer_banner
 printf '\n'
 if [ "$no_service" = 1 ] || [ "$no_start" = 1 ]; then
     success 'Tally is installed. Startup was skipped as requested.'
@@ -299,3 +304,5 @@ else
     if [ "$pg_mode" = native ] || [ "$ch_mode" = native ]; then notice 'Private databases start and stop with Tally.'; fi
 fi
 printf '\n  Settings: %s\n  Data:     %s\n' "$TALLY_ENV_FILE" "$TALLY_DATA_DIR"
+printf '  Setup log: %s\n' "$install_log_file"
+installer_resources

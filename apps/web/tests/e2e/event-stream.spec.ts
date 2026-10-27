@@ -9,7 +9,7 @@ async function setup(page: Page) {
   const requests: URLSearchParams[] = [];
   await page.route("**/api/v1/tally/**", route => {
     const url = new URL(route.request().url());
-    if (url.pathname.endsWith("/event-stream")) requests.push(url.searchParams);
+    if (url.pathname.endsWith("/event-stream") && !url.searchParams.has("include_identity")) requests.push(url.searchParams);
     return route.fulfill({ json: url.pathname.endsWith("/event-stream") ? eventStreamFixture(url.searchParams) : url.pathname.endsWith("/findings") ? findingsFixture() : url.pathname.endsWith("/estate") ? fixture() : { items: [] } });
   });
   return requests;
@@ -21,13 +21,15 @@ test("overview shows repeated events separately, jumps to a page, and opens the 
   await expect(stream(page).getByRole("button", { name: "All", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("table").locator("tbody tr")).toHaveCount(100);
   await expect(page.getByRole("table").getByText("same-model", { exact: true })).toHaveCount(100);
+  await expect.poll(() => requests.at(-1)?.get("snapshot")).toBe(String(eventStreamFixture().snapshot));
+  const snapshot = requests.at(-1)?.get("snapshot");
   await expect(stream(page).getByLabel("Rows per page").locator("option")).toHaveText(["100", "250", "500"]);
   await expect(stream(page).getByLabel("Rows per page")).toHaveValue("100");
   await stream(page).getByRole("textbox", { name: "Go to page" }).fill("3");
   await stream(page).getByRole("textbox", { name: "Go to page" }).press("Enter");
   await expect(page.getByRole("table").locator("tbody tr")).toHaveCount(65);
   expect(requests.at(-1)?.get("page")).toBe("3");
-  expect(requests.at(-1)?.get("snapshot")).toBe(requests[0].get("snapshot"));
+  expect(requests.at(-1)?.get("snapshot")).toBe(snapshot);
   await page.getByRole("button", { name: "View event 00000000-0000-0000-0000-000000000001", exact: true }).click();
   await expect(page.getByRole("dialog")).toContainText("00000000-0000-0000-0000-000000000001");
   await expect(page.getByRole("dialog").locator("pre")).toHaveCount(0);
@@ -126,7 +128,7 @@ test("investigation columns, row selection, structured evidence, copy, and pivot
   const panel = page.getByRole("dialog");
   await expect(panel).toContainText("AI request");
   await expect(panel).toContainText("Example AI is marked unsanctioned in AI Registry.");
-  for (const section of ["Person & endpoint", "AI service & destination", "Activity & evidence", "Source references", "Follow-up"]) await expect(panel.locator("summary").filter({ hasText: section })).toBeVisible();
+  for (const section of ["Person & endpoint", "AI service & destination", "Activity & evidence", "Source references"]) await expect(panel.locator("summary").filter({ hasText: section })).toBeVisible();
   await expect(panel.locator("pre")).toHaveCount(0);
   await expect(panel).toContainText("Allowed");
   await panel.getByRole("button", { name: "Copy investigation details", exact: true }).click();

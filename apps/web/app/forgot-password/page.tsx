@@ -41,7 +41,8 @@ export default function ForgotPasswordPage() {
         : emailConfigured === false ? <div role="status" className="mt-5 space-y-3 text-sm leading-6">
           <p>Email isn’t set up for this Tally installation, so Tally can’t send you a reset link.</p>
           <p className="text-muted-foreground">Ask a Tally administrator to send you a reset link from <strong>Users</strong>.</p>
-          <p className="text-muted-foreground">If no administrator can sign in, ask whoever runs Tally to configure email delivery on the server. Resetting the database is a last resort: it deletes all Tally data and accounts. The first account registered afterwards becomes the administrator.</p>
+          <p className="text-muted-foreground">If you’re the only administrator and can’t sign in, ask whoever runs Tally to configure email delivery on the server, then return here to request a reset link for your account’s email address. Your accounts, connectors, and collected data stay intact.</p>
+          <p className="text-muted-foreground">Email settings saved in Tally take priority over server settings, including when email is disabled. The server operator must also check any saved email configuration.</p>
         </div>
         : sent ? <p role="status" className="mt-5 text-sm leading-6">If a Tally account uses <strong>{email}</strong>, a reset link is on its way. It works once and expires in one hour.</p>
         : <form onSubmit={submit} className="mt-6 space-y-4">

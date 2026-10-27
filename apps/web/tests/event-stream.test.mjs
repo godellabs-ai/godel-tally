@@ -15,7 +15,7 @@ test('missing links and pseudonymous identities remain explicitly unresolved', (
   assert.equal(eventStatus(base),'authorization_queue');
   assert.equal(eventPerson(base.event),undefined);
   assert.match(eventHandoff(base),/Person: Not identified by source/);
-  assert.match(eventHandoff(base),/Observed: \d{1,2}(st|nd|rd|th) Oct 2026, \d\d:\d\d:\d\d \(2026-10-16T10:00:00Z\)/);
+  assert.match(eventHandoff(base),/Observed: \d{1,2}'(st|nd|rd|th) Oct 2026, \d\d:\d\d:\d\d \(2026-10-16T10:00:00Z\)/);
   assert.doesNotMatch(eventHandoff(base),/hashed-identity/);
 });
 test('resource discovery and passive traffic do not become requests merely because a provider is known', () => {

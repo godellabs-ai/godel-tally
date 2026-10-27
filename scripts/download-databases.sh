@@ -60,10 +60,10 @@ download_archive() {
             [ "$status" != 0 ] || return 0
             # The server ignored the byte range, so appending would corrupt the archive.
             [ "$status" != 33 ] || : > "$partial"
-            [ "$((i + 1))" = "${#sources[@]}" ] || printf '  > Trying the next official %s download source...\n' "$db"
+            [ "$((i + 1))" = "${#sources[@]}" ] || notice "Trying the next official $db download source..."
         done
         [ "$attempt" -lt 5 ] || return 1
-        printf '  > The %s download was interrupted. Resuming in %ss (attempt %s of 5)...\n' "$db" "$((attempt * 5))" "$((attempt + 1))"
+        notice "The $db download was interrupted. Resuming in $((attempt * 5))s (attempt $((attempt + 1)) of 5)..."
         sleep "$((attempt * 5))"
         attempt=$((attempt + 1))
     done
@@ -79,7 +79,7 @@ fetch_database() {
     destination="$TALLY_RUNTIME_DIR/$db-$version-$platform"
     if [ "$db" = postgres ]; then executable=bin/postgres; else executable=bin/clickhouse; fi
     if [ -f "$destination/.archive-sha256" ] && [ "$(cat "$destination/.archive-sha256")" = "$digest" ] && [ -x "$destination/$executable" ]; then
-        printf '  OK Reusing private %s %s.\n' "$db" "$version"
+        success "Reusing private $db $version."
         printf '%s\n' "$destination" > "$TALLY_RUNTIME_DIR/$db.path"
         exit 0
     fi
@@ -88,8 +88,8 @@ fetch_database() {
     # Resuming cannot repair a partial file that is already longer than the pinned archive.
     [ "$(file_size "$partial")" -le "$size" ] || : > "$partial"
     received="$(file_size "$partial")"
-    if [ "$received" = 0 ]; then printf '  > Downloading private %s %s (%s MB)...\n' "$db" "$version" "$(megabytes "$size")"
-    else printf '  > Resuming private %s %s (%s of %s MB already downloaded)...\n' "$db" "$version" "$(megabytes "$received")" "$(megabytes "$size")"; fi
+    if [ "$received" = 0 ]; then progress "Downloading private $db $version ($(megabytes "$size") MB)..."
+    else progress "Resuming private $db $version ($(megabytes "$received") of $(megabytes "$size") MB already downloaded)..."; fi
     : >> "$partial"
     if [ "$received" -lt "$size" ]; then
         download_archive || fail "$db could not be downloaded. Check your internet connection, then rerun the installer; it resumes where this download stopped."
@@ -121,7 +121,7 @@ fetch_database() {
     printf '%s\n' "$digest" > "$stage/ready/.archive-sha256"
     mv "$stage/ready" "$destination"
     printf '%s\n' "$destination" > "$TALLY_RUNTIME_DIR/$db.path"
-    printf '  OK Private %s %s downloaded and verified.\n' "$db" "$version"
+    success "Private $db $version downloaded and verified."
     exit 0
 }
 # Received bytes and throughput tell a slow connection apart from a stalled one.
@@ -138,7 +138,7 @@ report_progress() {
     done
     [ -n "$details" ] || return 0
     if [ "$downloading" = 1 ]; then details="$details, $(megabytes "$((delta / interval))") MB/s"; fi
-    printf '  > Still preparing private databases (%ss elapsed): %s.\n' "$((SECONDS - began))" "${details#, }"
+    progress "Still preparing private databases ($((SECONDS - began))s elapsed): ${details#, }."
 }
 pids=(); dbs=(); partials=(); sizes=(); seen=()
 # Wait for every transfer to stop before the lock is released.

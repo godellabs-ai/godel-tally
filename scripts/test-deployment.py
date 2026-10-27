@@ -103,6 +103,11 @@ elif name in ['brew','dpkg-query','rpm','sudo'] and os.environ.get('TEST_PACKAGE
         elif args[0] in ['dpkg','rpm']:
             for p in args[2:]: (state/p).unlink(missing_ok=True)
 elif name == 'initdb':
+    if os.environ.get('TEST_NOISY_INITDB'):
+        print('Routine PostgreSQL initialization details')
+        print('Routine PostgreSQL diagnostic details',file=sys.stderr)
+    if os.environ.get('TEST_INITDB_FAILURE'):
+        print('initdb: fixture disk is full',file=sys.stderr); sys.exit(28)
     data=pathlib.Path(args[args.index('-D')+1]); data.mkdir(parents=True,exist_ok=True); (data/'PG_VERSION').write_text('18')
 elif name == 'postgres' and '--version' in args: print(os.environ.get('TEST_PG_BANNER','postgres (PostgreSQL) 18.6'))
 elif name == 'psql': print('1')
@@ -413,10 +418,13 @@ class Deployment(unittest.TestCase):
             self.assertIn('After it starts, open:',result.stdout)
             self.assertNotIn('Tally is ready!',result.stdout)
             self.assertNotIn('\x1b[',result.stdout+result.stderr)
+            self.assertIn('https://godel-labs.ai/docs/tally/installation',result.stdout)
+            self.assertIn('https://discord.com/invite/HGXeCxJ532',result.stdout)
         self.assertFalse(any(c[0]=='curl' and any('/health/ready' in a for a in c) for c in self.commands()))
     def test_ready_and_failed_health_checks_have_distinct_outcomes(self):
-        result=self.install('--db','existing')
+        result=self.install('--db','existing','--port','9443')
         self.assertIn('Tally is ready!',result.stdout)
+        self.assertIn('https://localhost:9443',result.stdout)
         self.env.update(FAIL_HTTP_READY='1',TEST_OS='Darwin')
         result=self.install('--db','existing',ok=False)
         self.assertNotIn('Tally is ready!',result.stdout)
@@ -425,6 +433,37 @@ class Deployment(unittest.TestCase):
         self.assertIn('tail -n 50',result.stderr)
         self.assertIn('/server.log',result.stderr)
         self.assertNotIn('journalctl',result.stderr)
+        self.assertNotIn('Happy Talloween',result.stdout)
+    def test_provisioning_output_is_logged_and_failures_show_diagnostics(self):
+        self.env['TEST_NOISY_INITDB']='1'
+        result=self.install('--no-service')
+        self.assertNotIn('Routine PostgreSQL',result.stdout+result.stderr)
+        log=next(Path(self.env['TALLY_DATA_DIR']).glob('install.*'))
+        self.assertIn('Routine PostgreSQL initialization details',log.read_text())
+        self.assertIn('Routine PostgreSQL diagnostic details',log.read_text())
+        self.assertEqual(log.stat().st_mode & 0o777,0o600)
+        self.assertIn(str(log),result.stdout)
+        self.assertNotIn('--pwfile',log.read_text())
+        # A fresh database must surface its command error and keep a useful log.
+        shutil.rmtree(Path(self.env['TALLY_DATA_DIR'])/'postgres')
+        self.env['TEST_INITDB_FAILURE']='1'
+        result=self.install('--no-service',ok=False)
+        self.assertIn('Where: Step 5 of 7',result.stderr)
+        self.assertIn('initdb: fixture disk is full',result.stderr)
+        self.assertIn('Setup log:',result.stderr)
+        self.assertNotIn('Happy Talloween',result.stdout)
+        self.assertNotIn('Tally is installed',result.stdout)
+    def test_logged_function_failure_keeps_the_error_summary_on_the_terminal(self):
+        log=self.root/'setup.log'
+        command='source "$1"; installer_init; install_log_file="$2"; failing_step() { fail "fixture command failed"; }; installer_run "Start fixture service" failing_step'
+        result=subprocess.run(['bash','-c',command,'test',str(ROOT/'install.sh'),str(log)],
+                              env=self.env,text=True,capture_output=True)
+        self.assertEqual(result.returncode,1)
+        self.assertIn('STOPPED Tally setup did not finish.',result.stderr)
+        self.assertIn('fixture command failed',result.stderr)
+        self.assertIn('fixture command failed',log.read_text())
+        self.assertNotIn('STOPPED',log.read_text())
+        self.assertEqual(result.stdout,'')
     def test_dry_run_does_not_download_or_install(self):
         result=self.run_script(ROOT/'install.sh','--db','docker','--postgres','existing','--no-service','--dry-run')
         self.assertIn('PostgreSQL (settings): existing',result.stdout)
@@ -447,6 +486,39 @@ class Deployment(unittest.TestCase):
                 output=os.read(master,16384)
                 self.assertEqual(b'\x1b[' in output,not disabled)
                 self.assertIn(b'Preview only',output)
+        finally:
+            os.close(master);os.close(slave)
+    def test_banner_adapts_to_terminal_width_and_plain_output(self):
+        import pty
+        command=['bash','-c','source "$1"; installer_banner; installer_resources','test',str(ROOT/'install.sh')]
+        result=subprocess.run(command,env=self.env,text=True,capture_output=True,check=True)
+        self.assertNotIn('Talloween',result.stdout)
+        self.assertNotIn('\x1b[',result.stdout)
+        for columns,disabled,term in [(80,False,'xterm-256color'),(40,False,'xterm-256color'),
+                                      (80,True,'xterm-256color'),(80,False,'dumb')]:
+            master,slave=pty.openpty()
+            try:
+                env=dict(self.env,TERM=term,COLUMNS=str(columns))
+                env.pop('NO_COLOR',None)
+                if disabled: env['NO_COLOR']=''
+                result=subprocess.run(command,env=env,stdout=slave,stderr=slave,timeout=10)
+                self.assertEqual(result.returncode,0)
+                output=os.read(master,16384)
+                self.assertIn('Happy Talloween from Gödel Labs.'.encode(),output)
+                self.assertEqual(b'/_  __/' in output,columns==80)
+                self.assertEqual(b'\x1b[' in output,not disabled and term!='dumb')
+            finally:
+                os.close(master);os.close(slave)
+    def test_errors_use_stderr_terminal_colors_when_stdout_is_piped(self):
+        import pty
+        master,slave=pty.openpty()
+        try:
+            env=dict(self.env,TERM='xterm-256color');env.pop('NO_COLOR',None)
+            result=subprocess.run(['bash','-c','source "$1"; installer_init; fail "fixture failure"',
+                                   'test',str(ROOT/'install.sh')],env=env,stdout=subprocess.PIPE,stderr=slave,timeout=10)
+            self.assertEqual(result.returncode,1)
+            self.assertEqual(result.stdout,b'')
+            self.assertIn(b'\x1b[31;1mSTOPPED',os.read(master,16384))
         finally:
             os.close(master);os.close(slave)
     def test_bootstrap_runs_from_stdin_or_bash_c(self):

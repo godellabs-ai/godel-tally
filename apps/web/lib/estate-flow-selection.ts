@@ -6,7 +6,7 @@ export type FlowLens = "all" | "unsanctioned" | "review" | "exposure" | "protect
 export type FlowRisk = "all" | "unsanctioned" | "unprotected" | "flagged" | "offline" | "blocked" | "warned";
 export interface FlowScope { lens: FlowLens; risk: FlowRisk }
 export const defaultFlowScope: FlowScope = { lens: "all", risk: "all" };
-export const flowLenses = [{ id: "all", label: "All activity" }, { id: "unsanctioned", label: "Unsanctioned AI" }, { id: "review", label: "Needs review" }, { id: "exposure", label: "Exposure paths" }, { id: "protected", label: "Protected" }] as const;
+export const flowLenses = [{ id: "all", label: "All activity" }, { id: "unsanctioned", label: "Unsanctioned AI" }, { id: "review", label: "Authorization Queue" }, { id: "exposure", label: "Exposure paths" }, { id: "protected", label: "Protected" }] as const;
 export const flowRisks = [{ id: "all", label: "All risks" }, { id: "unsanctioned", label: "Unsanctioned" }, { id: "unprotected", label: "Unprotected devices" }, { id: "flagged", label: "Flagged for review" }, { id: "offline", label: "Offline protection" }, { id: "blocked", label: "Blocked" }, { id: "warned", label: "Warned" }] as const;
 
 export function flowPathValues(path: EstateFlowPath): Record<string, string> {
@@ -24,7 +24,7 @@ export function flowPathRisks(path: EstateFlowPath): Set<Exclude<FlowRisk, "all"
 export function scopeEventPaths(paths: EstateFlowPath[], scope: FlowScope) {
   return paths.filter(path => {
     if (scope.lens === "unsanctioned") return authorizationStatusDisplayName(path.authorization_status) === "Unsanctioned";
-    if (scope.lens === "review") return authorizationStatusDisplayName(path.authorization_status) === "Review";
+    if (scope.lens === "review") return authorizationStatusDisplayName(path.authorization_status) === "Authorization Queue";
     if (scope.lens === "protected") return path.protected === true;
     if (scope.lens === "exposure") { const risks = flowPathRisks(path); return scope.risk === "all" ? risks.size > 0 : risks.has(scope.risk); }
     return true;

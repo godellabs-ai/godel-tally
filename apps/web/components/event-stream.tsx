@@ -15,7 +15,7 @@ const defaults = { q: "", window: "all", kind: "", connector_id: "", outcome: ""
 const selectClass = "h-9 min-w-0 rounded-md border border-border bg-card px-2 text-xs text-foreground";
 
 
-export function EventStream({ refreshToken = 0, status, onStatusChange, initialQuery = "" }: { refreshToken?: number; status: EventAuthorizationStatus; onStatusChange: (status: EventAuthorizationStatus) => void; initialQuery?: string }) {
+export function EventStream({ refreshToken = 0, status, onStatusChange, initialQuery = "", onReviewed, pinnedSnapshot, onReload, waitingForSnapshot = false }: { refreshToken?: number; status: EventAuthorizationStatus; onStatusChange: (status: EventAuthorizationStatus) => void; initialQuery?: string; onReviewed?: () => void; pinnedSnapshot?: number; onReload?: () => void; waitingForSnapshot?: boolean }) {
   const initialFilters = { ...defaults, q: initialQuery };
   const [draft, setDraft] = useState(initialFilters);
   const [request, setRequest] = useState({ filters: initialFilters, status, page: 1, size: 100, sort: "newest", revision: 0 });
@@ -26,15 +26,16 @@ export function EventStream({ refreshToken = 0, status, onStatusChange, initialQ
   const [detail, setDetail] = useState<EventRow | null>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const snapshot = useRef<{ scope: string; value: number } | null>(null);
-  const key = JSON.stringify([request, refreshToken]);
+  const key = JSON.stringify([request, refreshToken, pinnedSnapshot, waitingForSnapshot]);
   const data = result?.data;
   const error = failure?.key === key ? failure.message : "";
-  const loading = result?.key !== key && !error;
+  const loading = waitingForSnapshot || result?.key !== key && !error;
 
   useEffect(() => {
+    if (waitingForSnapshot) return;
     const controller = new AbortController();
-    const scope = JSON.stringify([request.filters, request.status, request.revision, refreshToken]);
-    const anchor = snapshot.current?.scope === scope ? snapshot.current.value : Date.now();
+    const scope = JSON.stringify([request.filters, request.status, request.revision, refreshToken, pinnedSnapshot]);
+    const anchor = pinnedSnapshot ?? (snapshot.current?.scope === scope ? snapshot.current.value : Date.now());
     const params = new URLSearchParams({ page: String(request.page), page_size: String(request.size), sort: request.sort, snapshot: String(anchor), status: request.status });
     const filters = request.filters;
     for (const field of ["q", "kind", "connector_id", "outcome"] as const) if (filters[field]) params.set(field, filters[field]);
@@ -57,9 +58,9 @@ export function EventStream({ refreshToken = 0, status, onStatusChange, initialQ
     }
     void load();
     return () => controller.abort();
-  }, [key, request, refreshToken]);
+  }, [key, request, refreshToken, pinnedSnapshot, waitingForSnapshot]);
 
-  function refresh() { snapshot.current = null; setRequest(old => ({ ...old, page: 1, revision: old.revision + 1 })); }
+  function refresh() { snapshot.current = null; setRequest(old => ({ ...old, page: 1, revision: old.revision + 1 })); onReload?.(); }
   function apply(filters: typeof defaults) {
     if (filters.window === "custom" && (!filters.from || !filters.until || new Date(filters.from) > new Date(filters.until))) {
       setFormError("Choose a start and end time, with the end after the start."); return;
@@ -77,9 +78,10 @@ export function EventStream({ refreshToken = 0, status, onStatusChange, initialQ
     { header: "AI provider / Model", className: "w-[210px]", cell: row => <Cell primary={eventProviders(row).join(", ")} secondary={eventModels(row).join(", ") || "Model not reported"} fallback="Provider not identified"/> },
     { header: "Destination", className: "w-[195px]", cell: ({ event }) => <Cell primary={eventDestination(event)} secondary={event.destination?.port ? `Port ${event.destination.port}` : event.destination?.ip && event.destination.ip !== eventDestination(event) ? event.destination.ip : undefined} mono fallback="Not reported"/> },
     { header: "Connector", className: "w-[190px]", cell: row => <Cell primary={row.connector} secondary={connectorTypeLabel(row.event.connector.connector_type)}/> },
-    { header: <span className="sr-only">Details</span>, className: "w-12 !px-2", cell: row => <button type="button" aria-label={`View event ${row.event.observation_id}`} title="View activity details" onClick={event => { event.stopPropagation(); setDetail(row); }} className="rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-primary focus-visible:outline-2 focus-visible:outline-primary"><ChevronRight className="size-4"/></button> },
+    { header: <span className="sr-only">Details</span>, className: "w-24 !px-2", cell: row => <button type="button" aria-label={`View event ${row.event.observation_id}`} title="View activity details" onClick={event => { event.stopPropagation(); setDetail(row); }} className="inline-flex items-center gap-1 rounded-md p-1.5 text-xs font-semibold text-primary hover:bg-muted focus-visible:outline-2 focus-visible:outline-primary">{eventStatus(row) === "authorization_queue" ? "Review" : null}<ChevronRight className="size-3.5"/></button> },
   ];
   const filters = <div className="w-full space-y-3">
+    {status === "authorization_queue" ? <p className="text-xs leading-relaxed text-muted-foreground">Authorization Queue includes undecided providers and models, plus events with no linked decision. Open a row’s <strong>Review</strong> action to inspect the evidence and record a decision. All retained events are included unless you apply additional filters.</p> : null}
     <div role="group" aria-label="Authorization status" className="flex flex-wrap gap-1">
       {authorizationFilters.map(filter => <button key={filter.value} type="button" aria-pressed={status === filter.value} onClick={() => onStatusChange(filter.value)} className={`rounded-md border px-3 py-1.5 text-xs font-semibold transition-colors ${status === filter.value ? "border-primary bg-primary text-primary-foreground shadow-xs" : "border-transparent text-muted-foreground hover:bg-muted hover:text-foreground"}`}>{filter.label}</button>)}
     </div>
@@ -115,7 +117,7 @@ export function EventStream({ refreshToken = 0, status, onStatusChange, initialQ
       onPageChange={page => setRequest(old => ({ ...old, page }))} onPageSizeChange={size => setRequest(old => ({ ...old, size, page: 1 }))}
       emptyStateTitle={loading ? "Loading activity…" : error ? "Activity unavailable" : "No events match these filters"}
       emptyStateDescription={loading ? "Fetching the matching events." : error ? "Your filters are preserved. Retry to load the table." : "Try a wider time range or reset filters."}/>
-    <EventDetails row={detail} onClose={() => setDetail(null)} onInvestigate={query => { setDetail(null); onStatusChange("all"); const filters = { ...defaults, q: query }; setDraft(filters); apply(filters); }}/>
+    <EventDetails row={detail} onClose={() => setDetail(null)} onReviewed={complete => { if (complete) setDetail(null); if (onReviewed) onReviewed(); else refresh(); }} onInvestigate={query => { setDetail(null); onStatusChange("all"); const filters = { ...defaults, q: query }; setDraft(filters); apply(filters); }}/>
   </>;
 }
 function Cell({ primary, secondary, mono, fallback = "Not reported" }: { primary?: string; secondary?: string; mono?: boolean; fallback?: string }) {

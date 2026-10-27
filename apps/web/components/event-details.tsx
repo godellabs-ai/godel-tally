@@ -1,12 +1,14 @@
 "use client";
 
 import { FindingActivity } from "./finding-activity";
+import Link from "next/link";
 import { useState, type ReactNode } from "react";
 import { ArrowRight, Bot, Check, ChevronDown, Copy, Globe, Laptop, Plug, ShieldCheck, ShieldQuestion, ShieldX, UserRound } from "lucide-react";
 import { Drawer, DrawerContent, DrawerDescription, DrawerTitle } from "@/components/ui/drawer";
 import { Button } from "@/components/ui/button";
 import { authorizationReason, eventActivity, eventDestination, eventHandoff, eventLabel, eventModels, eventPerson, eventProviders, eventStatus, sourceAddresses, type EventRow, type EventStatus } from "../lib/event-stream";
 import { formatDateTime } from "../lib/datetime";
+import { setRegistrySanction } from "../lib/tally";
 import { connectorTypeLabel } from "../lib/connector-catalog";
 
 const statusStyle = {
@@ -19,14 +21,14 @@ export function EventStatusBadge({ status }: { status: EventStatus }) {
   return <span className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border px-2 py-1 text-[10px] font-bold ${style.className}`}><Icon className="size-3.5 shrink-0"/>{style.label}</span>;
 }
 
-export function EventDetails({ row, onClose, onInvestigate }: { row: EventRow | null; onClose: () => void; onInvestigate: (query: string) => void }) {
+export function EventDetails({ row, onClose, onInvestigate, onReviewed }: { row: EventRow | null; onClose: () => void; onInvestigate: (query: string) => void; onReviewed?: (complete: boolean) => void }) {
   const [current, setCurrent] = useState(row);
   if (row && row !== current) setCurrent(row);
   return <Drawer open={Boolean(row)} onOpenChange={open => { if (!open) onClose(); }}>
-    <DrawerContent showTOC>{current ? <EventDetailsBody key={current.event.observation_id} row={current} onInvestigate={onInvestigate}/> : null}</DrawerContent>
+    <DrawerContent showTOC>{current ? <EventDetailsBody key={current.event.observation_id} row={current} onInvestigate={onInvestigate} onReviewed={onReviewed}/> : null}</DrawerContent>
   </Drawer>;
 }
-function EventDetailsBody({ row, onInvestigate }: { row: EventRow; onInvestigate: (query: string) => void }) {
+function EventDetailsBody({ row, onInvestigate, onReviewed }: { row: EventRow; onInvestigate: (query: string) => void; onReviewed?: (complete: boolean) => void }) {
   const e = row.event, person = eventPerson(e), ips = sourceAddresses(e), destination = eventDestination(e);
   const providers = eventProviders(row), models = eventModels(row), status = eventStatus(row);
   const workload = e.workload?.workload_name ? e.workload : e.actor?.workload;
@@ -55,6 +57,7 @@ function EventDetailsBody({ row, onInvestigate }: { row: EventRow; onInvestigate
         <p className={`text-sm font-semibold leading-relaxed ${status === "unsanctioned" ? "text-red-700 dark:text-red-400" : "text-foreground"}`}>{authorizationReason(row)}</p>
         <p className="mt-2 text-xs leading-relaxed text-muted-foreground">Current registry decisions. The source-reported action below describes what happened at the time of this event.</p>
         {row.findings.length ? <div className="mt-3 divide-y divide-border/50">{row.findings.map(f => <div key={f.finding_id} className="py-2.5 text-xs"><div className="flex items-center justify-between gap-3"><span className="font-semibold">{f.provider.name}{f.model ? ` / ${f.model.name}` : ""}</span><EventStatusBadge status={f.status}/></div><p className="mt-1.5 text-muted-foreground">Provider: {decision(f.provider.sanctioned)}{f.model ? ` · Model: ${decision(f.model.sanctioned)}` : ""}{f.model_version ? ` · Version: ${f.model_version}` : ""}</p></div>)}</div> : null}
+        {status === "authorization_queue" ? <ReviewDecisions row={row} onReviewed={onReviewed}/> : null}
       </Section>
       <Section title="Person & endpoint">
         {!person ? <p className="mb-2 text-xs leading-relaxed text-muted-foreground">This source did not identify a person. Use the hostname, source IP, or workload to investigate ownership.</p> : null}
@@ -83,6 +86,38 @@ function EventDetailsBody({ row, onInvestigate }: { row: EventRow; onInvestigate
       <Button size="sm" onClick={() => void copy(eventHandoff(row), "Investigation details")}>{copyState === "Investigation details copied" ? <Check className="size-3.5"/> : <Copy className="size-3.5"/>}Copy investigation details</Button>
     </div>
   </>;
+}
+function ReviewDecisions({ row, onReviewed }: { row: EventRow; onReviewed?: (complete: boolean) => void }) {
+  const [pending, setPending] = useState(false);
+  const [message, setMessage] = useState("");
+  const [failed, setFailed] = useState(false);
+  const [decided, setDecided] = useState<string[]>([]);
+  const entities = [...new Map(row.findings.flatMap(finding => [
+    ...(finding.provider.sanctioned === null ? [{ kind: "provider" as const, entity: finding.provider }] : []),
+    ...(finding.model?.sanctioned === null ? [{ kind: "model" as const, entity: finding.model }] : []),
+  ]).map(item => [`${item.kind}:${item.entity.id}`, item])).values()].filter(item => !decided.includes(`${item.kind}:${item.entity.id}`));
+  async function decide(kind: "provider" | "model", id: string, sanctioned: boolean) {
+    setPending(true); setMessage("");
+    const result = await setRegistrySanction(kind, [id], sanctioned);
+    setPending(false); setFailed(!result.ok);
+    if (!result.ok) { setMessage(result.error); return; }
+    setDecided(old => [...old, `${kind}:${id}`]);
+    setMessage(entities.length > 1 && sanctioned ? "Decision saved. Review the remaining provider or model to finish." : "Decision saved. Reload the view to see the current status.");
+    onReviewed?.(!sanctioned || entities.length === 1);
+  }
+  return <div className="mt-4 space-y-3 rounded-lg border border-amber-500/25 bg-amber-500/5 p-3">
+    <h3 className="text-xs font-semibold">Review this activity</h3>
+    <p className="text-xs leading-relaxed text-muted-foreground">{entities.length ? "Review the source evidence, then decide whether the provider or model is sanctioned. This decision applies to that provider or model across Tally." : "No provider or model decision is linked to this event. Inspect the destination and source evidence to identify the AI service."}</p>
+    {entities.map(({ kind, entity }) => <div key={`${kind}:${entity.id}`} className="space-y-2">
+      <p className="text-xs font-medium">{kind === "provider" ? "Provider" : "Model"}: {entity.name}</p>
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" variant="outline" disabled={pending} aria-label={`Sanction ${kind} ${entity.name}`} onClick={() => void decide(kind, entity.id, true)}>Mark sanctioned</Button>
+        <Button size="sm" variant="outline" disabled={pending} aria-label={`Mark ${kind} ${entity.name} unsanctioned`} onClick={() => void decide(kind, entity.id, false)}>Mark unsanctioned</Button>
+      </div>
+    </div>)}
+    <Link href="/registry" className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline">Open AI Registry<ArrowRight className="size-3"/></Link>
+    {message ? <p role={failed ? "alert" : "status"} className={`text-xs ${failed ? "text-destructive" : "text-muted-foreground"}`}>{message}</p> : null}
+  </div>;
 }
 const decision = (value: boolean | null) => value === null ? "Awaiting decision" : value ? "Sanctioned" : "Unsanctioned";
 function Summary({ icon: Icon, label, value, secondary }: { icon: typeof Globe; label: string; value: string; secondary?: string }) {

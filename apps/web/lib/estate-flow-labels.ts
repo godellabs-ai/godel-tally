@@ -16,7 +16,7 @@ export const authorizationStatusDisplayName = (status: string): string => {
   const s = (status || "").trim().toLowerCase();
   if (s === "sanctioned") return "Sanctioned";
   if (s === "unsanctioned") return "Unsanctioned";
-  return "Review";
+  return "Authorization Queue";
 };
 
 /** Raw wire verdict → the display name used for node ids ("system" stays as-is). */

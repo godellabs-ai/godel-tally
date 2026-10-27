@@ -32,15 +32,39 @@ test("the sign-in page shows an existing session instead of a form that could le
   await expect(page.getByRole("button", { name: /SSO/ })).toHaveCount(0);
 });
 
-test("a failed sign-in reports the error and stays signed out", async ({ page }) => {
+test("revealing a password never submits it, and a failed sign-in stays signed out", async ({ page }) => {
   const { logins } = await mockAuth(page);
   await page.goto("/signin");
   await page.getByLabel("Email").fill("ada@example.test");
-  await page.getByLabel("Password").fill("wrong-password");
+  const password = page.getByLabel("Password", { exact: true });
+  await password.fill("wrong-password");
+  await expect(password).toHaveAttribute("type", "password");
+  await page.getByRole("button", { name: "Show password", exact: true }).click();
+  await expect(password).toHaveAttribute("type", "text");
+  await expect(password).toHaveValue("wrong-password");
+  expect(logins).toEqual([]);
+  await page.getByRole("button", { name: "Hide password", exact: true }).press("Enter");
+  await expect(password).toHaveAttribute("type", "password");
+  expect(logins).toEqual([]);
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByText("Invalid credentials")).toBeVisible();
   await expect(page).toHaveURL(/\/signin$/);
-  expect(logins).toHaveLength(1);
+  expect(logins).toEqual([{ email: "ada@example.test", password: "wrong-password" }]);
+});
+
+test("switching to registration hides a revealed password without changing what was typed", async ({ page }) => {
+  await mockAuth(page);
+  await page.goto("/signin");
+  await page.getByLabel("Password", { exact: true }).fill("fixture-password-123");
+  await page.getByRole("button", { name: "Show password", exact: true }).click();
+  await page.getByRole("button", { name: "Have an invitation?" }).click();
+  await expect(page.getByRole("heading", { name: "Accept your Tally invitation" })).toBeVisible();
+  const password = page.getByLabel("Password", { exact: true });
+  await expect(password).toHaveAttribute("type", "password");
+  await expect(password).toHaveValue("fixture-password-123");
+  await expect(password).toHaveAttribute("autocomplete", "new-password");
+  await page.getByRole("button", { name: "Show password", exact: true }).click();
+  await expect(password).toHaveAttribute("type", "text");
 });
 
 test("successful registration with a failed session check offers sign-in without blaming the browser", async ({ page }) => {
@@ -56,10 +80,13 @@ test("successful registration with a failed session check offers sign-in without
   await page.getByLabel("Last name", { exact: true }).fill("Admin");
   await page.getByLabel("Email", { exact: true }).fill("ada@example.test");
   await page.getByLabel("Password", { exact: true }).fill("fixture-password-123");
+  await page.getByRole("button", { name: "Show password", exact: true }).click();
+  expect(registered).toBe(false);
   await page.getByRole("button", { name: "Create account", exact: true }).click();
   await expect(page.locator("form").getByRole("alert")).toHaveText("Your account was created, but Tally could not confirm your session. Try signing in.");
   await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
   await expect(page.getByLabel("First name", { exact: true })).toHaveCount(0);
+  await expect(page.getByLabel("Password", { exact: true })).toHaveAttribute("type", "password");
 });
 
 test("forgot password sends a link without revealing whether the account exists", async ({ page }) => {
@@ -73,11 +100,41 @@ test("forgot password sends a link without revealing whether the account exists"
   expect(resets).toEqual(["someone@example.test"]);
 });
 
-test("without email, forgot password explains administrator links and the database reset", async ({ page }) => {
+test("without email, forgot password explains recovery for a sole administrator without losing data", async ({ page }) => {
   const { resets } = await mockAuth(page, { emailConfigured: false });
   await page.goto("/forgot-password");
   await expect(page.getByText("Email isn’t set up for this Tally installation")).toBeVisible();
-  await expect(page.getByText("Resetting the database is a last resort: it deletes all Tally data and accounts")).toBeVisible();
+  await expect(page.getByText(/If you’re the only administrator and can’t sign in/)).toBeVisible();
+  await expect(page.getByText(/Your accounts, connectors, and collected data stay intact/)).toBeVisible();
+  await expect(page.getByText(/Email settings saved in Tally take priority/)).toBeVisible();
   await expect(page.getByLabel("Email")).toHaveCount(0);
   expect(resets).toEqual([]);
+});
+
+test("reset-password fields reveal independently and preserve the submitted new password", async ({ page }) => {
+  await mockAuth(page);
+  const confirmations: unknown[] = [];
+  await page.route("**/api/v1/auth/password-reset/confirm", route => {
+    confirmations.push(route.request().postDataJSON());
+    return route.fulfill({ status: 204 });
+  });
+  const token = "a".repeat(64);
+  await page.goto(`/reset-password#token=${token}`);
+  const password = page.getByLabel("New password", { exact: true });
+  const confirmation = page.getByLabel("Confirm new password", { exact: true });
+  await password.fill("replacement-password-123");
+  await confirmation.fill("mistyped-password-123");
+  await page.getByRole("button", { name: "Show new password", exact: true }).click();
+  await expect(password).toHaveAttribute("type", "text");
+  await expect(confirmation).toHaveAttribute("type", "password");
+  expect(confirmations).toEqual([]);
+  await page.getByRole("button", { name: "Set new password", exact: true }).click();
+  await expect(page.locator("form").getByRole("alert")).toHaveText("New passwords do not match.");
+  expect(confirmations).toEqual([]);
+  await page.getByRole("button", { name: "Show confirm new password", exact: true }).click();
+  await expect(confirmation).toHaveAttribute("type", "text");
+  await confirmation.fill("replacement-password-123");
+  await page.getByRole("button", { name: "Set new password", exact: true }).click();
+  await expect(page.getByRole("status")).toHaveText("Your password was changed. Sign in with the new password.");
+  expect(confirmations).toEqual([{ token, new_password: "replacement-password-123" }]);
 });

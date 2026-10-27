@@ -1,7 +1,17 @@
 #!/usr/bin/env bash
 # Shared by installers, local development and service launchers. Bash 3.2 compatible.
-fail() { printf 'Tally: %s\n' "$*" >&2; exit 1; }
-progress() { printf 'Tally: %s\n' "$*"; }
+runtime_line() {
+    local color="$1" label="$2"; shift 2
+    if [ -t 1 ] && [ -z "${NO_COLOR+x}" ] && [ "${TERM:-dumb}" != dumb ]; then
+        printf '\033[%sm%s\033[0m %s\n' "$color" "$label" "$*"
+    else
+        printf '%s %s\n' "$label" "$*"
+    fi
+}
+fail() { runtime_line '31;1' '  ERROR' "$*" >&2; exit 1; }
+progress() { runtime_line '36' '  >' "$*"; }
+success() { runtime_line '32;1' '  OK' "$*"; }
+notice() { runtime_line '33' '  NOTE' "$*"; }
 # Package managers append labels such as "(Homebrew)" or "(Ubuntu ...)".
 postgres_major_version() {
     local banner="$1" pattern='^postgres \(PostgreSQL\) ([0-9]+)([. ][^[:cntrl:]]*)?$'

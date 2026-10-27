@@ -160,7 +160,7 @@ test("legacy finding links preserve the requested filter",async({page})=>{
 });
 
 for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844 }]) {
- test(`first selection maximizes the map and later expansion stays anchored at ${viewport.width}px`, async ({ page }) => {
+ test(`canvas fills the workspace and expansion stays anchored at ${viewport.width}px`, async ({ page }) => {
   await setup(page); await page.setViewportSize(viewport);
   const data = agentEstateFixture(), saas = data.items.find(event => event.observation_id === "saas-event")!;
   const apps = Array.from({ length: 18 }, (_, i) => ({ ...saas, observation_id: `saas-${i}`, agent: { ...saas.agent, key: `agent-${i}`, platform: `Business app ${String(i).padStart(2,"0")}` }, saas: { ...saas.saas, application_key: `app-${i}` } }));
@@ -185,7 +185,7 @@ for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844
   await expect.poll(async () => Math.abs((await map(page).boundingBox())!.height - (available.height - 16))).toBeLessThan(1);
   await expect.poll(async () => Math.abs((await map(page).boundingBox())!.y - (available.top + 8))).toBeLessThan(1);
   const stageAfter = (await map(page).boundingBox())!;
-  expect(stageAfter.height).toBeGreaterThan(stageBefore.height);
+  expect(stageAfter.height).toBe(stageBefore.height);
   anchored = { ...before, y: before.y + stageAfter.y - stageBefore.y };
   const scrollAfter = await workspace.evaluate(element => element.scrollTop);
   await expectAnchored();
@@ -196,8 +196,9 @@ for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844
   expect((await map(page).boundingBox())!.height).toBe(stageAfter.height);
   // Panning remains available, and another expansion preserves the new screen position.
   const canvas = map(page).locator('svg[aria-label="Expandable agent relationships"]'), bounds = (await canvas.boundingBox())!;
-  await page.mouse.move(bounds.x + 35, bounds.y + 100); await page.mouse.down();
-  await page.mouse.move(bounds.x + 65, bounds.y + 120, { steps: 5 }); await page.mouse.up();
+  const panY = bounds.y + bounds.height * 0.6;
+  await page.mouse.move(bounds.x + 35, panY); await page.mouse.down();
+  await page.mouse.move(bounds.x + 65, panY + 20, { steps: 5 }); await page.mouse.up();
   const panned = (await tile.boundingBox())!;
   expect(Math.abs(panned.x - anchored.x - 30)).toBeLessThan(1); expect(Math.abs(panned.y - anchored.y - 20)).toBeLessThan(1);
   await branch.press("Enter"); await expectAnchored(panned);

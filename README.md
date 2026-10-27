@@ -10,7 +10,7 @@ Open-source AI discovery, inventory, and governance — without storing prompts 
 [![Status: Alpha](https://img.shields.io/badge/Status-Alpha-f59e0b.svg)](CHANGELOG.md)
 [![Built with Rust](https://img.shields.io/badge/Built_with-Rust-171717.svg)](Cargo.toml)
 
-[Try it](#try-tally) · [Connectors](#connect-the-sources-you-already-have) · [How it works](#how-it-works) · [Docs](https://godel-labs.ai/docs/tally) · [Contribute](CONTRIBUTING.md)
+[Try it](#try-tally) · [Connectors](#connect-the-sources-you-already-have) · [How it works](#how-it-works) · [Docs](https://godel-labs.ai/docs/tally) · [Discord](https://discord.com/invite/HGXeCxJ532) · [Contribute](CONTRIBUTING.md)
 
 </div>
 
@@ -138,7 +138,15 @@ The installer shows seven numbered steps: check your computer, download Tally, v
 download, prepare the application, prepare the databases, secure the browser connection, and
 finish setup. Blue marks progress, green marks success, yellow marks notes, and red marks a
 stopped installation. Each status also has a text label. Colors turn off when output is saved
-to a file, or when you set `NO_COLOR=1`.
+to a file, or when you set `NO_COLOR=1`. Database downloads use the same status styling.
+Detailed provisioning output is saved in a private setup log under your data directory;
+the installer shows its path and includes recent output if a command fails.
+
+Successful setup displays a Talloween banner inspired by our orange and purple terminal art.
+Narrow terminals use a compact banner, and saved output stays concise. The final screen links
+to the [getting started guide](https://godel-labs.ai/docs/tally/installation) and
+[Discord community](https://discord.com/invite/HGXeCxJ532). These links are also available
+on the sign-in page and in the console navigation.
 
 Wait for **Tally is ready!**, then open the browser address shown. With `--no-start` or
 `--no-service`, setup instead gives you a command to start Tally; it has not checked that the
@@ -306,6 +314,34 @@ sensitive data**: deploy and grant access accordingly.
 
 Read the [privacy and storage model](https://godel-labs.ai/docs/tally/privacy-and-data) and [security policy](SECURITY.md).
 
+### Recover administrator access
+
+The eye button on sign-in, registration, and password-reset fields shows or hides what you
+have typed. Passwords start hidden; the button does not retrieve a saved account password.
+
+A sole administrator can use **Forgot password?** on the sign-in page. With email delivery
+configured, Tally sends a single-use link to the account’s email address. The link expires
+after one hour. Resetting the password clears the account’s lockout and revokes its existing
+sessions; accounts, connectors, and collected data remain intact.
+
+If email was never configured, the server operator can enable it without signing in:
+
+1. Add `EMAIL_ENABLED=true`, `EMAIL_PROVIDER`, `EMAIL_FROM`, and the chosen provider’s settings
+   to the installation’s configuration. The native installer uses
+   `~/.godel-tally/config/tally.env` by default; Docker Compose uses its `.env` file.
+   See [.env.example](.env.example) for SMTP and provider settings. Keep `TALLY_URL` set to
+   the console address reachable by the administrator.
+2. Restart the native Tally service, or recreate the Compose application service with
+   `docker compose up -d tallyd`, then use **Forgot password?** with the existing account email.
+
+Settings saved through **Settings → Email delivery** take precedence over environment
+variables, including an explicit disable. If saved settings are disabled or broken and all
+administrators are locked out, the server/database operator must repair that configuration
+before email recovery will work. There is currently no dedicated local password-recovery
+command. A database reset is not required for this recovery path. If the account email is
+also forgotten, the database operator can look up the enabled administrator in
+`tally_auth_users`; the reset still goes to that account’s mailbox.
+
 ## How it works
 
 ```mermaid
@@ -458,6 +494,7 @@ issues. Report security vulnerabilities through [SECURITY.md](SECURITY.md).
 | Understand the internals | [Architecture](https://godel-labs.ai/docs/tally/architecture) · [AI estate](https://godel-labs.ai/docs/tally/inventory-and-findings) · [Data model](https://godel-labs.ai/docs/tally/privacy-and-data) |
 | Build integrations | [OpenAPI](specs/openapi.json) · [JSON schemas](specs) · [Connector fixtures](testdata/connectors) |
 | Follow changes | [Changelog](CHANGELOG.md) |
+| Join the community | [Discord](https://discord.com/invite/HGXeCxJ532) |
 
 Licensed under [Apache 2.0](LICENSE).
 

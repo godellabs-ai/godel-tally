@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import { Brand } from "@/components/brand";
+import { ResourceLinks } from "@/components/resource-links";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { isAuthPage, useCurrentUser } from "@/lib/current-user";
 
@@ -43,7 +44,10 @@ export function Topbar() {
         <ThemeToggle />
         <button type="button" onClick={async () => { await fetch("/api/v1/auth/logout", { method: "POST" }); router.replace("/signin"); router.refresh(); }} className="rounded-md border border-border px-3 py-1.5 text-xs font-semibold">Sign out</button>
       </div>
-      {menuOpen ? <nav aria-label="Mobile navigation" className="fixed inset-x-0 top-16 border-b border-border bg-card p-3 shadow-xl md:hidden"><div className="grid gap-1">{menu.map(([href, label, , NavIcon]) => <Link key={href} href={href} onClick={() => setMenuOpen(false)} className={`flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm font-bold ${isActive(pathname, href) ? "bg-primary/10 text-foreground" : "text-muted-foreground hover:bg-accent"}`}><NavIcon className={`size-4 ${isActive(pathname, href) ? "text-primary" : ""}`} />{label}</Link>)}</div></nav> : null}
+      {menuOpen ? <div className="fixed inset-x-0 top-16 max-h-[calc(100dvh-4rem)] overflow-y-auto border-b border-border bg-card p-3 shadow-xl md:hidden">
+        <nav aria-label="Mobile navigation" className="grid gap-1">{menu.map(([href, label, , NavIcon]) => <Link key={href} href={href} onClick={() => setMenuOpen(false)} className={`flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm font-bold ${isActive(pathname, href) ? "bg-primary/10 text-foreground" : "text-muted-foreground hover:bg-accent"}`}><NavIcon className={`size-4 ${isActive(pathname, href) ? "text-primary" : ""}`} />{label}</Link>)}</nav>
+        <div className="mt-3 border-t border-border/30 pt-2"><ResourceLinks onNavigate={() => setMenuOpen(false)} /></div>
+      </div> : null}
     </header>
   );
 }

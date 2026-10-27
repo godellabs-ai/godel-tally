@@ -1,8 +1,8 @@
-// Console timestamps read "14th Oct 2026" (plus "15:05:33" where the time matters) in the viewer's browser timezone.
+// Console timestamps read "27'th Oct 2026" (plus "15:05:33" where the time matters) in the viewer's browser timezone.
 type DateInput = string | number | Date;
 const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const pad = (value: number) => String(value).padStart(2, "0");
-const ordinal = (day: number) => `${day}${day % 100 >= 11 && day % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][day % 10] ?? "th"}`;
+const ordinal = (day: number) => `${day}'${day % 100 >= 11 && day % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][day % 10] ?? "th"}`;
 
 // Local Date getters resolve in the browser's timezone; unparseable values are shown as received.
 function parse(value: DateInput) {

@@ -15,6 +15,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { Brand } from "@/components/brand";
+import { ResourceLinks } from "@/components/resource-links";
 import { isAuthPage, useCurrentUser } from "@/lib/current-user";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
@@ -140,7 +141,9 @@ export function Sidebar() {
           />
         ))}
       </nav>
-
+      <div className="shrink-0 border-t border-border/30 p-3">
+        <ResourceLinks collapsed={collapsed} />
+      </div>
     </aside>
   </TooltipProvider>
   );

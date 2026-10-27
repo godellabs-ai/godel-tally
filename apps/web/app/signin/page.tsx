@@ -4,6 +4,8 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Brand } from "@/components/brand";
+import { PasswordField } from "@/components/password-field";
+import { ResourceLinks } from "@/components/resource-links";
 import { safeReturnPath } from "@/lib/session";
 
 type Status = { first_user_registration_open: boolean; email_configured: boolean; user?: SignedIn | null };
@@ -113,13 +115,14 @@ export default function SignInPage() {
           </div>}
           {register && !first && <label className="block text-sm font-medium">Invitation token<input required value={invite} onChange={e => setInvite(e.target.value.trim())} className="mt-1 w-full rounded-md border border-border bg-background p-2" autoComplete="off" placeholder="Paste the token from your invitation link" /></label>}
           <label className="block text-sm font-medium">Email<input required type="email" value={email} onChange={e => setEmail(e.target.value)} className="mt-1 w-full rounded-md border border-border bg-background p-2" autoComplete="email" /></label>
-          <label className="block text-sm font-medium">Password<input required type="password" minLength={register ? 12 : undefined} value={password} onChange={e => setPassword(e.target.value)} className="mt-1 w-full rounded-md border border-border bg-background p-2" autoComplete={register ? "new-password" : "current-password"} /></label>
+          <PasswordField key={register ? "register" : "login"} label="Password" required minLength={register ? 12 : undefined} value={password} onChange={e => setPassword(e.target.value)} autoComplete={register ? "new-password" : "current-password"} />
           {!register && <p className="-mt-1 text-right text-sm"><Link href="/forgot-password" className="text-primary">Forgot password?</Link></p>}
           {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
           <button disabled={busy || !status} className={`${button} bg-primary text-primary-foreground`}>{busy ? "Please wait…" : register ? "Create account" : "Sign in"}</button>
         </form>
         {!first && !invite && <button type="button" onClick={() => setRegister(!register)} className="mt-4 text-sm text-primary">{register ? "Return to sign in" : "Have an invitation?"}</button>}
       </>}
+      <div className="mt-6 border-t border-border/30 pt-3"><ResourceLinks inline /></div>
     </div>
   </div>;
 }

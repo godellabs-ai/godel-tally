@@ -3,18 +3,86 @@
 # Release bundles include this file so both installation phases use the same UI.
 set -euo pipefail
 
+installer_text() {
+    local color="$1"; shift
+    if [ -t 1 ] && [ -z "${NO_COLOR+x}" ] && [ "${TERM:-dumb}" != dumb ]; then
+        printf '\033[%sm%s\033[0m' "$color" "$*"
+    else
+        printf '%s' "$*"
+    fi
+}
 installer_line() {
     local color="$1" label="$2"; shift 2
-    if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != dumb ]; then
-        printf '\033[%sm%s\033[0m %s\n' "$color" "$label" "$*"
-    else
-        printf '%s %s\n' "$label" "$*"
-    fi
+    installer_text "$color" "$label"
+    printf ' %s\n' "$*"
 }
 progress() { installer_line '36' '  >' "$*"; }
 success() { installer_line '32;1' '  OK' "$*"; }
 notice() { installer_line '33' '  NOTE' "$*"; }
 fail() { install_reason="$*"; exit 1; }
+installer_art() {
+    local line
+    while IFS= read -r line; do installer_text "$1" "$line"; printf '\n'; done
+}
+installer_banner() {
+    # Keep saved logs concise and avoid wrapping the illustration on small screens.
+    [ -t 1 ] || return 0
+    local columns="${COLUMNS:-}" orange=33 purple=35
+    case "${TERM:-}" in *256color*|*direct*) orange='38;5;166'; purple='38;5;99' ;; esac
+    if [ -z "$columns" ] && command -v tput >/dev/null; then columns="$(tput cols 2>/dev/null || true)"; fi
+    case "$columns" in ''|*[!0-9]*) columns=80 ;; esac
+    printf '\n'
+    if [ "$columns" -lt 68 ]; then
+        installer_line "$orange" '  Gödel Tally' ''
+        installer_line "$purple" '  * . (o o) . *' ''
+    else
+        installer_art "$purple" <<'SKY'
+       .       *                .              ()  ()
+   *       .          *                .      .-""""-.
+               .            .               /        \
+      .                  *                  \  o  o  /
+                                             '-----'
+SKY
+        installer_art "$orange" <<'WORDMARK'
+    ______      ____
+   /_  __/___ _/ / /___ _      _____  ___  ____
+    / / / __ `/ / / __ \ | /| / / _ \/ _ \/ __ \
+   / / / /_/ / / / /_/ / |/ |/ /  __/  __/ / / /
+  /_/  \__,_/_/_/\____/|__/|__/\___/\___/_/ /_/
+WORDMARK
+        installer_art "$purple" <<'FOREST'
+
+       ^               ^                 ^               ^
+      / \             / \       ^       / \             / \
+     /^^^\           /^^^\     / \     /^^^\     ^     /^^^\
+    /^^^^^\         /^^^^^\   /^^^\   /^^^^^\   / \   /^^^^^\
+   /^^^^^^^\       /^^^^^^^\ /^^^^^\ /^^^^^^^\ /^^^\ /^^^^^^^\
+  ~~~~|~~~~~~~~~~~~~~~|~~~~~~~~|~~~~~~~~|~~~~~~~|~~~~~~~|~~~~
+FOREST
+    fi
+    printf '\n'
+    installer_line '1' '  Happy Talloween from Gödel Labs.' ''
+    printf "  Something's lurking in your stack. Tally will find it.\n\n"
+}
+installer_resources() {
+    printf '\n'
+    installer_line '36;1' '  >' 'Getting started guides'
+    installer_line '4' '    https://godel-labs.ai/docs/tally/installation' ''
+    installer_line '35;1' '  >' 'Join the community on Discord'
+    installer_line '4' '    https://discord.com/invite/HGXeCxJ532' ''
+}
+installer_run() {
+    # Record output, never command arguments (which may contain credentials).
+    local label="$1"; shift
+    printf '\n--- %s ---\n' "$label" >> "$install_log_file"
+    # A helper may call exit itself. Keep its redirection and traps separate so
+    # the parent still reports failures on the terminal, rather than in the log.
+    (
+        trap - EXIT
+        fail() { printf '%s\n' "$*" >&2; exit 1; }
+        "$@"
+    ) >> "$install_log_file" 2>&1
+}
 installer_step() {
     install_step="Step $1 of 7: $2"
     install_hint="$3"
@@ -28,6 +96,7 @@ installer_init() {
     install_stage_dir=
     install_lock_dir=
     install_child_failed=0
+    install_log_file=
     trap 'installer_exit "$?"' EXIT
     trap 'install_reason="Installation was cancelled."; exit 130' INT
     trap 'install_reason="Installation was interrupted."; exit 143' TERM
@@ -41,6 +110,15 @@ installer_exit() {
             installer_line '31;1' 'STOPPED' 'Tally setup did not finish.'
             printf '  Where: %s\n' "$install_step"
             printf '  What happened: %s\n' "${install_reason:-A required command could not finish (exit code $status).}"
+            if [ -n "$install_log_file" ] && [ -s "$install_log_file" ]; then
+                printf '\n  Recent setup output:\n'
+                while IFS= read -r line; do
+                    printf '    '
+                    installer_text '31' "$line"
+                    printf '\n'
+                done < <(tail -n 12 "$install_log_file")
+                printf '\n  Setup log: %s\n' "$install_log_file"
+            fi
             printf '\n  What to do next:\n  %s\n' "$install_hint"
             if [ -n "${TALLY_ENV_FILE:-}" ] && [ -f "$TALLY_ENV_FILE" ]; then
                 printf '\n  Saved settings: %s\n' "$TALLY_ENV_FILE"
@@ -108,6 +186,7 @@ installer_main() {
     installer_init
     local repo="${TALLY_GITHUB_REPO:-godellabs-ai/godel-tally}" version="${TALLY_VERSION:-latest}"
     local os arch platform asset release_url base expected actual status
+    local download_options=(-fLsS)
     case "$(uname -s)" in Linux) os=linux; platform=Linux ;; Darwin) os=darwin; platform=macOS ;; *) fail 'Tally supports Linux and macOS.' ;; esac
     case "$(uname -m)" in x86_64|amd64) arch=amd64 ;; arm64|aarch64) arch=arm64 ;; *) fail 'Tally supports Intel/AMD 64-bit and Apple silicon/ARM 64-bit computers.' ;; esac
     case "$version" in *[!A-Za-z0-9._-]*|'') fail 'Invalid TALLY_VERSION' ;; esac
@@ -162,7 +241,8 @@ installer_main() {
     base="https://github.com/$repo/releases/download/$version"
     install_stage_dir="$(mktemp -d)"
     progress "Downloading $version for $platform ($arch)..."
-    curl --proto '=https' --tlsv1.2 -fL --progress-bar --retry 3 "$base/$asset" -o "$install_stage_dir/$asset"
+    if [ -t 1 ] && [ -t 2 ]; then download_options=(-fL --progress-bar); fi
+    curl --proto '=https' --tlsv1.2 "${download_options[@]}" --retry 3 "$base/$asset" -o "$install_stage_dir/$asset"
     success 'Download complete.'
     installer_step 3 'Verify the download' 'Download again by rerunning this command. If verification still fails, share this error with your administrator.'
     progress 'Checking that the file matches the published release...'
