@@ -3,7 +3,7 @@ set -euo pipefail
 
 # Run this on the Ubuntu host that runs the standalone Tally Docker Compose stack.
 # It creates only local/no-license fixtures: Ollama, LiteLLM, a nested k3s cluster,
-# one real local inference request, and an authorized one-host Native Scanner job.
+# and one real local inference request.
 
 require_env() {
   local name="$1"
@@ -135,18 +135,6 @@ litellm_payload="$(jq -cn --arg key "$LITELLM_MASTER_KEY" '{friendly_name:"LiteL
 litellm_connector_id="$(curl -fsS -X POST "$TALLY_BASE_URL/api/v1/tally/connectors/schedules" -H 'content-type: application/json' --data-binary "$litellm_payload" | jq -er .connector_instance_id)"
 curl -fsS -X POST "$TALLY_BASE_URL/api/v1/tally/connectors/$litellm_connector_id/sync" >/dev/null
 
-ollama_ip="$("${DOCKER[@]}" inspect tally-ollama --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}')"
-scan_preview="$(curl -fsS -X POST "$TALLY_BASE_URL/api/v1/tally/scans/preview" \
-  -H 'content-type: application/json' \
-  --data-binary "$(jq -cn --arg target "$ollama_ip/32" '{targets:[$target],exclusions:[],ports:[11434],max_hosts:1,allow_public:false,public_target_authorization:false}')")"
-scan_plan="$(jq -c .plan <<<"$scan_preview")"
-scan_digest="$(jq -er .scope_digest <<<"$scan_plan")"
-curl -fsS -X POST "$TALLY_BASE_URL/api/v1/tally/scans" \
-  -H 'content-type: application/json' \
-  -H "idempotency-key: $(openssl rand -hex 16)" \
-  --data-binary "$(jq -cn --argjson plan "$scan_plan" --arg digest "$scan_digest" '{plan:$plan,confirm_scope_digest:$digest,authorized_to_scan:true,execution_policy:{concurrency:4,connect_timeout_millis:1500}}')" \
-  >/dev/null
-
 if ! "${DOCKER[@]}" inspect tally-k3s >/dev/null 2>&1; then
   "${DOCKER[@]}" volume create tally-k3s-data >/dev/null
   "${DOCKER[@]}" run -d \
@@ -173,5 +161,4 @@ curl -fsS -X POST "$TALLY_BASE_URL/api/v1/tally/connectors/$k8s_connector_id/syn
 printf 'Configured local connectors:\n'
 printf '  LiteLLM:    %s\n' "$litellm_connector_id"
 printf '  Kubernetes: %s\n' "$k8s_connector_id"
-printf 'Native scan authorized for %s:11434\n' "$ollama_ip"
 printf 'Inspect findings at %s/api/v1/tally/findings\n' "$TALLY_BASE_URL"

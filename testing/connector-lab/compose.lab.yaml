@@ -22,7 +22,7 @@ services:
       lab:
         ipv4_address: 172.31.77.53
 
-  # Real Ollama runtime: scanner fingerprint target and a real LiteLLM upstream.
+  # Real Ollama runtime used as a LiteLLM upstream.
   ollama:
     image: ollama/ollama:latest
     dns: ["172.31.77.53"]

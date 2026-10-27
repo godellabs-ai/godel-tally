@@ -2,7 +2,6 @@
 mod catalog;
 use super::{
     ApiError, AppState, ConnectorDescriptor, ImportAdapterInput, ProblemDetails, enum_name,
-    scanner_descriptor,
 };
 use axum::{Json, http::StatusCode};
 use catalog::{AGENTS, MODELS, PEOPLE, PROVIDERS, platform_for, provider_for};
@@ -110,19 +109,17 @@ fn sample_descriptors() -> Vec<ConnectorDescriptor> {
         .map(ImportAdapterInput::descriptor)
         .collect::<Vec<_>>();
     descriptors.push(tally_connectors::generic_dns_descriptor());
-    descriptors.push(scanner_descriptor());
     descriptors.sort_by(|a, b| a.connector_type.cmp(&b.connector_type));
     descriptors.dedup_by(|a, b| a.connector_type == b.connector_type);
     descriptors
 }
 
-const KINDS: [ObservationKind; 12] = [
+const KINDS: [ObservationKind; 11] = [
     ObservationKind::AgentActivity,
     ObservationKind::DnsQuery,
     ObservationKind::HttpMetadata,
     ObservationKind::NetworkFlow,
     ObservationKind::NetworkMapping,
-    ObservationKind::ScanFingerprint,
     ObservationKind::CloudResource,
     ObservationKind::CloudUsage,
     ObservationKind::SaasCapability,
@@ -152,8 +149,6 @@ fn sample_kind(connector: &str) -> ObservationKind {
         ObservationKind::KubernetesResource
     } else if connector.contains("casb") {
         ObservationKind::SaasCapability
-    } else if connector.contains("scanner") {
-        ObservationKind::ScanFingerprint
     } else if connector.contains("dns") || connector == "rapid7_edr_insightidr_api_v1" {
         ObservationKind::DnsQuery
     } else {
@@ -591,11 +586,6 @@ fn build_plan(installation: Uuid, created_at: DateTime<Utc>) -> SamplePlan {
             }
         }
     }
-    let scan = plan.id("scan");
-    plan.push("scan_jobs",serde_json::json!({"scan_id":scan,"idempotency_key":scan,"request_fingerprint":"platform-discovery","scope_digest":"0".repeat(64),
-        "plan":{"version":tally_scanner::SCAN_PLAN_VERSION,"targets":["192.0.2.10"],"ports":[443],"host_count":1,"probe_count":1,"allow_public":false,"public_target_authorization":false,"scope_digest":"0".repeat(64),"sample":true},"execution_policy":{"concurrency":1,"connect_timeout_millis":1500,"sample":true},"status":"completed","authorized_by":"Platform Operations",
-        "authorization_acknowledged_at":timestamp,"created_at":timestamp,"started_at":timestamp,"finished_at":timestamp,"planned_probes":1,"completed_probes":1,
-        "open_port_count":1,"fingerprint_attempt_count":1,"fingerprint_match_count":1,"resolved_system_count":1,"results":[{"address":"192.0.2.10","port":443,"state":"open","duration_millis":12}],"content_retained":false}));
     plan.push("audit_log",serde_json::json!({"audit_id":plan.id("audit"),"at":timestamp,"actor":"Evaluation workspace","action":"evaluation_workspace.created",
         "entity_type":"evaluation_workspace","entity_id":plan.dataset_id.to_string(),"detail":{"sample":true,"description":"Evaluation dataset installed; no live connectors or network probes"}}));
     plan
@@ -973,7 +963,8 @@ mod tests {
                 );
             }
         }
-        assert!(plan.connector_types.iter().any(|t| t == "native_scanner"));
+        assert!(!plan.connector_types.iter().any(|t| t == "native_scanner"));
+        assert!(!plan.rows.contains_key("scan_jobs"));
         assert_eq!(plan.connector_types.len(), sample_descriptors().len());
         for kind in KINDS {
             assert!(
@@ -988,7 +979,10 @@ mod tests {
                 .iter()
                 .map(|k| enum_name(*k, "unknown"))
                 .collect::<BTreeSet<_>>(),
-            enum_values(&schema["$defs"]["ObservationKind"]),
+            enum_values(&schema["$defs"]["ObservationKind"])
+                .into_iter()
+                .filter(|kind| kind != "scan_fingerprint")
+                .collect::<BTreeSet<_>>(),
             "new event kinds need sample coverage"
         );
         let categories = catalog

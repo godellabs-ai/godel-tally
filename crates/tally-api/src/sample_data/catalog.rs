@@ -252,7 +252,7 @@ pub(super) fn provider_for(connector: &str, index: usize, scenario: usize) -> us
         11
     } else if connector.contains("casb") {
         [10, 11, 2][scenario]
-    } else if connector.contains("scanner") || connector.contains("kubernetes") {
+    } else if connector.contains("kubernetes") {
         [8, 9, 6][scenario]
     } else {
         [0, 1, 2, 6, 8, 9, 10][(index + scenario) % 7]

@@ -1,4 +1,4 @@
-//! PostgreSQL-backed durable state for the AI registry, findings, connectors, scans, and audit.
+//! PostgreSQL-backed durable state for the AI registry, findings, connectors, and audit.
 
 mod activity;
 pub mod directory;
@@ -162,7 +162,7 @@ const GOVERNANCE_FINDINGS_SQL: &str = r"
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations/postgres");
 
 /// Latest `PostgreSQL` schema version understood by this Tally binary.
-pub const POSTGRES_MIGRATION_HEAD: i64 = 17;
+pub const POSTGRES_MIGRATION_HEAD: i64 = 18;
 
 const RELATIONSHIP_JSON_SELECT: &str = r"
     SELECT jsonb_build_object(
@@ -5612,346 +5612,6 @@ impl PostgresStore {
     }
 }
 
-impl PostgresStore {
-    /// Persists an authorization-bound scan receipt before any probe can be scheduled.
-    ///
-    /// # Errors
-    ///
-    /// Returns a typed conflict when an idempotency key is reused for a different request, or a
-    /// storage error when the receipt cannot be committed.
-    pub async fn create_scan_job(
-        &self,
-        request: &ScanJobCreate,
-    ) -> Result<(ScanJobView, bool), PostgresStoreError> {
-        let mut transaction = self.pool.begin().await?;
-        if let Some((fingerprint, value)) = sqlx::query_as::<_, (String, serde_json::Value)>(
-            r"
-                SELECT request_fingerprint, to_jsonb(s) - 'request_fingerprint'
-                FROM scan_jobs s WHERE idempotency_key = $1
-                ",
-        )
-        .bind(request.idempotency_key)
-        .fetch_optional(&mut *transaction)
-        .await?
-        {
-            if fingerprint != request.request_fingerprint {
-                return Err(PostgresStoreError::IdempotencyConflict);
-            }
-            let job = serde_json::from_value(value)?;
-            transaction.rollback().await?;
-            return Ok((job, true));
-        }
-
-        let value = sqlx::query_scalar::<_, serde_json::Value>(
-            r"
-            INSERT INTO scan_jobs (
-                scan_id, idempotency_key, request_fingerprint, scope_digest, plan,
-                execution_policy, status, authorized_by, authorization_acknowledged_at,
-                created_at, planned_probes
-            ) VALUES ($1,$2,$3,$4,$5,$6,'planned','local_operator',$7,$7,$8)
-            RETURNING to_jsonb(scan_jobs) - 'request_fingerprint'
-            ",
-        )
-        .bind(request.scan_id)
-        .bind(request.idempotency_key)
-        .bind(&request.request_fingerprint)
-        .bind(&request.scope_digest)
-        .bind(&request.plan)
-        .bind(&request.execution_policy)
-        .bind(request.created_at)
-        .bind(count_i64(request.planned_probes))
-        .fetch_one(&mut *transaction)
-        .await?;
-        put_scan_audit(
-            &mut transaction,
-            request.scan_id,
-            request.created_at,
-            "scan.authorized",
-            serde_json::json!({
-                "scope_digest": request.scope_digest,
-                "planned_probes": request.planned_probes,
-                "content_retained": false,
-            }),
-        )
-        .await?;
-        transaction.commit().await?;
-        Ok((serde_json::from_value(value)?, false))
-    }
-
-    /// Marks a durably planned scan as running.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`PostgresStoreError`] when the transition cannot be persisted.
-    pub async fn start_scan_job(&self, scan_id: Uuid) -> Result<bool, PostgresStoreError> {
-        let started_at = Utc::now();
-        let mut transaction = self.pool.begin().await?;
-        let started = sqlx::query_scalar::<_, Uuid>(
-            r"
-            UPDATE scan_jobs SET status = 'running', started_at = $2
-            WHERE scan_id = $1 AND status = 'planned'
-            RETURNING scan_id
-            ",
-        )
-        .bind(scan_id)
-        .bind(started_at)
-        .fetch_optional(&mut *transaction)
-        .await?
-        .is_some();
-        if started {
-            put_scan_audit(
-                &mut transaction,
-                scan_id,
-                started_at,
-                "scan.started",
-                serde_json::json!({"content_retained": false}),
-            )
-            .await?;
-        }
-        transaction.commit().await?;
-        Ok(started)
-    }
-
-    /// Persists bounded reachability results and a terminal scan status.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`PostgresStoreError`] when the terminal status is invalid or persistence fails.
-    pub async fn complete_scan_job(
-        &self,
-        update: &ScanJobCompletion,
-    ) -> Result<(), PostgresStoreError> {
-        if !matches!(
-            update.status,
-            ScanJobStatus::Completed | ScanJobStatus::Cancelled
-        ) {
-            return Err(PostgresStoreError::InvalidScanStatus);
-        }
-        let status = enum_string(update.status, "failed")?;
-        let mut transaction = self.pool.begin().await?;
-        let updated = sqlx::query_scalar::<_, Uuid>(
-            r"
-            UPDATE scan_jobs SET
-                status = $2, finished_at = $3, completed_probes = $4,
-                open_port_count = $5, results = $6, fingerprint_attempt_count = $7,
-                fingerprint_match_count = $8, resolved_system_count = $9, error_code = NULL
-            WHERE scan_id = $1 AND status IN ('running', 'cancel_requested')
-            RETURNING scan_id
-            ",
-        )
-        .bind(update.scan_id)
-        .bind(&status)
-        .bind(update.finished_at)
-        .bind(count_i64(update.completed_probes))
-        .bind(count_i64(update.open_port_count))
-        .bind(&update.results)
-        .bind(count_i64(update.fingerprint_attempt_count))
-        .bind(count_i64(update.fingerprint_match_count))
-        .bind(count_i64(update.resolved_system_count))
-        .fetch_optional(&mut *transaction)
-        .await?;
-        if updated.is_none() {
-            return Err(PostgresStoreError::InvalidScanStatus);
-        }
-        put_scan_audit(
-            &mut transaction,
-            update.scan_id,
-            update.finished_at,
-            if update.status == ScanJobStatus::Completed {
-                "scan.completed"
-            } else {
-                "scan.cancelled"
-            },
-            serde_json::json!({
-                "completed_probes": update.completed_probes,
-                "open_port_count": update.open_port_count,
-                "fingerprint_attempt_count": update.fingerprint_attempt_count,
-                "fingerprint_match_count": update.fingerprint_match_count,
-                "resolved_system_count": update.resolved_system_count,
-                "content_retained": false,
-            }),
-        )
-        .await?;
-        transaction.commit().await?;
-        Ok(())
-    }
-
-    /// Records a bounded machine-readable scan failure.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`PostgresStoreError`] when the code is unsafe or persistence fails.
-    pub async fn fail_scan_job(
-        &self,
-        scan_id: Uuid,
-        error_code: &str,
-    ) -> Result<(), PostgresStoreError> {
-        if !safe_code(error_code) {
-            return Err(PostgresStoreError::UnsafeFailureCode);
-        }
-        let finished_at = Utc::now();
-        let mut transaction = self.pool.begin().await?;
-        let updated = sqlx::query_scalar::<_, Uuid>(
-            r"
-            UPDATE scan_jobs SET status = 'failed', finished_at = $2, error_code = $3
-            WHERE scan_id = $1 AND status IN ('planned', 'running', 'cancel_requested')
-            RETURNING scan_id
-            ",
-        )
-        .bind(scan_id)
-        .bind(finished_at)
-        .bind(error_code)
-        .fetch_optional(&mut *transaction)
-        .await?;
-        if updated.is_some() {
-            put_scan_audit(
-                &mut transaction,
-                scan_id,
-                finished_at,
-                "scan.failed",
-                serde_json::json!({"error_code": error_code, "content_retained": false}),
-            )
-            .await?;
-        }
-        transaction.commit().await?;
-        Ok(())
-    }
-
-    /// Requests cancellation for a planned or running scan.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`PostgresStoreError`] when the job is missing, terminal, or cannot be updated.
-    pub async fn request_scan_cancellation(
-        &self,
-        scan_id: Uuid,
-    ) -> Result<ScanJobView, PostgresStoreError> {
-        let at = Utc::now();
-        let mut transaction = self.pool.begin().await?;
-        let value = sqlx::query_scalar::<_, serde_json::Value>(
-            r"
-            UPDATE scan_jobs SET
-                status = CASE WHEN status = 'planned' THEN 'cancelled'
-                    ELSE 'cancel_requested' END,
-                finished_at = CASE WHEN status = 'planned' THEN $2 ELSE finished_at END
-            WHERE scan_id = $1 AND status IN ('planned', 'running')
-            RETURNING to_jsonb(scan_jobs) - 'request_fingerprint'
-            ",
-        )
-        .bind(scan_id)
-        .bind(at)
-        .fetch_optional(&mut *transaction)
-        .await?;
-        let Some(value) = value else {
-            let exists = sqlx::query_scalar::<_, bool>(
-                "SELECT EXISTS(SELECT 1 FROM scan_jobs WHERE scan_id = $1)",
-            )
-            .bind(scan_id)
-            .fetch_one(&mut *transaction)
-            .await?;
-            return Err(if exists {
-                PostgresStoreError::InvalidScanStatus
-            } else {
-                PostgresStoreError::ScanNotFound
-            });
-        };
-        let job: ScanJobView = serde_json::from_value(value)?;
-        put_scan_audit(
-            &mut transaction,
-            scan_id,
-            at,
-            if job.status == ScanJobStatus::Cancelled {
-                "scan.cancelled"
-            } else {
-                "scan.cancel_requested"
-            },
-            serde_json::json!({"content_retained": false}),
-        )
-        .await?;
-        transaction.commit().await?;
-        Ok(job)
-    }
-
-    /// Returns one durable scan receipt and its content-free results.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`PostgresStoreError`] when the lookup or decoding fails.
-    pub async fn get_scan_job(
-        &self,
-        scan_id: Uuid,
-    ) -> Result<Option<ScanJobView>, PostgresStoreError> {
-        let value = sqlx::query_scalar::<_, serde_json::Value>(
-            "SELECT to_jsonb(s) - 'request_fingerprint' FROM scan_jobs s WHERE scan_id = $1",
-        )
-        .bind(scan_id)
-        .fetch_optional(&self.pool)
-        .await?;
-        value
-            .map(serde_json::from_value)
-            .transpose()
-            .map_err(Into::into)
-    }
-
-    /// Lists recent durable scan receipts.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`PostgresStoreError`] when rows cannot be read or decoded.
-    pub async fn list_scan_jobs(&self, limit: u16) -> Result<Vec<ScanJobView>, PostgresStoreError> {
-        let values = sqlx::query_scalar::<_, serde_json::Value>(
-            r"
-            SELECT to_jsonb(s) - 'request_fingerprint' FROM scan_jobs s
-            ORDER BY created_at DESC, scan_id DESC LIMIT $1
-            ",
-        )
-        .bind(i64::from(limit.clamp(1, 100)))
-        .fetch_all(&self.pool)
-        .await?;
-        values
-            .into_iter()
-            .map(serde_json::from_value)
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(Into::into)
-    }
-
-    /// Fails jobs whose in-memory worker disappeared during a process restart.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`PostgresStoreError`] when reconciliation fails.
-    pub async fn recover_interrupted_scans(&self) -> Result<u64, PostgresStoreError> {
-        let at = Utc::now();
-        let mut transaction = self.pool.begin().await?;
-        let interrupted = sqlx::query_scalar::<_, Uuid>(
-            r"
-            UPDATE scan_jobs SET status = 'failed', finished_at = $1,
-                error_code = 'process_restarted'
-            WHERE status IN ('planned', 'running', 'cancel_requested')
-            RETURNING scan_id
-            ",
-        )
-        .bind(at)
-        .fetch_all(&mut *transaction)
-        .await?;
-        for scan_id in &interrupted {
-            put_scan_audit(
-                &mut transaction,
-                *scan_id,
-                at,
-                "scan.failed",
-                serde_json::json!({
-                    "error_code": "process_restarted",
-                    "content_retained": false,
-                }),
-            )
-            .await?;
-        }
-        transaction.commit().await?;
-        Ok(interrupted.len() as u64)
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ObservedUsage {
     pub observation_id: Uuid,
@@ -7112,30 +6772,6 @@ async fn upsert_finding_destination(
     .bind(i32::from(destination.port.unwrap_or(0)))
     .bind(observed_at)
     .execute(&mut *transaction)
-    .await?;
-    Ok(())
-}
-
-async fn put_scan_audit(
-    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    scan_id: Uuid,
-    at: DateTime<Utc>,
-    action: &'static str,
-    detail: serde_json::Value,
-) -> Result<(), PostgresStoreError> {
-    sqlx::query(
-        r"
-        INSERT INTO audit_log (audit_id, at, actor, action, entity_type, entity_id, detail)
-        VALUES ($1,$2,$6,$3,'scan',$4,$5)
-        ",
-    )
-    .bind(Uuid::now_v7())
-    .bind(at)
-    .bind(action)
-    .bind(scan_id.to_string())
-    .bind(detail)
-    .bind(audit_actor())
-    .execute(&mut **transaction)
     .await?;
     Ok(())
 }
@@ -8770,66 +8406,6 @@ pub struct AuditEventView {
     pub detail: serde_json::Value,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ScanJobStatus {
-    Planned,
-    Running,
-    CancelRequested,
-    Completed,
-    Cancelled,
-    Failed,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct ScanJobCreate {
-    pub scan_id: Uuid,
-    pub idempotency_key: Uuid,
-    pub request_fingerprint: String,
-    pub scope_digest: String,
-    pub plan: serde_json::Value,
-    pub execution_policy: serde_json::Value,
-    pub created_at: DateTime<Utc>,
-    pub planned_probes: u64,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct ScanJobCompletion {
-    pub scan_id: Uuid,
-    pub status: ScanJobStatus,
-    pub finished_at: DateTime<Utc>,
-    pub completed_probes: u64,
-    pub open_port_count: u64,
-    pub fingerprint_attempt_count: u64,
-    pub fingerprint_match_count: u64,
-    pub resolved_system_count: u64,
-    pub results: serde_json::Value,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ScanJobView {
-    pub scan_id: Uuid,
-    pub idempotency_key: Uuid,
-    pub scope_digest: String,
-    pub plan: serde_json::Value,
-    pub execution_policy: serde_json::Value,
-    pub status: ScanJobStatus,
-    pub authorized_by: String,
-    pub authorization_acknowledged_at: DateTime<Utc>,
-    pub created_at: DateTime<Utc>,
-    pub started_at: Option<DateTime<Utc>>,
-    pub finished_at: Option<DateTime<Utc>>,
-    pub planned_probes: i64,
-    pub completed_probes: i64,
-    pub open_port_count: i64,
-    pub fingerprint_attempt_count: i64,
-    pub fingerprint_match_count: i64,
-    pub resolved_system_count: i64,
-    pub results: serde_json::Value,
-    pub error_code: Option<String>,
-    pub content_retained: bool,
-}
-
 #[derive(Debug, Error)]
 pub enum PostgresStoreError {
     #[error("postgres query failed: {0}")]
@@ -8862,10 +8438,6 @@ pub enum PostgresStoreError {
     InvalidAuthorizationTransition,
     #[error("authorization reason is invalid for the target status")]
     InvalidAuthorizationReason,
-    #[error("scan job was not found")]
-    ScanNotFound,
-    #[error("scan job status transition is invalid")]
-    InvalidScanStatus,
     #[error("purge preview digest is invalid")]
     InvalidPurgeDigest,
     #[error("purge receipt was not found")]
@@ -9133,6 +8705,57 @@ mod tests {
         );
         assert_eq!(overview.authorization_queue, 4);
         assert_eq!(findings.len(), 12);
+    }
+
+    #[tokio::test]
+    #[ignore = "requires TALLY_DISPOSABLE_POSTGRES_URL"]
+    async fn scanner_retirement_preserves_receipts_and_closes_unfinished_jobs() {
+        let url = std::env::var("TALLY_DISPOSABLE_POSTGRES_URL").expect("disposable database");
+        let store = PostgresStore::connect(&url).await.unwrap();
+        store.migrate().await.unwrap();
+        let mut tx = store.pool().begin().await.unwrap();
+        // Temporary tables shadow the real tables for this transaction only.
+        sqlx::raw_sql("CREATE TEMP TABLE scan_jobs (LIKE public.scan_jobs INCLUDING ALL) ON COMMIT DROP; CREATE TEMP TABLE audit_log (LIKE public.audit_log INCLUDING ALL) ON COMMIT DROP;")
+            .execute(&mut *tx).await.unwrap();
+        for status in [
+            "planned",
+            "running",
+            "cancel_requested",
+            "completed",
+            "cancelled",
+            "failed",
+        ] {
+            sqlx::query("INSERT INTO scan_jobs (scan_id, idempotency_key, request_fingerprint, scope_digest, plan, execution_policy, status, authorized_by, authorization_acknowledged_at, created_at, planned_probes, results) VALUES ($1,$1,'fixture',repeat('a',64),'{}','{}',$2,'test',now(),now(),1,'[{\"address\":\"127.0.0.1\",\"port\":11434,\"state\":\"open\"}]')")
+                .bind(Uuid::now_v7()).bind(status).execute(&mut *tx).await.unwrap();
+        }
+        let completed_before = sqlx::query_scalar::<_, serde_json::Value>(
+            "SELECT to_jsonb(s) FROM scan_jobs s WHERE status IN ('completed','cancelled','failed') ORDER BY scan_id",
+        ).fetch_all(&mut *tx).await.unwrap();
+        let retirement =
+            include_str!("../../../migrations/postgres/0018_retire_native_scanner.sql");
+        sqlx::raw_sql(retirement).execute(&mut *tx).await.unwrap();
+        let unfinished = sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM scan_jobs WHERE status IN ('planned','running','cancel_requested')",
+        ).fetch_one(&mut *tx).await.unwrap();
+        assert_eq!(unfinished, 0);
+        let retired = sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM scan_jobs WHERE status='failed' AND error_code='native_scanner_removed' AND finished_at IS NOT NULL AND planned_probes=1 AND jsonb_array_length(results)=1",
+        ).fetch_one(&mut *tx).await.unwrap();
+        assert_eq!(retired, 3);
+        let completed_after = sqlx::query_scalar::<_, serde_json::Value>(
+            "SELECT to_jsonb(s) FROM scan_jobs s WHERE error_code IS NULL ORDER BY scan_id",
+        )
+        .fetch_all(&mut *tx)
+        .await
+        .unwrap();
+        assert_eq!(completed_after, completed_before);
+        // A retry must not duplicate retirement audit records or alter completed receipts.
+        sqlx::raw_sql(retirement).execute(&mut *tx).await.unwrap();
+        let audits = sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM audit_log WHERE action='scan.failed' AND detail->>'error_code'='native_scanner_removed'",
+        ).fetch_one(&mut *tx).await.unwrap();
+        assert_eq!(audits, 3);
+        tx.rollback().await.unwrap();
     }
 
     #[test]

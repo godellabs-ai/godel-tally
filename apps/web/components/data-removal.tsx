@@ -15,7 +15,6 @@ const scopes = [
   ["findings", "Findings, endpoints, destinations, and users", "Unique AI usage and its actionable context"],
   ["connector_history", "Connector history", "Run history and ingestion receipts"],
   ["connectors", "Connector configurations", "Configured connector instances and schedules"],
-  ["scanner_history", "Native Scanner history", "Authorized scan jobs and results"],
   ["audit_logs", "Audit logs", "Administrative and operational audit entries"],
   ["registry_sanctions", "Registry sanctions & inventory reviews", "Restore provider/model defaults and clear inventory sanction decisions and review flags"],
 ] as const;

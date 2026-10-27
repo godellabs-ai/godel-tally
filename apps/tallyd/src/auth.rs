@@ -1436,7 +1436,7 @@ pub async fn require_session(
 
 /// Tally API operations reserved for administrators: the Admin pages (audit logs and
 /// data removal), connector credentials and configuration, bulk imports and backfills.
-/// Members read the estate, run scans and syncs, and record governance decisions.
+/// Members read the estate, run syncs, and record governance decisions.
 fn admin_only(method: &Method, path: &str) -> bool {
     let Some(route) = path.strip_prefix("/api/v1/tally/") else {
         return false;
@@ -1738,7 +1738,6 @@ mod tests {
             (Method::GET, "/api/v1/tally/connectors"),
             (Method::POST, "/api/v1/tally/connectors/abc/sync"),
             (Method::POST, "/api/v1/tally/connectors/sync"),
-            (Method::POST, "/api/v1/tally/scans"),
             (Method::POST, "/api/v1/tally/registry/sanctions"),
             (Method::POST, "/api/v1/tally/estate/activity/query"),
             (Method::GET, "/api/v1/tally/findings"),

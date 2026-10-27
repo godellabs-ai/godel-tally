@@ -257,13 +257,6 @@ export const CONNECTOR_CATALOG: readonly ConnectorDefinition[] = [
   },
 ];
 
-export const NATIVE_SCANNER_DEFINITION = {
-  title: "Native Scanner",
-  vendorIdentifier: "tally",
-  description: "Discover self-hosted AI runtimes on a network scope you are authorized to scan.",
-  category: "infrastructure" as const,
-};
-
 export function getConnectorDefinitionBySchemaId(
   schemaId: ConnectorSchemaId,
 ): ConnectorDefinition {

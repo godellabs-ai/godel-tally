@@ -40,7 +40,7 @@ pub async fn with_clickhouse(
     Ok(state)
 }
 
-/// Common admission boundary for every connector and scanner. AI model/control-plane inventory
+/// Common admission boundary for every connector. AI model/control-plane inventory
 /// is retained even without invocation evidence. Explicitly evaluated non-AI HTTP is rejected.
 fn retained_ai(
     observations: &[Observation],

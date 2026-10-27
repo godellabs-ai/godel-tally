@@ -13,7 +13,6 @@ import {
   Zap,
 } from "lucide-react";
 
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -25,7 +24,6 @@ import {
 } from "@/components/ui/dialog";
 import { getVendorFromIdentifier, VendorIcon } from "./vendor-icon";
 import { ConnectorConfigModal } from "./connector-config-modal";
-import { ScannerWorkspace } from "./scanner-workspace";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   deleteConnector,
@@ -34,14 +32,12 @@ import {
   syncAllConnectors,
   syncConnector,
   type ConnectorJob,
-  type ScanJob,
   type ConnectorState,
   type ConnectorStatesResponse,
 } from "../lib/tally";
 import {
   CONNECTOR_CATALOG,
   CONNECTOR_CATEGORIES,
-  NATIVE_SCANNER_DEFINITION,
   connectorFriendlyName,
   type ConnectorCategoryId,
   type ConnectorSchemaId,
@@ -52,7 +48,6 @@ type Notice = { kind: "info" | "error"; message: string };
 
 interface ConnectorsHubProps {
   initialData: ConnectorStatesResponse | null;
-  initialScans: ScanJob[];
   activeCategory?: ConnectorCategoryId;
   embedded?: boolean;
   onConfigOpen?: (schemaId: ConnectorSchemaId, connectorId: string | null) => void;
@@ -70,7 +65,6 @@ const CATEGORY_ICONS = {
 
 export function ConnectorsHub({
   initialData,
-  initialScans,
   activeCategory,
   embedded = false,
   onConfigOpen,
@@ -239,7 +233,7 @@ export function ConnectorsHub({
         </div>
       )}
 
-      {/* Available integrations and the built-in scanner */}
+      {/* Available integrations */}
       <div id="integration-catalog" className="space-y-4">
         {!embedded ? (
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -262,8 +256,7 @@ export function ConnectorsHub({
             {CONNECTOR_CATEGORIES.map((category) => {
               const Icon = CATEGORY_ICONS[category.id];
               const count =
-                CONNECTOR_CATALOG.filter((item) => item.category === category.id).length +
-                (category.id === NATIVE_SCANNER_DEFINITION.category ? 1 : 0);
+                CONNECTOR_CATALOG.filter((item) => item.category === category.id).length;
               return (
                 <TabsTrigger
                   key={category.id}
@@ -394,42 +387,8 @@ export function ConnectorsHub({
                     );
                   })}
 
-                  {category.id === NATIVE_SCANNER_DEFINITION.category ? (
-                    <GlareCard>
-                      <div className="flex items-start gap-3">
-                        <span className="flex size-12 shrink-0 items-center justify-center rounded-xl border border-border bg-white shadow-sm transition-transform duration-300 group-hover:scale-105">
-                          <VendorIcon
-                            vendor={getVendorFromIdentifier(NATIVE_SCANNER_DEFINITION.vendorIdentifier)}
-                            className="size-6"
-                          />
-                        </span>
-                        <div>
-                          <h3 className="font-semibold text-foreground">
-                            {NATIVE_SCANNER_DEFINITION.title}
-                          </h3>
-                          <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-                            <ScanSearch className="size-3" /> Built into Tally
-                          </span>
-                        </div>
-                      </div>
-                      <p className="mt-4 min-h-10 text-sm leading-relaxed text-muted-foreground">
-                        {NATIVE_SCANNER_DEFINITION.description}
-                      </p>
-                      <div className="mt-auto flex items-center justify-between border-t border-border/60 pt-4">
-                        <span className="rounded-md border border-border bg-muted/60 px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
-                          {category.label}
-                        </span>
-                        <Badge variant="secondary" className="text-[10px]">Built in</Badge>
-                      </div>
-                    </GlareCard>
-                  ) : null}
                 </div>
 
-                {category.id === NATIVE_SCANNER_DEFINITION.category && (
-                  <section className="space-y-5 border-t border-border pt-5">
-                    <ScannerWorkspace initialJobs={initialScans} />
-                  </section>
-                )}
               </TabsContent>
             );
           })}

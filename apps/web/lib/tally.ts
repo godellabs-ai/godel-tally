@@ -166,31 +166,6 @@ export interface AuditResponse {
 }
 export type AuditEvent = AuditResponse["items"][number];
 
-export interface ScanPlan { version: string; targets: string[]; ports: number[]; host_count: number; probe_count: number; allow_public: boolean; public_target_authorization: boolean; scope_digest: string }
-export interface ScanPreview { plan: ScanPlan; requested_targets: string[]; skipped: Array<{ name: string; address: string; reason: string }>; discovered_local_scope: boolean; sends_network_traffic: false; content_retained: false }
-export interface ScanJob {
-  scan_id: string;
-  scope_digest: string;
-  plan: ScanPlan;
-  execution_policy: { concurrency: number; connect_timeout_millis: number };
-  status: "planned" | "running" | "cancel_requested" | "completed" | "cancelled" | "failed";
-  authorized_by: string;
-  authorization_acknowledged_at: string;
-  created_at: string;
-  started_at: string | null;
-  finished_at: string | null;
-  planned_probes: number;
-  completed_probes: number;
-  open_port_count: number;
-  fingerprint_attempt_count: number;
-  fingerprint_match_count: number;
-  resolved_system_count: number;
-  results: Array<{ address: string; port: number; state: "open" | "closed" | "timed_out" | "unreachable" | "cancelled" | "error"; duration_millis: number }>;
-  error_code: string | null;
-  content_retained: false;
-}
-export interface ScanJobsResponse { items: ScanJob[] }
-
 export type ImportAdapter = "openai_agents" | "claude_agents" | "gemini_agents" | "defender_stream" | "servicenow_agents" | "n8n_agents" | "nextdns" | "cloudflare_gateway" | "zscaler" | "palo_alto" | "aws_managed_ai" | "azure_openai" | "azure_ai_foundry" | "gcp_vertex_ai" | "aws_cloud_flow" | "aws_network_mapping" | "azure_cloud_flow" | "azure_network_mapping" | "gcp_cloud_flow" | "gcp_network_mapping" | "cloudflare_casb" | "kubernetes_api" | "litellm" | "cloudflare_ai_gateway";
 export interface ImportPreviewResponse {
   descriptor: { connector_type: string; display_name: string; source_vendor: string; source_product: string; transport: string; required_permissions: string[]; requested_fields: string[]; prohibited_fields: string[]; privacy_contract: string };
@@ -220,7 +195,6 @@ export function getRegistryModels(cookie?: string) { return getTallyJson<Registr
 export function getGovernanceFindings(cookie?: string) { return getTallyJson<GovernanceFindingsResponse>("/findings", cookie); }
 export function getTallyConnectors(cookie?: string) { return getTallyJson<ConnectorStatesResponse>("/connectors", cookie); }
 export function getTallyAudit(cookie?: string) { return getTallyJson<AuditResponse>("/audit", cookie); }
-export function getTallyScans(cookie?: string) { return getTallyJson<ScanJobsResponse>("/scans", cookie); }
 export function getDataInventory(cookie?: string) { return getTallyJson<DataInventory>("/data", cookie); }
 export function getConnectorConfiguration(id: string) { return getTallyJson<ConnectorConfigurationResponse>(`/connectors/${encodeURIComponent(id)}/configuration`); }
 

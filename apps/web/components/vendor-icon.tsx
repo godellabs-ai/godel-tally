@@ -400,7 +400,7 @@ export const vendorMetadata: Record<
   tally: {
     label: "Gödel Tally",
     tone: "#674AF4",
-    description: "Tally native capability scanner",
+    description: "Gödel Tally AI discovery and governance",
   },
   cato_networks: {
     label: "Cato Networks",

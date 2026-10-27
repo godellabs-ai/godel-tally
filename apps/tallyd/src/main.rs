@@ -112,14 +112,6 @@ async fn run(config: TallyConfig) -> Result<()> {
     );
     info!("applying PostgreSQL migrations");
     postgres.migrate().await.context("migrate PostgreSQL")?;
-    let recovered_scans = postgres
-        .recover_interrupted_scans()
-        .await
-        .context("recover interrupted scan jobs")?;
-    if recovered_scans > 0 {
-        info!(recovered_scans, "marked interrupted scan jobs failed");
-    }
-
     let secret_cipher = SecretCipher::from_env().context("load TALLY_SECRET_KEY")?;
     info!("loading Tally registry and runtime");
     let state = tally_api::state_from_store(postgres.clone(), secret_cipher.clone())

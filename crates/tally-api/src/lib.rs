@@ -28,20 +28,20 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tally_config::SecretCipher;
 use tally_connectors::{
-    CloudFlowProvider, ConnectorDescriptor, ConnectorTransport, Cursor, MAX_IMPORT_BYTES,
-    ManagedCloudImportConfig, ManagedCloudScope, ManagedCloudTransport, ObservationBatch,
-    PseudonymizationKey, ReplayCapability, VendorImportConfig, VendorImportOutcome,
-    aws_managed_ai_api_descriptor, aws_managed_ai_descriptor, azure_managed_ai_api_descriptor,
-    azure_managed_ai_descriptor, cato_networks_api_descriptor, cloud_flow_api_descriptor,
-    cloud_flow_descriptor, cloud_mapping_api_descriptor, cloud_mapping_descriptor,
-    cloudflare_ai_gateway_api_descriptor, cloudflare_ai_gateway_descriptor,
-    cloudflare_casb_api_descriptor, cloudflare_casb_descriptor, cloudflare_gateway_descriptor,
-    cloudflare_zero_trust_gateway_descriptor, crowdstrike_edr_api_descriptor,
-    gcp_vertex_ai_api_descriptor, gcp_vertex_ai_descriptor, import_aws_managed_ai_json,
-    import_azure_managed_ai_json, import_cato_networks_json, import_cloud_flow_api_json,
-    import_cloud_flow_json, import_cloud_mapping_api_json, import_cloud_mapping_json,
-    import_cloudflare_ai_gateway_api_json, import_cloudflare_ai_gateway_json,
-    import_cloudflare_casb_api_json, import_cloudflare_casb_json, import_cloudflare_gateway_ndjson,
+    CloudFlowProvider, ConnectorDescriptor, Cursor, MAX_IMPORT_BYTES, ManagedCloudImportConfig,
+    ManagedCloudScope, ManagedCloudTransport, PseudonymizationKey, VendorImportConfig,
+    VendorImportOutcome, aws_managed_ai_api_descriptor, aws_managed_ai_descriptor,
+    azure_managed_ai_api_descriptor, azure_managed_ai_descriptor, cato_networks_api_descriptor,
+    cloud_flow_api_descriptor, cloud_flow_descriptor, cloud_mapping_api_descriptor,
+    cloud_mapping_descriptor, cloudflare_ai_gateway_api_descriptor,
+    cloudflare_ai_gateway_descriptor, cloudflare_casb_api_descriptor, cloudflare_casb_descriptor,
+    cloudflare_gateway_descriptor, cloudflare_zero_trust_gateway_descriptor,
+    crowdstrike_edr_api_descriptor, gcp_vertex_ai_api_descriptor, gcp_vertex_ai_descriptor,
+    import_aws_managed_ai_json, import_azure_managed_ai_json, import_cato_networks_json,
+    import_cloud_flow_api_json, import_cloud_flow_json, import_cloud_mapping_api_json,
+    import_cloud_mapping_json, import_cloudflare_ai_gateway_api_json,
+    import_cloudflare_ai_gateway_json, import_cloudflare_casb_api_json,
+    import_cloudflare_casb_json, import_cloudflare_gateway_ndjson,
     import_cloudflare_zero_trust_gateway_ndjson, import_crowdstrike_edr_dns_json,
     import_gcp_vertex_ai_json, import_kubernetes_api_json, import_kubernetes_api_pull_json,
     import_litellm_model_groups_api_json, import_litellm_model_groups_json,
@@ -54,7 +54,7 @@ use tally_connectors::{
 use tally_core::{
     AiSystemView, AttributionConflict, AttributionConflictStatus, AuthorizationStatus, Claim,
     CloudProviderService, CloudUsageKind, ConnectorContribution,
-    ConnectorHealth as ContributionConnectorHealth, ConnectorManagementCapability, ConnectorRef,
+    ConnectorHealth as ContributionConnectorHealth, ConnectorManagementCapability,
     ConnectorSourceFamily, ContributionProducer, Entity, EntityKind, EntityRef, EntityRelationship,
     EvidenceAvailability, EvidenceLinkContribution, EvidenceReceipt, FindingContribution,
     FindingContributionStatus, FlowDirection, Hostname, INTEGRATION_SCHEMA_VERSION,
@@ -75,12 +75,6 @@ use tally_resolve::{resolve_cloud_network, resolve_cloud_usage, resolve_cloud_us
 use tally_risk::{
     BASELINE_POLICY_ID, BASELINE_POLICY_VERSION, PolicyEvaluationInput, evaluate_baseline,
 };
-use tally_scanner::{
-    DEFAULT_CONNECT_CONCURRENCY, DEFAULT_CONNECT_TIMEOUT_MILLIS, DEFAULT_MAX_HOSTS, DEFAULT_PORTS,
-    HARD_MAX_HOSTS, HttpFingerprintAttempt, HttpFingerprintOutcome, MAX_CONNECT_CONCURRENCY,
-    MAX_CONNECT_TIMEOUT_MILLIS, ScanCancellation, ScanExecutionPolicy, ScanPlan, ScanRunStatus,
-    ScanScope, TcpProbeState, discover_local_scope, execute_http_fingerprints, execute_tcp_connect,
-};
 use tally_store_postgres::{
     AuthorizationReason, AuthorizationTransitionRequest, BatchDisposition,
     ClassificationApplyOutcome, ClassificationRuleSetCreate, ClassificationRuleSetView,
@@ -92,11 +86,10 @@ use tally_store_postgres::{
     EntityResolutionOperation, EntityResolutionPreviewData, FindingEvidenceKind, FindingView,
     GovernanceFindingStatus, GovernanceFindingView, ObservedUsage, POSTGRES_MIGRATION_HEAD,
     PostgresStore, PostgresStoreError, PurgeCounts, RegistryModelView, RegistryOverlayCreate,
-    RegistryProviderView, ScanJobCompletion, ScanJobCreate, ScanJobStatus, ScanJobView,
-    SealedCredentials, StoredRegistryOverlay, SystemEvidenceEdge, TallyOverviewSummary,
-    UserIdentity, WorkloadIdentity, connector_backfill_capability,
+    RegistryProviderView, SealedCredentials, StoredRegistryOverlay, SystemEvidenceEdge,
+    TallyOverviewSummary, UserIdentity, WorkloadIdentity, connector_backfill_capability,
 };
-use tokio::sync::{Mutex, RwLock as AsyncRwLock};
+use tokio::sync::Mutex;
 use tower_http::trace::TraceLayer;
 use url::Url;
 use utoipa::{OpenApi, ToSchema};
@@ -109,16 +102,10 @@ pub struct AppState {
     pub pending_flows: Arc<ObservationBuffer>,
     pub registry: Arc<RegistryRuntime>,
     pub registry_manifest: Arc<RegistryManifest>,
-    pub scanner: Arc<ScanRuntime>,
     pub purge_lock: Arc<Mutex<()>>,
     pub classification_lock: Arc<Mutex<()>>,
     pub secret_cipher: Arc<SecretCipher>,
     pub started_at: DateTime<Utc>,
-}
-
-#[derive(Debug, Default)]
-pub struct ScanRuntime {
-    cancellations: AsyncRwLock<HashMap<uuid::Uuid, ScanCancellation>>,
 }
 
 #[derive(Debug)]
@@ -225,7 +212,6 @@ pub async fn state_from_store(
                 .context("activate embedded Tally registry")?,
         ),
         registry_manifest: Arc::new(registry_manifest),
-        scanner: Arc::new(ScanRuntime::default()),
         purge_lock: Arc::new(Mutex::new(())),
         classification_lock: Arc::new(Mutex::new(())),
         secret_cipher: Arc::new(secret_cipher),
@@ -391,10 +377,6 @@ pub fn routes(state: AppState) -> Router {
             post(sample_data::remove),
         )
         .route("/api/v1/tally/data/delete", post(delete_data))
-        .route("/api/v1/tally/scans/preview", post(preview_scan))
-        .route("/api/v1/tally/scans", get(scans).post(start_scan))
-        .route("/api/v1/tally/scans/{scan_id}", get(scan))
-        .route("/api/v1/tally/scans/{scan_id}/cancel", post(cancel_scan))
         .route("/api/v1/tally/metrics", get(metrics))
         .with_state(state)
 }
@@ -2942,6 +2924,7 @@ async fn connectors(
     let items = states
         .map_err(ApiError::dependency)?
         .into_iter()
+        .filter(|value| value.connector_type != "native_scanner")
         .map(|value| {
             let mut response = ConnectorStateResponse::from(value);
             response.sample = samples.contains(&response.connector_instance_id);
@@ -7749,582 +7732,12 @@ fn purge_preview_response(
     })
 }
 
-#[utoipa::path(
-    post,
-    path = "/api/v1/tally/scans/preview",
-    request_body = ScanPreviewRequest,
-    responses(
-        (status = 200, body = ScanPreviewResponse),
-        (status = 422, body = ProblemDetails)
-    )
-)]
-async fn preview_scan(
-    Json(request): Json<ScanPreviewRequest>,
-) -> Result<Json<ScanPreviewResponse>, ApiError> {
-    let (requested_targets, skipped, discovered_local_scope) = if request.targets.is_empty() {
-        let discovery = discover_local_scope(request.max_hosts).map_err(|_| {
-            ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "local_scope_unavailable")
-        })?;
-        if discovery.targets.is_empty() {
-            return Err(ApiError::new(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "no_safe_local_scope",
-            ));
-        }
-        let skipped = discovery
-            .skipped
-            .into_iter()
-            .map(|item| SkippedInterfaceResponse {
-                name: item.name,
-                address: item.address.to_string(),
-                reason: item.reason,
-            })
-            .collect();
-        (discovery.targets, skipped, true)
-    } else {
-        (request.targets.clone(), Vec::new(), false)
-    };
-    let ports = if request.ports.is_empty() {
-        DEFAULT_PORTS.to_vec()
-    } else {
-        request.ports
-    };
-    let plan = ScanScope {
-        targets: requested_targets.clone(),
-        exclusions: request.exclusions,
-        ports,
-        max_hosts: request.max_hosts,
-        allow_public: request.allow_public,
-        authorization_acknowledged: request.public_target_authorization,
-    }
-    .plan()
-    .map_err(|_| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "unsafe_scan_scope"))?;
-    Ok(Json(ScanPreviewResponse {
-        plan: ScanPlanResponse::from(&plan),
-        requested_targets,
-        skipped,
-        discovered_local_scope,
-        sends_network_traffic: false,
-        content_retained: false,
-    }))
-}
-
-#[utoipa::path(
-    post,
-    path = "/api/v1/tally/scans",
-    request_body = ScanStartRequest,
-    responses(
-        (status = 202, body = ScanJobResponse),
-        (status = 400, body = ProblemDetails),
-        (status = 409, body = ProblemDetails),
-        (status = 422, body = ProblemDetails)
-    )
-)]
-async fn start_scan(
-    axum::extract::State(state): axum::extract::State<AppState>,
-    headers: HeaderMap,
-    Json(request): Json<ScanStartRequest>,
-) -> Result<(StatusCode, Json<ScanJobResponse>), ApiError> {
-    if !request.authorized_to_scan {
-        return Err(ApiError::new(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "scan_authorization_required",
-        ));
-    }
-    let plan = verify_scan_plan(&request.plan, &request.confirm_scope_digest)?;
-    let policy = verify_scan_policy(request.execution_policy)?;
-    let idempotency_key = parse_idempotency_key(&headers)?;
-    let created_at = Utc::now();
-    let scan_id = uuid::Uuid::now_v7();
-    let request_fingerprint = format!(
-        "{}:{}:{}",
-        plan.scope_digest, policy.concurrency, policy.connect_timeout_millis
-    );
-    let (job, replayed) = state
-        .postgres
-        .create_scan_job(&ScanJobCreate {
-            scan_id,
-            idempotency_key,
-            request_fingerprint,
-            scope_digest: plan.scope_digest.clone(),
-            plan: serde_json::to_value(&plan).map_err(ApiError::dependency)?,
-            execution_policy: serde_json::to_value(policy).map_err(ApiError::dependency)?,
-            created_at,
-            planned_probes: plan.probe_count,
-        })
-        .await
-        .map_err(ApiError::from_store)?;
-    if !replayed {
-        schedule_scan(state, job.scan_id, plan, policy).await;
-    }
-    Ok((StatusCode::ACCEPTED, Json(ScanJobResponse::from(job))))
-}
-
-async fn schedule_scan(
-    state: AppState,
-    scan_id: uuid::Uuid,
-    plan: ScanPlan,
-    policy: ScanExecutionPolicy,
-) {
-    let cancellation = ScanCancellation::default();
-    state
-        .scanner
-        .cancellations
-        .write()
-        .await
-        .insert(scan_id, cancellation.clone());
-    tokio::spawn(async move {
-        if !state
-            .postgres
-            .start_scan_job(scan_id)
-            .await
-            .unwrap_or(false)
-        {
-            state.scanner.cancellations.write().await.remove(&scan_id);
-            return;
-        }
-        match execute_tcp_connect(&plan, policy, &cancellation).await {
-            Ok(run) => {
-                let open_port_count = run
-                    .results
-                    .iter()
-                    .filter(|result| result.state == TcpProbeState::Open)
-                    .count() as u64;
-                let status = if run.status == ScanRunStatus::Completed {
-                    ScanJobStatus::Completed
-                } else {
-                    ScanJobStatus::Cancelled
-                };
-                let evidence = if status == ScanJobStatus::Completed {
-                    let registry = state.registry.snapshot();
-                    let attempts = execute_http_fingerprints(&plan, &registry, &run, &cancellation)
-                        .await
-                        .ok();
-                    let Some(attempts) = attempts else {
-                        let _ = state
-                            .postgres
-                            .fail_scan_job(scan_id, "scan_fingerprint_failed")
-                            .await;
-                        state.scanner.cancellations.write().await.remove(&scan_id);
-                        return;
-                    };
-                    let evidence = admit_scan_evidence(
-                        &state,
-                        scan_id,
-                        run.started_at,
-                        run.finished_at,
-                        &attempts,
-                    )
-                    .await
-                    .ok();
-                    let Some(evidence) = evidence else {
-                        let _ = state
-                            .postgres
-                            .fail_scan_job(scan_id, "scan_evidence_admission_failed")
-                            .await;
-                        state.scanner.cancellations.write().await.remove(&scan_id);
-                        return;
-                    };
-                    evidence
-                } else {
-                    ScanEvidenceOutcome::default()
-                };
-                let results =
-                    serde_json::to_value(&run.results).unwrap_or_else(|_| serde_json::json!([]));
-                let _ = state
-                    .postgres
-                    .complete_scan_job(&ScanJobCompletion {
-                        scan_id,
-                        status,
-                        finished_at: run.finished_at,
-                        completed_probes: run.completed_probes,
-                        open_port_count,
-                        fingerprint_attempt_count: evidence.attempted,
-                        fingerprint_match_count: evidence.matched,
-                        resolved_system_count: evidence.resolved,
-                        results,
-                    })
-                    .await;
-            }
-            Err(_) => {
-                let _ = state
-                    .postgres
-                    .fail_scan_job(scan_id, "scan_execution_failed")
-                    .await;
-            }
-        }
-        state.scanner.cancellations.write().await.remove(&scan_id);
-    });
-}
-
-#[derive(Debug, Default)]
-struct ScanEvidenceOutcome {
-    attempted: u64,
-    matched: u64,
-    resolved: u64,
-}
-
-#[allow(clippy::too_many_lines)]
-async fn admit_scan_evidence(
-    state: &AppState,
-    scan_id: uuid::Uuid,
-    started_at: DateTime<Utc>,
-    finished_at: DateTime<Utc>,
-    attempts: &[HttpFingerprintAttempt],
-) -> Result<ScanEvidenceOutcome, ApiError> {
-    let attempted = attempts.len() as u64;
-    let matched_attempts = attempts
-        .iter()
-        .filter(|attempt| attempt.outcome == HttpFingerprintOutcome::Matched)
-        .collect::<Vec<_>>();
-    let matched = matched_attempts.len() as u64;
-    let identity = state
-        .postgres
-        .get_or_create_installation_identity()
-        .await
-        .map_err(ApiError::dependency)?;
-    let connector_instance_id = uuid::Uuid::new_v5(
-        &uuid::Uuid::NAMESPACE_URL,
-        format!("godel-tally:{}:native-scanner", identity.installation_id).as_bytes(),
-    );
-    let descriptor = scanner_descriptor();
-    state
-        .postgres
-        .register_connector(identity.installation_id, connector_instance_id, &descriptor)
-        .await
-        .map_err(ApiError::dependency)?;
-    let cursor_before = state
-        .postgres
-        .connector_cursor(connector_instance_id)
-        .await
-        .map_err(ApiError::dependency)?
-        .unwrap_or_default();
-    let cursor_after = format!("scan:{scan_id}");
-    let redaction_digest = hex::encode(Sha256::digest(descriptor.privacy_contract.as_bytes()));
-
-    if matched_attempts.is_empty() {
-        state
-            .postgres
-            .record_connector_run(&ConnectorRunRecord {
-                run_id: uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_URL, scan_id.as_bytes()),
-                connector_instance_id,
-                installation_id: identity.installation_id,
-                connector_type: descriptor.connector_type,
-                status: ConnectorRunStatus::Completed,
-                started_at,
-                completed_at: finished_at,
-                cursor_before,
-                cursor_after,
-                first_source_at: None,
-                last_source_at: None,
-                records_read: attempted,
-                accepted: 0,
-                ignored: attempted,
-                rejected: 0,
-                deduplicated: 0,
-                batch_id: None,
-                error_code: None,
-                redaction_digest,
-            })
-            .await
-            .map_err(ApiError::dependency)?;
-        return Ok(ScanEvidenceOutcome {
-            attempted,
-            matched,
-            resolved: 0,
-        });
-    }
-
-    let observations = matched_attempts
-        .into_iter()
-        .map(|attempt| {
-            scanner_observation(
-                identity.installation_id,
-                connector_instance_id,
-                scan_id,
-                finished_at,
-                attempt,
-            )
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let batch = ObservationBatch::build(observations, Cursor(cursor_after.clone()))
-        .map_err(ApiError::dependency)?;
-    let usages = usages_from_observations(&batch.observations, &state.registry.snapshot())?;
-    let admission = state
-        .postgres
-        .begin_ingestion(&batch.receipt)
-        .await
-        .map_err(ApiError::dependency)?;
-    let (status, accepted, deduplicated, resolved) = match admission.disposition {
-        BatchDisposition::Accepted | BatchDisposition::Retry => {
-            if estate::append_ai(state, &batch.observations, &batch.receipt.canonical_digest)
-                .await
-                .is_err()
-            {
-                state
-                    .postgres
-                    .fail_ingestion(admission.batch_id, "observations_append_failed")
-                    .await
-                    .map_err(ApiError::dependency)?;
-                return Err(ApiError::dependency_message("observations_append_failed"));
-            }
-            let resolved = match state
-                .postgres
-                .complete_ingestion_with_usage(admission.batch_id, &usages)
-                .await
-            {
-                Ok(resolved) => resolved as u64,
-                Err(error) => {
-                    tracing::error!(
-                        batch_id = %admission.batch_id,
-                        connector_instance_id = %connector_instance_id,
-                        error = %error,
-                        "scanner finding batch persistence failed"
-                    );
-                    state
-                        .postgres
-                        .fail_ingestion(admission.batch_id, "finding_persist_failed")
-                        .await
-                        .map_err(ApiError::dependency)?;
-                    return Err(ApiError::dependency_message("finding_persist_failed"));
-                }
-            };
-            (ConnectorRunStatus::Completed, matched, 0, resolved)
-        }
-        BatchDisposition::Duplicate => (ConnectorRunStatus::Duplicate, 0, matched, 0),
-        BatchDisposition::InProgress => {
-            return Err(ApiError::dependency_message("scan_ingestion_in_progress"));
-        }
-    };
-    state
-        .postgres
-        .record_connector_run(&ConnectorRunRecord {
-            run_id: uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_URL, scan_id.as_bytes()),
-            connector_instance_id,
-            installation_id: identity.installation_id,
-            connector_type: descriptor.connector_type,
-            status,
-            started_at,
-            completed_at: finished_at,
-            cursor_before,
-            cursor_after,
-            first_source_at: Some(finished_at),
-            last_source_at: Some(finished_at),
-            records_read: attempted,
-            accepted,
-            ignored: attempted.saturating_sub(matched),
-            rejected: 0,
-            deduplicated,
-            batch_id: Some(admission.batch_id),
-            error_code: None,
-            redaction_digest,
-        })
-        .await
-        .map_err(ApiError::dependency)?;
-    Ok(ScanEvidenceOutcome {
-        attempted,
-        matched,
-        resolved,
-    })
-}
-
-fn scanner_descriptor() -> ConnectorDescriptor {
-    ConnectorDescriptor {
-        connector_type: "native_scanner".to_owned(),
-        display_name: "Tally native scanner".to_owned(),
-        implementation_version: env!("CARGO_PKG_VERSION").to_owned(),
-        source_vendor: "Godel Labs".to_owned(),
-        source_product: "Gödel Tally".to_owned(),
-        record_variants: vec!["registry_http_fingerprint".to_owned()],
-        transport: ConnectorTransport::Scanner,
-        required_permissions: vec!["operator_authorized_network_scope".to_owned()],
-        requested_fields: vec![
-            "destination_ip".to_owned(),
-            "destination_port".to_owned(),
-            "fingerprint_id".to_owned(),
-            "transcript_digest".to_owned(),
-        ],
-        prohibited_fields: vec![
-            "response_body".to_owned(),
-            "request_body".to_owned(),
-            "headers".to_owned(),
-            "cookies".to_owned(),
-            "credentials".to_owned(),
-            "prompts".to_owned(),
-            "model_output".to_owned(),
-        ],
-        cursor_semantics: "last completed scan receipt UUID".to_owned(),
-        replay_capability: ReplayCapability::SourceManagedRetry,
-        health_capabilities: vec!["last_scan".to_owned(), "matched_fingerprints".to_owned()],
-        coverage_capabilities: vec!["network_runtime_evidence".to_owned()],
-        privacy_contract: "Persist only a registry fingerprint identifier, endpoint metadata, timing, and transcript SHA-256; discard all response bytes and extracted values.".to_owned(),
-    }
-}
-
-fn scanner_observation(
-    installation_id: uuid::Uuid,
-    connector_instance_id: uuid::Uuid,
-    scan_id: uuid::Uuid,
-    observed_at: DateTime<Utc>,
-    attempt: &HttpFingerprintAttempt,
-) -> Result<Observation, ApiError> {
-    let transcript_digest = attempt
-        .transcript_sha256
-        .clone()
-        .ok_or_else(|| ApiError::dependency_message("scanner_transcript_missing"))?;
-    let observation_id = uuid::Uuid::new_v5(
-        &uuid::Uuid::NAMESPACE_URL,
-        format!(
-            "godel-tally:scan:{scan_id}:{}:{}:{}:{transcript_digest}",
-            attempt.address, attempt.port, attempt.fingerprint_id
-        )
-        .as_bytes(),
-    );
-    let mut observation = Observation::new(
-        installation_id,
-        observed_at,
-        ConnectorRef {
-            instance_id: connector_instance_id,
-            connector_type: "native_scanner".to_owned(),
-            implementation_version: env!("CARGO_PKG_VERSION").to_owned(),
-            source_lineage_id: Some(format!("scan:{scan_id}")),
-        },
-        ObservationKind::ScanFingerprint,
-        EvidenceReceipt::ScannerTranscriptDigest {
-            probe_id: observation_id,
-            transcript_digest,
-        },
-    );
-    observation.observation_id = observation_id;
-    observation.received_at = observed_at;
-    observation.destination.ip =
-        Some(IpAddress::parse(&attempt.address.to_string()).map_err(ApiError::dependency)?);
-    observation.destination.port = Some(attempt.port);
-    observation.network.protocol = Some("http".to_owned());
-    observation.network.duration_millis = Some(attempt.duration_millis);
-    observation.service.scanner_fingerprint_id = Some(attempt.fingerprint_id.clone());
-    observation.outcome.action = Some("fingerprint".to_owned());
-    observation.outcome.result = Some("matched".to_owned());
-    observation.outcome.response_code = attempt.status_code.map(|code| code.to_string());
-    Ok(observation)
-}
-
-#[utoipa::path(
-    get,
-    path = "/api/v1/tally/scans",
-    responses((status = 200, body = ScanJobsResponse))
-)]
-async fn scans(
-    axum::extract::State(state): axum::extract::State<AppState>,
-) -> Result<Json<ScanJobsResponse>, ApiError> {
-    let items = state
-        .postgres
-        .list_scan_jobs(50)
-        .await
-        .map_err(ApiError::dependency)?
-        .into_iter()
-        .map(ScanJobResponse::from)
-        .collect();
-    Ok(Json(ScanJobsResponse { items }))
-}
-
-#[utoipa::path(
-    get,
-    path = "/api/v1/tally/scans/{scan_id}",
-    params(("scan_id" = uuid::Uuid, Path, description = "Durable scan identifier")),
-    responses(
-        (status = 200, body = ScanJobResponse),
-        (status = 404, body = ProblemDetails)
-    )
-)]
-async fn scan(
-    axum::extract::State(state): axum::extract::State<AppState>,
-    Path(scan_id): Path<uuid::Uuid>,
-) -> Result<Json<ScanJobResponse>, ApiError> {
-    state
-        .postgres
-        .get_scan_job(scan_id)
-        .await
-        .map_err(ApiError::dependency)?
-        .map(ScanJobResponse::from)
-        .map(Json)
-        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "scan_not_found"))
-}
-
-#[utoipa::path(
-    post,
-    path = "/api/v1/tally/scans/{scan_id}/cancel",
-    params(("scan_id" = uuid::Uuid, Path, description = "Durable scan identifier")),
-    responses(
-        (status = 202, body = ScanJobResponse),
-        (status = 404, body = ProblemDetails),
-        (status = 409, body = ProblemDetails)
-    )
-)]
-async fn cancel_scan(
-    axum::extract::State(state): axum::extract::State<AppState>,
-    Path(scan_id): Path<uuid::Uuid>,
-) -> Result<(StatusCode, Json<ScanJobResponse>), ApiError> {
-    let job = state
-        .postgres
-        .request_scan_cancellation(scan_id)
-        .await
-        .map_err(ApiError::from_store)?;
-    if let Some(cancellation) = state.scanner.cancellations.read().await.get(&scan_id) {
-        cancellation.cancel();
-    }
-    Ok((StatusCode::ACCEPTED, Json(ScanJobResponse::from(job))))
-}
-
 fn parse_idempotency_key(headers: &HeaderMap) -> Result<uuid::Uuid, ApiError> {
     headers
         .get("idempotency-key")
         .and_then(|value| value.to_str().ok())
         .and_then(|value| uuid::Uuid::parse_str(value).ok())
         .ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "idempotency_key_required"))
-}
-
-fn verify_scan_plan(
-    expected: &ScanPlanResponse,
-    confirmed_digest: &str,
-) -> Result<ScanPlan, ApiError> {
-    if confirmed_digest != expected.scope_digest {
-        return Err(ApiError::new(StatusCode::CONFLICT, "scope_digest_mismatch"));
-    }
-    let max_hosts = u32::try_from(expected.host_count)
-        .ok()
-        .filter(|count| (1..=HARD_MAX_HOSTS).contains(count))
-        .ok_or_else(|| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "unsafe_scan_scope"))?;
-    let actual = ScanScope {
-        targets: expected.targets.clone(),
-        exclusions: Vec::new(),
-        ports: expected.ports.clone(),
-        max_hosts,
-        allow_public: expected.allow_public,
-        authorization_acknowledged: expected.public_target_authorization,
-    }
-    .plan()
-    .map_err(|_| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "unsafe_scan_scope"))?;
-    if ScanPlanResponse::from(&actual) != *expected {
-        return Err(ApiError::new(StatusCode::CONFLICT, "scan_plan_tampered"));
-    }
-    Ok(actual)
-}
-
-fn verify_scan_policy(input: ScanExecutionPolicyInput) -> Result<ScanExecutionPolicy, ApiError> {
-    if input.concurrency == 0
-        || input.concurrency > MAX_CONNECT_CONCURRENCY
-        || !(50..=MAX_CONNECT_TIMEOUT_MILLIS).contains(&input.connect_timeout_millis)
-    {
-        return Err(ApiError::new(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "unsafe_scan_policy",
-        ));
-    }
-    Ok(ScanExecutionPolicy {
-        concurrency: input.concurrency,
-        connect_timeout_millis: input.connect_timeout_millis,
-    })
 }
 
 async fn metrics(
@@ -9240,158 +8653,6 @@ pub struct ResolveResponse {
     pub insufficient_metadata: u64,
     pub resolved_systems: u64,
     pub content_retained: bool,
-}
-
-#[derive(Debug, Clone, Deserialize, ToSchema)]
-pub struct ScanPreviewRequest {
-    #[serde(default)]
-    pub targets: Vec<String>,
-    #[serde(default)]
-    pub exclusions: Vec<String>,
-    #[serde(default)]
-    pub ports: Vec<u16>,
-    #[serde(default = "default_scan_max_hosts")]
-    pub max_hosts: u32,
-    #[serde(default)]
-    pub allow_public: bool,
-    #[serde(default)]
-    pub public_target_authorization: bool,
-}
-
-const fn default_scan_max_hosts() -> u32 {
-    DEFAULT_MAX_HOSTS
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
-pub struct ScanPlanResponse {
-    pub version: String,
-    pub targets: Vec<String>,
-    pub ports: Vec<u16>,
-    pub host_count: u64,
-    pub probe_count: u64,
-    pub allow_public: bool,
-    pub public_target_authorization: bool,
-    pub scope_digest: String,
-}
-
-impl From<&ScanPlan> for ScanPlanResponse {
-    fn from(value: &ScanPlan) -> Self {
-        Self {
-            version: value.version.clone(),
-            targets: value.targets.iter().map(ToString::to_string).collect(),
-            ports: value.ports.clone(),
-            host_count: value.host_count,
-            probe_count: value.probe_count,
-            allow_public: value.allow_public,
-            public_target_authorization: value.authorization_acknowledged,
-            scope_digest: value.scope_digest.clone(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, ToSchema)]
-pub struct SkippedInterfaceResponse {
-    pub name: String,
-    pub address: String,
-    pub reason: String,
-}
-
-#[derive(Debug, Clone, Serialize, ToSchema)]
-pub struct ScanPreviewResponse {
-    pub plan: ScanPlanResponse,
-    pub requested_targets: Vec<String>,
-    pub skipped: Vec<SkippedInterfaceResponse>,
-    pub discovered_local_scope: bool,
-    pub sends_network_traffic: bool,
-    pub content_retained: bool,
-}
-
-#[derive(Debug, Clone, Copy, Deserialize, Serialize, ToSchema)]
-pub struct ScanExecutionPolicyInput {
-    #[serde(default = "default_scan_concurrency")]
-    pub concurrency: u16,
-    #[serde(default = "default_scan_timeout")]
-    pub connect_timeout_millis: u64,
-}
-
-impl Default for ScanExecutionPolicyInput {
-    fn default() -> Self {
-        Self {
-            concurrency: default_scan_concurrency(),
-            connect_timeout_millis: default_scan_timeout(),
-        }
-    }
-}
-
-const fn default_scan_concurrency() -> u16 {
-    DEFAULT_CONNECT_CONCURRENCY
-}
-
-const fn default_scan_timeout() -> u64 {
-    DEFAULT_CONNECT_TIMEOUT_MILLIS
-}
-
-#[derive(Debug, Clone, Deserialize, ToSchema)]
-pub struct ScanStartRequest {
-    pub plan: ScanPlanResponse,
-    pub confirm_scope_digest: String,
-    pub authorized_to_scan: bool,
-    #[serde(default)]
-    pub execution_policy: ScanExecutionPolicyInput,
-}
-
-#[derive(Debug, Clone, Serialize, ToSchema)]
-pub struct ScanJobsResponse {
-    pub items: Vec<ScanJobResponse>,
-}
-
-#[derive(Debug, Clone, Serialize, ToSchema)]
-pub struct ScanJobResponse {
-    pub scan_id: uuid::Uuid,
-    pub scope_digest: String,
-    pub plan: serde_json::Value,
-    pub execution_policy: serde_json::Value,
-    pub status: String,
-    pub authorized_by: String,
-    pub authorization_acknowledged_at: DateTime<Utc>,
-    pub created_at: DateTime<Utc>,
-    pub started_at: Option<DateTime<Utc>>,
-    pub finished_at: Option<DateTime<Utc>>,
-    pub planned_probes: i64,
-    pub completed_probes: i64,
-    pub open_port_count: i64,
-    pub fingerprint_attempt_count: i64,
-    pub fingerprint_match_count: i64,
-    pub resolved_system_count: i64,
-    pub results: serde_json::Value,
-    pub error_code: Option<String>,
-    pub content_retained: bool,
-}
-
-impl From<ScanJobView> for ScanJobResponse {
-    fn from(value: ScanJobView) -> Self {
-        Self {
-            scan_id: value.scan_id,
-            scope_digest: value.scope_digest,
-            plan: value.plan,
-            execution_policy: value.execution_policy,
-            status: enum_name(value.status, "failed"),
-            authorized_by: value.authorized_by,
-            authorization_acknowledged_at: value.authorization_acknowledged_at,
-            created_at: value.created_at,
-            started_at: value.started_at,
-            finished_at: value.finished_at,
-            planned_probes: value.planned_probes,
-            completed_probes: value.completed_probes,
-            open_port_count: value.open_port_count,
-            fingerprint_attempt_count: value.fingerprint_attempt_count,
-            fingerprint_match_count: value.fingerprint_match_count,
-            resolved_system_count: value.resolved_system_count,
-            results: value.results,
-            error_code: value.error_code,
-            content_retained: value.content_retained,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -10386,10 +9647,6 @@ impl ApiError {
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "invalid_authorization_reason",
             ),
-            PostgresStoreError::ScanNotFound => Self::new(StatusCode::NOT_FOUND, "scan_not_found"),
-            PostgresStoreError::InvalidScanStatus => {
-                Self::new(StatusCode::CONFLICT, "scan_not_cancellable")
-            }
             PostgresStoreError::RegistryOverlayExists => {
                 Self::new(StatusCode::CONFLICT, "registry_overlay_exists")
             }
@@ -10530,12 +9787,7 @@ pub enum OverviewState {
         sample_data::status,
         sample_data::add,
         sample_data::remove,
-        delete_data,
-        preview_scan,
-        start_scan,
-        scans,
-        scan,
-        cancel_scan
+        delete_data
     ),
     components(schemas(
         HealthResponse,
@@ -10581,14 +9833,6 @@ pub enum OverviewState {
         sample_data::SampleDataStatus,
         sample_data::RemoveSampleDataRequest,
         DeleteDataRequest,
-        ScanPreviewRequest,
-        ScanPreviewResponse,
-        ScanPlanResponse,
-        SkippedInterfaceResponse,
-        ScanExecutionPolicyInput,
-        ScanStartRequest,
-        ScanJobsResponse,
-        ScanJobResponse,
         ProblemDetails
     )),
     tags((name = "tally", description = "Gödel Tally v1 API"))
@@ -10619,9 +9863,12 @@ fn safe_managed_origin(value: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::{collections::BTreeMap, net::IpAddr};
+    use std::collections::BTreeMap;
 
-    use tally_core::{BasisPoints, DigestAlgorithm, EvidenceQuality, Lifecycle, Surface};
+    use tally_connectors::ConnectorTransport;
+    use tally_core::{
+        BasisPoints, ConnectorRef, DigestAlgorithm, EvidenceQuality, Lifecycle, Surface,
+    };
 
     use super::*;
 
@@ -11390,10 +10637,6 @@ mod tests {
             "/api/v1/tally/registry/sanctions",
             "/api/v1/tally/registry/models",
             "/api/v1/tally/registry/providers",
-            "/api/v1/tally/scans",
-            "/api/v1/tally/scans/preview",
-            "/api/v1/tally/scans/{scan_id}",
-            "/api/v1/tally/scans/{scan_id}/cancel",
             "/api/v1/tally/version",
         ];
         assert_eq!(paths.len(), expected.len());
@@ -11404,6 +10647,18 @@ mod tests {
         assert!(encoded.contains("findings_updated"));
         assert!(!paths.contains_key("/api/v1/tally/registry/decisions"));
         assert!(!paths.contains_key("/api/v1/tally/estate/logs"));
+        assert!(
+            paths
+                .keys()
+                .all(|path| !path.starts_with("/api/v1/tally/scans"))
+        );
+        assert!(
+            document["components"]["schemas"]
+                .as_object()
+                .unwrap()
+                .keys()
+                .all(|name| !name.starts_with("Scan") && name != "SkippedInterfaceResponse")
+        );
         assert!(
             paths
                 .keys()
@@ -11457,53 +10712,6 @@ mod tests {
         );
     }
 
-    fn safe_plan() -> ScanPlanResponse {
-        let plan = ScanScope {
-            targets: vec!["10.20.0.15".to_owned()],
-            exclusions: Vec::new(),
-            ports: vec![11_434],
-            max_hosts: 1,
-            allow_public: false,
-            authorization_acknowledged: false,
-        }
-        .plan()
-        .expect("safe plan");
-        ScanPlanResponse::from(&plan)
-    }
-
-    #[test]
-    fn scan_execution_requires_the_exact_reviewed_digest() {
-        let plan = safe_plan();
-        assert!(verify_scan_plan(&plan, &plan.scope_digest).is_ok());
-        assert!(verify_scan_plan(&plan, &"0".repeat(64)).is_err());
-    }
-
-    #[test]
-    fn tampered_scan_plan_is_rejected_even_with_its_original_digest() {
-        let mut plan = safe_plan();
-        let digest = plan.scope_digest.clone();
-        plan.targets = vec!["10.20.0.16".to_owned()];
-        assert!(verify_scan_plan(&plan, &digest).is_err());
-    }
-
-    #[test]
-    fn scan_policy_refuses_excessive_concurrency_and_timeout() {
-        assert!(
-            verify_scan_policy(ScanExecutionPolicyInput {
-                concurrency: MAX_CONNECT_CONCURRENCY + 1,
-                connect_timeout_millis: DEFAULT_CONNECT_TIMEOUT_MILLIS,
-            })
-            .is_err()
-        );
-        assert!(
-            verify_scan_policy(ScanExecutionPolicyInput {
-                concurrency: DEFAULT_CONNECT_CONCURRENCY,
-                connect_timeout_millis: MAX_CONNECT_TIMEOUT_MILLIS + 1,
-            })
-            .is_err()
-        );
-    }
-
     #[test]
     fn event_cursor_round_trips_and_rejects_malformed_values() {
         let observation_id = uuid::Uuid::now_v7();
@@ -11540,57 +10748,13 @@ mod tests {
     }
 
     #[test]
-    fn scanner_observation_discards_extracted_values_and_keeps_digest_proof() {
-        let canary = "PROMPT_CANARY_MUST_NOT_SURVIVE";
-        let attempt = HttpFingerprintAttempt {
-            fingerprint_id: "fingerprint.ollama.version_v1".to_owned(),
-            address: "127.0.0.1".parse::<IpAddr>().expect("IP"),
-            port: 11_434,
-            outcome: HttpFingerprintOutcome::Matched,
-            duration_millis: 12,
-            status_code: Some(200),
-            content_type: Some("application/json".to_owned()),
-            facts: BTreeMap::from([("version".to_owned(), canary.to_owned())]),
-            matches: Vec::new(),
-            transcript_sha256: Some("ab".repeat(32)),
-        };
-        let observation = scanner_observation(
-            uuid::Uuid::nil(),
-            uuid::Uuid::nil(),
-            uuid::Uuid::now_v7(),
-            Utc::now(),
-            &attempt,
-        )
-        .expect("scanner observation");
-        let encoded = serde_json::to_string(&observation).expect("serialize observation");
-        assert!(!encoded.contains(canary));
-        assert!(encoded.contains("fingerprint.ollama.version_v1"));
-        assert!(encoded.contains(&"ab".repeat(32)));
-    }
-
-    #[test]
     fn integration_evidence_link_is_digest_only_and_contract_valid() {
         let canary = "PRIVATE_SOURCE_VALUE_MUST_NOT_SURVIVE";
-        let attempt = HttpFingerprintAttempt {
-            fingerprint_id: "fingerprint.ollama.version_v1".to_owned(),
-            address: "127.0.0.1".parse::<IpAddr>().expect("IP"),
-            port: 11_434,
-            outcome: HttpFingerprintOutcome::Matched,
-            duration_millis: 12,
-            status_code: Some(200),
-            content_type: Some("application/json".to_owned()),
-            facts: BTreeMap::from([("version".to_owned(), canary.to_owned())]),
-            matches: Vec::new(),
-            transcript_sha256: Some("ab".repeat(32)),
+        let mut observation = usage_observation(ObservationKind::HttpMetadata);
+        observation.source = EvidenceReceipt::ExternalPointer {
+            source_record_id: canary.to_owned(),
+            location_hint: Some(format!("private-source/{canary}")),
         };
-        let observation = scanner_observation(
-            uuid::Uuid::nil(),
-            uuid::Uuid::nil(),
-            uuid::Uuid::now_v7(),
-            Utc::now(),
-            &attempt,
-        )
-        .expect("scanner observation");
         let link = evidence_link_contribution(&observation, "/api/v1/tally/events")
             .expect("valid evidence contribution");
         link.validate().expect("frozen integration contract");

@@ -29,12 +29,11 @@ Sanctioning them moves their usage to Sanctioned; unsanctioning them moves it to
 No. Findings are evidence with a governance status. An integration may use Tally decisions as policy
 input, but Tally does not claim that every unsanctioned finding must be blocked.
 
-## Where is Native Scanner?
+## Why is Native Scanner unavailable?
 
-Native Scanner is available from Connectors. Its target, port, and authorization workflow remains
-visually separate inside that page so the network-safety boundary stays explicit.
-
-Only scan networks and systems you are authorized to test.
+Native Scanner has been withdrawn from the console and application while its objectives, design,
+and detection coverage are reconsidered. Use the supported connectors under Connectors. Existing
+observations and historical records are preserved; no new native network scans can be started.
 
 ## Does Tally store prompts or responses?
 
@@ -45,7 +44,7 @@ provides it.
 
 ## Can data be removed selectively?
 
-Yes. Settings can remove findings, connector history, connector configurations, scanner history,
+Yes. Settings can remove findings, connector history, connector configurations,
 audit logs, or custom registry sanctions. A date cutoff is available for time-based records.
 Deletion is permanent.
 

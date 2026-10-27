@@ -1152,13 +1152,6 @@
       "live_verification": "pending_customer_environment"
     },
     {
-      "surface": "native_runtime_scanner",
-      "normalizer": "crates/tally-scanner/src/lib.rs",
-      "collector": "crates/tally-scanner/src/lib.rs",
-      "boundary": "Authorized scoped runtime inventory; no employee/model invocation inferred",
-      "live_verification": "pending_customer_environment"
-    },
-    {
       "surface": "purview",
       "normalizer": "crates/tally-connectors/src/purview.rs",
       "collector": null,

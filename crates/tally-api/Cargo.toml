@@ -20,7 +20,6 @@ tally-observation-buffer.workspace = true
 tally-registry-lib.workspace = true
 tally-resolve.workspace = true
 tally-risk.workspace = true
-tally-scanner.workspace = true
 tally-store-postgres.workspace = true
 anyhow.workspace = true
 axum.workspace = true

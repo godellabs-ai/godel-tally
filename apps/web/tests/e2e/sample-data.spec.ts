@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
-import { findingsFixture } from "../fixtures/findings";
+import { eventStreamFixture } from "../fixtures/event-stream";
 import type { DataInventory, SampleDataStatus } from "../../lib/tally";
-const counts: DataInventory = { ai_logs: 135, inventory_entities: 820, findings: 129, endpoint_hosts: 129, destination_hosts: 129, endpoint_users: 129, connectors: 43, connector_runs: 43, ingestion_receipts: 43, scanner_runs: 1, audit_events: 1, registry_sanctions: 90 };
+const counts: DataInventory = { ai_logs: 135, inventory_entities: 820, findings: 129, endpoint_hosts: 129, destination_hosts: 129, endpoint_users: 129, connectors: 43, connector_runs: 43, ingestion_receipts: 43, scanner_runs: 0, audit_events: 1, registry_sanctions: 90 };
 const zero = Object.fromEntries(Object.keys(counts).map(key => [key, 0])) as unknown as DataInventory;
 async function setup(page: Page, { populated = false, role = "admin", failInventory = false } = {}) {
   await page.context().addCookies([{ name: "tally_session", value: "sample-test", url: test.info().project.use.baseURL! }]);
@@ -16,8 +16,13 @@ async function setup(page: Page, { populated = false, role = "admin", failInvent
       if (path.endsWith("/data/sample")) { status = { ...status, present: true, state: "ready", counts }; hasFindings = true; }
       if (path.endsWith("/data/sample/delete")) status = { ...status, present: false, state: "absent", counts: zero };
     }
-    if (path.endsWith("/estate")) return route.fulfill({ status: failInventory ? 503 : 200, json: { records: [], next_cursor: null, content_retained: false } });
-    if (path.endsWith("/findings")) return route.fulfill({ json: hasFindings ? findingsFixture() : { sanctioned: [], unsanctioned: [], authorization_queue: [] } });
+    if (path.endsWith("/event-stream")) {
+      const data = eventStreamFixture(new URL(route.request().url()).searchParams);
+      if (!hasFindings) { data.items = []; data.findings = []; data.total = 0; data.total_pages = 1; }
+      return route.fulfill({ status: failInventory ? 503 : 200, json: data });
+    }
+    if (path.endsWith("/directory/connections")) return route.fulfill({ json: { items: [], base_url: "/api/v1/tally/scim/v2" } });
+    if (path.endsWith("/connectors")) return route.fulfill({ json: { items: [], jobs: [] } });
     if (path.endsWith("/data/sample") || path.endsWith("/data/sample/delete")) return route.fulfill({ json: status });
     return route.fulfill({ json: counts });
   });
@@ -28,7 +33,7 @@ test("empty overview adds evaluation data and refreshes findings", async ({ page
   await expect(page.getByRole("heading", { name: "See your AI estate come to life" })).toBeVisible();
   await page.getByRole("button", { name: "Add evaluation data", exact: true }).click();
   await expect(page.getByRole("button", { name: "Add evaluation data", exact: true })).toHaveCount(0);
-  await expect(page.getByRole("region", { name: "Overview findings" }).getByText("Unapproved AI", { exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Overview findings" }).getByText("Example AI", { exact: true }).first()).toBeVisible();
   expect(writes.filter(w => w.path.endsWith("/data/sample"))).toHaveLength(1);
 });
 for (const scenario of [{ populated: true }, { role: "member" }, { failInventory: true }]) {
@@ -93,7 +98,6 @@ test("failed sample removal stays in the dialog for retry", async ({ page }) => 
 test("sample connectors are labeled and open a new live configuration", async ({ page }) => {
   await setup(page);
   await page.route("**/api/v1/tally/connectors", route => route.fulfill({ json: { items: [{ connector_instance_id: "sample-connector", connector_type: "servicenow_agents_api_v1", sample: true, health: "paused", display_name: "ServiceNow", friendly_name: "ServiceNow · Production", transport: "pull", descriptor: {} }], jobs: [] } }));
-  await page.route("**/api/v1/tally/scans", route => route.fulfill({ json: { items: [] } }));
   await page.goto("/connectors");
   const card = page.locator(".card-surface").filter({ has: page.getByRole("heading", { name: "ServiceNow AI Agents", exact: true }) });
   await expect(card).toContainText("Evaluation data available");

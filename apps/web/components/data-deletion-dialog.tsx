@@ -9,11 +9,11 @@ import type { DataInventory } from "../lib/tally";
 const labels: Record<keyof DataInventory, string> = {
   ai_logs: "AI logs", inventory_entities: "Inventory entities", findings: "Findings", endpoint_hosts: "Endpoint hosts",
   destination_hosts: "Destinations", endpoint_users: "Users", connectors: "Connectors", connector_runs: "Connector runs",
-  ingestion_receipts: "Ingestion receipts", scanner_runs: "Scanner runs", audit_events: "Audit events", registry_sanctions: "Sanctions & reviews",
+  ingestion_receipts: "Ingestion receipts", scanner_runs: "Legacy discovery records", audit_events: "Audit events", registry_sanctions: "Sanctions & reviews",
 };
 export const dataTotal = (counts: DataInventory) => Object.values(counts).reduce((sum, n) => sum + n, 0);
 export function DataCounts({ counts }: { counts: DataInventory }) {
-  return <dl className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">{Object.entries(labels).map(([key, label]) => <div key={key}>
+  return <dl className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">{Object.entries(labels).filter(([key]) => key !== "scanner_runs" || counts.scanner_runs > 0).map(([key, label]) => <div key={key}>
     <dd className="text-2xl font-bold tabular-nums">{(counts[key as keyof DataInventory] ?? 0).toLocaleString()}</dd>
     <dt className="mt-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">{label}</dt>
   </div>)}</dl>;

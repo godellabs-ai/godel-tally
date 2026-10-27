@@ -116,6 +116,7 @@ pub enum ConnectorTransport {
     Push,
     Stream,
     File,
+    /// Historical connector receipts only; native scan execution has been removed.
     Scanner,
 }
 

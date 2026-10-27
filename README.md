@@ -159,12 +159,12 @@ and data directory; reinstalling reuses them.
 
 **No connectors ready yet?** Click **Add evaluation data** on an empty Overview. Follow GPT-4o, Claude Sonnet 4,
 Gemini 2.5 Pro, Llama 3.3, and other real models through a realistic enterprise workspace spanning
-all connector types, all four connector categories, and all twelve normalized event types — including managed agents, cloud and Kubernetes resources, network evidence, model
-usage, scanner history, and governance decisions.
+all supported connector types, all four connector categories, and all eleven current event types — including managed agents, cloud and Kubernetes resources, network evidence, model
+usage, and governance decisions.
 
 **Settings → Evaluation workspace** lets an administrator add, restore, or remove these examples even
 when real data is present. Removal previews the affected records and requires confirmation. Evaluation
-records have their own identities; no credentials, scheduled polling, or actual scans are created.
+records have their own identities; no credentials, scheduled polling, or network requests are created.
 
 Then connect one real source, sync it, and follow a finding back to its evidence.
 
@@ -284,7 +284,7 @@ removal for legacy package-based installations may use sudo. Private downloads n
 | **AI agents & platforms** | ServiceNow AI Agents, n8n, Microsoft Copilot Studio, LangSmith / LangGraph, Dify; Amazon Bedrock / SageMaker, Azure OpenAI / AI Foundry, Google Vertex AI |
 | **AI gateways & proxies** | LiteLLM, Cloudflare AI Gateway |
 | **Internet access & security** | Microsoft Defender streaming and API sources, CrowdStrike, Zscaler, Palo Alto, NextDNS, Cato Networks, Cloudflare Gateway / Zero Trust and CASB |
-| **Infrastructure discovery** | AWS, Azure, and GCP network flows and resource mappings; Kubernetes; Tally's explicitly authorized network scanner |
+| **Infrastructure discovery** | AWS, Azure, and GCP network flows and resource mappings; Kubernetes |
 
 Different sources expose different evidence. A managed-agent inventory shows configuration; DNS
 and flow logs show network activity; supported request signatures can identify AI usage. Network
@@ -309,7 +309,7 @@ sensitive data**: deploy and grant access accordingly.
 - Credential endpoints share a per-IP token bucket: a burst of 20 requests, replenished at 20 requests per minute. Five failures for one email pause that address/email pair; 30 failures across emails pause the address. Failure windows last 15 minutes from the first failure. An account locks for 15 minutes after 50 consecutive failures across addresses; attempts during that lock do not extend it or revoke existing sessions.
 - Limits use the connection's peer IP, not forwarded headers. Users behind a reverse proxy or shared NAT share its budget and address-wide pause; the Next.js development proxy also shares one address. Direct HTTPS access preserves distinct addresses where the network permits. In-memory IP limits reset on restart; account locks persist in PostgreSQL.
 - Throttling retains at most 50,000 address and address/email entries. At capacity, new addresses receive HTTP 429 until space is reclaimed. If a failed sign-in cannot allocate an email entry, that address is paused for 15 minutes. Existing pauses are preserved; expired entries are reclaimed at most once per minute.
-- The audit log records the signed-in user for account changes, sign-ins, connector, registry, scan and data operations, including deletion of the audit log itself.
+- The audit log records the signed-in user for account changes, sign-ins, connector, registry and data operations, including deletion of the audit log itself.
 - Administrators can preview and delete selected data categories or all operational data. Accounts, installation identity, and the built-in catalog are preserved.
 
 Read the [privacy and storage model](https://godel-labs.ai/docs/tally/privacy-and-data) and [security policy](SECURITY.md).
@@ -347,7 +347,6 @@ also forgotten, the database operator can look up the enabled administrator in
 ```mermaid
 flowchart LR
     Sources[Cloud · Gateways · Endpoint & network telemetry] --> Normalize[Normalize metadata]
-    Scanner[Authorized network discovery] --> Normalize
     Normalize --> Evidence[AI observations & evidence]
     Registry[Provider & model registry] --> Evidence
     Evidence --> Inventory[Inventory & relationships]
@@ -415,7 +414,7 @@ Read-only MDM sources are available in the connector catalog:
 
 All four sources use sealed credentials, scheduled full snapshots, bounded retries and strict projections. Failed/partial snapshots do not retire missing devices. A successful empty snapshot retires only that source's presence. Source device check-in is distinct from collection time; absent check-in stays unknown. Credential rotation uses the existing connector edit flow. LiteLLM can persist explicit device/hostname fields under `metadata.spend_logs_metadata`; a request body/header field that the gateway does not log remains unavailable in Tally.
 
-[Connector capabilities](specs/connector-capabilities.json) maps every catalog entry, transport and additional import/scanner surface to implementation paths and evidence boundaries. `GET /api/v1/tally/connectors/capabilities` adds observed field coverage for this installation. Static and fixture coverage does not certify a live vendor deployment.
+[Connector capabilities](specs/connector-capabilities.json) maps every catalog entry, transport and additional import surface to implementation paths and evidence boundaries. `GET /api/v1/tally/connectors/capabilities` adds observed field coverage for this installation. Static and fixture coverage does not certify a live vendor deployment.
 
 Identity history defaults to 365 days (`TALLY_IDENTITY_HISTORY_RETENTION_DAYS`); the latest durable source fact is retained. Activity/process history defaults to 90 days (`TALLY_AI_LOG_RETENTION_DAYS`). Inventory deletion removes source facts, aliases, relationships, corrections and derived context; AI-log deletion removes event associations, revisions and process history while retaining the durable inventory. Retention never deletes source data in a vendor system.
 

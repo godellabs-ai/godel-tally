@@ -87,8 +87,8 @@ test("connectors and data removal keep the primary actions close", async ({ page
   await expect(page.getByText("AWS VPC Flow Logs", { exact: true })).toBeVisible();
   await expect(page.getByText("Azure VNet Flow Logs", { exact: true })).toBeVisible();
   await expect(page.getByText("Google Cloud VPC Flow Logs", { exact: true })).toBeVisible();
-  await expect(page.getByText("Native Scanner", { exact: true })).toBeVisible();
-  await expect(page.getByText("1 · Choose scope", { exact: true })).toBeVisible();
+  await expect(page.getByText("Native Scanner", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("1 · Choose scope", { exact: true })).toHaveCount(0);
 
   await page.goto("/settings");
   await expect(page.getByRole("heading", { name: "Remove Tally data" })).toBeVisible();
@@ -100,6 +100,12 @@ test("retired product routes are gone", async ({ page }) => {
   for (const path of ["/discover", "/inventory", "/risk", "/coverage", "/reports", "/scanner"]) {
     const response = await page.goto(path);
     expect(response?.status()).toBe(404);
+  }
+  for (const path of ["/api/v1/tally/scans", "/api/v1/tally/scans/preview", "/api/v1/tally/scans/00000000-0000-0000-0000-000000000000", "/api/v1/tally/scans/00000000-0000-0000-0000-000000000000/cancel"]) {
+    for (const method of ["GET", "POST"]) {
+      const response = await page.request.fetch(path, { method, headers: { origin: new URL(page.url()).origin }, data: {} });
+      expect(response.status()).toBe(404);
+    }
   }
   const inventory = await page.request.get("/api/v1/tally/inventory");
   expect(inventory.status()).toBe(404);
