@@ -346,9 +346,9 @@ pub fn zscaler_descriptor() -> ConnectorDescriptor {
             "request/response content after in-memory AI signature detection".into(), "user agent".into(), "department".into(),
             "sourcetype".into(),
         ],
-        cursor_semantics: "record ID plus source timestamp; Cloud NSS recovery limits surface as coverage".into(),
+        cursor_semantics: "source record ID and canonical metadata; reuse connector instance and feed lineage on retry".into(),
         replay_capability: ReplayCapability::SourceManagedRetry,
-        health_capabilities: vec!["stream connectivity".into(), "cursor freshness".into(), "normalization quality".into()],
+        health_capabilities: vec!["last committed batch".into(), "source timestamp freshness".into(), "normalization quality".into()],
         coverage_capabilities: vec!["endpoint user".into(), "endpoint hostname".into(), "source lag".into()],
         privacy_contract: "Endpoint emails or bounded source-native login names, valid hostnames, and source addresses are retained for findings. URL paths and bounded JSON content are inspected in memory for AI request signatures, then content, paths, queries, headers, cookies, and unrelated labels are discarded.".into(),
     }
@@ -365,7 +365,7 @@ pub fn palo_alto_descriptor() -> ConnectorDescriptor {
         transport: ConnectorTransport::Push,
         required_permissions: vec!["Strata Logging Service HTTPS log forwarding".into()],
         requested_fields: vec![
-            "TimeGenerated".into(), "SequenceNumber".into(), "Type".into(),
+            "TimeGenerated".into(), "SequenceNumber".into(), "Type or LogType".into(),
             "SourceAddress".into(), "DestinationAddress".into(), "DestinationPort".into(),
             "SourceUser".into(), "SourceDeviceHost".into(), "DestinationDeviceHost".into(),
             "SourceUserInfoName, SourceUserInfoDomain, and SourceUserInfoUUID".into(),
@@ -379,9 +379,9 @@ pub fn palo_alto_descriptor() -> ConnectorDescriptor {
             "user agent".into(), "threat payload".into(),
             "outer time/host/source".into(),
         ],
-        cursor_semantics: "sequence number plus TimeGenerated; capability detected per tenant/API generation".into(),
+        cursor_semantics: "sequence number and canonical metadata; reuse connector instance and feed lineage on retry".into(),
         replay_capability: ReplayCapability::SourceManagedRetry,
-        health_capabilities: vec!["API or forwarding connectivity".into(), "cursor freshness".into(), "normalization quality".into()],
+        health_capabilities: vec!["last committed batch".into(), "source timestamp freshness".into(), "normalization quality".into()],
         coverage_capabilities: vec!["endpoint user".into(), "endpoint hostname".into(), "source lag".into()],
         privacy_contract: "Endpoint emails or bounded source-native login names, valid hostnames, and source addresses are retained for response; URL paths/queries, headers, file URLs, user agents, threat payloads, and source bytes are discarded.".into(),
     }
@@ -590,7 +590,7 @@ pub fn import_zscaler_ndjson(
     )
 }
 
-/// Normalizes Palo Alto Strata HTTPS-forwarded traffic/URL NDJSON.
+/// Normalizes Palo Alto Strata HTTPS-forwarded traffic/URL JSON arrays or stacked JSON.
 ///
 /// # Errors
 ///
@@ -600,7 +600,7 @@ pub fn import_palo_alto_ndjson(
     config: &VendorImportConfig,
 ) -> Result<VendorImportOutcome, VendorImportError> {
     normalize_records(
-        parse_ndjson(input)?,
+        parse_stacked_json(input)?,
         config,
         "palo_alto_strata_https_v1",
         &[
@@ -1664,7 +1664,7 @@ struct PaloAltoRecord {
         alias = "sequence_no"
     )]
     sequence_number: Option<FlexibleId>,
-    #[serde(default, rename = "Type")]
+    #[serde(default, rename = "Type", alias = "LogType")]
     log_type: Option<String>,
     #[serde(default, alias = "source_address", alias = "src")]
     source_address: Option<String>,
@@ -2118,6 +2118,34 @@ fn observation_from_safe(
     observation.service.ai_request_evaluated = safe.ai_request_evaluated;
     observation.service.declared_model_id = safe.declared_model_id.map(str::to_owned);
     Ok(observation)
+}
+
+// Strata's HEC delivery concatenates JSON objects; line breaks are not record boundaries.
+// Parse the entire batch before admission so a malformed tail cannot acknowledge a prefix.
+fn parse_stacked_json<T: DeserializeOwned>(input: &[u8]) -> Result<Vec<T>, VendorImportError> {
+    check_import_size(input)?;
+    if input.iter().find(|byte| !byte.is_ascii_whitespace()) == Some(&b'[') {
+        return parse_ndjson(input);
+    }
+    let mut stream = serde_json::Deserializer::from_slice(input).into_iter::<T>();
+    let mut records = Vec::new();
+    let mut previous_offset = 0;
+    while let Some(record) = stream.next() {
+        let row = records.len() + 1;
+        if row > MAX_BATCH_OBSERVATIONS {
+            return Err(VendorImportError::Admission(AdmissionError::BatchTooLarge(
+                row,
+            )));
+        }
+        let record = record.map_err(|_| VendorImportError::MalformedRecord { row })?;
+        let offset = stream.byte_offset();
+        if offset - previous_offset > MAX_RECORD_BYTES {
+            return Err(VendorImportError::RecordTooLarge { row });
+        }
+        previous_offset = offset;
+        records.push(record);
+    }
+    Ok(records)
 }
 
 fn parse_ndjson<T: DeserializeOwned>(input: &[u8]) -> Result<Vec<T>, VendorImportError> {
@@ -3032,6 +3060,50 @@ mod tests {
                 .expect("serialize")
                 .contains("discard-me")
         );
+    }
+
+    #[test]
+    fn palo_alto_stacked_hec_json_preserves_ids_and_discards_outer_metadata() {
+        let event = serde_json::json!({
+            "event": { "TimeGenerated": 1_786_615_200_000_000_i64,
+                "SequenceNumber": 7_003_061_085_139_304_175_i64, "LogType": "TRAFFIC",
+                "DestinationAddress": "203.0.113.10", "SourceAddress": "10.0.0.7",
+                "HTTPHeaders": "PRIVATE_CANARY" },
+            "host": "PRIVATE_CANARY", "source": "PRIVATE_CANARY", "time": 123
+        });
+        let mut second = event.clone();
+        second["event"]["SequenceNumber"] = serde_json::json!(7_003_061_085_139_304_176_i64);
+        let input = format!(
+            "{}{}",
+            serde_json::to_string_pretty(&event).unwrap(),
+            serde_json::to_string_pretty(&second).unwrap()
+        );
+        let outcome = import_palo_alto_ndjson(input.as_bytes(), &config()).unwrap();
+        assert_eq!(outcome.batch.observations.len(), 2);
+        assert_ne!(
+            outcome.batch.observations[0].observation_id,
+            outcome.batch.observations[1].observation_id
+        );
+        assert_eq!(
+            outcome.batch.observations[0].outcome.result.as_deref(),
+            Some("traffic")
+        );
+        assert!(
+            !serde_json::to_string(&outcome)
+                .unwrap()
+                .contains("PRIVATE_CANARY")
+        );
+        let malformed = format!("{input}{{\"event\":");
+        assert!(matches!(
+            import_palo_alto_ndjson(malformed.as_bytes(), &config()),
+            Err(VendorImportError::MalformedRecord { row: 3 })
+        ));
+        let mut huge = event;
+        huge["host"] = serde_json::json!("x".repeat(MAX_RECORD_BYTES));
+        assert!(matches!(
+            import_palo_alto_ndjson(&serde_json::to_vec(&huge).unwrap(), &config()),
+            Err(VendorImportError::RecordTooLarge { row: 1 })
+        ));
     }
 
     #[test]

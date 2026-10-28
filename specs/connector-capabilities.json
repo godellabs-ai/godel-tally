@@ -857,28 +857,28 @@
         "zscaler_zia_nss_web_v1"
       ],
       "evidence_family": "request_metadata",
-      "boundary": "Only explicit source fields establish model/process identity. HTTP client hints can be forged.",
-      "source_contract": null,
+      "boundary": "Source-reported network contact or request metadata; no executable or employee inference from a shared IP. Listener health does not prove vendor delivery or complete coverage.",
+      "source_contract": "https://help.zscaler.com/zia/about-cloud-nss-feeds",
       "live_verification": "pending_customer_environment",
       "transports_require_separate_verification": true,
       "implementation": {
-        "collector": "apps/tally-collector/src/lib.rs",
+        "collector": "apps/tally-collector/src/main.rs#receive",
         "normalizer": "crates/tally-connectors/src/vendor.rs",
-        "collection_tests": "apps/tally-collector/src/lib.rs#tests",
+        "collection_tests": "apps/tally-collector/src/receiver_tests.rs",
         "projection_tests": "crates/tally-connectors/src/vendor.rs#tests"
       },
       "fields": {
-        "user": "unavailable unless explicit source identity",
-        "device": "source-reported scoped identifiers where present",
+        "user": "Source login/email where supplied; process owner and device owner are not inferred",
+        "device": "Source hostname/IP where supplied; no manufactured MDM device ID",
         "process": "unavailable",
         "agent": "unavailable",
-        "model": "unavailable"
+        "model": "Only explicit allowlisted model metadata extracted transiently from a supported URL or JSON model field"
       },
       "client_hint": "bounded allowlist from User-Agent; forgeable, never executable proof",
       "transports": [
         {
           "connector_type": "zscaler_zia_nss_web_v1",
-          "status": "implemented; fixture/static verification; live smoke pending"
+          "status": "authenticated bounded HTTP receiver and file import implemented; vendor-live verification pending"
         }
       ],
       "live_smoke_prerequisite": "Customer read-only tenant credentials and representative sanitized telemetry; unavailable in this development environment"
@@ -961,28 +961,28 @@
         "palo_alto_strata_https_v1"
       ],
       "evidence_family": "request_metadata",
-      "boundary": "Only explicit source fields establish model/process identity. HTTP client hints can be forged.",
-      "source_contract": null,
+      "boundary": "Source-reported network contact or request metadata; no executable or employee inference from a shared IP. Listener health does not prove vendor delivery or complete coverage.",
+      "source_contract": "https://docs.paloaltonetworks.com/strata-logging-service/administration/forward-logs/forward-logs-to-an-https-server",
       "live_verification": "pending_customer_environment",
       "transports_require_separate_verification": true,
       "implementation": {
-        "collector": "apps/tally-collector/src/lib.rs",
+        "collector": "apps/tally-collector/src/main.rs#receive",
         "normalizer": "crates/tally-connectors/src/vendor.rs",
-        "collection_tests": "apps/tally-collector/src/lib.rs#tests",
+        "collection_tests": "apps/tally-collector/src/receiver_tests.rs",
         "projection_tests": "crates/tally-connectors/src/vendor.rs#tests"
       },
       "fields": {
-        "user": "unavailable unless explicit source identity",
-        "device": "source-reported scoped identifiers where present",
+        "user": "Source login/email where supplied; process owner and device owner are not inferred",
+        "device": "Source hostname/IP where supplied; no manufactured MDM device ID",
         "process": "unavailable",
         "agent": "unavailable",
-        "model": "unavailable"
+        "model": "Only explicit allowlisted model metadata extracted transiently from a supported URL"
       },
       "client_hint": "bounded allowlist from User-Agent; forgeable, never executable proof",
       "transports": [
         {
           "connector_type": "palo_alto_strata_https_v1",
-          "status": "implemented; fixture/static verification; live smoke pending"
+          "status": "authenticated bounded HTTP receiver and file import implemented; vendor-live verification pending"
         }
       ],
       "live_smoke_prerequisite": "Customer read-only tenant credentials and representative sanitized telemetry; unavailable in this development environment"

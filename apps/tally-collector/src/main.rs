@@ -1,13 +1,15 @@
 use std::{
-    collections::BTreeMap, env, fs, io::Read, net::SocketAddr, path::PathBuf, time::Duration,
+    collections::BTreeMap, env, fs, io::Read, net::SocketAddr, path::PathBuf, sync::Arc,
+    time::Duration,
 };
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use axum::{
     Json, Router,
     body::Bytes,
-    extract::{DefaultBodyLimit, State},
+    extract::{DefaultBodyLimit, Request, State},
     http::{HeaderMap, StatusCode, header},
+    middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
@@ -49,6 +51,7 @@ use tally_store_postgres::{
     ConnectorJobCompletion, ConnectorJobMode, ConnectorJobSpec, ConnectorJobStatus,
     ConnectorRunRecord, ConnectorRunStatus, LeasedConnectorJob, PostgresStore, SealedCredentials,
 };
+use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 mod aws;
@@ -528,6 +531,12 @@ struct ReceiverArgs {
     /// Environment variable containing the exact expected Authorization header value.
     #[arg(long)]
     authorization_env: String,
+    /// Maximum concurrent batches; excess requests receive a retryable 503 before body reads.
+    #[arg(long, default_value_t = 2, value_parser = clap::value_parser!(u16).range(1..=32))]
+    max_in_flight: u16,
+    /// Deadline for reading a batch and waiting for its durable Tally receipt.
+    #[arg(long, default_value_t = 90, value_parser = clap::value_parser!(u16).range(5..=300))]
+    request_timeout_seconds: u16,
     #[arg(long)]
     connector_instance_id: Option<Uuid>,
     /// Non-secret feed/account machine label used in provenance.
@@ -1429,6 +1438,8 @@ struct ReceiverState {
     source_lineage_id: String,
     pseudonymization_key: PseudonymizationKey,
     authorization_sha256: [u8; 32],
+    admission: Arc<Semaphore>,
+    request_timeout: Duration,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1438,6 +1449,8 @@ enum ReceiverFailure {
     EncodingUnsupported,
     PayloadInvalid,
     TallyUnavailable,
+    Busy,
+    DeadlineExceeded,
 }
 
 impl ReceiverFailure {
@@ -1447,7 +1460,9 @@ impl ReceiverFailure {
             Self::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             Self::EncodingUnsupported => StatusCode::UNSUPPORTED_MEDIA_TYPE,
             Self::PayloadInvalid => StatusCode::BAD_REQUEST,
-            Self::TallyUnavailable => StatusCode::SERVICE_UNAVAILABLE,
+            Self::TallyUnavailable | Self::Busy | Self::DeadlineExceeded => {
+                StatusCode::SERVICE_UNAVAILABLE
+            }
         }
     }
 
@@ -1458,20 +1473,28 @@ impl ReceiverFailure {
             Self::EncodingUnsupported => "receiver_encoding_unsupported",
             Self::PayloadInvalid => "receiver_payload_invalid",
             Self::TallyUnavailable => "tally_ingestion_unavailable",
+            Self::Busy => "receiver_busy",
+            Self::DeadlineExceeded => "receiver_deadline_exceeded",
         }
     }
 }
 
 impl IntoResponse for ReceiverFailure {
     fn into_response(self) -> Response {
-        (
+        let mut response = (
             self.status(),
             Json(serde_json::json!({
                 "code": self.code(),
                 "content_retained": false
             })),
         )
-            .into_response()
+            .into_response();
+        if self.status() == StatusCode::SERVICE_UNAVAILABLE {
+            response
+                .headers_mut()
+                .insert(header::RETRY_AFTER, HeaderValue::from_static("1"));
+        }
+        response
     }
 }
 
@@ -2648,12 +2671,10 @@ async fn receive(args: ReceiverArgs) -> Result<()> {
         pseudonymization_key: PseudonymizationKey::new(identity.pseudonymization_key())
             .context("load installation pseudonymization key")?,
         authorization_sha256,
+        admission: Arc::new(Semaphore::new(usize::from(args.max_in_flight))),
+        request_timeout: Duration::from_secs(u64::from(args.request_timeout_seconds)),
     };
-    let app = Router::new()
-        .route("/healthz", get(receiver_health))
-        .route("/ingest", post(receive_push))
-        .layer(DefaultBodyLimit::max(MAX_IMPORT_BYTES))
-        .with_state(state);
+    let app = receiver_router(state);
     let listener = tokio::net::TcpListener::bind(args.bind)
         .await
         .context("bind vendor push receiver")?;
@@ -2664,6 +2685,8 @@ async fn receive(args: ReceiverArgs) -> Result<()> {
             "adapter": adapter.key(),
             "bind": args.bind,
             "ingest_path": "/ingest",
+            "max_in_flight": args.max_in_flight,
+            "request_timeout_seconds": args.request_timeout_seconds,
             "tls_terminated_here": false,
             "authorization_stored": false,
             "source_bytes_retained": false,
@@ -2671,12 +2694,59 @@ async fn receive(args: ReceiverArgs) -> Result<()> {
         }))?
     );
     axum::serve(listener, app)
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
+        .with_graceful_shutdown(receiver_shutdown())
         .await
         .context("serve vendor push receiver")?;
     Ok(())
+}
+
+fn receiver_router(state: ReceiverState) -> Router {
+    Router::new()
+        .route("/ingest", post(receive_push))
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            receiver_admission,
+        ))
+        .route("/healthz", get(receiver_health))
+        .layer(DefaultBodyLimit::max(MAX_IMPORT_BYTES))
+        .with_state(state)
+}
+
+// Authenticate and bound concurrency before Axum's Bytes extractor allocates the body.
+// Hold the permit through the API receipt: a busy/unavailable receiver never acknowledges
+// a batch. A lost response is safe to retry through the existing canonical admission path.
+async fn receiver_admission(
+    State(state): State<ReceiverState>,
+    request: Request,
+    next: Next,
+) -> Response {
+    if !receiver_authorized(request.headers(), &state.authorization_sha256) {
+        return ReceiverFailure::Unauthorized.into_response();
+    }
+    let Ok(_permit) = state.admission.clone().try_acquire_owned() else {
+        return ReceiverFailure::Busy.into_response();
+    };
+    tokio::time::timeout(state.request_timeout, next.run(request))
+        .await
+        .unwrap_or_else(|_| ReceiverFailure::DeadlineExceeded.into_response())
+}
+
+async fn receiver_shutdown() {
+    #[cfg(unix)]
+    let terminate = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut signal) => {
+                signal.recv().await;
+            }
+            Err(_) => std::future::pending::<()>().await,
+        }
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {},
+        () = terminate => {},
+    }
 }
 
 async fn receiver_health() -> impl IntoResponse {
@@ -2692,9 +2762,6 @@ async fn receive_push(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<StatusCode, ReceiverFailure> {
-    if !receiver_authorized(&headers, &state.authorization_sha256) {
-        return Err(ReceiverFailure::Unauthorized);
-    }
     let input = decode_push_payload(&headers, &body)?;
     if (state.adapter == VendorAdapter::CloudflareGateway && cloudflare_ownership_probe(&input))
         || empty_vendor_probe(&input)
@@ -6302,12 +6369,19 @@ mod tests {
             source_lineage_id: "mcp-fixture".into(),
             pseudonymization_key: PseudonymizationKey::new(&[7; 32]).unwrap(),
             authorization_sha256: Sha256::digest(authorization.as_bytes()).into(),
+            admission: Arc::new(Semaphore::new(2)),
+            request_timeout: Duration::from_secs(90),
         };
         let input = Bytes::from_static(br#"{"timestamp":"2026-10-26T10:00:00Z","eventType":"agent_permission_updated","payload":{"args":"PRIVATE_CANARY"}}"#);
-        assert!(matches!(
-            receive_push(State(state.clone()), HeaderMap::new(), input.clone()).await,
-            Err(ReceiverFailure::Unauthorized)
-        ));
+        let unauthorized = receiver_router(state.clone())
+            .oneshot(
+                axum::http::Request::post("/ingest")
+                    .body(axum::body::Body::from(input.clone()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(unauthorized.status(), StatusCode::UNAUTHORIZED);
         let mut headers = HeaderMap::new();
         headers.insert(
             reqwest::header::AUTHORIZATION,
@@ -6387,10 +6461,10 @@ mod tests {
             source_lineage_id: "test_push".into(),
             pseudonymization_key: PseudonymizationKey::new(&[7; 32]).expect("key"),
             authorization_sha256: Sha256::digest(authorization.as_bytes()).into(),
+            admission: Arc::new(Semaphore::new(2)),
+            request_timeout: Duration::from_secs(90),
         };
-        let app = Router::new()
-            .route("/ingest", post(receive_push))
-            .with_state(state);
+        let app = receiver_router(state);
         let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
         encoder
             .write_all(br#"{"content":"tests"}"#)
@@ -6408,3 +6482,6 @@ mod tests {
         assert_eq!(response.status(), StatusCode::NO_CONTENT);
     }
 }
+
+#[cfg(test)]
+mod receiver_tests;

@@ -158,14 +158,14 @@ export const CONNECTOR_SCHEMAS: Record<ConnectorSchemaId, ConnectorSchema> = {
     ...getConnectorDefinitionBySchemaId("zscaler"),
     source_kind: "browser_upload",
     uploadAdapter: "zscaler",
-    permissions: ["An operator-authorized Zscaler NSS JSON or NDJSON export"],
+    permissions: ["Authorized ZIA NSS web logs in JSON array or NDJSON format. For continuous Cloud NSS delivery, configure an authenticated HTTPS receiver on Tally infrastructure: tallyd collector receive --adapter zscaler --authorization-env TALLY_ZSCALER_AUTH. Point the feed at /ingest with the matching Authorization header. Keep source IDs stable across restarts; 204 means committed and 503 means retry. See docs/security-telemetry.md."],
     fields: []
   },
   palo_alto: {
     ...getConnectorDefinitionBySchemaId("palo_alto"),
     source_kind: "browser_upload",
     uploadAdapter: "palo_alto",
-    permissions: ["An operator-authorized Palo Alto Strata JSON or NDJSON export"],
+    permissions: ["Authorized Strata Logging Service traffic/URL logs in JSON arrays or stacked HEC JSON; gzip is supported. For continuous delivery, run tallyd collector receive --adapter palo-alto --authorization-env TALLY_PALO_AUTH behind HTTPS on Tally infrastructure. Configure matching Basic or Splunk Authorization; proxy the vendor endpoint to /ingest. Use a separate source per firewall and log type to keep sequence numbers distinct. The receiver acknowledges committed batches only. See docs/security-telemetry.md."],
     fields: []
   },
   nextdns: {
