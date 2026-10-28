@@ -42,13 +42,21 @@ fn main() -> Result<()> {
 }
 
 async fn async_main(args: Vec<String>) -> Result<()> {
+    if args.first().is_some_and(|arg| arg == "cli" || arg == "tui") {
+        let mut terminal_args = vec!["tally".to_owned()];
+        if args[0] == "tui" {
+            terminal_args.push("tui".to_owned());
+        }
+        terminal_args.extend(args.into_iter().skip(1));
+        return tally_terminal::run_cli(terminal_args).await;
+    }
     if args.first().is_some_and(|arg| arg == "--version") {
         println!("tallyd {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
     if args.first().is_some_and(|arg| arg == "--help") {
         println!(
-            "tallyd [--version | --check-ui | container | healthcheck | supervise | check-tls-host CERT HOST | collector <command> | rekey-for-gate]\nRun Tally API, UI, connector worker and Gate upgrades. Configuration: TALLY_* environment variables."
+            "tallyd [--version | --check-ui | container | healthcheck | supervise | check-tls-host CERT HOST | collector <command> | cli <command> | tui | rekey-for-gate]\nRun Tally API, UI, connector worker and Gate upgrades. Configuration: TALLY_* environment variables.\nTerminal: tallyd cli --help or tallyd tui --url https://your-tally-host"
         );
         return Ok(());
     }

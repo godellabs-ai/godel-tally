@@ -1,6 +1,7 @@
 //! PostgreSQL-backed durable state for the AI registry, findings, connectors, and audit.
 
 mod activity;
+mod connector_operations;
 pub mod directory;
 mod event_authorization;
 pub mod identity;
@@ -2225,17 +2226,11 @@ impl PostgresStore {
                 .and_then(serde_json::Value::as_str)
                 == Some("oauth_inventory_v1")
         {
-            sqlx::query("UPDATE oauth_collection_runs SET status='cancelled',updated_at=$2 WHERE connector_instance_id=$1 AND status='running'")
-                .bind(job.connector_instance_id).bind(job.updated_at).execute(&mut *transaction).await?;
-            sqlx::query("DELETE FROM oauth_collection_outbox WHERE connector_instance_id=$1")
-                .bind(job.connector_instance_id)
-                .execute(&mut *transaction)
-                .await?;
-            sqlx::query(
-                "UPDATE connector_states SET cursor_value='' WHERE connector_instance_id=$1",
+            connector_operations::cancel_oauth_acquisition(
+                &mut transaction,
+                job.connector_instance_id,
+                job.updated_at,
             )
-            .bind(job.connector_instance_id)
-            .execute(&mut *transaction)
             .await?;
         }
         transaction.commit().await?;

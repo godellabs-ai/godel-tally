@@ -1,0 +1,2 @@
+# Only for the ignored real-terminal acceptance test; not a product dependency.
+pyte==0.8.2

@@ -371,6 +371,26 @@ async fn gate_software_import_preserves_host_permissions_directory_and_lifecycle
         assert_eq!(run["status"], "complete");
         assert_eq!(run["pages"], 2);
 
+        // TUI operations retain host connector permissions and the existing shared store.
+        store.put_connector_job(&tally_store_postgres::ConnectorJobSpec {
+            job_id: Uuid::new_v4(), connector_instance_id: oauth_source,
+            mode: tally_store_postgres::ConnectorJobMode::Scheduled,
+            status: tally_store_postgres::ConnectorJobStatus::Paused,
+            schedule_seconds: Some(3600), next_run_at: None,
+            config_refs: json!({"kind":"oauth_inventory_v1","provider":"okta"}),
+            credentials: None, updated_at: Utc::now(),
+        }).await.unwrap();
+        let history_path = format!("/api/v1/tally/connectors/{oauth_source}/runs");
+        request(&app,"GET",&history_path,json!({}),Some(&["inventory:read"]),403).await;
+        let history = request(&app,"GET",&history_path,json!({}),Some(&["connectors:read"]),200).await;
+        assert!(history["items"].as_array().unwrap().len() >= 2);
+        let schedule_path = format!("/api/v1/tally/connectors/{oauth_source}/schedule-state");
+        request(&app,"POST",&schedule_path,json!({"paused":false}),Some(&["connectors:read"]),403).await;
+        let enabled = request(&app,"POST",&schedule_path,json!({"paused":false}),Some(&["connectors:write"]),200).await;
+        assert_eq!(enabled["status"],"enabled");
+        let paused = request(&app,"POST",&schedule_path,json!({"paused":true}),Some(&["connectors:write"]),200).await;
+        assert_eq!(paused["status"],"paused");
+
         // Gate's own directory and login tables survive both software admission and retirement.
         assert_eq!(
             sqlx::query_scalar::<_, i64>("SELECT count(*) FROM users")

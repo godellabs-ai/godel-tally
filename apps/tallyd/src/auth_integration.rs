@@ -439,6 +439,90 @@ async fn auth_integration() {
             .status(),
         200
     );
+    // Terminal controls use the same native session, origin and admin boundary as the GUI.
+    let source = uuid::Uuid::now_v7();
+    let installation = store
+        .get_or_create_installation_identity()
+        .await
+        .unwrap()
+        .installation_id;
+    store
+        .register_connector(
+            installation,
+            source,
+            &tally_connectors::nextdns_api_descriptor(),
+        )
+        .await
+        .unwrap();
+    store.put_connector_job(&tally_store_postgres::ConnectorJobSpec {
+        job_id: uuid::Uuid::now_v7(), connector_instance_id: source,
+        mode: tally_store_postgres::ConnectorJobMode::Scheduled,
+        status: tally_store_postgres::ConnectorJobStatus::Paused,
+        schedule_seconds: Some(3600), next_run_at: None,
+        config_refs: json!({"kind":"nextdns_api_v1","profile_id":"fixture-profile","initial_backfill_seconds":"3600"}),
+        credentials: None, updated_at: chrono::Utc::now(),
+    }).await.unwrap();
+    let schedule_path = format!("/api/v1/tally/connectors/{source}/schedule-state");
+    assert_eq!(
+        api.call("POST", &schedule_path, &member, json!({"paused":false}))
+            .await
+            .status(),
+        403
+    );
+    assert_eq!(
+        api.http
+            .post(format!("{}{schedule_path}", api.base))
+            .header("cookie", &admin_cookie)
+            .json(&json!({"paused":false}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    let enabled = body(
+        api.call(
+            "POST",
+            &schedule_path,
+            &admin_cookie,
+            json!({"paused":false}),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(enabled["status"], "enabled");
+    let paused = body(
+        api.call(
+            "POST",
+            &schedule_path,
+            &admin_cookie,
+            json!({"paused":true}),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(paused["status"], "paused");
+    let history_path = format!("/api/v1/tally/connectors/{source}/runs");
+    assert_eq!(
+        body(api.call("GET", &history_path, &member, json!({})).await).await["items"],
+        json!([])
+    );
+    assert_eq!(
+        api.call(
+            "GET",
+            &format!("{history_path}?limit=0"),
+            &member,
+            json!({})
+        )
+        .await
+        .status(),
+        400
+    );
+    store
+        .delete_connector(installation, source, chrono::Utc::now())
+        .await
+        .unwrap();
+
     for path in [
         "/api/v1/auth/users",
         "/api/v1/auth/email",

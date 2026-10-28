@@ -5,6 +5,7 @@ members = [
   "apps/tally-upgrade",
   "apps/tally-collector",
   "apps/tally-registry",
+  "apps/tally-terminal",
   "crates/tally-core",
   "crates/tally-config",
   "crates/tally-api",

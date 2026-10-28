@@ -27,6 +27,9 @@ what is sanctioned, what needs review, and which source supplied the evidence.
 
 The standalone overview now uses an expandable [agent estate map](docs/agent-estate-map.md), with source evidence and device correlation alongside the findings table.
 
+The [Rust TUI and JSON CLI](docs/terminal.md) operate the same inventory, evidence,
+connector jobs and governance APIs: `tallyd cli login`, then `tallyd tui`.
+
 [Passive MCP discovery](docs/mcp-discovery.md) adds a dedicated **AI Registry → MCP** tab,
 server decisions with tool overrides, and MCP server/tool nodes on the canvas. Existing
 proxy, EDR and Kubernetes evidence is matched against a dated 177-server catalog;

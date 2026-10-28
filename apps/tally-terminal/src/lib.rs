@@ -1,0 +1,469 @@
+//! Terminal operations use the same authenticated HTTP APIs as the console.
+mod client;
+mod model;
+mod session;
+mod tui;
+
+use std::{
+    ffi::OsString,
+    io::{IsTerminal, Read, Write},
+    path::PathBuf,
+};
+
+use anyhow::{Context, Result, ensure};
+use chrono::Utc;
+use clap::{Args, Parser, Subcommand, ValueEnum};
+use serde_json::{Value, json};
+use uuid::Uuid;
+use zeroize::Zeroizing;
+
+use client::Api;
+use session::Session;
+
+#[derive(Debug, Parser)]
+#[command(
+    name = "tally",
+    version,
+    about = "Operate Tally through its existing authenticated API"
+)]
+struct Cli {
+    #[arg(
+        long,
+        global = true,
+        env = "TALLY_CLIENT_URL",
+        default_value = "https://localhost:2357"
+    )]
+    url: String,
+    /// Trust this PEM CA in addition to the system roots; certificate validation remains enabled.
+    #[arg(long, global = true)]
+    ca_cert: Option<PathBuf>,
+    #[arg(long, global = true, env = "TALLY_SESSION_FILE")]
+    session_file: Option<PathBuf>,
+    /// Confirm an explicitly requested mutation without an interactive prompt.
+    #[arg(long, global = true)]
+    yes: bool,
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Debug, Subcommand)]
+enum Command {
+    /// Sign in using the existing standalone account and 12-hour session.
+    Login {
+        #[arg(long)]
+        email: Option<String>,
+        /// Read the password from redirected stdin, never a command-line argument.
+        #[arg(long)]
+        password_stdin: bool,
+    },
+    /// Revoke the current standalone session and remove the local credential.
+    Logout,
+    /// Remove only the local credential; does not revoke a host browser session.
+    SessionForget,
+    /// Import an already authorized host cookie from stdin; does not create a token or bypass host RBAC.
+    SessionImport {
+        #[arg(long, default_value_t=1, value_parser=clap::value_parser!(u16).range(1..=12))]
+        hours: u16,
+    },
+    Whoami,
+    /// Interactive console. Tab switches views; ? shows controls.
+    Tui {
+        #[arg(long, default_value_t=15, value_parser=clap::value_parser!(u64).range(5..=3600))]
+        refresh_seconds: u64,
+    },
+    Overview,
+    Connectors,
+    Capabilities,
+    /// Show completed ingestion receipts; the connector view separately shows the current job.
+    History {
+        connector: Uuid,
+        #[arg(long, default_value_t=100, value_parser=clap::value_parser!(u16).range(1..=500))]
+        limit: u16,
+        #[arg(long)]
+        before: Option<Uuid>,
+    },
+    Events(EventArgs),
+    Inventory {
+        #[arg(long, default_value_t=100, value_parser=clap::value_parser!(u16).range(1..=2000))]
+        limit: u16,
+        #[arg(long)]
+        after: Option<Uuid>,
+    },
+    Findings,
+    Registry {
+        #[arg(value_enum)]
+        kind: RegistryKind,
+    },
+    Sync {
+        connector: Option<Uuid>,
+        #[arg(long, conflicts_with = "connector")]
+        all: bool,
+    },
+    /// Pause an unleased schedule and cancel its unfinished paged acquisition.
+    Pause {
+        connector: Uuid,
+    },
+    Resume {
+        connector: Uuid,
+    },
+    /// Create/update a connector using the same JSON schema as POST /connectors/schedules.
+    Configure {
+        #[arg(long)]
+        file: PathBuf,
+    },
+    /// Record a provider/model decision through the shared governance API.
+    Decide {
+        #[arg(value_enum)]
+        kind: DecisionKind,
+        id: Uuid,
+        #[arg(value_enum)]
+        decision: Decision,
+    },
+    /// Record a discovered MCP server/tool decision; clear restores inheritance or review.
+    McpDecide {
+        server: String,
+        #[arg(long)]
+        tool: Option<String>,
+        #[arg(value_enum)]
+        decision: McpDecision,
+    },
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum RegistryKind {
+    Providers,
+    Models,
+    Mcp,
+}
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum DecisionKind {
+    Provider,
+    Model,
+}
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum Decision {
+    Allow,
+    Deny,
+}
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum McpDecision {
+    Allow,
+    Deny,
+    Clear,
+}
+
+#[derive(Debug, Args, Default)]
+struct EventArgs {
+    #[arg(long)]
+    query: Option<String>,
+    #[arg(long)]
+    kind: Option<String>,
+    #[arg(long)]
+    connector: Option<Uuid>,
+    #[arg(long, default_value="all", value_parser=["all","sanctioned","unsanctioned","authorization_queue"])]
+    status: String,
+    #[arg(long, default_value_t=1, value_parser=clap::value_parser!(u64).range(1..))]
+    page: u64,
+    #[arg(long, default_value_t=100, value_parser=clap::value_parser!(u16).range(1..=200))]
+    page_size: u16,
+    /// Unix milliseconds, inclusive.
+    #[arg(long)]
+    from: Option<i64>,
+    #[arg(long)]
+    until: Option<i64>,
+    /// Reuse the response cutoff when fetching another page.
+    #[arg(long)]
+    snapshot: Option<i64>,
+}
+
+impl EventArgs {
+    fn query(&self) -> Vec<(String, String)> {
+        let mut fields = vec![
+            ("page".into(), self.page.to_string()),
+            ("page_size".into(), self.page_size.to_string()),
+            ("status".into(), self.status.clone()),
+            ("include_identity".into(), "true".into()),
+        ];
+        for (key, value) in [
+            ("q", self.query.clone()),
+            ("kind", self.kind.clone()),
+            ("connector_id", self.connector.map(|v| v.to_string())),
+            ("from", self.from.map(|v| v.to_string())),
+            ("until", self.until.map(|v| v.to_string())),
+            ("snapshot", self.snapshot.map(|v| v.to_string())),
+        ] {
+            if let Some(value) = value {
+                fields.push((key.into(), value));
+            }
+        }
+        fields
+    }
+}
+
+/// Run either the standalone `tally` client or `tallyd cli` without server initialization.
+///
+/// # Errors
+/// Returns an error for failed authentication, denied operations, invalid input or transport errors.
+#[allow(clippy::too_many_lines)]
+pub async fn run_cli<I, T>(args: I) -> Result<()>
+where
+    I: IntoIterator<Item = T>,
+    T: Into<OsString> + Clone,
+{
+    let cli = match Cli::try_parse_from(args) {
+        Ok(cli) => cli,
+        Err(error)
+            if matches!(
+                error.kind(),
+                clap::error::ErrorKind::DisplayHelp | clap::error::ErrorKind::DisplayVersion
+            ) =>
+        {
+            error.print()?;
+            return Ok(());
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let origin = client::origin(&cli.url)?;
+    let origin_name = origin.origin().ascii_serialization();
+    let session_file = match cli.session_file {
+        Some(path) => path,
+        None => session::default_path(&origin_name)?,
+    };
+    let mut api = Api::new(origin, cli.ca_cert.as_deref())?;
+    let command = cli.command.unwrap_or(Command::Tui {
+        refresh_seconds: 15,
+    });
+    match command {
+        Command::SessionForget => {
+            Session::remove(&session_file)?;
+            return print_json(
+                &json!({"local_session_removed":true,"server_session_revoked":false}),
+            );
+        }
+        Command::Login {
+            email,
+            password_stdin,
+        } => {
+            let email = match email {
+                Some(email) => email,
+                None => prompt("Email: ")?,
+            };
+            let password = if password_stdin {
+                ensure!(
+                    !std::io::stdin().is_terminal(),
+                    "Redirect password input or use the hidden interactive prompt"
+                );
+                let mut value = String::new();
+                std::io::stdin().take(4097).read_to_string(&mut value)?;
+                ensure!(value.len() <= 4096, "Password input too long");
+                Zeroizing::new(value.trim_end_matches(['\r', '\n']).to_owned())
+            } else {
+                Zeroizing::new(rpassword::prompt_password("Password: ")?)
+            };
+            let (user, headers) = api
+                .exchange(
+                    reqwest::Method::POST,
+                    "/api/v1/auth/login",
+                    &[],
+                    Some(&json!({"email":email,"password":password.as_str()})),
+                )
+                .await?;
+            let cookie=headers.get_all(reqwest::header::SET_COOKIE).iter().filter_map(|v|v.to_str().ok()).find_map(|v|v.split(';').next().filter(|v|v.starts_with("tally_session="))).context("Server did not issue a standalone Tally session; use the host's login and session-import for an embedding host")?;
+            Session {
+                origin: origin_name,
+                cookie: cookie.into(),
+                expires_at: Utc::now() + chrono::Duration::hours(12),
+            }
+            .save(&session_file)?;
+            return print_json(&user);
+        }
+        Command::SessionImport { hours } => {
+            ensure!(
+                !std::io::stdin().is_terminal(),
+                "Read the existing host cookie from redirected stdin, not command-line arguments"
+            );
+            let mut cookie = Zeroizing::new(String::new());
+            std::io::stdin().take(8193).read_to_string(&mut cookie)?;
+            let session = Session {
+                origin: origin_name,
+                cookie: cookie.trim().into(),
+                expires_at: Utc::now() + chrono::Duration::hours(i64::from(hours)),
+            };
+            session.validate(&session.origin)?;
+            api.set_cookie(&session.cookie)?;
+            api.get("/api/v1/tally/overview", &[])
+                .await
+                .context("Host session did not authorize inventory access")?;
+            session.save(&session_file)?;
+            return print_json(&json!({"saved":true,"expires_at":session.expires_at}));
+        }
+        _ => {}
+    }
+    let session = Session::load(&session_file, &origin_name)?;
+    api.set_cookie(&session.cookie)?;
+    let result = match command {
+        Command::Login { .. } | Command::SessionImport { .. } | Command::SessionForget => {
+            unreachable!()
+        }
+        Command::Logout => {
+            api.post("/api/v1/auth/logout", None).await?;
+            Session::remove(&session_file)?;
+            json!({"signed_out":true})
+        }
+        Command::Whoami => api.get("/api/v1/auth/status", &[]).await?,
+        Command::Tui { refresh_seconds } => return tui::run(api, refresh_seconds).await,
+        Command::Overview => api.get("/api/v1/tally/overview", &[]).await?,
+        Command::Connectors => api.get("/api/v1/tally/connectors", &[]).await?,
+        Command::Capabilities => {
+            api.get("/api/v1/tally/connectors/capabilities", &[])
+                .await?
+        }
+        Command::History {
+            connector,
+            limit,
+            before,
+        } => {
+            let mut query = vec![("limit".into(), limit.to_string())];
+            if let Some(before) = before {
+                query.push(("before".into(), before.to_string()));
+            }
+            api.get(
+                &format!("/api/v1/tally/connectors/{connector}/runs"),
+                &query,
+            )
+            .await?
+        }
+        Command::Events(args) => api.get("/api/v1/tally/event-stream", &args.query()).await?,
+        Command::Inventory { limit, after } => {
+            let mut query = vec![("limit".into(), limit.to_string())];
+            if let Some(after) = after {
+                query.push(("after".into(), after.to_string()));
+            }
+            api.get("/api/v1/tally/estate", &query).await?
+        }
+        Command::Findings => api.get("/api/v1/tally/findings", &[]).await?,
+        Command::Registry { kind } => {
+            api.get(
+                match kind {
+                    RegistryKind::Providers => "/api/v1/tally/registry/providers",
+                    RegistryKind::Models => "/api/v1/tally/registry/models",
+                    RegistryKind::Mcp => "/api/v1/tally/registry/mcp",
+                },
+                &[],
+            )
+            .await?
+        }
+        Command::Sync { connector, all } => {
+            ensure!(
+                connector.is_some() || all,
+                "Supply a connector UUID or --all"
+            );
+            let path = connector.map_or_else(
+                || "/api/v1/tally/connectors/sync".into(),
+                |id| format!("/api/v1/tally/connectors/{id}/sync"),
+            );
+            api.post(&path, None).await?
+        }
+        Command::Pause { connector } | Command::Resume { connector } => {
+            let paused = matches!(command, Command::Pause { .. });
+            confirm(
+                cli.yes,
+                &format!(
+                    "{} schedule {connector}?",
+                    if paused { "Pause" } else { "Resume" }
+                ),
+            )?;
+            api.post(
+                &format!("/api/v1/tally/connectors/{connector}/schedule-state"),
+                Some(&json!({"paused":paused})),
+            )
+            .await?
+        }
+        Command::Configure { file } => {
+            let mut bytes = Zeroizing::new(Vec::new());
+            std::fs::File::open(file)?
+                .take(1_048_577)
+                .read_to_end(&mut bytes)?;
+            ensure!(bytes.len() <= 1_048_576, "Configuration exceeds 1 MiB");
+            let body: Value = serde_json::from_slice(&bytes).context("Invalid connector JSON")?;
+            confirm(cli.yes, "Save this connector configuration and schedule?")?;
+            api.post("/api/v1/tally/connectors/schedules", Some(&body))
+                .await?
+        }
+        Command::Decide { kind, id, decision } => {
+            let allowed = matches!(decision, Decision::Allow);
+            confirm(cli.yes, &format!("Record {decision:?} for {kind:?} {id}?"))?;
+            api.post("/api/v1/tally/registry/sanctions",Some(&json!({"provider_ids":if matches!(kind,DecisionKind::Provider){vec![id]}else{vec![]},"model_ids":if matches!(kind,DecisionKind::Model){vec![id]}else{vec![]},"sanctioned":allowed}))).await?
+        }
+        Command::McpDecide {
+            server,
+            tool,
+            decision,
+        } => {
+            confirm(
+                cli.yes,
+                &format!(
+                    "Record {decision:?} for MCP {}?",
+                    client::terminal_text(&server, 256)
+                ),
+            )?;
+            let sanctioned = match decision {
+                McpDecision::Allow => Some(true),
+                McpDecision::Deny => Some(false),
+                McpDecision::Clear => None,
+            };
+            let registry = api.get("/api/v1/tally/registry/mcp", &[]).await?;
+            if registry.get("server_policy").is_some() {
+                ensure!(
+                    sanctioned.is_some(),
+                    "Gate's current MCP API does not support clearing decisions"
+                );
+                let body = if let Some(tool) = tool {
+                    json!({"scope":"tool","server":server,"tool":tool,"operation":null,"sanctioned":sanctioned})
+                } else {
+                    json!({"scope":"server","server":server,"sanctioned":sanctioned})
+                };
+                return print_json(&api.post("/api/v1/tally/registry/mcp", Some(&body)).await?);
+            }
+            ensure!(
+                registry.get("catalog_version").is_some(),
+                "Unrecognized MCP registry contract; no decision submitted"
+            );
+            api.post(
+                "/api/v1/tally/registry/mcp/sanctions",
+                Some(&json!({"server_keys":[server],"tool_name":tool,"sanctioned":sanctioned})),
+            )
+            .await?
+        }
+    };
+    print_json(&result)
+}
+
+fn print_json(value: &Value) -> Result<()> {
+    let mut out = std::io::stdout().lock();
+    serde_json::to_writer_pretty(&mut out, value)?;
+    writeln!(out)?;
+    Ok(())
+}
+
+fn prompt(message: &str) -> Result<String> {
+    ensure!(
+        std::io::stdin().is_terminal(),
+        "Interactive input required; supply the explicit command options"
+    );
+    eprint!("{message}");
+    std::io::stderr().flush()?;
+    let mut input = String::new();
+    std::io::stdin().read_line(&mut input)?;
+    Ok(input.trim().into())
+}
+
+fn confirm(yes: bool, message: &str) -> Result<()> {
+    if !yes {
+        ensure!(
+            prompt(&format!("{message} [y/N] "))?.eq_ignore_ascii_case("y"),
+            "No change submitted"
+        );
+    }
+    Ok(())
+}

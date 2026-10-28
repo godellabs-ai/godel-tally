@@ -15,6 +15,7 @@ embedded-ui = []
 [dependencies]
 tally-upgrade = { path = "../tally-upgrade" }
 tally-collector = { path = "../tally-collector" }
+tally-terminal = { path = "../tally-terminal" }
 axum-server = { version = "0.8", features = ["tls-rustls"] }
 tower = { workspace = true, features = ["util"] }
 tower-http.workspace = true
@@ -57,3 +58,6 @@ nix = { version = "0.31", default-features = false, features = ["user"] }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+tally-connectors.workspace = true

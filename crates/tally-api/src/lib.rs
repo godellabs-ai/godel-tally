@@ -2,6 +2,7 @@
 
 #![allow(dead_code)]
 
+mod connector_operations;
 mod data_preview;
 mod estate;
 mod event_stream;
@@ -335,6 +336,14 @@ pub fn routes(state: AppState) -> Router {
             get(event_stream::event_stream),
         )
         .route("/api/v1/tally/connectors", get(connectors))
+        .route(
+            "/api/v1/tally/connectors/{connector_instance_id}/runs",
+            get(connector_operations::history),
+        )
+        .route(
+            "/api/v1/tally/connectors/{connector_instance_id}/schedule-state",
+            post(connector_operations::schedule_state),
+        )
         .route(
             "/api/v1/tally/connectors/schedules",
             post(upsert_connector_schedule),
@@ -10065,6 +10074,8 @@ pub enum OverviewState {
         registry_sanction,
         findings,
         connectors,
+        connector_operations::history,
+        connector_operations::schedule_state,
         connector_configuration,
         upsert_connector_schedule,
         sync_connector,
@@ -10930,6 +10941,8 @@ mod tests {
             "/api/v1/tally/connectors/{connector_instance_id}",
             "/api/v1/tally/connectors/{connector_instance_id}/configuration",
             "/api/v1/tally/connectors/{connector_instance_id}/sync",
+            "/api/v1/tally/connectors/{connector_instance_id}/runs",
+            "/api/v1/tally/connectors/{connector_instance_id}/schedule-state",
             "/api/v1/tally/data",
             "/api/v1/tally/data/delete",
             "/api/v1/tally/data/preview",

@@ -1449,7 +1449,9 @@ fn admin_only(method: &Method, path: &str) -> bool {
         || route.starts_with("imports")
         || (route.starts_with("connectors/jobs/") && route.contains("/backfill"))
         || (route.starts_with("connectors/")
-            && (route.ends_with("/configuration") || *method == Method::DELETE))
+            && (route.ends_with("/configuration")
+                || route.ends_with("/schedule-state")
+                || *method == Method::DELETE))
 }
 
 fn collector_import_authorized(
@@ -1726,6 +1728,7 @@ mod tests {
             (Method::POST, "/api/v1/tally/data/sample"),
             (Method::POST, "/api/v1/tally/data/sample/delete"),
             (Method::POST, "/api/v1/tally/connectors/schedules"),
+            (Method::POST, "/api/v1/tally/connectors/abc/schedule-state"),
             (Method::GET, "/api/v1/tally/connectors/abc/configuration"),
             (Method::DELETE, "/api/v1/tally/connectors/abc"),
             (Method::POST, "/api/v1/tally/imports"),
@@ -1741,6 +1744,7 @@ mod tests {
         for (method, path) in [
             (Method::GET, "/api/v1/tally/overview"),
             (Method::GET, "/api/v1/tally/connectors"),
+            (Method::GET, "/api/v1/tally/connectors/abc/runs"),
             (Method::POST, "/api/v1/tally/connectors/abc/sync"),
             (Method::POST, "/api/v1/tally/connectors/sync"),
             (Method::POST, "/api/v1/tally/registry/sanctions"),
