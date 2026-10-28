@@ -169,6 +169,19 @@ export const CONNECTOR_SCHEMAS: Record<ConnectorSchemaId, ConnectorSchema> = {
     permissions: ["Authorized Strata Logging Service traffic/URL logs in JSON arrays or stacked HEC JSON; gzip is supported. For continuous delivery, run tallyd collector receive --adapter palo-alto --authorization-env TALLY_PALO_AUTH behind HTTPS on Tally infrastructure. Configure matching Basic or Splunk Authorization; proxy the vendor endpoint to /ingest. Every record must include DeviceSN, Type/LogType (TRAFFIC or URL), and SequenceNumber/SequenceNo. One feed may combine producers and log types; their sequence identities remain distinct. Feeds without a producer ID are unsupported. The receiver acknowledges committed batches only. See docs/security-telemetry.md."],
     fields: []
   },
+
+  route53_resolver: {
+    ...getConnectorDefinitionBySchemaId("route53_resolver"), source_kind: "browser_upload", uploadAdapter: "route53_resolver",
+    permissions: ["Read existing Route 53 Resolver query logs, format 1.1. Upload JSON/NDJSON exports or send them through an existing authorized log forwarder to Tally's HTTPS receiver. Resolver caching limits coverage; profile-based logs without a VPC ID cannot identify a VPC from private IP. This connector does not enable AWS logging or scan networks. Setup and forwarding: docs/passive-network.md."], fields: [],
+  },
+  generic_dns: {
+    ...getConnectorDefinitionBySchemaId("generic_dns"), source_kind: "browser_upload", uploadAdapter: "generic_dns",
+    permissions: ["Read authorized resolver logs and project the metadata contract in docs/passive-network.md. Every JSON/NDJSON record requires timestamp, producer, event_id and query. Unknown fields are rejected. Forward continuously using the authenticated receiver on Tally infrastructure; no device agent is needed."], fields: [],
+  },
+  generic_proxy: {
+    ...getConnectorDefinitionBySchemaId("generic_proxy"), source_kind: "browser_upload", uploadAdapter: "generic_proxy",
+    permissions: ["Read authorized proxy logs and project the metadata contract in docs/passive-network.md. Every JSON/NDJSON record requires timestamp, producer, event_id and host. Supply only source-reported identities; exclude bodies, headers and full URLs. Continuous forwarding uses Tally's authenticated receiver."], fields: [],
+  },
   nextdns: {
     ...getConnectorDefinitionBySchemaId("nextdns"),
     source_kind: "nextdns_api",

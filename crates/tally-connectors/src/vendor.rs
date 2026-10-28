@@ -1,3 +1,5 @@
+mod passive_network;
+pub use passive_network::{PassiveNetworkSource, import_passive_network_json};
 mod rapid7_process;
 mod security_logs;
 pub use rapid7_process::Rapid7ProcessRecord;

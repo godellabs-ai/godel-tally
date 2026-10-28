@@ -21,6 +21,7 @@ export type ConnectorSchemaId =
   | "defender_stream"
   | "zscaler"
   | "palo_alto"
+  | "route53_resolver" | "generic_dns" | "generic_proxy"
   | "nextdns"
   | "ai_gateway"
   | "rapid7_edr"
@@ -73,6 +74,9 @@ export const CONNECTOR_CATEGORIES: ReadonlyArray<{
 ];
 
 export const CONNECTOR_CATALOG: readonly ConnectorDefinition[] = [
+  { schemaId: "route53_resolver", title: "Route 53 Resolver logs", vendorIdentifier: "aws", description: "Discover AI destination queries from existing AWS Resolver logs. Cache hits are absent; DNS queries do not establish AI usage.", category: "internet-security", connectorTypes: ["aws_route53_resolver_v1"] },
+  { schemaId: "generic_dns", title: "Corporate DNS logs", vendorIdentifier: "other", description: "Import or forward metadata from your existing resolvers, with explicit producer identities and network scopes. No endpoint installation.", category: "internet-security", connectorTypes: ["generic_dns_logs_v1"] },
+  { schemaId: "generic_proxy", title: "Corporate proxy logs", vendorIdentifier: "other", description: "Import or forward existing proxy metadata with source-reported device and authenticated-user evidence. Host contact does not establish inference or MCP invocation.", category: "internet-security", connectorTypes: ["generic_proxy_logs_v1"] },
   { schemaId: "cloudflare_mcp", title: "Cloudflare MCP Portal logs", vendorIdentifier: "cloudflare", description: "Import or stream MCP Portal Logpush metadata: upstream server, reported tools and authenticated user. Separate from AI Gateway model logs.", category: "ai-gateways", connectorTypes: ["cloudflare_mcp_portal_v1"] },
   { schemaId: "kong_mcp", title: "Kong MCP audit logs", vendorIdentifier: "kong", description: "Import or stream ai.mcp RPC and denied-tool audit metadata. Tool arguments, payloads and responses are discarded.", category: "ai-gateways", connectorTypes: ["kong_mcp_audit_v1"] },
   { schemaId: "mcpx", title: "MCPX audit logs", vendorIdentifier: "mcpx", description: "Import or stream Lunar.dev MCPX tool_used and server-added audit events. Consumer tags remain client hints, not people.", category: "ai-gateways", connectorTypes: ["mcpx_audit_v1"] },

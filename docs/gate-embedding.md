@@ -177,3 +177,18 @@ are removed from the disposable Gate host after validation. No Gate product
 deployment or published submodule pointer changed. The standalone public Tally
 preview, native PostgreSQL/ClickHouse intake and browser checks are separate from
 these embedding checks.
+
+### P1 terminal and passive DNS/proxy intake
+
+The isolated Gate consumer at the same revision passes API/worker all-target
+compilation and the three PostgreSQL host tests with the terminal controls and
+Route 53 Resolver, corporate DNS and corporate proxy adapters. The expanded
+`gate_software.rs` fixture checks protected import/preview, inventory-read access,
+network-activity findings and the absence of invented actors or inference.
+Gate's directory and MCP routes retain their existing ownership. Web type
+checking, lint (67 existing warnings) and production build also passed.
+
+These host tests inject Gate's authenticated boundary and use its in-memory
+observation buffer with real PostgreSQL; they do not certify SSO or live vendor
+feeds. Standalone receiver/ClickHouse and public-browser checks are recorded
+separately in issue #6. No Gate deployment or published submodule pointer changed.

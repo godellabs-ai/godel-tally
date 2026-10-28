@@ -575,6 +575,10 @@ enum VendorAdapter {
     CloudflareGateway,
     Zscaler,
     PaloAlto,
+    Route53Resolver,
+    GenericDns,
+    GenericProxy,
+
     AwsManagedAi,
     AwsManagedAiApi,
     AzureOpenai,
@@ -623,6 +627,9 @@ enum PushAdapter {
     CloudflareGateway,
     Zscaler,
     PaloAlto,
+    Route53Resolver,
+    GenericDns,
+    GenericProxy,
 }
 
 impl PushAdapter {
@@ -636,6 +643,9 @@ impl PushAdapter {
             Self::CloudflareGateway => VendorAdapter::CloudflareGateway,
             Self::Zscaler => VendorAdapter::Zscaler,
             Self::PaloAlto => VendorAdapter::PaloAlto,
+            Self::Route53Resolver => VendorAdapter::Route53Resolver,
+            Self::GenericDns => VendorAdapter::GenericDns,
+            Self::GenericProxy => VendorAdapter::GenericProxy,
         }
     }
 }
@@ -674,6 +684,10 @@ impl VendorAdapter {
             Self::CloudflareGateway => "cloudflare_gateway",
             Self::Zscaler => "zscaler",
             Self::PaloAlto => "palo_alto",
+            Self::Route53Resolver => "route53_resolver",
+            Self::GenericDns => "generic_dns",
+            Self::GenericProxy => "generic_proxy",
+
             Self::AwsManagedAi => "aws_managed_ai",
             Self::AwsManagedAiApi => "aws_managed_ai_api",
             Self::AzureOpenai => "azure_openai",
@@ -740,6 +754,10 @@ impl VendorAdapter {
             "cloudflare_gateway" => Some(Self::CloudflareGateway),
             "zscaler" => Some(Self::Zscaler),
             "palo_alto" => Some(Self::PaloAlto),
+            "route53_resolver" => Some(Self::Route53Resolver),
+            "generic_dns" => Some(Self::GenericDns),
+            "generic_proxy" => Some(Self::GenericProxy),
+
             "aws_managed_ai" => Some(Self::AwsManagedAi),
             "aws_managed_ai_api" => Some(Self::AwsManagedAiApi),
             "azure_openai" => Some(Self::AzureOpenai),
@@ -813,6 +831,12 @@ impl VendorAdapter {
             Self::CloudflareGateway => cloudflare_gateway_descriptor(),
             Self::Zscaler => zscaler_descriptor(),
             Self::PaloAlto => palo_alto_descriptor(),
+            Self::Route53Resolver => {
+                tally_connectors::PassiveNetworkSource::Route53Resolver.descriptor()
+            }
+            Self::GenericDns => tally_connectors::PassiveNetworkSource::GenericDns.descriptor(),
+            Self::GenericProxy => tally_connectors::PassiveNetworkSource::GenericProxy.descriptor(),
+
             Self::AwsManagedAi => aws_managed_ai_descriptor(),
             Self::AwsManagedAiApi => aws_managed_ai_api_descriptor(),
             Self::AzureOpenai | Self::AzureAiFoundry => azure_managed_ai_descriptor(),
@@ -937,6 +961,25 @@ impl VendorAdapter {
             }
             Self::Zscaler => import_zscaler_ndjson(input, config).map_err(Into::into),
             Self::PaloAlto => import_palo_alto_ndjson(input, config).map_err(Into::into),
+            Self::Route53Resolver => tally_connectors::import_passive_network_json(
+                input,
+                tally_connectors::PassiveNetworkSource::Route53Resolver,
+                config,
+            )
+            .map_err(Into::into),
+            Self::GenericDns => tally_connectors::import_passive_network_json(
+                input,
+                tally_connectors::PassiveNetworkSource::GenericDns,
+                config,
+            )
+            .map_err(Into::into),
+            Self::GenericProxy => tally_connectors::import_passive_network_json(
+                input,
+                tally_connectors::PassiveNetworkSource::GenericProxy,
+                config,
+            )
+            .map_err(Into::into),
+
             Self::AwsCloudFlow => {
                 import_cloud_flow_json(input, CloudFlowProvider::Aws, config).map_err(Into::into)
             }

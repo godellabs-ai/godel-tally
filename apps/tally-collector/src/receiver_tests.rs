@@ -381,3 +381,220 @@ async fn receiver_native_intake_restart_replay_and_privacy() {
         }
     }
 }
+
+#[tokio::test]
+#[ignore = "requires authorized native HTTPS preview, PostgreSQL/ClickHouse, import credentials and test login"]
+#[allow(clippy::too_many_lines)]
+async fn passive_network_native_receiver_restart_replay_and_evidence() {
+    use serde_json::{Value, json};
+    let base = Url::parse(&env::var("TALLY_RECEIVER_E2E_API_URL").unwrap()).unwrap();
+    assert_eq!(base.scheme(), "https");
+    assert_eq!(base.host_str(), Some("127.0.0.1"));
+    let client = reqwest::Client::builder()
+        .danger_accept_invalid_certs(true)
+        .redirect(Policy::none())
+        .timeout(Duration::from_secs(30))
+        .build()
+        .unwrap();
+    let login=client.post(base.join("/api/v1/auth/login").unwrap()).header(header::ORIGIN,env::var("TALLY_URL").unwrap()).json(&json!({"email":env::var("TALLY_RECEIVER_E2E_EMAIL").unwrap(),"password":env::var("TALLY_RECEIVER_E2E_PASSWORD").unwrap()})).send().await.unwrap().error_for_status().unwrap();
+    let cookie = login.headers()[header::SET_COOKIE]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_owned();
+    let postgres = connect_postgres().await.unwrap();
+    let identity = postgres
+        .get_or_create_installation_identity()
+        .await
+        .unwrap();
+    let at = DateTime::from_timestamp_millis(Utc::now().timestamp_millis() - 30_000).unwrap();
+    for (adapter, source, label, input, kind) in [
+        (
+            VendorAdapter::Route53Resolver,
+            "ddddddd1-7777-4777-8777-777777777771",
+            "Route 53 · synthetic passive preview",
+            json!([
+                {"version":"1.1","account_id":"123456789012","region":"us-east-1","vpc_id":"vpc-0123456789abcdef0","query_timestamp":at,"query_name":"api.openai.com.","query_type":"A","query_class":"IN","rcode":"NOERROR","srcaddr":"10.94.0.1","srcport":45000,"transport":"UDP","answers":[{"rdata":"PASSIVE_PRIVATE_CANARY"}]},
+                {"version":"1.1","account_id":"123456789012","region":"us-east-1","resource_id":"rp-preview-profile","query_timestamp":at,"query_name":"api.anthropic.com.","query_type":"AAAA","query_class":"IN","rcode":"NOERROR","srcaddr":"10.94.0.1","srcport":45001,"transport":"TCP"}
+            ]),
+            "dns_query",
+        ),
+        (
+            VendorAdapter::GenericDns,
+            "ddddddd2-7777-4777-8777-777777777772",
+            "Corporate DNS · synthetic passive preview",
+            json!([
+                {"timestamp":at,"producer":"resolver-a","event_id":format!("dns-{}",at.timestamp_millis()),"query":"api.openai.com","client_ip":"10.94.0.1","network_scope":"office-a","device_id":"synthetic-device-a","hostname":"synthetic-dns-laptop"},
+                {"timestamp":at,"producer":"resolver-b","event_id":format!("dns-{}",at.timestamp_millis()),"query":"api.openai.com","client_ip":"10.94.0.1","network_scope":"office-b","device_id":"synthetic-device-a","hostname":"synthetic-dns-other"}
+            ]),
+            "dns_query",
+        ),
+        (
+            VendorAdapter::GenericProxy,
+            "ddddddd3-7777-4777-8777-777777777773",
+            "Corporate proxy · synthetic passive preview",
+            json!([
+                {"timestamp":at,"producer":"proxy-a","event_id":format!("proxy-{}",at.timestamp_millis()),"host":"api.anthropic.com","client_ip":"10.94.0.1","destination_port":443,"status_code":403,"action":"blocked","authenticated_user_email":"passive-preview@example.test","device_id":"synthetic-proxy-device","hostname":"synthetic-proxy-host"},
+                {"timestamp":at,"producer":"proxy-b","event_id":format!("proxy-{}",at.timestamp_millis()),"host":"api.openai.com","client_ip":"10.94.0.1","destination_port":443}
+            ]),
+            "http_metadata",
+        ),
+    ] {
+        let source = Uuid::parse_str(source).unwrap();
+        postgres
+            .register_connector_named(
+                identity.installation_id,
+                source,
+                &adapter.descriptor(),
+                Some(label),
+            )
+            .await
+            .unwrap();
+        let input = serde_json::to_vec(&input).unwrap();
+        let mut receiver = state();
+        receiver.client = client.clone();
+        receiver.api_base = base.join("/api/v1/tally/").unwrap();
+        receiver.adapter = adapter;
+        receiver.installation_id = identity.installation_id;
+        receiver.connector_instance_id = source;
+        receiver.pseudonymization_key =
+            PseudonymizationKey::new(identity.pseudonymization_key()).unwrap();
+        receiver.request_timeout = Duration::from_secs(90);
+        let mut ids = Vec::new();
+        for attempt in 0..2 {
+            let (address, task) = serve(receiver.clone()).await;
+            let response = client
+                .post(format!("http://{address}/ingest"))
+                .header(header::AUTHORIZATION, AUTHORIZATION)
+                .body(input.clone())
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::NO_CONTENT);
+            task.abort();
+            let events:Value=client.get(base.join(&format!("/api/v1/tally/event-stream?connector_id={source}&page_size=100&include_identity=true")).unwrap()).header(header::COOKIE,&cookie).send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
+            let current: Vec<_> = events["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|e| e["observed_at"] == json!(at))
+                .collect();
+            assert_eq!(
+                current.len(),
+                2,
+                "two distinct producers or scopes survive intake"
+            );
+            let current_ids: Vec<_> = current
+                .iter()
+                .map(|e| e["observation_id"].clone())
+                .collect();
+            if attempt == 0 {
+                ids = current_ids;
+            } else {
+                assert_eq!(ids, current_ids);
+            }
+            for event in &current {
+                assert_eq!(event["kind"], kind);
+                assert!(event["network"]["request_count"].is_null());
+                assert_ne!(event["service"]["ai_request"], true);
+                assert!(event["mcp"].is_null() && event["process"].is_null());
+                assert!(
+                    !serde_json::to_string(event)
+                        .unwrap()
+                        .contains("PASSIVE_PRIVATE_CANARY")
+                );
+            }
+            if adapter == VendorAdapter::Route53Resolver {
+                assert!(current.iter().all(|e| e["actor"]["identity"].is_null()));
+                assert_eq!(
+                    current
+                        .iter()
+                        .filter(|e| e["network"]["network_key"].is_null())
+                        .count(),
+                    1
+                );
+            }
+            if adapter == VendorAdapter::GenericDns {
+                assert_ne!(
+                    current[0]["actor"]["device_key"],
+                    current[1]["actor"]["device_key"]
+                );
+            }
+            if adapter == VendorAdapter::GenericProxy {
+                assert_eq!(
+                    current
+                        .iter()
+                        .filter(
+                            |e| e["actor"]["identity"]["email"] == "passive-preview@example.test"
+                        )
+                        .count(),
+                    1
+                );
+            }
+        }
+        let findings: Value = client
+            .get(base.join("/api/v1/tally/findings").unwrap())
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let owned: Vec<_> = findings
+            .as_object()
+            .unwrap()
+            .values()
+            .flat_map(|v| v.as_array().unwrap())
+            .filter(|f| {
+                f["connectors"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|c| c["connector_instance_id"] == source.to_string())
+            })
+            .collect();
+        assert_ne!(owned, [] as [&Value; 0]);
+        assert!(
+            owned
+                .iter()
+                .all(|f| f["evidence_kind"] == "network_activity"),
+            "passive contact must not become AI usage"
+        );
+        let receipts: Value = client
+            .get(
+                base.join(&format!("/api/v1/tally/connectors/{source}/runs?limit=10"))
+                    .unwrap(),
+            )
+            .header(header::COOKIE, &cookie)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert!(
+            receipts["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v["deduplicated"].as_u64().unwrap_or(0) >= 2)
+        );
+        let (address, task) = serve(receiver).await;
+        let invalid = client
+            .post(format!("http://{address}/ingest"))
+            .header(header::AUTHORIZATION, AUTHORIZATION)
+            .body("{\"private_body\":\"PASSIVE_PRIVATE_CANARY\"}")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(invalid.status(), StatusCode::BAD_REQUEST);
+        task.abort();
+    }
+}

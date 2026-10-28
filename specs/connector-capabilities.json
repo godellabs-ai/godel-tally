@@ -1379,6 +1379,108 @@
       ],
       "live_smoke_prerequisite": "Okta org origin, OAuth service app with registered RSA signing key, okta.apps.read and okta.appGrants.read plus admin resource roles",
       "compatibility": "Okta public/preview/EMEA org domains; custom domains unsupported. Up to 500 matched apps and 8000 retained grant/token metadata records in the current atomic batch; overflow reports incomplete. No token values or unrelated app records retained."
+    },
+    {
+      "catalog_id": "route53_resolver",
+      "name": "Route 53 Resolver query logs",
+      "connector_types": [
+        "aws_route53_resolver_v1"
+      ],
+      "evidence_family": "dns",
+      "boundary": "DNS queries and HTTP destination contact are not model requests or MCP invocations. Private/shared IP addresses never establish people.",
+      "source_contract": "https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/resolver-query-logs-format.html",
+      "live_verification": "pending_customer_environment",
+      "transports_require_separate_verification": true,
+      "implementation": {
+        "collector": "apps/tally-collector/src/main.rs#receive_push",
+        "normalizer": "crates/tally-connectors/src/vendor/passive_network.rs",
+        "collection_tests": "apps/tally-collector/src/receiver_tests.rs#passive_network_native_receiver_restart_replay_and_evidence"
+      },
+      "fields": {
+        "user": "unavailable",
+        "device": "source-native EC2 instance ID only when supplied; no IP-to-device inference",
+        "process": "unavailable",
+        "agent": "unavailable",
+        "model": "unavailable: DNS queries are not model requests",
+        "network": "account/region/VPC scope when supplied; profile without VPC has no network key"
+      },
+      "client_hint": "unavailable",
+      "transports": [
+        {
+          "connector_type": "aws_route53_resolver_v1",
+          "status": "Rust metadata intake; customer forwarding configuration requires live verification"
+        }
+      ],
+      "live_smoke_prerequisite": "Authorized existing resolver/proxy logs and forwarding destination; no vendor credentials available here",
+      "compatibility": "One metadata JSON array/NDJSON contract; producer and event_id required for generic logs. No agents, scanners or packet capture. Route 53 Resolver 1.1 only, not authoritative hosted-zone query logs."
+    },
+    {
+      "catalog_id": "generic_dns",
+      "name": "Corporate DNS logs",
+      "connector_types": [
+        "generic_dns_logs_v1"
+      ],
+      "evidence_family": "dns",
+      "boundary": "DNS queries and HTTP destination contact are not model requests or MCP invocations. Private/shared IP addresses never establish people.",
+      "source_contract": "docs/passive-network.md",
+      "live_verification": "pending_customer_environment",
+      "transports_require_separate_verification": true,
+      "implementation": {
+        "collector": "apps/tally-collector/src/main.rs#receive_push",
+        "normalizer": "crates/tally-connectors/src/vendor/passive_network.rs",
+        "collection_tests": "apps/tally-collector/src/receiver_tests.rs#passive_network_native_receiver_restart_replay_and_evidence"
+      },
+      "fields": {
+        "user": "unavailable",
+        "device": "optional source-reported device ID or hostname; producer-scoped",
+        "process": "unavailable",
+        "agent": "unavailable",
+        "model": "unavailable: DNS queries are not model requests",
+        "network": "optional source-reported producer/network scope"
+      },
+      "client_hint": "unavailable",
+      "transports": [
+        {
+          "connector_type": "generic_dns_logs_v1",
+          "status": "Rust metadata intake; customer forwarding configuration requires live verification"
+        }
+      ],
+      "live_smoke_prerequisite": "Authorized existing resolver/proxy logs and forwarding destination; no vendor credentials available here",
+      "compatibility": "One metadata JSON array/NDJSON contract; producer and event_id required for generic logs. No agents, scanners or packet capture. Route 53 Resolver 1.1 only, not authoritative hosted-zone query logs."
+    },
+    {
+      "catalog_id": "generic_proxy",
+      "name": "Corporate proxy logs",
+      "connector_types": [
+        "generic_proxy_logs_v1"
+      ],
+      "evidence_family": "proxy",
+      "boundary": "DNS queries and HTTP destination contact are not model requests or MCP invocations. Private/shared IP addresses never establish people.",
+      "source_contract": "docs/passive-network.md",
+      "live_verification": "pending_customer_environment",
+      "transports_require_separate_verification": true,
+      "implementation": {
+        "collector": "apps/tally-collector/src/main.rs#receive_push",
+        "normalizer": "crates/tally-connectors/src/vendor/passive_network.rs",
+        "collection_tests": "apps/tally-collector/src/receiver_tests.rs#passive_network_native_receiver_restart_replay_and_evidence"
+      },
+      "fields": {
+        "user": "optional explicitly source-reported authenticated user email; never inferred from address",
+        "device": "optional source-reported device ID or hostname; producer-scoped",
+        "process": "unavailable",
+        "agent": "unavailable",
+        "model": "unavailable: destination contact is not inference",
+        "network": "optional source-reported producer/network scope"
+      },
+      "client_hint": "unavailable",
+      "transports": [
+        {
+          "connector_type": "generic_proxy_logs_v1",
+          "status": "Rust metadata intake; customer forwarding configuration requires live verification"
+        }
+      ],
+      "live_smoke_prerequisite": "Authorized existing resolver/proxy logs and forwarding destination; no vendor credentials available here",
+      "compatibility": "One metadata JSON array/NDJSON contract; producer and event_id required for generic logs. No agents, scanners or packet capture. Route 53 Resolver 1.1 only, not authoritative hosted-zone query logs."
     }
   ],
   "additional_surfaces": [

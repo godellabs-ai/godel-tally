@@ -391,6 +391,28 @@ async fn gate_software_import_preserves_host_permissions_directory_and_lifecycle
         let paused = request(&app,"POST",&schedule_path,json!({"paused":true}),Some(&["connectors:write"]),200).await;
         assert_eq!(paused["status"],"paused");
 
+        // New passive feeds use the host's same import permissions and neutral network findings.
+        for (adapter,record) in [
+            ("route53_resolver",json!({"version":"1.1","account_id":"123456789012","region":"us-east-1","resource_id":"rp-fixture","query_timestamp":at,"query_name":"api.openai.com","query_type":"A","query_class":"IN","rcode":"NOERROR","srcaddr":"10.95.0.1","srcport":45000,"transport":"UDP"})),
+            ("generic_dns",json!({"timestamp":at,"producer":"resolver","event_id":"event-1","query":"api.openai.com","client_ip":"10.95.0.1"})),
+            ("generic_proxy",json!({"timestamp":at,"producer":"proxy","event_id":"event-1","host":"api.openai.com","client_ip":"10.95.0.1"})),
+        ] {
+            let source=Uuid::new_v4();
+            let mut input=json!({"adapter":adapter,"connector_instance_id":source,"checkpoint":"gate-passive","data":record.to_string()});
+            request(&app,"POST","/api/v1/tally/imports/preview",input.clone(),Some(&["inventory:read"]),403).await;
+            let preview=request(&app,"POST","/api/v1/tally/imports/preview",input.clone(),Some(&["connectors:write"]),200).await;
+            input["confirm_canonical_digest"]=preview["canonical_digest"].clone();
+            let receipt=request(&app,"POST","/api/v1/tally/imports",input,Some(&["connectors:write"]),200).await;
+            assert_eq!(receipt["accepted"],1);
+            let events=request(&app,"GET",&format!("/api/v1/tally/event-stream?connector_id={source}"),Value::Null,Some(&["inventory:read"]),200).await;
+            assert_eq!(events["items"].as_array().unwrap().len(),1);
+            assert_ne!(events["items"][0]["service"]["ai_request"],true);
+            assert!(events["items"][0]["actor"]["identity"].is_null());
+            let findings=request(&app,"GET","/api/v1/tally/findings",Value::Null,Some(&["inventory:read"]),200).await;
+            let owned:Vec<_>=findings.as_object().unwrap().values().flat_map(|v|v.as_array().unwrap()).filter(|f|f["connectors"].as_array().unwrap().iter().any(|c|c["connector_instance_id"]==source.to_string())).collect();
+            assert!(!owned.is_empty());assert!(owned.iter().all(|f|f["evidence_kind"]=="network_activity"));
+        }
+
         // Gate's own directory and login tables survive both software admission and retirement.
         assert_eq!(
             sqlx::query_scalar::<_, i64>("SELECT count(*) FROM users")

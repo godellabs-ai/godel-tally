@@ -3300,7 +3300,10 @@ fn connector_source_family(connector_type: &str) -> Result<ConnectorSourceFamily
         || connector_type.contains("foundry")
     {
         ConnectorSourceFamily::ManagedCloud
-    } else if connector_type.contains("nextdns") || connector_type.contains("generic_dns") {
+    } else if connector_type.contains("nextdns")
+        || connector_type.contains("generic_dns")
+        || connector_type.contains("route53_resolver")
+    {
         ConnectorSourceFamily::Dns
     } else if connector_type.contains("cloudflare_gateway")
         || connector_type.contains("crowdstrike_edr")
@@ -3309,6 +3312,7 @@ fn connector_source_family(connector_type: &str) -> Result<ConnectorSourceFamily
         || connector_type.contains("netskope_events")
         || connector_type.contains("zscaler")
         || connector_type.contains("palo_alto")
+        || connector_type.contains("generic_proxy")
     {
         ConnectorSourceFamily::SecureWebGateway
     } else if connector_type.contains("scanner") {
@@ -6312,6 +6316,9 @@ fn usage_from_observation(
         ObservationKind::ScanFingerprint | ObservationKind::KubernetesResource => {
             FindingEvidenceKind::ResourceDiscovery
         }
+        ObservationKind::HttpMetadata if !observation.service.ai_request => {
+            FindingEvidenceKind::NetworkActivity
+        }
         ObservationKind::HttpMetadata | ObservationKind::CloudUsage => FindingEvidenceKind::AiUsage,
         _ => return Ok(None),
     };
@@ -6989,6 +6996,10 @@ pub enum ImportAdapterInput {
     CloudflareGateway,
     Zscaler,
     PaloAlto,
+    Route53Resolver,
+    GenericDns,
+    GenericProxy,
+
     AwsManagedAi,
     AwsManagedAiApi,
     AzureOpenai,
@@ -7060,6 +7071,12 @@ impl ImportAdapterInput {
             Self::CloudflareGateway => cloudflare_gateway_descriptor(),
             Self::Zscaler => zscaler_descriptor(),
             Self::PaloAlto => palo_alto_descriptor(),
+            Self::Route53Resolver => {
+                tally_connectors::PassiveNetworkSource::Route53Resolver.descriptor()
+            }
+            Self::GenericDns => tally_connectors::PassiveNetworkSource::GenericDns.descriptor(),
+            Self::GenericProxy => tally_connectors::PassiveNetworkSource::GenericProxy.descriptor(),
+
             Self::AwsManagedAi => aws_managed_ai_descriptor(),
             Self::AwsManagedAiApi => aws_managed_ai_api_descriptor(),
             Self::AzureOpenai | Self::AzureAiFoundry => azure_managed_ai_descriptor(),
@@ -7218,6 +7235,22 @@ impl ImportAdapterInput {
             Self::CloudflareGateway => import_cloudflare_gateway_ndjson(input, config),
             Self::Zscaler => import_zscaler_ndjson(input, config),
             Self::PaloAlto => import_palo_alto_ndjson(input, config),
+            Self::Route53Resolver => tally_connectors::import_passive_network_json(
+                input,
+                tally_connectors::PassiveNetworkSource::Route53Resolver,
+                config,
+            ),
+            Self::GenericDns => tally_connectors::import_passive_network_json(
+                input,
+                tally_connectors::PassiveNetworkSource::GenericDns,
+                config,
+            ),
+            Self::GenericProxy => tally_connectors::import_passive_network_json(
+                input,
+                tally_connectors::PassiveNetworkSource::GenericProxy,
+                config,
+            ),
+
             Self::AwsCloudFlow => import_cloud_flow_json(input, CloudFlowProvider::Aws, config),
             Self::AwsNetworkMapping => {
                 import_cloud_mapping_json(input, CloudFlowProvider::Aws, config)
@@ -10824,10 +10857,20 @@ mod tests {
         );
 
         regular_known_http.service.ai_request_evaluated = false;
-        assert!(
+        assert_eq!(
             usage_from_observation(&regular_known_http, &registry)
                 .expect("domain-only projection")
-                .is_some()
+                .expect("known destination contact")
+                .evidence_kind,
+            FindingEvidenceKind::NetworkActivity
+        );
+        regular_known_http.service.ai_request = true;
+        assert_eq!(
+            usage_from_observation(&regular_known_http, &registry)
+                .unwrap()
+                .unwrap()
+                .evidence_kind,
+            FindingEvidenceKind::AiUsage
         );
 
         let mut ordinary_dns = usage_observation(ObservationKind::DnsQuery);

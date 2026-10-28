@@ -71,15 +71,15 @@ pub use defender::{
     microsoft_defender_edr_api_descriptor,
 };
 pub use vendor::{
-    NextDnsApiPageMetadata, PseudonymizationKey, Rapid7ProcessRecord, RedactionProof,
-    SecurityLogRecord, SecurityLogSource, VendorImportConfig, VendorImportError,
+    NextDnsApiPageMetadata, PassiveNetworkSource, PseudonymizationKey, Rapid7ProcessRecord,
+    RedactionProof, SecurityLogRecord, SecurityLogSource, VendorImportConfig, VendorImportError,
     VendorImportOutcome, VendorImportStats, cloudflare_gateway_descriptor,
     cloudflare_gateway_logpush_s3_descriptor, cloudflare_zero_trust_gateway_descriptor,
     import_cloudflare_gateway_logpush_s3_ndjson, import_cloudflare_gateway_ndjson,
     import_cloudflare_zero_trust_gateway_ndjson, import_nextdns_api_json, import_nextdns_csv,
-    import_palo_alto_ndjson, import_security_logs_json, import_zscaler_ndjson,
-    inspect_nextdns_api_page, netskope_api_origin, nextdns_api_descriptor, nextdns_descriptor,
-    palo_alto_descriptor, rapid7_api_origin, zscaler_descriptor,
+    import_palo_alto_ndjson, import_passive_network_json, import_security_logs_json,
+    import_zscaler_ndjson, inspect_nextdns_api_page, netskope_api_origin, nextdns_api_descriptor,
+    nextdns_descriptor, palo_alto_descriptor, rapid7_api_origin, zscaler_descriptor,
 };
 
 use async_trait::async_trait;

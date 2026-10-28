@@ -161,7 +161,44 @@ pub fn project(observation: &Observation) -> Vec<EstateRecord> {
     } else {
         actor.source_ip.as_ref()
     };
-    let device_key = if observation.software.is_some() {
+    // These feeds can aggregate multiple producers/VPCs. Their source-reported identifiers
+    // and address-only candidates must retain that scope in the durable map projection.
+    let passive_network = matches!(
+        observation.connector.connector_type.as_str(),
+        "aws_route53_resolver_v1" | "generic_dns_logs_v1" | "generic_proxy_logs_v1"
+    );
+    let device_key = if passive_network {
+        let scope = observation
+            .network
+            .network_key
+            .as_deref()
+            .or(observation.cloud.scope_key.as_deref())
+            .or(observation.connector.source_lineage_id.as_deref())
+            .unwrap_or("unscoped");
+        actor
+            .device_key
+            .as_deref()
+            .map(|key| format!("{}:device:{key}", observation.connector.instance_id))
+            .or_else(|| {
+                local_hostname.map(|host| {
+                    format!(
+                        "{}:{scope}:hostname:{host}",
+                        observation.connector.instance_id
+                    )
+                })
+            })
+            .or_else(|| {
+                local_ip
+                    .filter(|_| observation.network.network_key.is_some())
+                    .map(|ip| {
+                        format!(
+                            "{}:{scope}:address:{}",
+                            observation.connector.instance_id,
+                            ip.as_str()
+                        )
+                    })
+            })
+    } else if observation.software.is_some() {
         actor
             .device_key
             .as_ref()
@@ -359,6 +396,8 @@ pub fn project(observation: &Observation) -> Vec<EstateRecord> {
             target,
             if observation.agent.platform.as_deref() == Some("n8n") {
                 "configured to use"
+            } else if passive_network && observation.kind == tally_core::ObservationKind::DnsQuery {
+                "queried"
             } else if observation.service.ai_request {
                 "calls"
             } else {
@@ -569,6 +608,62 @@ mod tests {
             project(&observation)
                 .iter()
                 .any(|r| r.detail.kind == "spawns")
+        );
+    }
+    #[test]
+    fn passive_dns_map_preserves_scope_and_avoids_unscoped_address_devices() {
+        let mut o = Observation::new(
+            Uuid::from_u128(1),
+            chrono::Utc::now(),
+            tally_core::ConnectorRef {
+                instance_id: Uuid::from_u128(2),
+                connector_type: "aws_route53_resolver_v1".into(),
+                implementation_version: "test".into(),
+                source_lineage_id: None,
+            },
+            tally_core::ObservationKind::DnsQuery,
+            tally_core::EvidenceReceipt::ExternalPointer {
+                source_record_id: "fixture".into(),
+                location_hint: None,
+            },
+        );
+        o.actor.source_ip = Some(tally_core::IpAddress::parse("10.1.2.3").unwrap());
+        o.destination.host = Some(tally_core::Hostname::parse("api.openai.com").unwrap());
+        o.cloud.scope_key = Some("profile-a".into());
+        assert!(!project(&o).iter().any(|r| r.detail.kind == "device"));
+        o.network.network_key = Some("vpc-a".into());
+        let records = project(&o);
+        let device = records
+            .iter()
+            .find(|r| r.detail.kind == "device")
+            .unwrap()
+            .id;
+        assert!(records.iter().any(|r| r.detail.kind == "queried"));
+        assert!(!records.iter().any(|r| r.detail.kind == "calls"));
+        o.network.network_key = Some("vpc-b".into());
+        assert_ne!(
+            project(&o)
+                .iter()
+                .find(|r| r.detail.kind == "device")
+                .unwrap()
+                .id,
+            device
+        );
+        o.actor.device_key = Some("scoped-native-id-a".into());
+        o.actor.hostname = Some("duplicate-hostname".into());
+        let first = project(&o)
+            .iter()
+            .find(|r| r.detail.kind == "device")
+            .unwrap()
+            .id;
+        o.actor.device_key = Some("scoped-native-id-b".into());
+        assert_ne!(
+            project(&o)
+                .iter()
+                .find(|r| r.detail.kind == "device")
+                .unwrap()
+                .id,
+            first
         );
     }
 }

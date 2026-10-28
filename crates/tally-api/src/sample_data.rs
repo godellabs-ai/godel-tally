@@ -76,6 +76,9 @@ fn sample_descriptors() -> Vec<ConnectorDescriptor> {
         ImportAdapterInput::CloudflareGateway,
         ImportAdapterInput::Zscaler,
         ImportAdapterInput::PaloAlto,
+        ImportAdapterInput::Route53Resolver,
+        ImportAdapterInput::GenericDns,
+        ImportAdapterInput::GenericProxy,
         ImportAdapterInput::AwsManagedAi,
         ImportAdapterInput::AwsManagedAiApi,
         ImportAdapterInput::AzureOpenai,
@@ -324,6 +327,54 @@ fn process_sample_observations(
     )
 }
 
+fn passive_sample_observations(
+    plan: &SamplePlan,
+    installation: Uuid,
+    descriptor: &ConnectorDescriptor,
+    connector: Uuid,
+) -> Option<Vec<Observation>> {
+    use tally_connectors::{Cursor, PassiveNetworkSource, PseudonymizationKey, VendorImportConfig};
+    let source = match descriptor.connector_type.as_str() {
+        "aws_route53_resolver_v1" => PassiveNetworkSource::Route53Resolver,
+        "generic_dns_logs_v1" => PassiveNetworkSource::GenericDns,
+        "generic_proxy_logs_v1" => PassiveNetworkSource::GenericProxy,
+        _ => return None,
+    };
+    let ns = format!("sample.{}", plan.dataset_id.simple());
+    let host = format!("ai-gateway.{ns}.example");
+    let config = VendorImportConfig {
+        installation_id: installation,
+        connector_instance_id: connector,
+        implementation_version: descriptor.implementation_version.clone(),
+        source_lineage_id: Some(ns.clone()),
+        received_at: plan.created_at,
+        checkpoint: Cursor("evaluation".into()),
+        pseudonymization_key: PseudonymizationKey::new(&Sha256::digest(plan.dataset_id.as_bytes()))
+            .expect("digest key"),
+    };
+    let input = match source {
+        PassiveNetworkSource::Route53Resolver => {
+            serde_json::json!({"version":"1.1","account_id":"123456789012","region":"us-east-1","vpc_id":"vpc-0123456789abcdef0","query_timestamp":plan.created_at,"query_name":host,"query_type":"A","query_class":"IN","rcode":"NOERROR","srcaddr":"10.96.0.1","srcport":45000,"transport":"UDP"})
+        }
+        PassiveNetworkSource::GenericDns => {
+            serde_json::json!({"timestamp":plan.created_at,"producer":"resolver-a","event_id":"sample-1","query":host,"client_ip":"10.96.0.2","network_scope":"office-a","hostname":format!("dns-laptop.{ns}.example")})
+        }
+        PassiveNetworkSource::GenericProxy => {
+            serde_json::json!({"timestamp":plan.created_at,"producer":"proxy-a","event_id":"sample-1","host":host,"client_ip":"10.96.0.3","network_scope":"office-a","hostname":format!("proxy-laptop.{ns}.example"),"action":"blocked","status_code":403})
+        }
+    };
+    Some(
+        tally_connectors::import_passive_network_json(
+            &serde_json::to_vec(&input).expect("sample JSON"),
+            source,
+            &config,
+        )
+        .expect("checked passive fixture")
+        .batch
+        .observations,
+    )
+}
+
 fn mdm_sample_observations(
     plan: &SamplePlan,
     installation: Uuid,
@@ -491,6 +542,7 @@ fn build_plan(installation: Uuid, created_at: DateTime<Utc>) -> SamplePlan {
         let digest = hex::encode(Sha256::digest(format!("sample:{batch}")));
         let inventory = mcp_sample_observations(&plan, installation, &descriptor, connector)
             .or_else(|| process_sample_observations(&plan, installation, &descriptor, connector))
+            .or_else(|| passive_sample_observations(&plan, installation, &descriptor, connector))
             .or_else(|| mdm_sample_observations(&plan, installation, &descriptor, connector))
             .or_else(|| oauth_sample_observations(&plan, installation, &descriptor, connector));
         let observation_count = inventory.as_ref().map_or(3, Vec::len);
@@ -1292,6 +1344,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::too_many_lines)] // Each sample evidence family must preserve its own semantics.
     fn realistic_names_keep_private_identities_and_aggregate_usage() {
         let installation = Uuid::new_v4();
         let plan = build_plan(installation, Utc::now());
@@ -1333,6 +1386,29 @@ mod tests {
         );
         assert!(plan.rows["findings"].len() < plan.observations.len());
         for o in &plan.observations {
+            if matches!(
+                o.connector.connector_type.as_str(),
+                "aws_route53_resolver_v1" | "generic_dns_logs_v1" | "generic_proxy_logs_v1"
+            ) {
+                assert!(matches!(
+                    o.kind,
+                    ObservationKind::DnsQuery | ObservationKind::HttpMetadata
+                ));
+                assert!(!o.service.ai_request);
+                assert!(o.network.request_count.is_none());
+                assert!(o.agent.name.is_none() && o.mcp.is_none());
+                assert_eq!(o.process, tally_core::ProcessObservation::default());
+                assert!(o.service.declared_model_id.is_none());
+                assert!(
+                    o.destination
+                        .host
+                        .as_ref()
+                        .unwrap()
+                        .as_str()
+                        .contains(&plan.dataset_id.simple().to_string())
+                );
+                continue;
+            }
             if o.kind == ObservationKind::ProcessStart {
                 assert_eq!(o.agent.state.as_deref(), Some("start_reported"));
                 assert!(!o.service.ai_request);
