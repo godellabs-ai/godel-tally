@@ -1,8 +1,12 @@
 //! Connector SDK, deterministic admission batches, and privacy-safe file import foundations.
 
 mod mdm;
+mod software;
 pub use mdm::{
     DeviceSnapshot, InventoryUser, MdmProvider, MdmSnapshot, import_mdm_json, valid_mdm_origin,
+};
+pub use software::{
+    MdmApplication, MdmSoftwareInventory, identify_software, software_signature_version,
 };
 mod cato;
 mod managed_agents;

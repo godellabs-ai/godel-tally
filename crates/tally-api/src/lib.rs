@@ -2939,7 +2939,21 @@ async fn connectors(
         .into_iter()
         .map(ConnectorJobResponse::from)
         .collect();
-    Ok(Json(ConnectorStatesResponse { items, jobs }))
+    let installation = state
+        .postgres
+        .get_or_create_installation_identity()
+        .await
+        .map_err(ApiError::dependency)?;
+    let software_coverage = state
+        .postgres
+        .software_coverage(installation.installation_id)
+        .await
+        .map_err(ApiError::dependency)?;
+    Ok(Json(ConnectorStatesResponse {
+        items,
+        jobs,
+        software_coverage,
+    }))
 }
 
 #[utoipa::path(
@@ -8690,6 +8704,7 @@ pub struct ResolveResponse {
 pub struct ConnectorStatesResponse {
     pub items: Vec<ConnectorStateResponse>,
     pub jobs: Vec<ConnectorJobResponse>,
+    pub software_coverage: Vec<tally_store_postgres::software::SoftwareCoverage>,
 }
 
 #[derive(Debug, Clone, Deserialize, ToSchema)]
@@ -12600,3 +12615,5 @@ mod tests {
         assert_ne!(first, other);
     }
 }
+#[cfg(test)]
+mod software_tests;

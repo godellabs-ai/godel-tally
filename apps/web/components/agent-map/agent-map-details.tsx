@@ -39,6 +39,7 @@ function Body({ node, onEvent, onInvestigate }: { node: AgentNode; onEvent: (row
             <Field label="Identity authority" value={e.actor?.identity?.authority ? eventLabel(e.actor.identity.authority) : undefined}/>
             <Field label="Identity reference" value={!eventPerson(e) ? e.actor?.identity?.subject_key : undefined}/>
             <Field label="Device" value={e.actor?.hostname ?? identity?.device.hostname ?? "Not reported"}/><Field label="Source IP" value={sourceAddresses(e).join(", ") || "Not reported"}/>
+            {e.software ? <><Field label="Installed software" value={e.software.name}/><Field label="Version" value={e.software.version ?? "Not reported"}/><Field label="Current source state" value={eventLabel(row.software?.state ?? "unknown")}/><Field label="Latest collection" value={eventLabel(row.software?.collection_status ?? "not_collected")}/></> : null}
             <Field label="Agent" value={e.agent?.name ?? "Not identified"}/><Field label="Agent evidence" value={e.agent?.attribution_basis ?? e.agent?.attribution_confidence}/>
             <Field label="Process" value={process ?? "Not reported"}/><Field label="Process evidence" value={e.process?.executable ? "Observed by source" : process ? "Correlated by native process identity" : undefined}/><Field label="Client hint" value={e.actor?.request_client?.name}/>
             <Field label="MCP server" value={e.mcp?.server_name}/><Field label="MCP tool" value={e.mcp?.tool_name}/><Field label="MCP evidence" value={e.mcp ? mcpEvidenceLabel(e.mcp.evidence) : undefined}/>

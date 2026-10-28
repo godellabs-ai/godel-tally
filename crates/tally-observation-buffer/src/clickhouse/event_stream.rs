@@ -99,6 +99,7 @@ impl ClickHouse {
             let _ = write!(predicate, " AND connector_id = toUUID('{id}')");
         }
         let authorization_data = filter.authorization.as_ref().map(|authorization| {
+            predicate.push_str(" AND NOT JSONHas(payload,'software')");
             let operator = if authorization.exclude {
                 "NOT IN"
             } else {

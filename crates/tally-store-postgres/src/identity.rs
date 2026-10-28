@@ -186,6 +186,8 @@ impl PostgresStore {
         let history = Utc::now() - chrono::Duration::days(i64::from(history_days.max(1)));
         let activity = Utc::now() - chrono::Duration::days(i64::from(activity_days.max(1)));
         let mut tx = self.pool.begin().await?;
+        // Keep the latest attempt and the latest successful membership even when old history expires.
+        sqlx::query("DELETE FROM software_inventory_snapshots WHERE ctid IN (SELECT old.ctid FROM software_inventory_snapshots old WHERE old.installation_id=$1 AND old.observed_at<$2 AND EXISTS(SELECT 1 FROM software_inventory_snapshots newer WHERE newer.installation_id=old.installation_id AND newer.connector_instance_id=old.connector_instance_id AND newer.source_scope=old.source_scope AND newer.device_key=old.device_key AND newer.observed_at>old.observed_at AND (old.status<>'complete' OR newer.status='complete')) ORDER BY old.observed_at LIMIT 1000)").bind(installation).bind(history).execute(&mut *tx).await?;
         sqlx::query("DELETE FROM identity_facts WHERE fact_id IN (SELECT f.fact_id FROM identity_facts f WHERE f.installation_id=$1 AND f.last_seen<$2 AND EXISTS(SELECT 1 FROM identity_facts newer WHERE newer.installation_id=f.installation_id AND newer.entity_id=f.entity_id AND newer.connector_instance_id=f.connector_instance_id AND newer.observed_at>f.observed_at) ORDER BY f.observed_at LIMIT 1000)")
             .bind(installation).bind(history).execute(&mut *tx).await?;
         sqlx::query("DELETE FROM identity_links WHERE ctid IN(SELECT ctid FROM identity_links WHERE installation_id=$1 AND valid_until<$2 LIMIT 1000)")
@@ -377,7 +379,7 @@ impl PostgresStore {
         Ok(row.map_or(Value::Null, |r| r.0))
     }
 
-    /// Persist identity facts before AI admission. Replaying a source event is a no-op.
+    /// Persist identity and software membership atomically after the observation append. Replay is idempotent.
     ///
     /// # Errors
     /// Returns an error if source validation or the database operation fails.
@@ -386,9 +388,21 @@ impl PostgresStore {
         observations: &[Observation],
     ) -> Result<(), PostgresStoreError> {
         let mut tx = self.pool.begin().await?;
-        Self::record_identity_observations_in_transaction(&mut tx, observations).await?;
+        Self::record_inventory_in_transaction(&mut tx, observations).await?;
         tx.commit().await?;
         Ok(())
+    }
+
+    /// Share the caller's transaction when creating source records and their inventory together.
+    /// Immutable observations must already have been appended successfully.
+    /// # Errors
+    /// Returns source validation or database errors. The caller must roll back on failure.
+    pub async fn record_inventory_in_transaction(
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        observations: &[Observation],
+    ) -> Result<(), PostgresStoreError> {
+        Self::record_identity_observations_in_transaction(tx, observations).await?;
+        Self::record_software_snapshots(tx, observations).await
     }
 
     /// Atomically replace an embedding application's complete, bounded identity snapshot.
@@ -474,6 +488,10 @@ impl PostgresStore {
         }
         let mut changed = std::collections::BTreeSet::new();
         for o in observations {
+            // Installation observations reuse the device snapshot; they are not new identity facts.
+            if o.kind == tally_core::ObservationKind::SoftwareInventory {
+                continue;
+            }
             if Self::record_resource_identity(tx, o).await? {
                 changed.insert(o.installation_id);
             }
@@ -608,7 +626,16 @@ impl PostgresStore {
             std::collections::BTreeSet<String>,
         >::new();
         for o in observations {
-            if let (Some(at), Some(key)) = (o.inventory.snapshot_at, o.actor.device_key.as_ref()) {
+            if o.inventory.complete_source_snapshot
+                && let Some(at) = o.inventory.snapshot_at
+            {
+                snapshots
+                    .entry((o.installation_id, o.connector.instance_id, at))
+                    .or_default();
+            }
+            if let (Some(at), Some(key)) = (o.inventory.snapshot_at, o.actor.device_key.as_ref())
+                && !o.inventory.retired
+            {
                 snapshots
                     .entry((o.installation_id, o.connector.instance_id, at))
                     .or_default()

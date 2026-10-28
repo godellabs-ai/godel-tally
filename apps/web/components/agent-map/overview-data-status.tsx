@@ -65,6 +65,11 @@ export function OverviewDataStatus({ data, loading, revision, onReload }: {
       <div className="mt-3 space-y-2 border-t border-border/60 pt-3 text-[11px]">
         <div><p className="text-muted-foreground">Most recent successful source sync</p><p className="mt-1 font-medium">{connectorError ? "Source status unavailable" : latestSync ? <Timestamp value={latestSync}/> : connectors ? "No successful sync recorded" : "Checking sources…"}</p></div>
         <p className="text-muted-foreground">Snapshot as of {data ? <Timestamp value={data.snapshot}/> : "Checking saved results…"}.</p>
+        {connectors?.software_coverage?.map(coverage => <div key={coverage.connector_instance_id} className="rounded-lg border border-border p-2">
+          <p className="font-semibold">{connectors.items.find(source => source.connector_instance_id === coverage.connector_instance_id)?.friendly_name || connectors.items.find(source => source.connector_instance_id === coverage.connector_instance_id)?.display_name || "MDM"} · Software coverage</p>
+          <p className="mt-1">Complete for {coverage.complete} of {coverage.devices} reported devices.{coverage.access_denied ? ` Access denied: ${coverage.access_denied}.` : ""}{coverage.incomplete ? ` Incomplete: ${coverage.incomplete}.` : ""}{coverage.not_collected ? ` Not collected: ${coverage.not_collected}.` : ""}{coverage.unsupported ? ` Unsupported: ${coverage.unsupported}.` : ""}{coverage.stale ? ` Stale: ${coverage.stale}.` : ""}</p>
+          <p className="mt-1 text-muted-foreground">Coverage reflects the MDM dataset. Devices may have additional software the MDM does not report.</p>
+        </div>)}
         <p className="leading-relaxed text-muted-foreground">Reload view checks saved results. Refresh data asks scheduled sources to collect new data.</p>
         <Link href="/connectors" className="inline-block font-medium text-primary hover:underline">{attention ? `${attention} ${attention === 1 ? "source needs" : "sources need"} attention · ` : ""}Manage sources</Link>
       </div>

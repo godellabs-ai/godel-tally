@@ -101,6 +101,11 @@ pub struct AddressObservation {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct InventoryObservation {
+    /// Source-level completion marker, including a genuinely empty device snapshot.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub complete_source_snapshot: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub software_snapshot: Option<crate::SoftwareSnapshot>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub device_key_kind: Option<DeviceIdentifierKind>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

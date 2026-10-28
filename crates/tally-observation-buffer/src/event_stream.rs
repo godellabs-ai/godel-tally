@@ -7,6 +7,11 @@ use uuid::Uuid;
 // Keep the searchable fields identical in the in-memory and ClickHouse adapters.
 pub(crate) const SEARCH_PATHS: &[&[&str]] = &[
     &["kind"],
+    &["software", "name"],
+    &["software", "version"],
+    &["software", "publisher"],
+    &["software", "bundle_id"],
+    &["software", "source_id"],
     &["mcp", "server_key"],
     &["mcp", "server_name"],
     &["mcp", "tool_name"],
@@ -123,6 +128,10 @@ fn matches(item: &Observation, filter: &EventStreamFilter) -> bool {
             .connector_id
             .is_some_and(|id| item.connector.instance_id != id)
         || filter.authorization.as_ref().is_some_and(|authorization| {
+            // Installation evidence has no provider/model or MCP authorization decision.
+            if item.software.is_some() {
+                return true;
+            }
             if let Some(mcp) = &item.mcp {
                 let rules = authorization.mcp_rules.get(&mcp.server_key);
                 let decision = mcp

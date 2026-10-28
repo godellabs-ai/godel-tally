@@ -23,3 +23,8 @@ test('resource discovery and passive traffic do not become requests merely becau
   assert.equal(eventActivity({...base,findings:[finding('sanctioned',true)],event:{...base.event,kind:'cloud_resource'}}),'Resource discovered');
   assert.equal(eventActivity({...base,findings:[finding('sanctioned',true)]}),'AI request');
 });
+
+test('software installation has a neutral evidence status rather than an unsupported authorization review', () => {
+  const row = { ...base, event: { ...base.event, kind: 'software_inventory', software: { name: 'Cursor', version: '1.0' } } };
+  assert.equal(eventStatus(row), 'installation');
+});

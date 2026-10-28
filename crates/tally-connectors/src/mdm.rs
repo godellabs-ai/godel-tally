@@ -39,8 +39,8 @@ impl MdmProvider {
     }
     pub fn descriptor(self) -> ConnectorDescriptor {
         ConnectorDescriptor {connector_type:self.connector_type().into(),display_name:format!("{} device inventory",self.name()),implementation_version:env!("CARGO_PKG_VERSION").into(),source_vendor:self.name().into(),source_product:"Read-only MDM inventory".into(),record_variants:vec!["mdm_inventory_v1".into()],transport:ConnectorTransport::Pull,
-            required_permissions:vec![match self {Self::Iru=>"Devices list/detail and user assignment read",Self::Addigy=>"Read device inventory and facts",Self::Intune=>"DeviceManagementManagedDevices.Read.All application permission; active Intune license",Self::Jamf=>"Jamf Platform API devices:read; v4 computer inventory"}.into()],
-            requested_fields:vec!["scoped device IDs, hostname, OS, serial, reported addresses and source timestamps".into(),"source user IDs and explicit assignment/logged-in roles".into()],prohibited_fields:vec!["device secrets, recovery keys, management commands, installed software lists and unrelated facts".into()],cursor_semantics:"Complete bounded paginated snapshots; partial failures never retire unseen devices".into(),replay_capability:ReplayCapability::OverlapWindow,health_capabilities:vec!["source reachability, pagination and sync freshness".into()],coverage_capabilities:vec!["device and user inventory; no AI usage".into()],privacy_contract:"Only bounded inventory identifiers, addresses and typed user relationships survive projection. Ownership is not request attribution; snapshot addresses have no implied historical validity.".into()}
+            required_permissions:vec![match self {Self::Iru=>"Devices list/detail, device apps and user assignment read",Self::Addigy=>"Read device inventory, facts, agent and MDM installed-application queries",Self::Intune=>"DeviceManagementManagedDevices.Read.All application permission; active Intune license",Self::Jamf=>"Jamf Platform API devices:read; v4 computer inventory including APPLICATIONS"}.into()],
+            requested_fields:vec!["scoped device IDs, hostname, OS, serial, reported addresses and source timestamps".into(),"source user IDs and explicit assignment/logged-in roles".into(),"bounded AI-capable application IDs, names, versions, publishers and software coverage".into()],prohibited_fields:vec!["device secrets, recovery keys, management commands, unrelated software and unrelated facts".into()],cursor_semantics:"Complete bounded paginated snapshots; partial failures never retire unseen devices".into(),replay_capability:ReplayCapability::OverlapWindow,health_capabilities:vec!["source reachability, pagination and sync freshness".into()],coverage_capabilities:vec!["device/user inventory and AI-capable installed software; installation is not AI usage".into()],privacy_contract:"Only bounded inventory identifiers, addresses and typed user relationships survive projection. Ownership is not request attribution; snapshot addresses have no implied historical validity.".into()}
     }
 }
 
@@ -99,6 +99,8 @@ pub struct DeviceSnapshot {
     pub users: Vec<InventoryUser>,
     #[serde(default)]
     pub retired: bool,
+    #[serde(default)]
+    pub software: Option<crate::MdmSoftwareInventory>,
 }
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -138,12 +140,19 @@ pub fn import_mdm_json(
         });
     }
     let mut observations = Vec::new();
+    let mut device_ids = std::collections::BTreeSet::new();
     for (index, device) in snapshot.devices.iter().enumerate() {
         let row = index + 1;
         if !bounded(&device.id, 512)
+            || !device_ids.insert(&device.id)
             || device.identifiers.len() > 32
             || device.addresses.len() > 32
             || device.users.len() > 32
+            || (device.retired
+                && device
+                    .software
+                    .as_ref()
+                    .is_some_and(|s| !s.applications.is_empty()))
             || device
                 .display_name
                 .as_ref()
@@ -185,6 +194,8 @@ pub fn import_mdm_json(
                 })
             })
             .collect::<Result<Vec<_>, _>>()?;
+        let (software_snapshot, software) = project_software(device, &snapshot, config, row)?;
+        let mut software_base = None;
         for user in device
             .users
             .iter()
@@ -269,6 +280,8 @@ pub fn import_mdm_json(
             o.inventory.os.clone_from(&device.os);
             o.inventory.display_name.clone_from(&device.display_name);
             o.inventory.retired = device.retired;
+            o.inventory.software_snapshot = Some(software_snapshot.clone());
+            software_base.get_or_insert_with(|| o.clone());
             if let Some(user) = user {
                 o.inventory.user_role = Some(user.role.clone());
                 o.actor.identity = Some(IdentityObservation {
@@ -301,7 +314,63 @@ pub fn import_mdm_json(
             }
             observations.push(o);
         }
+        if let Some(base) = software_base {
+            for app in software {
+                let mut o = base.clone();
+                o.kind = ObservationKind::SoftwareInventory;
+                o.inventory.snapshot_at = None;
+                o.inventory.software_snapshot = None;
+                let digest = hex::encode(Sha256::digest(
+                    serde_json::to_vec(&(
+                        "software-v1",
+                        &base.actor.device_key,
+                        snapshot.observed_at,
+                        &app,
+                    ))
+                    .map_err(|_| VendorImportError::Serialization)?,
+                ));
+                o.observation_id =
+                    uuid::Uuid::new_v5(&config.connector_instance_id, digest.as_bytes());
+                o.source = EvidenceReceipt::RecordDigest {
+                    algorithm: DigestAlgorithm::Sha256,
+                    digest,
+                };
+                o.software = Some(app);
+                observations.push(o);
+            }
+        }
     }
+    // Explicit completion also represents zero devices, which an empty batch cannot convey.
+    let digest = hex::encode(Sha256::digest(
+        serde_json::to_vec(&snapshot).map_err(|_| VendorImportError::Serialization)?,
+    ));
+    let mut completion = Observation::new(
+        config.installation_id,
+        snapshot.observed_at,
+        ConnectorRef {
+            instance_id: config.connector_instance_id,
+            connector_type: provider.connector_type().into(),
+            implementation_version: config.implementation_version.clone(),
+            source_lineage_id: config.source_lineage_id.clone(),
+        },
+        ObservationKind::NetworkMapping,
+        EvidenceReceipt::RecordDigest {
+            algorithm: DigestAlgorithm::Sha256,
+            digest: digest.clone(),
+        },
+    );
+    completion.observation_id = uuid::Uuid::new_v5(
+        &config.connector_instance_id,
+        format!("mdm-complete:{digest}").as_bytes(),
+    );
+    completion.received_at = config.received_at;
+    completion.saas.tenant_key = Some(config.pseudonymization_key.pseudonym_exact(
+        "mdm_tenant",
+        &format!("{}:{}", provider.name(), snapshot.tenant),
+    ));
+    completion.inventory.snapshot_at = Some(snapshot.observed_at);
+    completion.inventory.complete_source_snapshot = true;
+    observations.push(completion);
     let accepted = observations.len() as u64;
     Ok(VendorImportOutcome {
         batch: ObservationBatch::build(observations, config.checkpoint.clone())?,
@@ -318,6 +387,89 @@ pub fn import_mdm_json(
             source_bytes_retained: false,
         },
     })
+}
+
+fn project_software(
+    device: &DeviceSnapshot,
+    snapshot: &MdmSnapshot,
+    config: &VendorImportConfig,
+    row: usize,
+) -> Result<
+    (
+        tally_core::SoftwareSnapshot,
+        Vec<tally_core::SoftwareObservation>,
+    ),
+    VendorImportError,
+> {
+    use tally_core::{SoftwareCollectionStatus, SoftwareObservation, SoftwareSnapshot};
+    let invalid = || VendorImportError::InvalidField {
+        row,
+        field: "software_inventory",
+    };
+    let mut metadata = SoftwareSnapshot {
+        status: SoftwareCollectionStatus::NotCollected,
+        application_keys: vec![],
+        examined: 0,
+        signature_version: crate::software_signature_version().into(),
+    };
+    let Some(inventory) = &device.software else {
+        return Ok((metadata, vec![]));
+    };
+    metadata.status = inventory.status;
+    metadata.examined = inventory.examined;
+    if inventory.applications.len() > 2_000
+        || inventory.applications.len() > inventory.examined as usize
+        || (inventory.status != SoftwareCollectionStatus::Complete
+            && !inventory.applications.is_empty())
+    {
+        return Err(invalid());
+    }
+    let mut applications = Vec::new();
+    let mut ids = std::collections::BTreeSet::new();
+    for app in &inventory.applications {
+        if !bounded(&app.id, 512)
+            || !bounded(&app.name, 256)
+            || !ids.insert((&app.id, &app.version))
+            || app.version.as_ref().is_some_and(|v| !bounded(v, 128))
+            || app.publisher.as_ref().is_some_and(|v| !bounded(v, 256))
+            || app.bundle_id.as_ref().is_some_and(|v| !bounded(v, 256))
+            || app
+                .reported_at
+                .is_some_and(|at| at > snapshot.observed_at + chrono::Duration::minutes(5))
+        {
+            return Err(invalid());
+        }
+        let Some((rule, basis)) = crate::identify_software(app) else {
+            continue;
+        };
+        let identity = serde_json::to_string(&(
+            snapshot.provider,
+            &snapshot.tenant,
+            &device.id,
+            &app.id,
+            &app.version,
+        ))
+        .map_err(|_| VendorImportError::Serialization)?;
+        let key = config
+            .pseudonymization_key
+            .pseudonym_exact("mdm_software", &identity);
+        metadata.application_keys.push(key.clone());
+        applications.push(SoftwareObservation {
+            key,
+            source_id: app.id.clone(),
+            name: rule.name.clone(),
+            version: app.version.clone(),
+            publisher: app.publisher.clone(),
+            bundle_id: app.bundle_id.clone(),
+            signature_id: rule.id.clone(),
+            signature_version: metadata.signature_version.clone(),
+            match_basis: basis.into(),
+            reported_at: app.reported_at,
+        });
+    }
+    metadata.application_keys.sort();
+    applications.sort_by(|a, b| a.key.cmp(&b.key));
+    Ok((metadata, applications))
 }
 
 #[cfg(test)]
@@ -347,10 +499,21 @@ mod tests {
                 import_mdm_json(&serde_json::to_vec(&input).unwrap(), provider, &config).unwrap();
             let replay =
                 import_mdm_json(&serde_json::to_vec(&input).unwrap(), provider, &config).unwrap();
-            let observation = &first.batch.observations[0];
+            let observation = first
+                .batch
+                .observations
+                .iter()
+                .find(|o| o.actor.identity.is_some())
+                .unwrap();
             assert_eq!(
                 observation.observation_id,
-                replay.batch.observations[0].observation_id
+                replay
+                    .batch
+                    .observations
+                    .iter()
+                    .find(|o| o.actor.identity.is_some())
+                    .unwrap()
+                    .observation_id
             );
             assert_eq!(observation.kind, ObservationKind::NetworkMapping);
             assert!(!observation.service.ai_request);
@@ -366,7 +529,13 @@ mod tests {
                 import_mdm_json(&serde_json::to_vec(&input).unwrap(), provider, &config).unwrap();
             assert_ne!(
                 observation.observation_id,
-                later.batch.observations[0].observation_id
+                later
+                    .batch
+                    .observations
+                    .iter()
+                    .find(|o| o.actor.identity.is_some())
+                    .unwrap()
+                    .observation_id
             );
         }
     }

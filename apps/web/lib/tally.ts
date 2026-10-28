@@ -155,7 +155,8 @@ export interface ConnectorJob {
   updated_at: string;
 }
 
-export interface ConnectorStatesResponse { items: ConnectorState[]; jobs: ConnectorJob[] }
+export interface SoftwareCoverage { connector_instance_id: string; devices: number; complete: number; access_denied: number; incomplete: number; not_collected: number; unsupported: number; stale: number; last_device_snapshot: string }
+export interface ConnectorStatesResponse { items: ConnectorState[]; jobs: ConnectorJob[]; software_coverage?: SoftwareCoverage[] }
 export interface ConnectorConfigurationResponse { fields: Record<string, string>; credential_reentry_required: boolean }
 export interface ConnectorSyncResponse { requested_at: string; job: ConnectorJob; content_retained: false }
 export interface ConnectorSyncSweepResponse { requested_at: string; triggered: number; skipped_leased: number; skipped_paused: number; jobs: ConnectorJob[]; content_retained: false }

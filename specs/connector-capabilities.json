@@ -15,15 +15,17 @@
       "implementation": {
         "collector": "apps/tally-collector/src/mdm.rs",
         "normalizer": "crates/tally-connectors/src/mdm.rs",
-        "collection_tests": "apps/tally-collector/src/mdm.rs#tests",
-        "projection_tests": "crates/tally-connectors/src/mdm.rs#tests"
+        "collection_tests": "apps/tally-collector/src/mdm/software.rs#tests",
+        "projection_tests": "crates/tally-connectors/tests/mdm_software.rs",
+        "software_collection": "apps/tally-collector/src/mdm/software.rs"
       },
       "fields": {
         "user": "typed associated/assigned/logged-in source relationship; never a request actor",
         "device": "source-reported scoped identifiers where present",
         "process": "unavailable",
         "agent": "unavailable",
-        "model": "not applicable: inventory only"
+        "model": "not applicable: inventory only",
+        "software": "AI-capable installed application metadata and explicit collection coverage; installation is not usage"
       },
       "client_hint": "unavailable in current selected dataset unless separately supplied",
       "transports": [
@@ -33,7 +35,7 @@
         }
       ],
       "live_smoke_prerequisite": "Customer read-only tenant credentials and representative sanitized telemetry; unavailable in this development environment",
-      "compatibility": "Kandji US/EU tenant API list + per-device details; device-family optional fields may be absent."
+      "compatibility": "Iru /api/v1/devices and per-device /apps with bearer authentication. Software membership requires bounded pagination and a consistent X-Total-Count. Unavailable or incomplete collections preserve prior membership; no device commands."
     },
     {
       "catalog_id": "addigy_inventory",
@@ -49,15 +51,16 @@
       "implementation": {
         "collector": "apps/tally-collector/src/mdm.rs",
         "normalizer": "crates/tally-connectors/src/mdm.rs",
-        "collection_tests": "apps/tally-collector/src/mdm.rs#tests",
-        "projection_tests": "crates/tally-connectors/src/mdm.rs#tests"
+        "collection_tests": "apps/tally-collector/src/mdm/software.rs#tests",
+        "projection_tests": "crates/tally-connectors/tests/mdm_software.rs"
       },
       "fields": {
         "user": "typed associated/assigned/logged-in source relationship; never a request actor",
         "device": "source-reported scoped identifiers where present",
         "process": "unavailable",
         "agent": "unavailable",
-        "model": "not applicable: inventory only"
+        "model": "not applicable: inventory only",
+        "software": "AI-capable installed application metadata and explicit collection coverage; installation is not usage"
       },
       "client_hint": "unavailable in current selected dataset unless separately supplied",
       "transports": [
@@ -67,7 +70,7 @@
         }
       ],
       "live_smoke_prerequisite": "Customer read-only tenant credentials and representative sanitized telemetry; unavailable in this development environment",
-      "compatibility": "API v2 read-only POST device search with x-api-key, org scope, paginated selected facts. identity_users supports bounded string lists; other shapes stay unavailable."
+      "compatibility": "API v2 with x-api-key: organization-scoped device search plus read-only /oa/installed-apps/agent/query and /mdm/query, filtered by inventoried device IDs and validated org IDs. Both software datasets must complete before their union can replace prior membership. Paths and unrelated apps are discarded."
     },
     {
       "catalog_id": "intune_inventory",
@@ -83,15 +86,18 @@
       "implementation": {
         "collector": "apps/tally-collector/src/mdm.rs",
         "normalizer": "crates/tally-connectors/src/mdm.rs",
-        "collection_tests": "apps/tally-collector/src/mdm.rs#tests",
-        "projection_tests": "crates/tally-connectors/src/mdm.rs#tests"
+        "collection_tests": "apps/tally-collector/src/mdm/software.rs#tests",
+        "projection_tests": "crates/tally-connectors/tests/mdm_software.rs",
+        "software_collection": "apps/tally-collector/src/mdm/software.rs",
+        "software_tests": "crates/tally-api/src/software_tests.rs"
       },
       "fields": {
         "user": "typed associated/assigned/logged-in source relationship; never a request actor",
         "device": "source-reported scoped identifiers where present",
         "process": "unavailable",
         "agent": "unavailable",
-        "model": "not applicable: inventory only"
+        "model": "not applicable: inventory only",
+        "software": "AI-capable installed application metadata and explicit collection coverage; installation is not usage"
       },
       "client_hint": "unavailable in current selected dataset unless separately supplied",
       "transports": [
@@ -101,7 +107,8 @@
         }
       ],
       "live_smoke_prerequisite": "Customer read-only tenant credentials and representative sanitized telemetry; unavailable in this development environment",
-      "compatibility": "Graph v1.0 managedDevices; application DeviceManagementManagedDevices.Read.All and licensed tenant. No beta/current-IP promise."
+      "compatibility": "Graph v1.0 managedDevices, detectedApps and detectedApp/managedDevices; application DeviceManagementManagedDevices.Read.All and licensed tenant. Unmanaged apps are limited to corporate-owned devices. No software report timestamp or complete local-package visibility promise.",
+      "software_contract": "https://learn.microsoft.com/en-us/graph/api/resources/intune-devices-detectedapp?view=graph-rest-1.0"
     },
     {
       "catalog_id": "jamf_inventory",
@@ -117,15 +124,16 @@
       "implementation": {
         "collector": "apps/tally-collector/src/mdm.rs",
         "normalizer": "crates/tally-connectors/src/mdm.rs",
-        "collection_tests": "apps/tally-collector/src/mdm.rs#tests",
-        "projection_tests": "crates/tally-connectors/src/mdm.rs#tests"
+        "collection_tests": "apps/tally-collector/src/mdm/software.rs#tests",
+        "projection_tests": "crates/tally-connectors/tests/mdm_software.rs"
       },
       "fields": {
         "user": "typed associated/assigned/logged-in source relationship; never a request actor",
         "device": "source-reported scoped identifiers where present",
         "process": "unavailable",
         "agent": "unavailable",
-        "model": "not applicable: inventory only"
+        "model": "not applicable: inventory only",
+        "software": "AI-capable installed application metadata and explicit collection coverage; installation is not usage"
       },
       "client_hint": "unavailable in current selected dataset unless separately supplied",
       "transports": [
@@ -135,7 +143,7 @@
         }
       ],
       "live_smoke_prerequisite": "Customer read-only tenant credentials and representative sanitized telemetry; unavailable in this development environment",
-      "compatibility": "Jamf Platform regional v4, tenant header, devices:read. Classic/on-prem Jamf Pro endpoints are not enabled."
+      "compatibility": "Jamf Platform regional v4, X-Tenant-Id, devices:read; APPLICATIONS inventory section. Missing applications are not-collected, not empty. Classic/on-prem Jamf Pro endpoints are not enabled."
     },
     {
       "catalog_id": "gemini_agents",

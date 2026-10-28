@@ -68,6 +68,16 @@
     "service": {
       "$ref": "#/$defs/ServiceObservation"
     },
+    "software": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/SoftwareObservation"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "source": {
       "$ref": "#/$defs/EvidenceReceipt"
     },
@@ -719,6 +729,10 @@
             "$ref": "#/$defs/AddressObservation"
           }
         },
+        "complete_source_snapshot": {
+          "description": "Source-level completion marker, including a genuinely empty device snapshot.",
+          "type": "boolean"
+        },
         "device_key_kind": {
           "anyOf": [
             {
@@ -774,6 +788,16 @@
             "null"
           ],
           "format": "date-time"
+        },
+        "software_snapshot": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SoftwareSnapshot"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "user_role": {
           "anyOf": [
@@ -1018,6 +1042,11 @@
           "description": "Metadata from an instrumented agent runtime, without prompts or tool content.",
           "type": "string",
           "const": "agent_activity"
+        },
+        {
+          "description": "Source-reported installed software; never an inference or process event.",
+          "type": "string",
+          "const": "software_inventory"
         }
       ]
     },
@@ -1238,6 +1267,105 @@
           ]
         }
       }
+    },
+    "SoftwareCollectionStatus": {
+      "type": "string",
+      "enum": [
+        "complete",
+        "not_collected",
+        "unsupported",
+        "access_denied",
+        "incomplete"
+      ]
+    },
+    "SoftwareObservation": {
+      "description": "Bounded, AI-relevant metadata only. Presence does not prove execution or configuration.",
+      "type": "object",
+      "properties": {
+        "bundle_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "key": {
+          "type": "string"
+        },
+        "match_basis": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "publisher": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reported_at": {
+          "description": "Software report time, never substituted with the device's last check-in.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "signature_id": {
+          "type": "string"
+        },
+        "signature_version": {
+          "type": "string"
+        },
+        "source_id": {
+          "type": "string"
+        },
+        "version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "source_id",
+        "name",
+        "signature_id",
+        "signature_version",
+        "match_basis"
+      ]
+    },
+    "SoftwareSnapshot": {
+      "description": "Membership in a source's software dataset, not a claim to see every installed package.",
+      "type": "object",
+      "properties": {
+        "application_keys": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "examined": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "signature_version": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/SoftwareCollectionStatus"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "application_keys",
+        "examined",
+        "signature_version"
+      ]
     },
     "WorkloadKind": {
       "type": "string",

@@ -53,6 +53,12 @@ pub struct EstateDetail {
     pub mcp_tool_name: Option<String>,
     #[serde(default)]
     pub mcp_evidence: Option<tally_core::McpEvidence>,
+    #[serde(default)]
+    pub software: Option<tally_core::SoftwareObservation>,
+    #[serde(default)]
+    pub software_device_key: Option<String>,
+    #[serde(default)]
+    pub software_source_scope: Option<String>,
 }
 
 /// Deterministic identities never join people using an IP address. An Entra object ID is used
@@ -92,10 +98,17 @@ pub fn project(observation: &Observation) -> Vec<EstateRecord> {
     } else {
         actor.source_ip.as_ref()
     };
-    let device_key = local_hostname
-        .map(str::to_lowercase)
-        .or_else(|| actor.device_key.as_deref().map(str::to_lowercase))
-        .or_else(|| local_ip.map(|ip| format!("source-ip:{}", ip.as_str())));
+    let device_key = if observation.software.is_some() {
+        actor
+            .device_key
+            .as_ref()
+            .map(|key| format!("{}:{key}", observation.connector.instance_id))
+    } else {
+        local_hostname
+            .map(str::to_lowercase)
+            .or_else(|| actor.device_key.as_deref().map(str::to_lowercase))
+            .or_else(|| local_ip.map(|ip| format!("source-ip:{}", ip.as_str())))
+    };
     let device = device_key.as_deref().map(|key| {
         graph.node(
             "device",
@@ -118,6 +131,17 @@ pub fn project(observation: &Observation) -> Vec<EstateRecord> {
             None,
         )
     });
+    if let Some(software) = &observation.software {
+        let app = graph.node(
+            "software",
+            &format!("{}:{}", observation.connector.instance_id, software.key),
+            &software.name,
+            None,
+        );
+        if let Some(device) = device {
+            graph.edge(device, app, "has installed");
+        }
+    }
     let runtime = observation
         .mcp
         .as_ref()
@@ -364,6 +388,12 @@ impl Projection<'_> {
             mcp_server_key: o.mcp.as_ref().map(|mcp| mcp.server_key.clone()),
             mcp_tool_name: o.mcp.as_ref().and_then(|mcp| mcp.tool_name.clone()),
             mcp_evidence: o.mcp.as_ref().map(|mcp| mcp.evidence),
+            software: o.software.clone(),
+            software_device_key: o.software.as_ref().and(o.actor.device_key.clone()),
+            software_source_scope: o
+                .software
+                .as_ref()
+                .map(|_| o.saas.tenant_key.clone().unwrap_or_else(|| "source".into())),
             ..EstateDetail::default()
         }
     }

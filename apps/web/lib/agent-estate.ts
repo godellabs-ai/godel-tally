@@ -1,7 +1,7 @@
 import { eventDestination, eventLabel, eventPerson, eventStatus, unique, type EventIdentityContext, type EventObservation, type EventRow, type EventStreamResponse } from "./event-stream";
 import { mcpEvidenceLabel } from "./mcp";
 
-export type AgentNodeKind = "organisation" | "surface" | "person" | "identity" | "device" | "workload" | "agent" | "client" | "process" | "unknown" | "mcp" | "tool" | "destination";
+export type AgentNodeKind = "organisation" | "surface" | "person" | "identity" | "device" | "workload" | "agent" | "software" | "client" | "process" | "unknown" | "mcp" | "tool" | "destination";
 export interface AgentPath {
   id: string; row: EventRow; identity?: EventIdentityContext;
   nodes: Array<{ key: string; kind: AgentNodeKind; label: string; hint: string; associated?: boolean }>;
@@ -13,7 +13,7 @@ export interface AgentNode {
 }
 const key = (...values: (string | undefined)[]) => JSON.stringify(values);
 const discoveryKinds = new Set(["cloud_resource", "saas_capability", "kubernetes_resource", "scan_fingerprint", "registry_pull", "network_mapping"]);
-const configuredEvent = (event: EventObservation) => discoveryKinds.has(event.kind) || event.mcp?.evidence === "configuration" || event.agent?.state === "declared" || event.agent?.kind === "mcp_config";
+const configuredEvent = (event: EventObservation) => Boolean(event.software) || discoveryKinds.has(event.kind) || event.mcp?.evidence === "configuration" || event.agent?.state === "declared" || event.agent?.kind === "mcp_config";
 export const isConfiguration = (path: AgentPath) => configuredEvent(path.row.event);
 export const identityLabel = (identity: NonNullable<AgentPath["row"]["event"]["actor"]>["identity"] | null) => identity?.email ?? identity?.display_label ?? identity?.source_subject;
 
@@ -29,7 +29,7 @@ export function agentIdentityEvidence(event: EventObservation) {
 }
 
 /** Each path comes from ONE observation. Finding summaries are never multiplied into relationships. */
-export function agentPaths(data: Pick<EventStreamResponse, "items" | "findings" | "sources" | "identities" | "mcp_decisions">): AgentPath[] {
+export function agentPaths(data: Pick<EventStreamResponse, "items" | "findings" | "sources" | "identities" | "mcp_decisions" | "software_states">): AgentPath[] {
   const findings = new Map<string, EventRow["findings"]>();
   for (const finding of data.findings) findings.set(finding.observation_id, [...(findings.get(finding.observation_id) ?? []), finding]);
   const sources = new Map(data.sources.map(source => [source.connector_id, source.label]));
@@ -37,7 +37,7 @@ export function agentPaths(data: Pick<EventStreamResponse, "items" | "findings" 
     const source = event.connector.instance_id;
     const scope = key(source, event.saas?.tenant_key, event.cloud?.account_key);
     const identity = data.identities?.[event.observation_id];
-    const row: EventRow = { event, findings: findings.get(event.observation_id) ?? [], connector: sources.get(source) ?? eventLabel(event.connector.connector_type), mcp: data.mcp_decisions?.[event.observation_id] };
+    const row: EventRow = { event, software: data.software_states?.[event.observation_id], findings: findings.get(event.observation_id) ?? [], connector: sources.get(source) ?? eventLabel(event.connector.connector_type), mcp: data.mcp_decisions?.[event.observation_id] };
     const nodes: AgentPath["nodes"] = [{ key: "organisation", kind: "organisation", label: "AI estate", hint: "Connected evidence" }];
     const cloud = Boolean(event.cloud?.provider) || event.kind === "kubernetes_resource";
     const saas = !cloud && (event.kind === "saas_capability" || Boolean(event.saas?.application_key));
@@ -72,10 +72,15 @@ export function agentPaths(data: Pick<EventStreamResponse, "items" | "findings" 
       const resourceIsAgent = event.agent?.name && !workloadName && (event.cloud?.resource_kind === "agent" || (!event.cloud?.resource_kind && !event.saas?.application_key));
       if (!resourceIsAgent) nodes.push({ key: key(scope, event.cloud?.resource_key ?? event.saas?.application_key ?? workloadName ?? event.agent?.key ?? "unknown"), kind: "workload", label: workloadName ?? (event.cloud?.resource_kind ? eventLabel(event.cloud.resource_kind) : "Application instance"), hint: event.cloud?.region ?? "Source-scoped resource" });
     } else {
-      const owners = identity?.related_users.filter(user => ["assigned_owner", "primary_user"].includes(user.role) && identityLabel(user.identity)) ?? [];
+      const owners = identity?.related_users.filter(user => (event.software ? ["assigned_owner", "primary_user", "associated_user"] : ["assigned_owner", "primary_user"]).includes(user.role) && identityLabel(user.identity)) ?? [];
       const owner = !person && new Set(owners.map(user => user.user_id)).size === 1 ? owners[0] : undefined;
       nodes.push({ key: personId ? key(personId, actorRole) : (owner ? key("associated", owner.user_id) : "unknown-person"), kind: "person", label: (person ? profile?.display_name || person : null) ?? identityLabel(owner?.identity) ?? "Unknown person", hint: person ? [actorRole, profile?.department].filter(Boolean).join(" · ") : owner ? `${eventLabel(owner.role)} · not request actor` : "User not reported", associated: Boolean(owner) || Boolean(role && !["request_actor", "process_account"].includes(role)) || configuredEvent(event) });
       nodes.push({ key: deviceId ?? key("reported-endpoint", scope, event.actor?.hostname, event.actor?.source_ip), kind: "device", label: event.actor?.hostname ?? (resolved ? identity?.device.hostname : undefined) ?? (deviceId ? "Identified device" : event.actor?.source_ip ?? "Unresolved endpoints"), hint: deviceId ? resolved ? `${eventLabel(identity!.device.status)} device` : "Source device ID" : "Reported endpoint · unresolved" });
+    }
+    if (event.software) {
+      const software = event.software;
+      nodes.push({ key: key(scope, deviceId, software.key), kind: "software", label: software.name, hint: [software.version, eventLabel(row.software?.state ?? "unknown"), "Installation evidence"].filter(Boolean).join(" · ") });
+      return { id: event.observation_id, row, identity, nodes, deviceId, personId };
     }
     const correlatedProcess = identity?.process?.status === "correlated" ? identity.process.process?.executable : undefined;
     const process = event.process?.executable ?? correlatedProcess;
@@ -131,7 +136,7 @@ export function searchAgentPaths(paths: AgentPath[], query: string) {
 export function flattenAgentTree(root: AgentNode): AgentNode[] { return [root, ...root.children.flatMap(flattenAgentTree)]; }
 export interface PositionedAgentNode { node: AgentNode; x: number; y: number; hidden: number }
 export function agentColumns(nodes: PositionedAgentNode[]) {
-  const labels: Record<AgentNodeKind, string> = { organisation: "ORGANISATION", surface: "PLATFORM", person: "PERSON", identity: "IDENTITY", device: "DEVICE", workload: "WORKLOAD", agent: "AGENT", client: "CLIENT", process: "PROCESS", unknown: "AGENT", mcp: "MCP SERVER", tool: "MCP TOOL", destination: "DESTINATION" };
+  const labels: Record<AgentNodeKind, string> = { organisation: "ORGANISATION", surface: "PLATFORM", person: "PERSON", identity: "IDENTITY", device: "DEVICE", workload: "WORKLOAD", agent: "AGENT", software: "SOFTWARE", client: "CLIENT", process: "PROCESS", unknown: "AGENT", mcp: "MCP SERVER", tool: "MCP TOOL", destination: "DESTINATION" };
   const columns = new Map<number, Set<string>>();
   for (const { node, x } of nodes) {
     const column = columns.get(x) ?? new Set<string>();

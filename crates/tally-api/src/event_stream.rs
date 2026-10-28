@@ -117,6 +117,8 @@ pub(super) struct StreamResponse {
     /// Current registry context linked to the exact events on this page.
     findings: Vec<EventFindingContext>,
     mcp_decisions: std::collections::BTreeMap<uuid::Uuid, crate::mcp::McpDecision>,
+    software_states:
+        std::collections::BTreeMap<uuid::Uuid, tally_store_postgres::software::SoftwareContext>,
     #[serde(skip_serializing_if = "Option::is_none")]
     identities: Option<std::collections::BTreeMap<uuid::Uuid, serde_json::Value>>,
 }
@@ -209,7 +211,30 @@ pub(super) async fn event_stream(
     } else {
         None
     };
+    let as_of = chrono::DateTime::from_timestamp_millis(filter.snapshot)
+        .ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "invalid_event_stream_query"))?;
+    let mut software_states = std::collections::BTreeMap::new();
+    for chunk in page.items.chunks(8) {
+        let mut tasks = tokio::task::JoinSet::new();
+        for event in chunk.iter().filter(|o| o.software.is_some()) {
+            let store = state.postgres.clone();
+            let event = event.clone();
+            tasks.spawn(async move {
+                store
+                    .software_context(&event, as_of)
+                    .await
+                    .map(|context| (event.observation_id, context))
+            });
+        }
+        while let Some(result) = tasks.join_next().await {
+            let (id, context) = result
+                .map_err(ApiError::dependency)?
+                .map_err(ApiError::dependency)?;
+            software_states.insert(id, context);
+        }
+    }
     Ok(Json(StreamResponse {
+        software_states,
         mcp_decisions: page
             .items
             .iter()

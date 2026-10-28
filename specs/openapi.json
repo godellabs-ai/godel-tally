@@ -3196,7 +3196,8 @@
         "type": "object",
         "required": [
           "items",
-          "jobs"
+          "jobs",
+          "software_coverage"
         ],
         "properties": {
           "items": {
@@ -3209,6 +3210,12 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/ConnectorJobResponse"
+            }
+          },
+          "software_coverage": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SoftwareCoverage"
             }
           }
         }
@@ -4576,6 +4583,10 @@
               "$ref": "#/components/schemas/AddressObservation"
             }
           },
+          "complete_source_snapshot": {
+            "type": "boolean",
+            "description": "Source-level completion marker, including a genuinely empty device snapshot."
+          },
           "device_key_kind": {
             "oneOf": [
               {
@@ -4630,6 +4641,16 @@
             ],
             "format": "date-time",
             "description": "Set only by a successfully completed, bounded inventory snapshot."
+          },
+          "software_snapshot": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SoftwareSnapshot"
+              }
+            ]
           },
           "user_role": {
             "oneOf": [
@@ -5069,6 +5090,16 @@
           "service": {
             "$ref": "#/components/schemas/ServiceObservation"
           },
+          "software": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SoftwareObservation"
+              }
+            ]
+          },
           "source": {
             "$ref": "#/components/schemas/EvidenceReceipt"
           },
@@ -5085,6 +5116,7 @@
           "http_metadata",
           "network_flow",
           "network_mapping",
+          "software_inventory",
           "scan_fingerprint",
           "cloud_resource",
           "cloud_usage",
@@ -5607,6 +5639,191 @@
           }
         }
       },
+      "SoftwareCollectionStatus": {
+        "type": "string",
+        "enum": [
+          "complete",
+          "not_collected",
+          "unsupported",
+          "access_denied",
+          "incomplete"
+        ]
+      },
+      "SoftwareContext": {
+        "type": "object",
+        "required": [
+          "state",
+          "collection_status",
+          "as_of"
+        ],
+        "properties": {
+          "as_of": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "collection_status": {
+            "type": "string"
+          },
+          "last_attempt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "last_complete": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "state": {
+            "type": "string"
+          }
+        }
+      },
+      "SoftwareCoverage": {
+        "type": "object",
+        "required": [
+          "connector_instance_id",
+          "devices",
+          "complete",
+          "access_denied",
+          "incomplete",
+          "not_collected",
+          "unsupported",
+          "stale",
+          "last_device_snapshot"
+        ],
+        "properties": {
+          "access_denied": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "complete": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "connector_instance_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "devices": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "incomplete": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "last_device_snapshot": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "not_collected": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "stale": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "unsupported": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "SoftwareObservation": {
+        "type": "object",
+        "description": "Bounded, AI-relevant metadata only. Presence does not prove execution or configuration.",
+        "required": [
+          "key",
+          "source_id",
+          "name",
+          "signature_id",
+          "signature_version",
+          "match_basis"
+        ],
+        "properties": {
+          "bundle_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "key": {
+            "type": "string"
+          },
+          "match_basis": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "publisher": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reported_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Software report time, never substituted with the device's last check-in."
+          },
+          "signature_id": {
+            "type": "string"
+          },
+          "signature_version": {
+            "type": "string"
+          },
+          "source_id": {
+            "type": "string"
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "SoftwareSnapshot": {
+        "type": "object",
+        "description": "Membership in a source's software dataset, not a claim to see every installed package.",
+        "required": [
+          "status",
+          "application_keys",
+          "examined",
+          "signature_version"
+        ],
+        "properties": {
+          "application_keys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "examined": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "signature_version": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SoftwareCollectionStatus"
+          }
+        },
+        "additionalProperties": false
+      },
       "StreamResponse": {
         "type": "object",
         "required": [
@@ -5618,7 +5835,8 @@
           "snapshot",
           "sources",
           "findings",
-          "mcp_decisions"
+          "mcp_decisions",
+          "software_states"
         ],
         "properties": {
           "findings": {
@@ -5668,6 +5886,16 @@
           "snapshot": {
             "type": "integer",
             "format": "int64"
+          },
+          "software_states": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SoftwareContext"
+            },
+            "propertyNames": {
+              "type": "string",
+              "format": "uuid"
+            }
           },
           "sources": {
             "type": "array",

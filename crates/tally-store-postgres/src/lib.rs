@@ -5,6 +5,7 @@ pub mod directory;
 mod event_authorization;
 pub mod identity;
 mod resource_identity;
+pub mod software;
 pub use event_authorization::{EventFindingContext, EventRegistryEntity};
 
 use std::{
@@ -162,7 +163,7 @@ const GOVERNANCE_FINDINGS_SQL: &str = r"
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations/postgres");
 
 /// Latest `PostgreSQL` schema version understood by this Tally binary.
-pub const POSTGRES_MIGRATION_HEAD: i64 = 19;
+pub const POSTGRES_MIGRATION_HEAD: i64 = 20;
 
 const RELATIONSHIP_JSON_SELECT: &str = r"
     SELECT jsonb_build_object(
@@ -1945,6 +1946,7 @@ impl PostgresStore {
             "DELETE FROM resource_identity_facts WHERE installation_id=$1",
             "DELETE FROM inventory_source_presence WHERE installation_id=$1",
             "DELETE FROM inventory_sync_status WHERE installation_id=$1",
+            "DELETE FROM software_inventory_snapshots WHERE installation_id=$1",
             "DELETE FROM identity_source_snapshots WHERE installation_id=$1",
             "DELETE FROM inventory_presence_events WHERE installation_id=$1",
             "DELETE FROM identity_links WHERE installation_id=$1",
@@ -6537,6 +6539,7 @@ impl PostgresStore {
             sqlx::query("DELETE FROM inventory_presence_events WHERE installation_id=$1 AND ($2::boolean OR observed_at<$3)").bind(installation).bind(before.is_none()).bind(cutoff).execute(&mut *transaction).await?;
             sqlx::query("DELETE FROM inventory_source_presence WHERE installation_id=$1 AND ($2::boolean OR last_snapshot_at<$3)").bind(installation).bind(before.is_none()).bind(cutoff).execute(&mut *transaction).await?;
             sqlx::query("DELETE FROM inventory_sync_status WHERE installation_id=$1 AND ($2::boolean OR completed_at<$3)").bind(installation).bind(before.is_none()).bind(cutoff).execute(&mut *transaction).await?;
+            sqlx::query("DELETE FROM software_inventory_snapshots WHERE installation_id=$1 AND ($2::boolean OR observed_at<$3)").bind(installation).bind(before.is_none()).bind(cutoff).execute(&mut *transaction).await?;
             sqlx::query("DELETE FROM identity_enrichments WHERE installation_id=$1")
                 .bind(installation)
                 .execute(&mut *transaction)

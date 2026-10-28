@@ -55,6 +55,7 @@ fn retained_ai(
             && !observation.service.ai_request
             && observation.agent.key.is_none()
             && observation.mcp.is_none()
+            && observation.software.is_none()
         {
             continue;
         }
@@ -93,6 +94,7 @@ fn retained_ai(
             && entry.is_none()
             && !observation.service.ai_request
             && observation.mcp.is_none()
+            && observation.software.is_none()
         {
             continue;
         }
@@ -140,11 +142,6 @@ pub(super) async fn append_ai(
     observations: &[Observation],
     digest: &str,
 ) -> Result<(), ApiError> {
-    state
-        .postgres
-        .record_identity_observations(observations)
-        .await
-        .map_err(ApiError::dependency)?;
     state
         .observations
         .record_coverage(observations)
@@ -199,6 +196,11 @@ pub(super) async fn append_ai(
             false,
             Some((Utc::now() - chrono::Duration::minutes(30)).timestamp_millis()),
         )
+        .await
+        .map_err(ApiError::dependency)?;
+    state
+        .postgres
+        .record_identity_observations(observations)
         .await
         .map_err(ApiError::dependency)
 }
@@ -278,6 +280,7 @@ pub(super) async fn inventory(
     let models = models?;
     let review_rows = estate_reviews(&state, &records).await?;
     let mcp_rules = crate::mcp::rules(&state).await?;
+    let software_contexts = software_inventory_contexts(&state, &records).await?;
     let records = records
         .into_iter()
         .map(|mut record| {
@@ -356,7 +359,12 @@ pub(super) async fn inventory(
             {
                 sanctioned = decision.sanctioned;
             }
+            let software_context = software_contexts.get(&record.id);
+            if let Some(context) = software_context {
+                record.detail.state = Some(context.state.clone());
+            }
             let mut value = serde_json::to_value(record).map_err(ApiError::dependency)?;
+            value["software_context"] = serde_json::json!(software_context);
             value["sanctioned"] = serde_json::json!(sanctioned);
             value["flagged"] = serde_json::json!(review.is_some_and(|r| r.1));
             value["review_sanctioned"] = serde_json::json!(review.and_then(|r| r.0));
@@ -372,6 +380,64 @@ pub(super) async fn inventory(
         "limits": ["Network-only evidence cannot identify a local agent or stdio MCP server.", "Configured agents and MCP configuration files prove declared inventory, not execution.", "Identity comes from source metadata; Tally does not attribute users by IP alone.", "Devices include reported source addresses. An IP can be shared or belong to a proxy; it does not prove a unique device.", "Inventory survives AI log retention. Historical finding attribution does not prove request-level user/device co-occurrence."]
     } }),
     ))
+}
+
+async fn software_inventory_contexts(
+    state: &AppState,
+    records: &[tally_observation_buffer::estate::EstateRecord],
+) -> Result<
+    std::collections::BTreeMap<uuid::Uuid, tally_store_postgres::software::SoftwareContext>,
+    ApiError,
+> {
+    let mut contexts = std::collections::BTreeMap::new();
+    let as_of = Utc::now();
+    let installation = state
+        .postgres
+        .get_or_create_installation_identity()
+        .await
+        .map_err(ApiError::dependency)?
+        .installation_id;
+    for chunk in records.chunks(8) {
+        let mut tasks = tokio::task::JoinSet::new();
+        for record in chunk
+            .iter()
+            .filter(|r| r.record_type == "node" && r.detail.kind == "software")
+        {
+            let state = state.clone();
+            let record = record.clone();
+            tasks.spawn(async move {
+                let detail = &record.detail;
+                let (Some(app), Some(device), Some(scope)) = (
+                    &detail.software,
+                    &detail.software_device_key,
+                    &detail.software_source_scope,
+                ) else {
+                    return Ok(None);
+                };
+                let context = state
+                    .postgres
+                    .software_subject_context(
+                        tally_store_postgres::software::SoftwareSubject {
+                            installation_id: installation,
+                            connector_id: detail.connector_id,
+                            scope,
+                            device,
+                            app,
+                        },
+                        as_of,
+                    )
+                    .await
+                    .map_err(ApiError::dependency)?;
+                Ok::<_, ApiError>(Some((record.id, context)))
+            });
+        }
+        while let Some(result) = tasks.join_next().await {
+            if let Some((id, context)) = result.map_err(ApiError::dependency)?? {
+                contexts.insert(id, context);
+            }
+        }
+    }
+    Ok(contexts)
 }
 
 type ReviewMap = std::collections::BTreeMap<uuid::Uuid, (Option<bool>, bool)>;

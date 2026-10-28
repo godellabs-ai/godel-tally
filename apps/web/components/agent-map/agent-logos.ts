@@ -3,7 +3,7 @@ import { destinationLogo, serviceLogo } from "../../lib/service-logos";
 
 export function agentLogo(node: AgentNode): string | undefined {
   if (node.kind === "destination") return destinationLogo(node.label);
-  if (!["agent", "mcp", "surface", "client", "process", "workload"].includes(node.kind)) return undefined;
+  if (!["agent", "software", "mcp", "surface", "client", "process", "workload"].includes(node.kind)) return undefined;
   const direct = node.kind !== "workload" ? serviceLogo(node.label) : undefined;
   if (direct) return direct;
   if (!["agent", "workload"].includes(node.kind) || !node.paths.length) return undefined;
@@ -16,4 +16,4 @@ export function agentLogo(node: AgentNode): string | undefined {
   });
   return candidates.every(value => value && value === candidates[0]) ? candidates[0] : undefined;
 }
-export const nodeColors = { organisation: "#6366f1", surface: "#059669", person: "#7057d9", identity: "#7057d9", device: "#64748b", workload: "#1687c8", agent: "#0c9b8e", client: "#64748b", process: "#64748b", unknown: "#64748b", mcp: "#1687c8", tool: "#0c9b8e", destination: "#1687c8" };
+export const nodeColors = { organisation: "#6366f1", surface: "#059669", person: "#7057d9", identity: "#7057d9", device: "#64748b", workload: "#1687c8", agent: "#0c9b8e", software: "#7057d9", client: "#64748b", process: "#64748b", unknown: "#64748b", mcp: "#1687c8", tool: "#0c9b8e", destination: "#1687c8" };

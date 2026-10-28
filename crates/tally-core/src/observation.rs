@@ -42,6 +42,8 @@ pub struct Observation {
     pub inventory: InventoryObservation,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mcp: Option<crate::McpObservation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub software: Option<crate::SoftwareObservation>,
     pub source: EvidenceReceipt,
 }
 
@@ -73,6 +75,7 @@ impl Observation {
             process: ProcessObservation::default(),
             inventory: InventoryObservation::default(),
             mcp: None,
+            software: None,
             source,
         }
     }
@@ -96,6 +99,8 @@ pub enum ObservationKind {
     HttpMetadata,
     NetworkFlow,
     NetworkMapping,
+    /// Source-reported installed software; never an inference or process event.
+    SoftwareInventory,
     ScanFingerprint,
     CloudResource,
     CloudUsage,

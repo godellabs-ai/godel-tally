@@ -5,6 +5,19 @@ const { agentPaths, agentStats, agentTree, flattenAgentTree, searchAgentPaths, l
 const base = { observation_id:'event-1', kind:'http_metadata', observed_at:'2026-10-26T01:00:00Z', received_at:'2026-10-26T01:00:01Z', connector:{instance_id:'edr',connector_type:'defender'}, actor:{hostname:'macbook', source_ip:'10.0.0.2', device_key:'native-device', identity:{email:'alice@example.test'}}, inventory:{device_key_kind:'source_native',user_role:'process_account'}, agent:{name:'Claude Code',key:'claude-code'}, process:{executable:'claude'}, destination:{host:'api.anthropic.com'}, service:{ai_request:true} };
 const context = { source_user_id:'canonical-user', device:{device_id:'canonical-device',hostname:'macbook',status:'correlated',reason:'Stable directory identity',evidence:['mdm-event'],rule:'v1'},related_users:[],request_actor_inferred:false };
 const data = (items, identities = {}) => ({items, identities, findings:[], sources:[]});
+test('software is installed evidence with a scoped device and an associated owner, never an agent or request', () => {
+ const event={...base,kind:'software_inventory',actor:{hostname:'macbook',device_key:'native-device'},inventory:{device_key_kind:'source_native'},process:undefined,agent:undefined,destination:undefined,service:{},software:{key:'software-key',name:'Cursor',version:'1.0',source_id:'app-1',signature_id:'cursor',signature_version:'2026-10-28.1',match_basis:'application_name',reported_at:null}};
+ const owner={user_id:'owner',role:'associated_user',identity:{email:'owner@example.test'},valid_from:base.observed_at,observation_id:'mdm',connector_instance_id:'intune'};
+ const response={...data([event],{'event-1':{...context,related_users:[owner]}}),software_states:{'event-1':{state:'no_longer_reported',collection_status:'complete'}}};
+ const paths=agentPaths(response), path=paths[0];
+ assert.equal(path.deviceId,'canonical-device');
+ assert.equal(path.nodes.find(n=>n.kind==='software').label,'Cursor');
+ assert.match(path.nodes.find(n=>n.kind==='software').hint,/No longer reported/);
+ assert.equal(path.nodes.find(n=>n.kind==='person').associated,true);
+ assert.equal(path.row.event.actor.identity,undefined);
+ assert.equal(agentStats(paths).agents,0);
+ assert.equal(path.nodes.some(n=>['agent','process','unknown','mcp','destination'].includes(n.kind)),false);
+});
 test('cross-connector resource identity fills a missing Cloud or SaaS identity with labelled evidence', () => {
  const candidate={identity:{subject_key:'role-id',source_subject:'runtime-role',authority:'cloud_iam'},role:'cloud_principal',connector_instance_id:'inventory',observation_id:'other-page',connector:{instance_id:'inventory',connector_type:'aws'},observed_at:base.observed_at};
  const resource={status:'correlated',candidates:[candidate],request_actor_inferred:false};

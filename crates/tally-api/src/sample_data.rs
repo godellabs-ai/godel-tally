@@ -118,7 +118,7 @@ fn sample_descriptors() -> Vec<ConnectorDescriptor> {
     descriptors
 }
 
-const KINDS: [ObservationKind; 11] = [
+const KINDS: [ObservationKind; 12] = [
     ObservationKind::AgentActivity,
     ObservationKind::DnsQuery,
     ObservationKind::HttpMetadata,
@@ -130,6 +130,7 @@ const KINDS: [ObservationKind; 11] = [
     ObservationKind::KubernetesResource,
     ObservationKind::RegistryPull,
     ObservationKind::ConnectorHealth,
+    ObservationKind::SoftwareInventory,
 ];
 const CATEGORIES: [&str; 4] = [
     "AI platforms",
@@ -277,7 +278,46 @@ fn mcp_sample_observations(
     Some(observations)
 }
 
-#[allow(clippy::too_many_lines)] // The manifest is deliberately assembled together for auditable ownership.
+fn mdm_sample_observations(
+    plan: &SamplePlan,
+    installation: Uuid,
+    descriptor: &ConnectorDescriptor,
+    connector: Uuid,
+) -> Option<Vec<Observation>> {
+    use tally_connectors::{Cursor, MdmProvider, PseudonymizationKey, VendorImportConfig};
+    let provider = match descriptor.connector_type.as_str() {
+        "intune_inventory_v1" => MdmProvider::Intune,
+        "iru_inventory_v1" => MdmProvider::Iru,
+        "jamf_inventory_v1" => MdmProvider::Jamf,
+        "addigy_inventory_v1" => MdmProvider::Addigy,
+        _ => return None,
+    };
+    let ns = format!("sample.{}", plan.dataset_id.simple());
+    let key = Sha256::digest(plan.dataset_id.as_bytes());
+    let config = VendorImportConfig {
+        installation_id: installation,
+        connector_instance_id: connector,
+        implementation_version: descriptor.implementation_version.clone(),
+        source_lineage_id: Some(ns.clone()),
+        received_at: plan.created_at,
+        checkpoint: Cursor("evaluation".into()),
+        pseudonymization_key: PseudonymizationKey::new(&key).expect("digest key"),
+    };
+    let input = serde_json::to_vec(&serde_json::json!({
+        "provider":provider,"tenant":ns,"observed_at":plan.created_at,
+        "devices":[{"id":"laptop-one","hostname":format!("alex-laptop.{ns}"),
+            "users":[{"id":"alex","email":format!("alex@{ns}.example"),"role":"assigned_owner"}],
+            "software":{"status":"complete","examined":1,"applications":[{"id":"cursor-app","name":"Cursor","version":"1.0"}]}}]
+    })).expect("sample inventory serializes");
+    Some(
+        tally_connectors::import_mdm_json(&input, provider, &config)
+            .expect("checked MDM fixture")
+            .batch
+            .observations,
+    )
+}
+
+#[allow(clippy::too_many_lines)] // Keep the coherent evaluation dataset and its owned rows together.
 fn build_plan(installation: Uuid, created_at: DateTime<Utc>) -> SamplePlan {
     let mut plan = SamplePlan {
         dataset_id: Uuid::now_v7(),
@@ -329,6 +369,7 @@ fn build_plan(installation: Uuid, created_at: DateTime<Utc>) -> SamplePlan {
             "batch_digest":digest,"observation_count":3,"checkpoint":timestamp.timestamp().to_string(),"status":"completed","accepted_at":timestamp,"completed_at":timestamp}));
         if let Some(observations) =
             mcp_sample_observations(&plan, installation, &descriptor, connector)
+                .or_else(|| mdm_sample_observations(&plan, installation, &descriptor, connector))
         {
             plan.observations.extend(observations);
             continue;
@@ -383,32 +424,6 @@ fn build_plan(installation: Uuid, created_at: DateTime<Utc>) -> SamplePlan {
             );
             o.observation_id = observation_id;
             o.received_at = at;
-            if [
-                "iru_inventory_v1",
-                "addigy_inventory_v1",
-                "intune_inventory_v1",
-                "jamf_inventory_v1",
-            ]
-            .contains(&descriptor.connector_type.as_str())
-            {
-                o.kind = ObservationKind::NetworkMapping;
-                o.actor.hostname = Some(host_name.clone());
-                o.actor.device_key = Some(format!("{ns}.inventory-device.{key}"));
-                o.inventory.os = Some("Evaluation device OS".into());
-                o.inventory.user_role = Some(tally_core::IdentityRole::AssignedOwner);
-                o.actor.identity = Some(IdentityObservation {
-                    subject_key: format!("{ns}.inventory-user.{person_index}"),
-                    email: Some(email.clone()),
-                    source_subject: None,
-                    source_subject_kind: None,
-                    authority: Some(IdentityAuthority::LocalOperator),
-                    directory_key: None,
-                    application_key: None,
-                    display_label: None,
-                });
-                plan.observations.push(o);
-                continue;
-            }
             if let Some(platform) = hosted_agent_platform(&descriptor.connector_type) {
                 o.service.vendor_application_id = Some(format!("{ns}.{provider_index}"));
                 o.service.declared_model_id = Some(model_key);
@@ -879,11 +894,12 @@ pub(crate) async fn add(
             insert_records(&mut transaction, table, rows).await?;
         }
     }
-    state
-        .postgres
-        .record_identity_observations(&plan.observations)
-        .await
-        .map_err(ApiError::dependency)?;
+    tally_store_postgres::PostgresStore::record_inventory_in_transaction(
+        &mut transaction,
+        &plan.observations,
+    )
+    .await
+    .map_err(ApiError::dependency)?;
     sqlx::query("UPDATE tally_sample_workspace SET state='ready' WHERE installation_id=$1")
         .bind(installation)
         .execute(&mut *transaction)
@@ -1174,13 +1190,16 @@ mod tests {
         assert!(plan.rows["findings"].len() < plan.observations.len());
         for o in &plan.observations {
             if o.connector.connector_type.ends_with("_inventory_v1")
-                && o.kind == ObservationKind::NetworkMapping
+                && matches!(
+                    o.kind,
+                    ObservationKind::NetworkMapping | ObservationKind::SoftwareInventory
+                )
                 && o.service.vendor_application_id.is_none()
             {
                 assert!(o.agent.name.is_none());
                 assert!(!o.service.ai_request);
                 assert!(o.service.declared_model_id.is_none());
-                assert!(o.actor.device_key.is_some());
+                assert!(o.actor.device_key.is_some() || o.inventory.complete_source_snapshot);
                 continue;
             }
 
