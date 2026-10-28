@@ -259,16 +259,24 @@ mod tests {
     }
 
     async fn set(state: &AppState, tool: Option<&str>, value: Option<bool>) {
-        let _ = update(
-            State(state.clone()),
-            Json(McpDecisionRequest {
-                server_keys: vec!["mcp.context7".into()],
-                tool_name: tool.map(str::to_owned),
-                sanctioned: value,
-            }),
-        )
-        .await
-        .unwrap();
+        use tower::ServiceExt;
+        let response = crate::router(state.clone())
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/tally/registry/mcp/sanctions")
+                    .header("content-type", "application/json")
+                    .body(axum::body::Body::from(
+                        serde_json::json!({
+                            "server_keys":["mcp.context7"], "tool_name":tool, "sanctioned":value
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
     }
     async fn count(state: &AppState, status: &str) -> u64 {
         let query = serde_json::from_value(serde_json::json!({"status":status})).unwrap();

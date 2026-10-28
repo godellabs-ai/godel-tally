@@ -1,3 +1,5 @@
+import { eventLabel, type EventObservation, type SoftwareContext } from "./event-stream";
+
 export interface EstateRecord {
   id: string;
   record_type: "node" | "edge";
@@ -16,6 +18,7 @@ export interface EstateRecord {
     model_providers?: string[] | null; evidence_sources?: string[] | null;
     additional_source_ips?: string[] | null;
     mcp_server_key?: string | null; mcp_tool_name?: string | null; mcp_evidence?: string | null;
+    software?: EventObservation["software"] | null;
   };
   sanctioned?: boolean | null;
   flagged?: boolean;
@@ -29,6 +32,7 @@ export interface EstateRecord {
   teams?: Array<{ id: string; name: string; source: string }>;
   /** Source identity IDs folded into one person for graph and inventory presentation. */
   identityRecordIds?: string[];
+  software_context?: SoftwareContext | null;
 
 }
 
@@ -56,11 +60,17 @@ export function formatBytes(value: number) {
   const index = value > 0 ? Math.min(4, Math.floor(Math.log(value) / Math.log(1024))) : 0;
   return `${(value / 1024 ** index).toLocaleString(undefined, { maximumFractionDigits: index ? 1 : 0 })} ${units[index]}`;
 }
-export function entityStatus(record: EstateRecord) { return record.sanctioned === true ? "Sanctioned" : record.sanctioned === false ? "Unsanctioned" : "Unreviewed"; }
+export function entityStatus(record: EstateRecord) {
+  if (record.detail.kind === "software") {
+    const state = record.software_context?.state ?? record.detail.state;
+    return state ? eventLabel(state) : "Installation evidence";
+  }
+  return record.sanctioned === true ? "Sanctioned" : record.sanctioned === false ? "Unsanctioned" : "Unreviewed";
+}
 export type EstateReviewAction = "sanction" | "unsanction" | "clear_sanction" | "flag" | "clear_flag";
 /** Which review decisions this record accepts. Host-managed and identity-like records can only be flagged. */
 export function estateReviewOptions(record: EstateRecord) {
-  const sanction = !record.decision_managed && (["agent", "workflow", "mcp_server", "mcp_tool", "mcp_config", "endpoint", "workload"].includes(record.detail.kind) || Boolean(record.registry_id));
+  const sanction = record.detail.kind !== "software" && !record.decision_managed && (["agent", "workflow", "mcp_server", "mcp_tool", "mcp_config", "endpoint", "workload"].includes(record.detail.kind) || Boolean(record.registry_id));
   return { sanction, clear: sanction && !record.registry_id && record.review_sanctioned != null };
 }
-export function entityKind(kind: string) { return ({ data_category: "Data category", data_source: "Data source", identity: "Identity", device: "Device", agent: "AI agent", mcp_server: "MCP server", mcp_config: "MCP configuration", endpoint: "Endpoint", provider: "Provider", model: "Model", workload: "Workload", workflow: "AI workflow" } as Record<string,string>)[kind] ?? kind; }
+export function entityKind(kind: string) { return ({ software: "Installed software", data_category: "Data category", data_source: "Data source", identity: "Identity", device: "Device", agent: "AI agent", mcp_server: "MCP server", mcp_config: "MCP configuration", endpoint: "Endpoint", provider: "Provider", model: "Model", workload: "Workload", workflow: "AI workflow" } as Record<string,string>)[kind] ?? kind; }

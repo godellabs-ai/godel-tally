@@ -295,6 +295,8 @@ pub fn embedded_registry() -> anyhow::Result<(RegistryBundle, RegistryManifest)>
 /// Tally routes without process-level CORS or tracing layers.
 ///
 /// Embedding products mount this router inside their own authentication and middleware stack.
+/// MCP registry administration belongs to the host. Standalone Tally adds its own MCP registry
+/// in [`router`]; exposing it here would collide with Gate's existing registry and decision store.
 pub fn routes(state: AppState) -> Router {
     const MAX_IMPORT_REQUEST_BYTES: usize = MAX_IMPORT_BYTES * 2 + 65_536;
     Router::new()
@@ -313,8 +315,6 @@ pub fn routes(state: AppState) -> Router {
             post(estate::review::update),
         )
         .route("/api/v1/tally/registry/providers", get(registry_providers))
-        .route("/api/v1/tally/registry/mcp", get(mcp::registry))
-        .route("/api/v1/tally/registry/mcp/sanctions", post(mcp::update))
         .route(
             "/api/v1/tally/registry/provider-domains",
             get(registry_provider_domains),
@@ -386,7 +386,13 @@ pub fn routes(state: AppState) -> Router {
 
 /// Standalone Tally router, served through the console's same-origin API proxy.
 pub fn router(state: AppState) -> Router {
-    routes(state).layer(TraceLayer::new_for_http())
+    let mcp_registry = Router::new()
+        .route("/api/v1/tally/registry/mcp", get(mcp::registry))
+        .route("/api/v1/tally/registry/mcp/sanctions", post(mcp::update))
+        .with_state(state.clone());
+    routes(state)
+        .merge(mcp_registry)
+        .layer(TraceLayer::new_for_http())
 }
 
 #[utoipa::path(
@@ -9908,6 +9914,9 @@ fn safe_managed_origin(value: &str) -> bool {
             && matches!(url.path(), "" | "/")
     })
 }
+
+#[cfg(test)]
+mod router_tests;
 
 #[cfg(test)]
 mod tests {

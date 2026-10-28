@@ -166,3 +166,9 @@ real collector payload and submits it using normal collector authentication. The
 browser registers the first account, reads those persisted events without API
 mocks, and verifies installed/denied/no-longer-reported states in the map/drawer.
 This tests the entire local path; the upstream vendor is still a fixture.
+
+## Gate embedding
+
+The same collector and evidence pipeline are consumed by Gate. Compatibility checks,
+shared UI behavior and runnable host fixtures are documented in
+[Gate embedding](gate-embedding.md). All feature implementation remains in Tally.

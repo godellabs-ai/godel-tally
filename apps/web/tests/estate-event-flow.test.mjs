@@ -6,6 +6,22 @@ import { sourceModule } from "./source-module.mjs";
 const record = (id, kind, platform = null) => ({ id, record_type: "node", first_seen: 1, last_seen: 2, detail: { kind, name: id, platform, connector_type: "godel_gate_runtime" } });
 const { connectorEventFlow, combineEventFlows, findingsEventFlow } = sourceModule("lib/estate-event-flow.ts");
 
+test("embedded software inventory preserves lifecycle without authorization or execution paths", () => {
+  const { entityStatus, entityKind, estateReviewOptions } = sourceModule("lib/estate.ts");
+  const software = { ...record("Cursor", "software"), sanctioned: true, registry_id: "unexpected-stale-overlay", detail: { ...record("Cursor", "software").detail, connector_type: "intune_inventory_v1" } };
+  assert.equal(entityKind("software"), "Installed software");
+  assert.equal(entityStatus(software), "Installation evidence");
+  assert.deepEqual(estateReviewOptions(software), { sanction: false, clear: false });
+  for (const [state, label] of [["reported_installed", "Reported installed"], ["no_longer_reported", "No longer reported"], ["stale", "Stale inventory"], ["source_disabled", "Source disabled"]]) {
+    assert.equal(entityStatus({ ...software, software_context: { state } }), label);
+  }
+  const device = record("device", "device");
+  const edge = { ...record("installed", "installed"), record_type: "edge", detail: { kind: "installed", source: device.id, target: software.id, connector_type: "intune_inventory_v1" } };
+  const flow = connectorEventFlow([device, software], [edge]);
+  assert.deepEqual(flow.paths, [], "software must not synthesize a runtime, actor, authorization or tool path");
+  assert.equal(flow.events, 0);
+});
+
 test("overview routes every finding status through its AI application without model/source nodes", () => {
   const finding = status => ({ finding_id: status, status, provider: { name: "Provider" }, model: { name: "Model" }, users: [] });
   const data = { sanctioned: [finding("sanctioned")], unsanctioned: [finding("unsanctioned")], authorization_queue: [finding("authorization_queue")] };

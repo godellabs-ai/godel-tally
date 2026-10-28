@@ -1,0 +1,133 @@
+# Gate compatibility for Tally enhancements
+
+Implementation belongs in **Tally**, on `enhancements` based on `mcp`. Gate is an
+embedding consumer and a reference for reusable implementations. An isolated Gate
+checkout is used for compatibility checks; it is not the implementation repository.
+Do not update Gate's published submodule pointer as part of these checks.
+
+## Contracts to preserve
+
+- Dependencies point from Gate to Tally. Reuse suitable Gate code by adapting it
+  into Tally; never add a dependency on Gate IAM, its runtime or its endpoint agents.
+- Gate's worker calls `tally_collector::run_due_connector_jobs`. Fetching,
+  normalization, encrypted credentials, admission and connector state stay in Tally.
+- Gate and Tally share the host PostgreSQL pool. Run Tally migrations before Gate
+  migrations, and preserve both migration ledgers. Do not create a second directory:
+  Gate supplies `ggate_tally_identity::store` and its authoritative directory lookup.
+- Gate mounts `tally_api::routes` behind its own authentication and RBAC. Gate owns
+  its existing MCP registry routes and decision tables. Standalone Tally uses
+  `tally_api::router`, which additionally mounts Tally's MCP registry routes.
+  Registering the MCP registry GET handler in both routers causes an Axum startup
+  panic. Mounting a second sanctions endpoint would also introduce two decision
+  authorities in the host.
+- Shared UI components resolve `@/components/ui/*` and `@/lib/utils` from the host.
+  Test with Gate's actual React/Next versions as well as standalone Tally's versions.
+- Installation evidence remains distinct from request actors, usage and sanctions.
+  Gate's shared discovery table shows software lifecycle and collection freshness;
+  software alone does not synthesize a runtime event-flow path.
+
+## Reproduce the checks
+
+Use a disposable Gate checkout with its submodules initialized and the intended
+Tally revision checked out under `plugins/godel-tally`. Record both commit hashes
+and any local Tally diff. Install the Gate web lockfile dependencies with `npm ci`
+in `console/ggate-web`. No Docker image build is required.
+
+From the Gate root:
+
+```sh
+make -C plugins/godel-tally registry-build
+cargo check -p ggate-api --features postgres -p ggate-worker --all-targets
+# Fresh checkouts need Next's generated image/route declarations before tsc.
+(cd console/ggate-web && npm exec -- next typegen)
+make static-checks-console-web
+npm --prefix console/ggate-web run build
+```
+
+`next build` deliberately skips TypeScript validation in Gate; a successful build
+does not replace the separate type check. Gate's existing lint warnings should be
+reported separately from errors.
+
+The following fixture is tracked in Tally but compiled inside Gate so it exercises
+the actual host API, permissions, directory adapter and migration runners. Copy it
+only into the disposable checkout, without overwriting an existing file:
+
+```sh
+cp -n plugins/godel-tally/tests/embedding/gate_software.rs \
+  console/ggate-worker/tests/tally_enhancements_software.rs
+# Set GGATE_MIGRATION_TEST_POSTGRES to a disposable PostgreSQL URL first.
+cargo test -p ggate-worker --test directory_profiles --test tally_identity \
+  --test tally_enhancements_software -- --ignored --test-threads=1
+cargo test -p ggate-worker --test seed_estate
+cargo test -p ggate-api --features postgres --lib tally_
+```
+
+The database tests create and remove unique schemas. The software test admits MDM
+snapshots through Gate's real protected router, checks denied/read/write access,
+replay, source removal and failure, directory ownership, and no usage attribution.
+It injects Gate's authenticated `AuthUser` boundary; it does not exercise SSO login.
+Its observation buffer is in memory and its inventory/identity persistence is real
+PostgreSQL. Standalone PostgreSQL/ClickHouse acceptance remains a separate check.
+
+For browser verification, copy the API-fixture test into the same disposable host:
+
+```sh
+cp -n plugins/godel-tally/tests/embedding/gate-software.spec.ts \
+  console/ggate-web/tests/e2e/tally-enhancements-software.spec.ts
+cd console/ggate-web
+npm exec -- playwright install chromium --only-shell
+# In another terminal, from this directory:
+# npm exec -- next start -H 127.0.0.1 -p 18054
+CI=1 GGATE_WEB_URL=http://127.0.0.1:18054 npm exec -- playwright test \
+  tests/e2e/tally-enhancements-software.spec.ts --retries=0
+```
+
+This browser check uses Gate's production UI with explicit API fixtures. It checks
+software lifecycle, status filtering, collection failures, metadata, absent
+sanction controls and no invented runtime flow. Do not describe it as live vendor
+collection or as a browser connected to the database test.
+
+Remove the copied test files after the check. Neither the Gate checkout nor a Gate
+submodule-pointer update needs to be committed to develop these features in Tally.
+
+## Reuse reference
+
+Reviewed Gate `94703230605055c5cef29dc95ed709c052752a9e`:
+
+- `console/ggate-worker/src/tasks.rs`: scheduling of Tally's shared collector.
+- `shared/ggate-tally-identity`: exact, tenant-bound directory profile lookup.
+- `shared/ggate-core/src/services.rs`: domain matching and boundary/lookalike tests.
+- `shared/ggate-mcp` and `shared/ggate-tally-mcp`: protocol and identity helpers.
+
+The Entra, Google and OIDC modules under Gate's IAM package implement console SSO.
+They do not implement bulk OAuth application/grant inventory. P0-B collectors
+still belong in Tally under the approved typed OAuth evidence design.
+
+## Verification on 28 October 2026
+
+Against that Gate revision with the Tally compatibility changes in this branch:
+
+- Gate API/worker `cargo check --all-targets`: passed.
+- Gate PostgreSQL directory-profile, populated identity-upgrade and software-host
+  acceptance tests: three passed. The software test also verifies Gate's MCP
+  registry response and absence of a competing Tally sanctions endpoint.
+- Gate demo connector normalization: one passed. Focused Gate API/RBAC/MCP tests:
+  three passed.
+- Gate web lint: zero errors, 67 existing warnings. Type checking after Next type
+  generation and production build: passed.
+- New Gate software browser fixture: one passed.
+- Unmodified Gate overview/MCP browser suite: **21 passed, two failed** because
+  selectors still expect `Review`. The `mcp` base already displays `Authorization
+  Queue`. Both failing interactions passed after changing only those two test
+  selectors in the disposable checkout; the original test file was then restored.
+  Update those selectors when Gate adopts the new Tally revision. This is not an
+  unmodified 23-test pass.
+- Standalone Tally API unit tests: 72 passed, seven ignored; the separately executed
+  MCP PostgreSQL governance lifecycle test passed through the standalone HTTP router.
+  Strict API Clippy and formatting passed.
+- Standalone UI: 59 unit tests, types and production build passed; lint had zero
+  errors and the two existing image warnings.
+
+No live MDM tenant, full SSO login, deployment image or live Gate cutover was tested.
+The existing P0-A PostgreSQL/ClickHouse and collector-to-browser acceptance is
+recorded separately in issue #6.
