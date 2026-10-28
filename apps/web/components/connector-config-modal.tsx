@@ -73,6 +73,11 @@ export type ConnectorSchema = ConnectorDefinition & {
 };
 
 export const CONNECTOR_SCHEMAS: Record<ConnectorSchemaId, ConnectorSchema> = {
+  aws_agentcore_inventory: { ...getConnectorDefinitionBySchemaId("aws_agentcore_inventory"), source_kind: "aws_agentcore_inventory",
+    permissions: ["bedrock-agentcore:ListAgentRuntimes in the selected commercial AWS region. STS GetCallerIdentity verifies the account before every page.", "Use the collector's AWS credential chain or encrypted access keys. Temporary keys also require their session token. Tally only lists runtime metadata; it does not invoke agents, read images/configuration secrets or scan endpoints."],
+    authentication: { credentialFields: ["aws_access_key_id", "aws_secret_access_key", "aws_session_token", "clear_session_token"], credentialLabel: "Access keys", collectorIdentityLabel: "Collector IAM identity", collectorIdentityHelp: "Uses the AWS credential chain of the Tally collector, including workload or instance roles." },
+    fields: [{name:"account_id",label:"AWS Account ID",type:"text",placeholder:"123456789012"},{name:"region",label:"AWS Region",type:"text",defaultValue:"us-east-1"},{name:"aws_access_key_id",label:"Access Key ID",type:"secret"},{name:"aws_secret_access_key",label:"Secret Access Key",type:"secret"},{name:"aws_session_token",label:"Session token",type:"secret",optional:true,help:"Required with temporary access keys. Leave blank to retain the saved token, or select Clear saved session token below."},{name:"clear_session_token",label:"Clear saved session token",type:"boolean",defaultValue:"false"}]
+  },
   github_inventory: { ...getConnectorDefinitionBySchemaId("github_inventory"), source_kind: "github_inventory",
     permissions: ["GitHub.com organization owner context with a fine-grained token: Administration (read) for app installations. Optional Copilot seat collection also accepts GitHub Copilot Business (read).", "Provide the organization's stable numeric ID from GET /orgs/{organization}; it is checked during collection to prevent joining a renamed or recreated organization incorrectly. Repository contents and Copilot activity telemetry are not collected. Copilot's seat API is in public preview."],
     fields: [{name:"organization",label:"Organization login",type:"text",placeholder:"example-org"},{name:"tenant_id",label:"Numeric organization ID",type:"text",help:"The id field from GitHub's organization API, not the name or node_id."},{name:"api_token",label:"Read-only GitHub token",type:"secret"},{name:"collect_copilot_seats",label:"Collect billed Copilot seat assignments",type:"boolean",defaultValue:"false"}]
@@ -711,7 +716,7 @@ export function ConnectorConfigModal({
       const showCredentialFields = cloudAuthentication?.credentialFields.some(
         (fieldName) => existingConfiguration?.[fieldName] !== undefined
       );
-      setAuthenticationMode(showCredentialFields || credentialReentryRequired ? "credentials" : "collector_identity");
+      setAuthenticationMode(showCredentialFields || schema?.schemaId === "aws_agentcore_inventory" && existingConfiguration?.credential_mode === "access_keys" || credentialReentryRequired ? "credentials" : "collector_identity");
     }
   }, [open, schema, existingFriendlyName, existingConfiguration, existingConfigurationUnavailable, cloudAuthentication, credentialReentryRequired]);
 
@@ -781,6 +786,7 @@ export function ConnectorConfigModal({
       payload.connector_instance_id = existingConnectorId || savedConnectorIdRef.current;
     }
 
+    if (schema.schemaId === "aws_agentcore_inventory") payload.use_collector_identity = authenticationMode === "collector_identity";
     const result = await scheduleConnector(payload);
     if (result.ok) {
       savedConnectorIdRef.current = result.data.connector_instance_id;

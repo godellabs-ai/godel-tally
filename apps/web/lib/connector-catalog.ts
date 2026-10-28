@@ -7,6 +7,7 @@ export type ConnectorCategoryId =
 export type ConnectorSchemaId =
   | "teams_inventory"
   | "github_inventory"
+  | "aws_agentcore_inventory"
   | "generic_saas_inventory"
   | "entra_oauth"
   | "google_workspace_oauth"
@@ -77,6 +78,7 @@ export const CONNECTOR_CATEGORIES: ReadonlyArray<{
 ];
 
 export const CONNECTOR_CATALOG: readonly ConnectorDefinition[] = [
+  { schemaId: "aws_agentcore_inventory", title: "AWS AgentCore runtimes", vendorIdentifier: "aws", description: "Configured runtimes in one AWS account and region, with paged inventory and freshness. Configuration does not establish execution or MCP invocation.", category: "ai-platforms", connectorTypes: ["aws_agentcore_inventory_v1"] },
   { schemaId: "route53_resolver", title: "Route 53 Resolver logs", vendorIdentifier: "aws", description: "Discover AI destination queries from existing AWS Resolver logs. Cache hits are absent; DNS queries do not establish AI usage.", category: "internet-security", connectorTypes: ["aws_route53_resolver_v1"] },
   { schemaId: "github_inventory", title: "GitHub Apps & Copilot seats", vendorIdentifier: "github_copilot", description: "Installed AI app candidates and optional billed Copilot seat assignments in one GitHub.com organization. Inventory does not establish usage.", category: "ai-platforms", connectorTypes: ["github_inventory_v1"] },
   { schemaId: "teams_inventory", title: "Microsoft Teams app inventory", vendorIdentifier: "azure", description: "Installed AI application candidates in teams and optional personal user scopes. Installation does not establish usage.", category: "ai-platforms", connectorTypes: ["teams_inventory_v1"] },

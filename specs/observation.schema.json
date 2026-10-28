@@ -1992,6 +1992,7 @@
         "teams",
         "slack",
         "github",
+        "aws_agent_core",
         "generic"
       ]
     },

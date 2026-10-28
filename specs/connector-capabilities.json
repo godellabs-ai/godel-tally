@@ -1583,6 +1583,39 @@
       ],
       "live_smoke_prerequisite": "Authorized source metadata/tenant credentials and representative sanitized data; unavailable in this development environment",
       "compatibility": "GitHub.com REST 2026-03-10 only. Owner context/read-only organization permissions; optional Copilot API is public preview. Non-atomic pages check totals, scope and repeated AI members."
+    },
+    {
+      "catalog_id": "aws_agentcore_inventory",
+      "name": "AWS AgentCore runtimes",
+      "connector_types": [
+        "aws_agentcore_inventory_v1"
+      ],
+      "evidence_family": "inventory",
+      "boundary": "Installed AI app candidates and billed Copilot seats; no repository scanning or usage inferred from assignment.",
+      "source_contract": "https://docs.aws.amazon.com/bedrock-agentcore-control/latest/APIReference/API_ListAgentRuntimes.html",
+      "live_verification": "pending_customer_environment",
+      "transports_require_separate_verification": true,
+      "implementation": {
+        "collector": "apps/tally-collector/src/saas_paging/agentcore.rs",
+        "normalizer": "crates/tally-connectors/src/saas_inventory.rs",
+        "collection_tests": "apps/tally-collector/src/saas_paging/agentcore_tests.rs"
+      },
+      "fields": {
+        "user": "not collected; calling IAM principal is not a runtime actor or owner",
+        "device": "unavailable",
+        "process": "unavailable",
+        "agent": "configured runtime ARN, name, source update time; execution not implied",
+        "model": "not collected; runtime does not identify an exact model"
+      },
+      "client_hint": "unavailable",
+      "transports": [
+        {
+          "connector_type": "aws_agentcore_inventory_v1",
+          "status": "implemented; HTTP/PostgreSQL fixture verification; live customer verification unavailable"
+        }
+      ],
+      "live_smoke_prerequisite": "Authorized source metadata/tenant credentials and representative sanitized data; unavailable in this development environment",
+      "compatibility": "AWS commercial partition; one account/region per source. STS validates credential account on each acquired page. Signed POST ListAgentRuntimes with 100-record pages, bounded opaque continuation and durable admission. Incomplete runs preserve prior inventory; complete empty snapshots retire membership. Runtime readiness/version, endpoints, gateway targets, images and environment variables are not collected."
     }
   ],
   "additional_surfaces": [

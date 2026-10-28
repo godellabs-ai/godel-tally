@@ -1,4 +1,7 @@
 //! Resumable `SaaS` acquisition in the existing leased job and authenticated import pipeline.
+mod agentcore;
+#[cfg(test)]
+mod agentcore_tests;
 mod github;
 #[cfg(test)]
 mod github_tests;
@@ -42,11 +45,13 @@ struct RunCursor {
 enum SourceCursor {
     Teams(teams::TeamsCursor),
     GitHub(github::GitHubCursor),
+    AgentCore(agentcore::AgentCoreCursor),
 }
 impl SourceCursor {
     fn new(provider: Provider) -> Self {
         match provider {
             Provider::GitHub => Self::GitHub(github::GitHubCursor::default()),
+            Provider::AwsAgentCore => Self::AgentCore(agentcore::AgentCoreCursor::default()),
             _ => Self::Teams(teams::TeamsCursor::default()),
         }
     }
@@ -182,6 +187,7 @@ pub(crate) async fn prepare(
     let provider = match job.config_refs["provider"].as_str() {
         Some("teams") => Provider::Teams,
         Some("github") => Provider::GitHub,
+        Some("aws_agent_core") => Provider::AwsAgentCore,
         _ => return Err("saas_configuration_invalid"),
     };
     prepare_inner(store, credentials, client, job, provider, tenant)
@@ -203,7 +209,10 @@ async fn prepare_inner(
         "SaaS source type"
     );
     ensure!(
-        matches!(provider, Provider::Teams | Provider::GitHub),
+        matches!(
+            provider,
+            Provider::Teams | Provider::GitHub | Provider::AwsAgentCore
+        ),
         "SaaS provider mismatch"
     );
     let identity = store.get_or_create_installation_identity().await?;
@@ -304,6 +313,9 @@ async fn prepare_inner(
         match provider {
             Provider::Teams => teams::step(&mut session, credentials, client, job).await?,
             Provider::GitHub => github::step(&mut session, credentials, client, job).await?,
+            Provider::AwsAgentCore => {
+                agentcore::step(&mut session, credentials, client, job).await?;
+            }
             _ => anyhow::bail!("SaaS acquisition provider"),
         }
         if session.cursor.done && session.collection.status == SnapshotRunStatus::Running {
@@ -391,6 +403,7 @@ fn prepared(input: &[u8], provider: Provider, config: &VendorImportConfig) -> Re
         adapter: match provider {
             Provider::Teams => VendorAdapter::TeamsInventory,
             Provider::GitHub => VendorAdapter::GithubInventory,
+            Provider::AwsAgentCore => VendorAdapter::AwsAgentcoreInventory,
             _ => anyhow::bail!("SaaS acquisition provider"),
         },
         input: input.to_vec(),

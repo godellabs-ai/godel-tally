@@ -303,6 +303,7 @@ a particular running agent.
 The [connector catalog](apps/web/lib/connector-catalog.ts), [sanitized fixtures](testdata/connectors),
 the [continuous security telemetry guide](docs/security-telemetry.md),
 [Teams inventory](docs/teams-inventory.md), [GitHub inventory](docs/github-inventory.md),
+[AWS AgentCore runtime inventory](docs/agentcore-inventory.md),
 and [user guide](https://godel-labs.ai/docs/tally/inventory-and-findings) describe the implementations. Evaluation coverage demonstrates the
 data model; it does not certify a live integration with each vendor.
 

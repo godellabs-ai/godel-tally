@@ -22,6 +22,16 @@ async fn github_http_outbox_native_admission_and_restart() {
     )
     .await;
 }
+#[tokio::test]
+#[ignore = "requires authorized HTTPS preview, TALLY_AGENTCORE_E2E_SOURCE, TALLY_POSTGRES_URL and TALLY_SECRET_KEY"]
+async fn agentcore_http_outbox_native_admission_and_restart() {
+    native_admission(
+        Provider::AwsAgentCore,
+        "TALLY_AGENTCORE_E2E_SOURCE",
+        "AgentCore runtimes · synthetic preview",
+    )
+    .await;
+}
 #[allow(clippy::too_many_lines)] // Crash/replay the actual shared receipt boundary on every acquired page.
 async fn native_admission(provider: Provider, source_env: &str, label: &str) {
     let api = reqwest::Url::parse(&std::env::var("TALLY_RECEIVER_E2E_API_URL").unwrap()).unwrap();
@@ -61,15 +71,15 @@ async fn native_admission(provider: Provider, source_env: &str, label: &str) {
             let (origin, task) = super::github_tests::fixture("small").await;
             (origin, task, "12345", "github_inventory")
         }
+        Provider::AwsAgentCore => {
+            let (origin, task) = super::agentcore_tests::fixture("small").await;
+            (origin, task, "123456789012", "aws_agentcore_inventory")
+        }
         _ => panic!("native fixture provider"),
     };
     let lineage = format!(
         "saas:{}",
-        if provider == Provider::Teams {
-            "teams"
-        } else {
-            "github"
-        }
+        serde_json::to_value(provider).unwrap().as_str().unwrap()
     );
     let mut cursor = RunCursor::new(provider, tenant);
     let run_id = cursor.run_id;
@@ -126,6 +136,16 @@ async fn native_admission(provider: Provider, source_env: &str, label: &str) {
                 "example-org",
                 "fixture-token",
                 true,
+            )
+            .await
+            .unwrap(),
+            Provider::AwsAgentCore => agentcore::step_with_endpoints(
+                &mut session,
+                &client,
+                &super::agentcore_tests::credentials(),
+                "us-east-1",
+                &format!("{origin}/"),
+                &origin,
             )
             .await
             .unwrap(),
@@ -216,14 +236,28 @@ async fn native_admission(provider: Provider, source_env: &str, label: &str) {
         }
     }
     assert!(cursor.done);
-    assert!(cursor.sequence > 2);
+    assert!(
+        cursor.sequence
+            >= if provider == Provider::AwsAgentCore {
+                2
+            } else {
+                3
+            }
+    );
     let runs = store
         .saas_inventory_runs(identity.installation_id)
         .await
         .unwrap();
     let run = runs.iter().find(|r| r.run_id == run_id).unwrap();
     assert_eq!(run.status, "complete");
-    assert!(run.pages >= 2);
+    assert!(
+        run.pages
+            >= if provider == Provider::AwsAgentCore {
+                1
+            } else {
+                2
+            }
+    );
     assert_eq!(run.failed_scopes, 0);
     task.abort();
 }

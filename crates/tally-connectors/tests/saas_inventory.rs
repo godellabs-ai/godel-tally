@@ -201,3 +201,81 @@ fn github_application_aliases_are_exact_candidates_and_organizations_are_not_url
         assert!(!saas_inventory::valid_github_organization(org));
     }
 }
+
+#[test]
+fn agentcore_runtime_identity_stays_account_and_region_scoped() {
+    let mut input = fixture();
+    input["provider"] = json!("aws_agent_core");
+    input["tenant_id"] = json!("123456789012");
+    input["pages"][0]["dataset"] = json!("managed_agents");
+    input["pages"][0]["scope_id"] = json!("runtimes:us-east-1");
+    input["pages"][0]["records"] = json!([{"type":"managed_agent","id":"arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/Runtime_0-0123456789","name":"Runtime_0","app":{"id":"amazon_bedrock_agentcore","name":"Amazon Bedrock AgentCore","domains":[]},"kind":"agent_runtime","status":"configured","updated_at":"2026-10-01T10:00:00Z"}]);
+    let config = config();
+    let import = |v: &Value| {
+        saas_inventory::import_json(
+            &serde_json::to_vec(v).unwrap(),
+            SaasInventoryProvider::AwsAgentCore,
+            &config,
+        )
+    };
+    let out = import(&input).unwrap();
+    let record = out
+        .batch
+        .observations
+        .iter()
+        .find_map(|o| o.saas_inventory.as_ref().filter(|p| p.entity_key.is_some()))
+        .unwrap();
+    assert!(out.batch.observations.iter().all(|o| o.actor.is_empty()
+        && o.cloud.is_empty()
+        && o.mcp.is_none()
+        && !o.service.ai_request));
+    let mut second_source = config.clone();
+    second_source.connector_instance_id = Uuid::now_v7();
+    let same = saas_inventory::import_json(
+        &serde_json::to_vec(&input).unwrap(),
+        SaasInventoryProvider::AwsAgentCore,
+        &second_source,
+    )
+    .unwrap();
+    assert!(
+        same.batch
+            .observations
+            .iter()
+            .filter_map(|o| o.saas_inventory.as_ref())
+            .any(|p| p.entity_key == record.entity_key)
+    );
+    let mut foreign = input.clone();
+    foreign["tenant_id"] = json!("999999999999");
+    assert!(import(&foreign).is_err());
+    foreign["pages"][0]["records"][0]["id"] =
+        json!("arn:aws:bedrock-agentcore:us-east-1:999999999999:runtime/Runtime_0-0123456789");
+    let other = import(&foreign).unwrap();
+    assert!(
+        other
+            .batch
+            .observations
+            .iter()
+            .filter_map(|o| o.saas_inventory.as_ref())
+            .all(|p| p.entity_key != record.entity_key)
+    );
+    for field in ["configured_model", "kind", "status"] {
+        let mut invalid = input.clone();
+        invalid["pages"][0]["records"][0][field] = json!(if field == "configured_model" {
+            "gpt-5"
+        } else if field == "kind" {
+            "agent"
+        } else {
+            "installed"
+        });
+        assert!(import(&invalid).is_err());
+    }
+    for region in [
+        "us-east-1.evil",
+        "us-gov-west-1",
+        "cn-north-1",
+        "../us-east-1",
+        "us-east-0",
+    ] {
+        assert!(!saas_inventory::valid_agentcore_region(region));
+    }
+}

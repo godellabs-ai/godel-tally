@@ -237,3 +237,20 @@ validation fix, not that fix. The refreshed GitHub consumer checks include the f
 The issue evidence was corrected explicitly. The temporary host fixture is removed
 after each check. No Gate product deployment or published submodule pointer changed;
 full Gate SSO and live vendor access remain unverified.
+
+### AWS AgentCore runtime inventory
+
+The disposable Gate consumer was refreshed from a 610-file SHA-256 manifest of
+this Tally feature tree. The runtime/source manifest was compared with the current
+workspace before acceptance. API/worker all-target compilation, web lint/types and
+production build passed; Gate retains 67 existing web lint warnings. All three
+PostgreSQL host tests passed. The admission fixture includes AgentCore runtime
+snapshots, preserved host write/read permissions and capability catalog RBAC,
+neutral configuration evidence, and current membership without inferred usage.
+Existing directory and identity migration checks also passed.
+
+These checks use Gate's authenticated test boundary and its in-memory observation
+buffer with real PostgreSQL. Standalone native HTTPS/PostgreSQL/ClickHouse and
+public-browser acceptance are recorded separately in issue #6. No live AWS access,
+full Gate SSO or deployment image verification is claimed. The temporary worker
+fixture was removed, and no Gate deployment or published submodule pointer changed.

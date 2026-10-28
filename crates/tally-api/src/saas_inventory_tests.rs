@@ -257,3 +257,60 @@ fn github_schedule_scopes_identity_and_retains_only_sealed_token() {
         );
     }
 }
+
+#[test]
+fn agentcore_schedule_fixes_scope_and_switches_credential_modes_without_exposing_keys() {
+    let mut input = json!({"source_kind":"aws_agentcore_inventory","account_id":"123456789012","region":"us-east-1","use_collector_identity":false,"aws_access_key_id":"TALLYTESTACCESSKEY","aws_secret_access_key":"fixtureSigningSecretNotReal00000000000000","aws_session_token":"CANARY"});
+    let plan = connector_schedule_source_with_existing(
+        &serde_json::from_value(input.clone()).unwrap(),
+        None,
+    )
+    .unwrap();
+    assert_eq!(plan.descriptor.connector_type, "aws_agentcore_inventory_v1");
+    assert!(!plan.config_refs.to_string().contains("CANARY"));
+    let form = connector_form_configuration(&plan.config_refs, &plan.credentials);
+    assert_eq!(form["account_id"], "123456789012");
+    assert_eq!(form["region"], "us-east-1");
+    assert_eq!(form["credential_mode"], "access_keys");
+    assert!(!form.contains_key("aws_access_key_id") && !form.contains_key("aws_session_token"));
+    input["aws_access_key_id"] = json!("");
+    input["aws_secret_access_key"] = json!("");
+    input.as_object_mut().unwrap().remove("aws_session_token");
+    let saved = connector_schedule_source_with_existing(
+        &serde_json::from_value(input.clone()).unwrap(),
+        Some(&plan.credentials),
+    )
+    .unwrap();
+    assert_eq!(saved.credentials["aws_session_token"], "CANARY");
+    input["clear_session_token"] = json!(true);
+    let cleared = connector_schedule_source_with_existing(
+        &serde_json::from_value(input.clone()).unwrap(),
+        Some(&plan.credentials),
+    )
+    .unwrap();
+    assert!(!cleared.credentials.contains_key("aws_session_token"));
+    assert!(cleared.credentials.contains_key("aws_secret_access_key"));
+    input["use_collector_identity"] = json!(true);
+    let role = connector_schedule_source_with_existing(
+        &serde_json::from_value(input.clone()).unwrap(),
+        Some(&plan.credentials),
+    )
+    .unwrap();
+    assert_eq!(role.credentials.len(), 2);
+    for (key, value) in [
+        ("account_id", "999999999999"),
+        ("region", "eu-west-1"),
+        ("region", "us-gov-west-1"),
+        ("region", "us-east-1.attacker.invalid"),
+    ] {
+        let mut invalid = input.clone();
+        invalid[key] = json!(value);
+        assert!(
+            connector_schedule_source_with_existing(
+                &serde_json::from_value(invalid).unwrap(),
+                Some(&plan.credentials)
+            )
+            .is_err()
+        );
+    }
+}

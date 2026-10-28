@@ -2616,6 +2616,47 @@
           {
             "type": "object",
             "required": [
+              "account_id",
+              "region",
+              "use_collector_identity",
+              "source_kind"
+            ],
+            "properties": {
+              "account_id": {
+                "type": "string"
+              },
+              "aws_access_key_id": {
+                "type": "string"
+              },
+              "aws_secret_access_key": {
+                "type": "string"
+              },
+              "aws_session_token": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "clear_session_token": {
+                "type": "boolean"
+              },
+              "region": {
+                "type": "string"
+              },
+              "source_kind": {
+                "type": "string",
+                "enum": [
+                  "aws_agentcore_inventory"
+                ]
+              },
+              "use_collector_identity": {
+                "type": "boolean"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
               "organization",
               "tenant_id",
               "source_kind"
@@ -4569,6 +4610,7 @@
           "palo_alto",
           "teams_inventory",
           "github_inventory",
+          "aws_agentcore_inventory",
           "generic_saas_inventory",
           "route53_resolver",
           "generic_dns",
@@ -7126,6 +7168,7 @@
           "teams",
           "slack",
           "github",
+          "aws_agent_core",
           "generic"
         ]
       },

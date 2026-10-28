@@ -4011,6 +4011,89 @@ fn connector_schedule_source_with_existing(
                 identity_suffix: Some(credential_identity(&["google_workspace", customer_id])),
             })
         }
+        ConnectorScheduleSourceInput::AwsAgentcoreInventory {
+            account_id,
+            region,
+            use_collector_identity,
+            aws_access_key_id,
+            aws_secret_access_key,
+            aws_session_token,
+            clear_session_token,
+        } => {
+            if !tally_connectors::saas_inventory::valid_aws_account(account_id)
+                || !tally_connectors::saas_inventory::valid_agentcore_region(region)
+                || existing_credentials
+                    .and_then(|c| c.get("tenant_id"))
+                    .is_some_and(|v| v != account_id)
+                || existing_credentials
+                    .and_then(|c| c.get("region"))
+                    .is_some_and(|v| v != region)
+            {
+                return Err(schedule_invalid());
+            }
+            let mut credentials = credential_bundle([
+                ("tenant_id", account_id.as_str()),
+                ("region", region.as_str()),
+            ]);
+            if !use_collector_identity {
+                for (name, submitted) in [
+                    ("aws_access_key_id", aws_access_key_id),
+                    ("aws_secret_access_key", aws_secret_access_key),
+                ] {
+                    let value = retained_credential(submitted, existing_credentials, name)?;
+                    let valid = if name == "aws_access_key_id" {
+                        (16..=128).contains(&value.len())
+                            && value
+                                .bytes()
+                                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+                    } else {
+                        (16..=256).contains(&value.len())
+                            && value
+                                .bytes()
+                                .all(|b| b.is_ascii_alphanumeric() || b"/+=".contains(&b))
+                    };
+                    if !valid {
+                        return Err(schedule_invalid());
+                    }
+                    credentials.insert(name.into(), value);
+                }
+                if *clear_session_token && aws_session_token.as_ref().is_some_and(|v| !v.is_empty())
+                {
+                    return Err(schedule_invalid());
+                }
+                if let Some(value) = (!*clear_session_token)
+                    .then(|| {
+                        retained_optional_credential(
+                            aws_session_token.as_deref(),
+                            existing_credentials,
+                            "aws_session_token",
+                        )
+                    })
+                    .flatten()
+                {
+                    // Explicit empty session token clears a previous temporary credential.
+                    if !value.is_empty() {
+                        if !safe_credential_value(&value) || value.len() > 4096 {
+                            return Err(schedule_invalid());
+                        }
+                        credentials.insert("aws_session_token".into(), value);
+                    }
+                }
+            } else if !aws_access_key_id.is_empty()
+                || !aws_secret_access_key.is_empty()
+                || aws_session_token.as_ref().is_some_and(|v| !v.is_empty())
+            {
+                return Err(schedule_invalid());
+            }
+            Ok(ConnectorSchedulePlan {
+                descriptor: tally_connectors::saas_inventory::descriptor(
+                    tally_core::SaasInventoryProvider::AwsAgentCore,
+                ),
+                config_refs: serde_json::json!({"kind":"saas_inventory_v1","provider":"aws_agent_core","region":region,"credential_mode":if *use_collector_identity {"collector_identity"}else{"access_keys"}}),
+                credentials,
+                identity_suffix: Some(credential_identity(&["aws_agent_core", account_id, region])),
+            })
+        }
         ConnectorScheduleSourceInput::GithubInventory {
             organization,
             tenant_id,
@@ -5821,6 +5904,12 @@ fn connector_form_configuration(
     };
     match kind {
         "saas_inventory_v1" => {
+            if config_refs["provider"] == "aws_agent_core" {
+                add_reference_fields(&mut fields, config_refs, &["region", "credential_mode"]);
+                if let Some(account) = credentials.get("tenant_id") {
+                    fields.insert("account_id".into(), account.clone());
+                }
+            }
             add_reference_fields(&mut fields, config_refs, &["provider"]);
             for name in ["collect_user_apps", "collect_copilot_seats"] {
                 if let Some(value) = config_refs.get(name) {
@@ -7095,6 +7184,7 @@ pub enum ImportAdapterInput {
     PaloAlto,
     TeamsInventory,
     GithubInventory,
+    AwsAgentcoreInventory,
     GenericSaasInventory,
     Route53Resolver,
     GenericDns,
@@ -7173,6 +7263,9 @@ impl ImportAdapterInput {
             Self::PaloAlto => palo_alto_descriptor(),
             Self::TeamsInventory => tally_connectors::saas_inventory::descriptor(
                 tally_core::SaasInventoryProvider::Teams,
+            ),
+            Self::AwsAgentcoreInventory => tally_connectors::saas_inventory::descriptor(
+                tally_core::SaasInventoryProvider::AwsAgentCore,
             ),
             Self::GithubInventory => tally_connectors::saas_inventory::descriptor(
                 tally_core::SaasInventoryProvider::GitHub,
@@ -7347,6 +7440,11 @@ impl ImportAdapterInput {
             Self::TeamsInventory => tally_connectors::saas_inventory::import_json(
                 input,
                 tally_core::SaasInventoryProvider::Teams,
+                config,
+            ),
+            Self::AwsAgentcoreInventory => tally_connectors::saas_inventory::import_json(
+                input,
+                tally_core::SaasInventoryProvider::AwsAgentCore,
                 config,
             ),
             Self::GithubInventory => tally_connectors::saas_inventory::import_json(
@@ -9108,6 +9206,19 @@ pub struct ConnectorScheduleRequest {
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 #[serde(tag = "source_kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ConnectorScheduleSourceInput {
+    AwsAgentcoreInventory {
+        account_id: String,
+        region: String,
+        use_collector_identity: bool,
+        #[serde(default)]
+        aws_access_key_id: String,
+        #[serde(default)]
+        aws_secret_access_key: String,
+        #[serde(default)]
+        aws_session_token: Option<String>,
+        #[serde(default)]
+        clear_session_token: bool,
+    },
     GithubInventory {
         organization: String,
         tenant_id: String,

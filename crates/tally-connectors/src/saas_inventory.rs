@@ -28,11 +28,66 @@ pub fn valid_github_organization(value: &str) -> bool {
         && !value.ends_with('-')
         && !value.contains("--")
 }
+pub fn valid_aws_account(value: &str) -> bool {
+    value.len() == 12 && value.bytes().all(|b| b.is_ascii_digit())
+}
+/// Commercial AWS partition only; service availability remains region-dependent.
+pub fn valid_agentcore_region(value: &str) -> bool {
+    let parts: Vec<_> = value.split('-').collect();
+    parts.len() == 3
+        && matches!(
+            parts[0],
+            "us" | "eu" | "ap" | "ca" | "sa" | "af" | "me" | "il" | "mx"
+        )
+        && matches!(
+            parts[1],
+            "east"
+                | "west"
+                | "north"
+                | "south"
+                | "central"
+                | "northeast"
+                | "southeast"
+                | "northwest"
+                | "southwest"
+        )
+        && parts[2].len() == 1
+        && parts[2].as_bytes()[0].is_ascii_digit()
+        && parts[2] != "0"
+}
+pub fn valid_agentcore_arn(arn: &str, account: &str, region: &str) -> bool {
+    if !valid_aws_account(account) || !valid_agentcore_region(region) {
+        return false;
+    }
+    let Some(id) = arn.strip_prefix(&format!(
+        "arn:aws:bedrock-agentcore:{region}:{account}:runtime/"
+    )) else {
+        return false;
+    };
+    let Some((name, suffix)) = id.rsplit_once('-') else {
+        return false;
+    };
+    !name.is_empty()
+        && name.len() <= 48
+        && name.as_bytes()[0].is_ascii_alphabetic()
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        && suffix.len() == 10
+        && suffix.bytes().all(|b| b.is_ascii_alphanumeric())
+}
+fn valid_agentcore_record(record: &SourceRecord, account: &str, scope: &str) -> bool {
+    let Some(region) = scope.strip_prefix("runtimes:") else {
+        return false;
+    };
+    matches!(record, SourceRecord::ManagedAgent { id, app, kind: ManagedAgentKind::AgentRuntime, status: SaasResourceStatus::Configured, configured_model: None, .. }
+        if valid_agentcore_arn(id, account, region) && app.id == "amazon_bedrock_agentcore" && app.name == "Amazon Bedrock AgentCore"
+        && app.publisher.is_none() && app.version.is_none() && app.domains.is_empty())
+}
 pub const fn connector_type(provider: Provider) -> &'static str {
     match provider {
         Provider::Teams => "teams_inventory_v1",
         Provider::Slack => "slack_inventory_v1",
         Provider::GitHub => "github_inventory_v1",
+        Provider::AwsAgentCore => "aws_agentcore_inventory_v1",
         Provider::Generic => "generic_saas_inventory_v1",
     }
 }
@@ -50,12 +105,16 @@ pub fn descriptor(provider: Provider) -> ConnectorDescriptor {
             "Slack installed-app inventory export",
             "Authorized installed-app export projected into the documented metadata contract; an approved-app list is not an installation snapshot",
         ),
+        Provider::AwsAgentCore => (
+            "AWS AgentCore runtime inventory",
+            "bedrock-agentcore:ListAgentRuntimes in one commercial AWS account/region; STS GetCallerIdentity verifies the account; collector IAM credentials or encrypted access keys",
+        ),
         Provider::Generic => (
             "SaaS inventory metadata",
             "Authorized source metadata export; explicit collection scope and completion status required",
         ),
     };
-    ConnectorDescriptor { connector_type:connector_type(provider).into(), display_name:name.into(), implementation_version:env!("CARGO_PKG_VERSION").into(), source_vendor:format!("{provider:?}"),source_product:"Application installations, seat assignments and managed-agent resources".into(),record_variants:vec!["paged_saas_inventory_v1".into()],transport:if matches!(provider,Provider::Teams|Provider::GitHub){ConnectorTransport::Pull}else{ConnectorTransport::Push},required_permissions:vec![permission.into()],requested_fields:vec!["native tenant/scope/resource IDs, application metadata, explicit assignments, source status and timestamps".into()],prohibited_fields:vec!["messages, repository contents, workflow source, credentials, tokens, prompts and usage inferred from assignment".into()],cursor_semantics:"Bounded chained scope pages; only complete scopes publish current membership; partial/denied acquisition preserves prior inventory".into(),replay_capability:ReplayCapability::DurableCursor,health_capabilities:vec!["scope completion/failure, source freshness and run progress".into()],coverage_capabilities:vec!["installation, assignment or configuration; never inference or MCP invocation".into()],privacy_contract:"Retain only typed AI-relevant metadata. Assigned subjects are associations, not request actors. Native IDs are scoped by provider/tenant/source; unknown application names do not establish AI usage.".into() }
+    ConnectorDescriptor { connector_type:connector_type(provider).into(), display_name:name.into(), implementation_version:env!("CARGO_PKG_VERSION").into(), source_vendor:format!("{provider:?}"),source_product:"Application installations, seat assignments and managed-agent resources".into(),record_variants:vec!["paged_saas_inventory_v1".into()],transport:if matches!(provider,Provider::Teams|Provider::GitHub|Provider::AwsAgentCore){ConnectorTransport::Pull}else{ConnectorTransport::Push},required_permissions:vec![permission.into()],requested_fields:vec!["native tenant/scope/resource IDs, application metadata, explicit assignments, source status and timestamps".into()],prohibited_fields:vec!["messages, repository contents, workflow source, credentials, tokens, prompts and usage inferred from assignment".into()],cursor_semantics:"Bounded chained scope pages; only complete scopes publish current membership; partial/denied acquisition preserves prior inventory".into(),replay_capability:ReplayCapability::DurableCursor,health_capabilities:vec!["scope completion/failure, source freshness and run progress".into()],coverage_capabilities:vec!["installation, assignment or configuration; never inference or MCP invocation".into()],privacy_contract:"Retain only typed AI-relevant metadata. Assigned subjects are associations, not request actors. Native IDs are scoped by provider/tenant/source; unknown application names do not establish AI usage.".into() }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -459,11 +518,22 @@ pub fn import_json(
     {
         return Err(invalid());
     }
+    if provider == Provider::AwsAgentCore && !valid_aws_account(&page.tenant_id) {
+        return Err(invalid());
+    }
     let mut observations = Vec::new();
     let mut manifests = Vec::new();
     let mut scopes = BTreeSet::new();
     let mut examined = 0_u64;
     for source in &page.pages {
+        if provider == Provider::AwsAgentCore
+            && !source
+                .scope_id
+                .strip_prefix("runtimes:")
+                .is_some_and(valid_agentcore_region)
+        {
+            return Err(invalid());
+        }
         if !identifier(&source.scope_id)
             || source.dataset == Dataset::CollectionProgress
             || source.records.len() > SNAPSHOT_PAGE_SIZE
@@ -493,6 +563,11 @@ pub fn import_json(
         let mut seen = BTreeSet::new();
         for record in &source.records {
             if record.dataset() != source.dataset {
+                return Err(invalid());
+            }
+            if provider == Provider::AwsAgentCore
+                && !valid_agentcore_record(record, &page.tenant_id, &source.scope_id)
+            {
                 return Err(invalid());
             }
             let Some(record) = project(record, &page, config)? else {

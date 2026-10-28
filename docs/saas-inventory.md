@@ -62,3 +62,5 @@ All IDs must be bounded source identifiers, not URLs. Application metadata is `{
 An application installation scoped to a group/user requires that exact group/user as its subject. Tenant/application-scoped installations omit the subject. Managed kinds are `agent`, `assistant`, `workflow`, `agent_runtime`. Configured models describe configuration, not inference. Pending cancellation dates describe planned cancellation, not current removal. Generic exports cannot claim a completed tenant-wide group/user traversal: `completed_traversals` must be empty.
 
 The source inventory model is `1.0.0-alpha.11`; PostgreSQL migration 23 adds scoped membership and collection progress. It shares status, manifest and page-chain helpers with OAuth. Existing Gate embedding continues to use the same admission API and migrations; no Gate deployment or submodule pointer change is part of this feature.
+
+AWS AgentCore runtime collection uses this same approved managed-agent snapshot pipeline. See [AgentCore setup and evidence limits](agentcore-inventory.md); it does not collect runtime sessions or imply invocation.

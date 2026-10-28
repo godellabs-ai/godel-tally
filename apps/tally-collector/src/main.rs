@@ -578,6 +578,7 @@ enum VendorAdapter {
     PaloAlto,
     TeamsInventory,
     GithubInventory,
+    AwsAgentcoreInventory,
     GenericSaasInventory,
     Route53Resolver,
     GenericDns,
@@ -690,6 +691,7 @@ impl VendorAdapter {
             Self::PaloAlto => "palo_alto",
             Self::TeamsInventory => "teams_inventory",
             Self::GithubInventory => "github_inventory",
+            Self::AwsAgentcoreInventory => "aws_agentcore_inventory",
             Self::GenericSaasInventory => "generic_saas_inventory",
             Self::Route53Resolver => "route53_resolver",
             Self::GenericDns => "generic_dns",
@@ -738,6 +740,7 @@ impl VendorAdapter {
         match value {
             "teams_inventory" => Some(Self::TeamsInventory),
             "github_inventory" => Some(Self::GithubInventory),
+            "aws_agentcore_inventory" => Some(Self::AwsAgentcoreInventory),
             "generic_saas_inventory" => Some(Self::GenericSaasInventory),
             "cloudflare_mcp" => Some(Self::CloudflareMcp),
             "kong_mcp" => Some(Self::KongMcp),
@@ -812,6 +815,9 @@ impl VendorAdapter {
         match self {
             Self::TeamsInventory => tally_connectors::saas_inventory::descriptor(
                 tally_core::SaasInventoryProvider::Teams,
+            ),
+            Self::AwsAgentcoreInventory => tally_connectors::saas_inventory::descriptor(
+                tally_core::SaasInventoryProvider::AwsAgentCore,
             ),
             Self::GithubInventory => tally_connectors::saas_inventory::descriptor(
                 tally_core::SaasInventoryProvider::GitHub,
@@ -983,6 +989,12 @@ impl VendorAdapter {
             Self::TeamsInventory => tally_connectors::saas_inventory::import_json(
                 input,
                 tally_core::SaasInventoryProvider::Teams,
+                config,
+            )
+            .map_err(Into::into),
+            Self::AwsAgentcoreInventory => tally_connectors::saas_inventory::import_json(
+                input,
+                tally_core::SaasInventoryProvider::AwsAgentCore,
                 config,
             )
             .map_err(Into::into),

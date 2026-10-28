@@ -33,17 +33,17 @@ const AWS_CURSOR_PREFIX: &str = "aws-network-v1:";
 const AWS_EC2_API_VERSION: &str = "2016-11-15";
 const AWS_DEFAULT_FLOW_FORMAT: &str = "${version} ${account-id} ${interface-id} ${srcaddr} ${dstaddr} ${srcport} ${dstport} ${protocol} ${packets} ${bytes} ${start} ${end} ${action} ${log-status}";
 
-struct SignedPost<'a> {
-    endpoint: &'a str,
-    region: &'a str,
-    service: &'a str,
-    content_type: &'a str,
-    signed_headers: &'a [(&'a str, &'a str)],
-    body: &'a [u8],
-    operation: &'a str,
+pub(crate) struct SignedPost<'a> {
+    pub(crate) endpoint: &'a str,
+    pub(crate) region: &'a str,
+    pub(crate) service: &'a str,
+    pub(crate) content_type: &'a str,
+    pub(crate) signed_headers: &'a [(&'a str, &'a str)],
+    pub(crate) body: &'a [u8],
+    pub(crate) operation: &'a str,
 }
 
-async fn signed_post(
+pub(crate) async fn signed_post(
     client: &reqwest::Client,
     shared: &aws_config::SdkConfig,
     post: &SignedPost<'_>,

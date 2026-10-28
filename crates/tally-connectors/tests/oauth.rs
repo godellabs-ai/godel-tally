@@ -79,10 +79,13 @@ fn scoped_typed_grants_never_become_usage_or_request_actors() {
     let mut other = source.clone();
     other["tenant_id"] = json!("66666666-6666-4666-8666-666666666666");
     let other = import(&other).unwrap();
-    assert_ne!(
-        grant.saas.application_key,
-        other.batch.observations[2].saas.application_key
-    );
+    let other_grant = other
+        .batch
+        .observations
+        .iter()
+        .find(|o| matches!(o.oauth.as_ref().unwrap().evidence, OAuthEvidence::Grant(_)))
+        .unwrap();
+    assert_ne!(grant.saas.application_key, other_grant.saas.application_key);
 }
 #[test]
 fn failed_or_mismatched_scopes_and_raw_secrets_cannot_publish_membership() {
@@ -236,10 +239,20 @@ fn okta_native_app_ids_never_alias_clients_and_non_oauth_cannot_claim_grants() {
     let source = json!({"provider":"okta","tenant_id":"https://fixture.okta.com","observed_at":config().received_at,"datasets":[{"dataset":"application_registrations","scope_id":"tenant","status":"complete","examined":2,"records":[{"type":"application","app":native},{"type":"application","app":client}]}]});
     let import_okta = |value: &Value| import_provider(value, OAuthProvider::Okta, &config());
     let result = import_okta(&source).unwrap();
-    assert_ne!(
-        result.batch.observations[0].saas.application_key,
-        result.batch.observations[1].saas.application_key
-    );
+    let keys: Vec<_> = result
+        .batch
+        .observations
+        .iter()
+        .filter(|o| {
+            matches!(
+                o.oauth.as_ref().unwrap().evidence,
+                OAuthEvidence::Application
+            )
+        })
+        .map(|o| o.saas.application_key.as_ref().expect("application key"))
+        .collect();
+    assert_eq!(keys.len(), 2);
+    assert_ne!(keys[0], keys[1]);
     let mut invalid = source.clone();
     invalid["datasets"][0]["records"][0]["app"]["client_id"] = json!("invented");
     assert!(import_okta(&invalid).is_err());

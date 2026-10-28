@@ -17,6 +17,7 @@ pub enum SaasInventoryProvider {
     Slack,
     #[serde(rename = "github")]
     GitHub,
+    AwsAgentCore,
     Generic,
 }
 
@@ -416,6 +417,7 @@ impl SaasInventoryObservation {
             P::GitHub => {
                 matches!(self.dataset, D::Applications | D::Seats) && self.scope_kind == S::Tenant
             }
+            P::AwsAgentCore => self.dataset == D::ManagedAgents && self.scope_kind == S::Tenant,
             P::Generic => matches!(self.dataset, D::Applications | D::Seats | D::ManagedAgents),
         }
     }
