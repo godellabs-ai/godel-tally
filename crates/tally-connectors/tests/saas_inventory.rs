@@ -168,3 +168,36 @@ fn installations_require_their_scope_subject_and_managed_agents_are_configuratio
     mixed.service.ai_request = true;
     assert!(!mixed.saas_inventory.as_ref().unwrap().valid_for(&mixed));
 }
+
+#[test]
+fn github_application_aliases_are_exact_candidates_and_organizations_are_not_urls() {
+    for (name, expected) in [
+        ("chatgpt-codex-connector", Some("openai")),
+        ("coderabbitai", Some("coderabbit")),
+        ("sourcery-ai", Some("sourcery")),
+        ("my-coderabbitai-copy", None),
+        ("github-actions", None),
+    ] {
+        let app = saas_inventory::SourceApplication {
+            id: "1".into(),
+            name: name.into(),
+            publisher: None,
+            version: None,
+            domains: vec![],
+        };
+        assert_eq!(saas_inventory::identify(&app).map(|(id, _)| id), expected);
+    }
+    for org in ["example-org", "Example", "org123"] {
+        assert!(saas_inventory::valid_github_organization(org));
+    }
+    for org in [
+        "",
+        "../example",
+        "https://github.com/example",
+        "-example",
+        "example-",
+        "example--org",
+    ] {
+        assert!(!saas_inventory::valid_github_organization(org));
+    }
+}

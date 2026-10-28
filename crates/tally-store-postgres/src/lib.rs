@@ -7826,6 +7826,7 @@ fn safe_connector_refs(value: &serde_json::Value) -> bool {
         let provider = object.get("provider").and_then(serde_json::Value::as_str);
         match (kind, provider, key.as_str()) {
             (Some("saas_inventory_v1"), Some("teams"), "collect_user_apps")
+            | (Some("saas_inventory_v1"), Some("github"), "collect_copilot_seats")
             | (Some("oauth_inventory_v1"), Some("entra"), "collect_sign_ins") => {
                 return value.is_boolean();
             }

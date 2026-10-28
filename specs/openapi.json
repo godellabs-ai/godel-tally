@@ -2616,6 +2616,34 @@
           {
             "type": "object",
             "required": [
+              "organization",
+              "tenant_id",
+              "source_kind"
+            ],
+            "properties": {
+              "api_token": {
+                "type": "string"
+              },
+              "collect_copilot_seats": {
+                "type": "boolean"
+              },
+              "organization": {
+                "type": "string"
+              },
+              "source_kind": {
+                "type": "string",
+                "enum": [
+                  "github_inventory"
+                ]
+              },
+              "tenant_id": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
               "tenant_id",
               "client_id",
               "source_kind"
@@ -4540,6 +4568,7 @@
           "zscaler",
           "palo_alto",
           "teams_inventory",
+          "github_inventory",
           "generic_saas_inventory",
           "route53_resolver",
           "generic_dns",

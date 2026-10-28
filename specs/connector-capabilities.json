@@ -1481,6 +1481,108 @@
       ],
       "live_smoke_prerequisite": "Authorized existing resolver/proxy logs and forwarding destination; no vendor credentials available here",
       "compatibility": "One metadata JSON array/NDJSON contract; producer and event_id required for generic logs. No agents, scanners or packet capture. Route 53 Resolver 1.1 only, not authoritative hosted-zone query logs."
+    },
+    {
+      "catalog_id": "generic_saas_inventory",
+      "name": "SaaS inventory metadata",
+      "connector_types": [
+        "generic_saas_inventory_v1"
+      ],
+      "evidence_family": "inventory",
+      "boundary": "Authorized metadata projections of installations, seats and configured agents; no vendor polling or inferred usage.",
+      "source_contract": "https://github.com/godellabs-ai/godel-tally/blob/enhancements/docs/saas-inventory.md",
+      "live_verification": "pending_customer_environment",
+      "transports_require_separate_verification": true,
+      "implementation": {
+        "collector": "apps/tally-collector/src/main.rs",
+        "normalizer": "crates/tally-connectors/src/saas_inventory.rs",
+        "collection_tests": "crates/tally-api/src/saas_inventory_tests.rs",
+        "projection_tests": "crates/tally-connectors/tests/saas_inventory.rs"
+      },
+      "fields": {
+        "user": "Explicit scoped assignment; never request actor",
+        "device": "unavailable",
+        "process": "unavailable",
+        "agent": "Configured resource only, never execution",
+        "model": "configured model only for generic managed agents; no inference"
+      },
+      "client_hint": "unavailable",
+      "transports": [
+        {
+          "connector_type": "generic_saas_inventory_v1",
+          "status": "implemented; fixture verification; live smoke pending"
+        }
+      ],
+      "live_smoke_prerequisite": "Authorized source metadata/tenant credentials and representative sanitized data; unavailable in this development environment",
+      "compatibility": "Typed JSON projection with explicit scope completeness and chained pages. CSV and arbitrary provider dumps are not accepted."
+    },
+    {
+      "catalog_id": "teams_inventory",
+      "name": "Microsoft Teams app inventory",
+      "connector_types": [
+        "teams_inventory_v1"
+      ],
+      "evidence_family": "inventory",
+      "boundary": "Installed AI app candidates per team and optional personal user scope; not catalog availability or usage.",
+      "source_contract": "https://learn.microsoft.com/en-us/graph/api/team-list-installedapps?view=graph-rest-1.0",
+      "live_verification": "pending_customer_environment",
+      "transports_require_separate_verification": true,
+      "implementation": {
+        "collector": "apps/tally-collector/src/saas_paging/teams.rs",
+        "normalizer": "crates/tally-connectors/src/saas_inventory.rs",
+        "collection_tests": "apps/tally-collector/src/saas_paging/tests.rs",
+        "projection_tests": "crates/tally-connectors/tests/saas_inventory.rs"
+      },
+      "fields": {
+        "user": "Tenant-scoped Entra user association for personal installs; group installs do not identify users",
+        "device": "unavailable",
+        "process": "unavailable",
+        "agent": "Unavailable",
+        "model": "unavailable"
+      },
+      "client_hint": "unavailable",
+      "transports": [
+        {
+          "connector_type": "teams_inventory_v1",
+          "status": "implemented; fixture verification; live smoke pending"
+        }
+      ],
+      "live_smoke_prerequisite": "Authorized source metadata/tenant credentials and representative sanitized data; unavailable in this development environment",
+      "compatibility": "Microsoft Graph global cloud. Team permissions and optional personal-app permissions are separate. Failed/incomplete scopes preserve prior inventory."
+    },
+    {
+      "catalog_id": "github_inventory",
+      "name": "GitHub Apps and Copilot seats",
+      "connector_types": [
+        "github_inventory_v1"
+      ],
+      "evidence_family": "inventory",
+      "boundary": "Installed AI app candidates and billed Copilot seats; no repository scanning or usage inferred from assignment.",
+      "source_contract": "https://docs.github.com/en/rest/orgs/orgs?apiVersion=2026-03-10",
+      "live_verification": "pending_customer_environment",
+      "transports_require_separate_verification": true,
+      "implementation": {
+        "collector": "apps/tally-collector/src/saas_paging/github.rs",
+        "normalizer": "crates/tally-connectors/src/saas_inventory.rs",
+        "collection_tests": "apps/tally-collector/src/saas_paging/github_tests.rs",
+        "projection_tests": "crates/tally-connectors/tests/saas_inventory.rs"
+      },
+      "fields": {
+        "user": "Stable numeric assignee ID scoped to numeric organization ID; login is a label, not email or actor",
+        "device": "unavailable",
+        "process": "unavailable",
+        "agent": "Unavailable",
+        "model": "unavailable"
+      },
+      "client_hint": "unavailable",
+      "transports": [
+        {
+          "connector_type": "github_inventory_v1",
+          "status": "implemented; fixture verification; live smoke pending"
+        }
+      ],
+      "live_smoke_prerequisite": "Authorized source metadata/tenant credentials and representative sanitized data; unavailable in this development environment",
+      "compatibility": "GitHub.com REST 2026-03-10 only. Owner context/read-only organization permissions; optional Copilot API is public preview. Non-atomic pages check totals, scope and repeated AI members."
     }
   ],
   "additional_surfaces": [

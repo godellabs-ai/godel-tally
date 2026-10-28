@@ -219,3 +219,21 @@ and verifies current membership without usage or a request actor. Web lint (67
 existing warnings), type checking and production build passed with the Teams form.
 No Gate product deployment or published submodule pointer changed. Vendor access
 and full SSO remain outside these fixture-based checks.
+
+### Native GitHub inventory and capability declarations
+
+For this increment, the disposable Gate consumer was refreshed from a SHA-256
+manifest of Tally source files before validation. API/worker all-target compilation,
+three real PostgreSQL host tests, and web lint/types/build passed (67 existing lint
+warnings). The shared admission test now covers GitHub seat snapshots as well as
+Teams and generic inventory. A further host test with the final capability catalog
+passed, checking that inventory-only readers receive 403 on connector capabilities
+and `connectors:read` can see all three SaaS declarations. Gate's permissions were
+preserved; an initial test used the wrong permission and was corrected.
+
+A follow-up audit found that the last Teams host rerun still had an earlier copied
+Tally snapshot. Its results cover Teams before the final typed job-reference
+validation fix, not that fix. The refreshed GitHub consumer checks include the fix.
+The issue evidence was corrected explicitly. The temporary host fixture is removed
+after each check. No Gate product deployment or published submodule pointer changed;
+full Gate SSO and live vendor access remain unverified.

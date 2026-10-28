@@ -577,6 +577,7 @@ enum VendorAdapter {
     Zscaler,
     PaloAlto,
     TeamsInventory,
+    GithubInventory,
     GenericSaasInventory,
     Route53Resolver,
     GenericDns,
@@ -688,6 +689,7 @@ impl VendorAdapter {
             Self::Zscaler => "zscaler",
             Self::PaloAlto => "palo_alto",
             Self::TeamsInventory => "teams_inventory",
+            Self::GithubInventory => "github_inventory",
             Self::GenericSaasInventory => "generic_saas_inventory",
             Self::Route53Resolver => "route53_resolver",
             Self::GenericDns => "generic_dns",
@@ -735,6 +737,7 @@ impl VendorAdapter {
     fn from_key(value: &str) -> Option<Self> {
         match value {
             "teams_inventory" => Some(Self::TeamsInventory),
+            "github_inventory" => Some(Self::GithubInventory),
             "generic_saas_inventory" => Some(Self::GenericSaasInventory),
             "cloudflare_mcp" => Some(Self::CloudflareMcp),
             "kong_mcp" => Some(Self::KongMcp),
@@ -809,6 +812,9 @@ impl VendorAdapter {
         match self {
             Self::TeamsInventory => tally_connectors::saas_inventory::descriptor(
                 tally_core::SaasInventoryProvider::Teams,
+            ),
+            Self::GithubInventory => tally_connectors::saas_inventory::descriptor(
+                tally_core::SaasInventoryProvider::GitHub,
             ),
             Self::GenericSaasInventory => tally_connectors::saas_inventory::descriptor(
                 tally_core::SaasInventoryProvider::Generic,
@@ -977,6 +983,12 @@ impl VendorAdapter {
             Self::TeamsInventory => tally_connectors::saas_inventory::import_json(
                 input,
                 tally_core::SaasInventoryProvider::Teams,
+                config,
+            )
+            .map_err(Into::into),
+            Self::GithubInventory => tally_connectors::saas_inventory::import_json(
+                input,
+                tally_core::SaasInventoryProvider::GitHub,
                 config,
             )
             .map_err(Into::into),

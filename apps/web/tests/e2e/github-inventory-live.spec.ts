@@ -1,0 +1,82 @@
+import { expect, test } from "@playwright/test";
+import { randomUUID } from "node:crypto";
+
+test("GitHub acquired seats remain inventory and setup saves sealed credentials", async ({ page, context, baseURL }) => {
+  test.skip(process.env.TALLY_E2E_GITHUB_LIVE !== "1", "Requires the authorized HTTPS preview and native GitHub HTTP fixture");
+  const source = process.env.TALLY_GITHUB_E2E_SOURCE!;
+  expect(source).toBeTruthy();
+  await page.goto("/signin");
+  await page.getByLabel("Email", { exact: true }).fill(process.env.TALLY_RECEIVER_E2E_EMAIL!);
+  await page.getByLabel("Password", { exact: true }).fill(process.env.TALLY_RECEIVER_E2E_PASSWORD!);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page).toHaveURL(`${baseURL}/`);
+  const response = await context.request.get(`/api/v1/tally/event-stream?connector_id=${source}&page_size=100&include_identity=true`);
+  expect(response.ok(), await response.text()).toBe(true);
+  const data = await response.json();
+  expect(data.findings).toEqual([]);
+  expect(JSON.stringify(data)).not.toContain("CANARY");
+  const seat = data.items.find((e: { saas_inventory?: { dataset: string; evidence: { type: string } } }) => e.saas_inventory?.dataset === "seats" && e.saas_inventory.evidence.type === "record");
+  expect(seat.actor?.identity).toBeUndefined();
+  expect(seat.service?.ai_request).not.toBe(true);
+  expect(seat.saas_inventory.evidence.value.status).toBe("assigned");
+  expect(data.saas_inventory_states[seat.observation_id].state).toBe("reported_present");
+  const capabilities = await context.request.get("/api/v1/tally/connectors/capabilities");
+  expect(capabilities.ok(), await capabilities.text()).toBe(true);
+  const catalog = (await capabilities.json()).register.catalog;
+  for (const id of ["generic_saas_inventory", "teams_inventory", "github_inventory"]) {
+    expect(catalog.some((entry: { catalog_id: string }) => entry.catalog_id === id)).toBe(true);
+  }
+  const connectors = await context.request.get("/api/v1/tally/connectors");
+  const run = (await connectors.json()).saas_inventory_runs.find((r: { connector_instance_id: string }) => r.connector_instance_id === source);
+  expect(run.status).toBe("complete");
+  expect(run.failed_scopes).toBe(0);
+  await page.getByRole("textbox", { name: "Search loaded agent map" }).fill("GitHub installations and seats");
+  const map = page.getByRole("region", { name: "Agent estate map", exact: true });
+  await expect(map.getByRole("button", { name: /^GitHub Copilot / }).first()).toHaveAccessibleDescription(/inventory only/);
+  await page.getByRole("button", { name: `View event ${seat.observation_id}`, exact: true }).click();
+  const drawer = page.getByRole("dialog");
+  await expect(drawer.getByLabel("SaaS inventory evidence")).toContainText("Pending cancellation");
+  await expect(drawer).toContainText("2030-01-01");
+  await expect(drawer).toContainText("Reported present");
+  await expect(drawer).toContainText("Associated subjects are not request actors");
+  await expect(drawer.getByRole("button", { name: /Sanction/ })).toHaveCount(0);
+  await page.screenshot({ path: "/tmp/tally-github-browser/inventory.png", fullPage: true });
+  await drawer.getByRole("button", { name: "Close", exact: true }).click();
+  await page.goto("/connectors");
+  await page.getByRole("heading", { name: "GitHub Apps & Copilot seats", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "New", exact: true }).click();
+  await expect(page.getByLabel("Collect billed Copilot seat assignments", { exact: true })).not.toBeChecked();
+  await expect(page.getByLabel(/^Read-only GitHub token/)).toHaveAttribute("type", "password");
+  await expect(page.getByRole("dialog")).toContainText("Administration (read)");
+  await expect(page.getByRole("dialog")).toContainText("public preview");
+  const organization = `synthetic-${randomUUID().slice(0, 8)}`;
+  const tenant = String(Date.now());
+  await page.getByRole("textbox", { name: "Friendly Name", exact: true }).fill("GitHub setup · synthetic paused");
+  await page.getByLabel("Organization login", { exact: true }).fill(organization);
+  await page.getByLabel("Numeric organization ID", { exact: true }).fill(tenant);
+  await page.getByLabel(/^Read-only GitHub token/).fill("synthetic-github-setup-secret");
+  await page.getByLabel("Collect billed Copilot seat assignments", { exact: true }).check();
+  await page.getByLabel("Pause Connector", { exact: true }).check();
+  const responsePromise = page.waitForResponse(r => r.request().method() === "POST" && new URL(r.url()).pathname === "/api/v1/tally/connectors/schedules");
+  await page.getByRole("button", { name: "Add Connector", exact: true }).click();
+  const saved = await responsePromise;
+  expect(saved.ok(), await saved.text()).toBe(true);
+  const job = await saved.json();
+  try {
+    expect(job.status).toBe("paused");
+    expect(job.leased).toBe(false);
+    expect(job.attempt_count).toBe(0);
+    expect(job.privacy.credentials_sealed).toBe(true);
+    const response = await context.request.get(`/api/v1/tally/connectors/${job.connector_instance_id}/configuration`);
+    expect(response.ok(), await response.text()).toBe(true);
+    const form = await response.json();
+    expect(form.fields.organization).toBe(organization);
+    expect(form.fields.tenant_id).toBe(tenant);
+    expect(form.fields.collect_copilot_seats).toBe("true");
+    expect(form.fields.api_token).toBeUndefined();
+    expect(form.credential_reentry_required).toBe(false);
+  } finally {
+    const removed = await context.request.delete(`/api/v1/tally/connectors/${job.connector_instance_id}`, { headers: { origin: baseURL! } });
+    expect(removed.ok(), await removed.text()).toBe(true);
+  }
+});

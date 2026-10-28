@@ -290,7 +290,7 @@ removal for legacy package-based installations may use sudo. Private downloads n
 
 | Category | Sources |
 | --- | --- |
-| **AI agents & platforms** | ServiceNow AI Agents, n8n, Microsoft Copilot Studio, LangSmith / LangGraph, Dify; Amazon Bedrock / SageMaker, Azure OpenAI / AI Foundry, Google Vertex AI |
+| **AI agents & platforms** | Microsoft Teams installed apps, GitHub Apps / Copilot seats, typed SaaS metadata imports; ServiceNow AI Agents, n8n, Microsoft Copilot Studio, LangSmith / LangGraph, Dify; Amazon Bedrock / SageMaker, Azure OpenAI / AI Foundry, Google Vertex AI |
 | **AI gateways & proxies** | LiteLLM, Cloudflare AI Gateway |
 | **Internet access & security** | Microsoft Defender streaming and API sources, CrowdStrike, Zscaler, Palo Alto, NextDNS, Cato Networks, Cloudflare Gateway / Zero Trust and CASB |
 | **Infrastructure discovery** | AWS, Azure, and GCP network flows and resource mappings; Kubernetes |
@@ -302,6 +302,7 @@ a particular running agent.
 
 The [connector catalog](apps/web/lib/connector-catalog.ts), [sanitized fixtures](testdata/connectors),
 the [continuous security telemetry guide](docs/security-telemetry.md),
+[Teams inventory](docs/teams-inventory.md), [GitHub inventory](docs/github-inventory.md),
 and [user guide](https://godel-labs.ai/docs/tally/inventory-and-findings) describe the implementations. Evaluation coverage demonstrates the
 data model; it does not certify a live integration with each vendor.
 

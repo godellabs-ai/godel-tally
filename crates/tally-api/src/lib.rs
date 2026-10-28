@@ -4011,6 +4011,40 @@ fn connector_schedule_source_with_existing(
                 identity_suffix: Some(credential_identity(&["google_workspace", customer_id])),
             })
         }
+        ConnectorScheduleSourceInput::GithubInventory {
+            organization,
+            tenant_id,
+            api_token,
+            collect_copilot_seats,
+        } => {
+            if existing_credentials
+                .and_then(|c| c.get("tenant_id"))
+                .is_some_and(|existing| existing != tenant_id)
+                || !tally_connectors::saas_inventory::valid_github_organization(organization)
+                || tenant_id
+                    .parse::<u64>()
+                    .map_or(true, |id| id == 0 || id.to_string() != *tenant_id)
+            {
+                return Err(schedule_invalid());
+            }
+            let organization = organization.to_ascii_lowercase();
+            let mut credentials = credential_bundle([
+                ("organization", organization.as_str()),
+                ("tenant_id", tenant_id.as_str()),
+            ]);
+            credentials.insert(
+                "api_token".into(),
+                retained_credential(api_token, existing_credentials, "api_token")?,
+            );
+            Ok(ConnectorSchedulePlan {
+                descriptor: tally_connectors::saas_inventory::descriptor(
+                    tally_core::SaasInventoryProvider::GitHub,
+                ),
+                config_refs: serde_json::json!({"kind":"saas_inventory_v1","provider":"github","collect_copilot_seats":collect_copilot_seats}),
+                credentials,
+                identity_suffix: Some(credential_identity(&["github", tenant_id])),
+            })
+        }
         ConnectorScheduleSourceInput::TeamsInventory {
             tenant_id,
             client_id,
@@ -5788,10 +5822,16 @@ fn connector_form_configuration(
     match kind {
         "saas_inventory_v1" => {
             add_reference_fields(&mut fields, config_refs, &["provider"]);
-            if let Some(value) = config_refs.get("collect_user_apps") {
-                fields.insert("collect_user_apps".into(), value.to_string());
+            for name in ["collect_user_apps", "collect_copilot_seats"] {
+                if let Some(value) = config_refs.get(name) {
+                    fields.insert(name.into(), value.to_string());
+                }
             }
-            add_credential_fields(&mut fields, credentials, &["tenant_id", "client_id"]);
+            add_credential_fields(
+                &mut fields,
+                credentials,
+                &["tenant_id", "client_id", "organization"],
+            );
         }
         "oauth_inventory_v1" => {
             add_reference_fields(&mut fields, config_refs, &["provider"]);
@@ -7054,6 +7094,7 @@ pub enum ImportAdapterInput {
     Zscaler,
     PaloAlto,
     TeamsInventory,
+    GithubInventory,
     GenericSaasInventory,
     Route53Resolver,
     GenericDns,
@@ -7132,6 +7173,9 @@ impl ImportAdapterInput {
             Self::PaloAlto => palo_alto_descriptor(),
             Self::TeamsInventory => tally_connectors::saas_inventory::descriptor(
                 tally_core::SaasInventoryProvider::Teams,
+            ),
+            Self::GithubInventory => tally_connectors::saas_inventory::descriptor(
+                tally_core::SaasInventoryProvider::GitHub,
             ),
             Self::GenericSaasInventory => tally_connectors::saas_inventory::descriptor(
                 tally_core::SaasInventoryProvider::Generic,
@@ -7303,6 +7347,11 @@ impl ImportAdapterInput {
             Self::TeamsInventory => tally_connectors::saas_inventory::import_json(
                 input,
                 tally_core::SaasInventoryProvider::Teams,
+                config,
+            ),
+            Self::GithubInventory => tally_connectors::saas_inventory::import_json(
+                input,
+                tally_core::SaasInventoryProvider::GitHub,
                 config,
             ),
             Self::GenericSaasInventory => tally_connectors::saas_inventory::import_json(
@@ -9059,6 +9108,14 @@ pub struct ConnectorScheduleRequest {
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 #[serde(tag = "source_kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ConnectorScheduleSourceInput {
+    GithubInventory {
+        organization: String,
+        tenant_id: String,
+        #[serde(default)]
+        api_token: String,
+        #[serde(default)]
+        collect_copilot_seats: bool,
+    },
     TeamsInventory {
         tenant_id: String,
         client_id: String,

@@ -413,8 +413,13 @@ async fn gate_software_import_preserves_host_permissions_directory_and_lifecycle
             assert!(!owned.is_empty());assert!(owned.iter().all(|f|f["evidence_kind"]=="network_activity"));
         }
 
+        request(&app,"GET","/api/v1/tally/connectors/capabilities",Value::Null,Some(&["inventory:read"]),403).await;
+        let capabilities=request(&app,"GET","/api/v1/tally/connectors/capabilities",Value::Null,Some(&["connectors:read"]),200).await;
+        for id in ["generic_saas_inventory","teams_inventory","github_inventory"] {
+            assert!(capabilities["register"]["catalog"].as_array().unwrap().iter().any(|entry|entry["catalog_id"]==id));
+        }
         // Typed SaaS assignments use Gate's protected admission and inventory routes too.
-        for provider in ["generic", "teams"] {
+        for provider in ["generic", "teams", "github"] {
         let source=Uuid::new_v4();
         let mut collection=json!({"provider":"generic","tenant_id":"gate-fixture","observed_at":at,"run_id":Uuid::new_v4(),"sequence":0,"previous_digest":null,"status":"complete","completed_traversals":[],"pages":[{"dataset":"seats","scope_kind":"tenant","scope_id":"tenant","page_number":0,"previous_digest":null,"source_page_key":"a".repeat(64),"final_page":true,"status":"complete","examined":1,"records":[{"type":"seat_assignment","id":"seat-1","app":{"id":"copilot","name":"GitHub Copilot","domains":[]},"subject":{"kind":"user","id":"user-1","email":"owner@example.test"},"status":"assigned"}]}]});
         if provider == "teams" {
@@ -422,7 +427,10 @@ async fn gate_software_import_preserves_host_permissions_directory_and_lifecycle
             collection["pages"][0]["dataset"]=json!("applications");collection["pages"][0]["scope_kind"]=json!("user");collection["pages"][0]["scope_id"]=json!("44444444-4444-4444-8444-444444444444");
             collection["pages"][0]["records"]=json!([{"type":"application_installation","id":"installation-one","app":{"id":"chatgpt","name":"ChatGPT"},"subject":{"kind":"user","id":"44444444-4444-4444-8444-444444444444"},"status":"installed"}]);
         }
-        let adapter=if provider=="teams" {"teams_inventory"} else {"generic_saas_inventory"};
+        if provider == "github" {
+            collection["provider"]=json!("github");collection["tenant_id"]=json!("12345");
+        }
+        let adapter=match provider {"teams"=>"teams_inventory","github"=>"github_inventory",_=>"generic_saas_inventory"};
         let mut input=json!({"adapter":adapter,"connector_instance_id":source,"checkpoint":"gate-saas","data":collection.to_string()});
         request(&app,"POST","/api/v1/tally/imports/preview",input.clone(),Some(&["inventory:read"]),403).await;
         let preview=request(&app,"POST","/api/v1/tally/imports/preview",input.clone(),Some(&["connectors:write"]),200).await;

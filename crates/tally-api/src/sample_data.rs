@@ -80,6 +80,7 @@ fn sample_descriptors() -> Vec<ConnectorDescriptor> {
         ImportAdapterInput::GenericDns,
         ImportAdapterInput::GenericProxy,
         ImportAdapterInput::TeamsInventory,
+        ImportAdapterInput::GithubInventory,
         ImportAdapterInput::GenericSaasInventory,
         ImportAdapterInput::AwsManagedAi,
         ImportAdapterInput::AwsManagedAiApi,
@@ -378,6 +379,15 @@ fn passive_sample_observations(
     )
 }
 
+fn sample_github_tenant(plan: &SamplePlan) -> String {
+    u64::from_be_bytes(
+        plan.id("saas-github-tenant").as_bytes()[..8]
+            .try_into()
+            .expect("UUID prefix"),
+    )
+    .max(1)
+    .to_string()
+}
 fn saas_sample_observations(
     plan: &SamplePlan,
     installation: Uuid,
@@ -387,7 +397,7 @@ fn saas_sample_observations(
     use tally_connectors::{Cursor, PseudonymizationKey, VendorImportConfig};
     if !matches!(
         descriptor.connector_type.as_str(),
-        "generic_saas_inventory_v1" | "teams_inventory_v1"
+        "generic_saas_inventory_v1" | "teams_inventory_v1" | "github_inventory_v1"
     ) {
         return None;
     }
@@ -418,14 +428,16 @@ fn saas_sample_observations(
         ),
     ];
     let pages:Vec<_>=records.into_iter().map(|(dataset,record)|serde_json::json!({"dataset":dataset,"scope_kind":"tenant","scope_id":"tenant","page_number":0,"previous_digest":null,"source_page_key":"a".repeat(64),"final_page":true,"status":"complete","examined":1,"records":[record]})).collect();
-    let provider = if descriptor.connector_type == "teams_inventory_v1" {
-        tally_core::SaasInventoryProvider::Teams
-    } else {
-        tally_core::SaasInventoryProvider::Generic
+    let provider = match descriptor.connector_type.as_str() {
+        "teams_inventory_v1" => tally_core::SaasInventoryProvider::Teams,
+        "github_inventory_v1" => tally_core::SaasInventoryProvider::GitHub,
+        _ => tally_core::SaasInventoryProvider::Generic,
     };
     let input = if provider == tally_core::SaasInventoryProvider::Teams {
         let user = plan.id("saas-teams-user");
         serde_json::json!({"provider":"teams","tenant_id":plan.id("saas-teams-tenant"),"observed_at":plan.created_at,"run_id":plan.id("saas-teams-run"),"sequence":0,"previous_digest":null,"status":"complete","completed_traversals":[],"pages":[{"dataset":"applications","scope_kind":"user","scope_id":user,"page_number":0,"previous_digest":null,"source_page_key":"a".repeat(64),"final_page":true,"status":"complete","examined":1,"records":[{"type":"application_installation","id":"installation-one","app":{"id":"copilot","name":"Microsoft Copilot","version":"1.0"},"subject":{"kind":"user","id":user},"status":"installed"}]}]})
+    } else if provider == tally_core::SaasInventoryProvider::GitHub {
+        serde_json::json!({"provider":provider,"tenant_id":sample_github_tenant(plan),"observed_at":plan.created_at,"run_id":plan.id("saas-github-run"),"sequence":0,"previous_digest":null,"status":"complete","completed_traversals":[],"pages":pages.into_iter().take(2).collect::<Vec<_>>()})
     } else {
         serde_json::json!({"provider":provider,"tenant_id":ns,"observed_at":plan.created_at,"run_id":plan.id("saas-inventory-run"),"sequence":0,"previous_digest":null,"status":"complete","completed_traversals":[],"pages":pages})
     };
@@ -1507,6 +1519,8 @@ mod tests {
                         inventory.tenant_id,
                         plan.id("saas-teams-tenant").to_string()
                     );
+                } else if inventory.provider == tally_core::SaasInventoryProvider::GitHub {
+                    assert_eq!(inventory.tenant_id, sample_github_tenant(&plan));
                 } else {
                     assert!(
                         inventory

@@ -17,6 +17,17 @@ use tally_core::{
 };
 use uuid::Uuid;
 
+/// GitHub.com organization login used only to address the API; the numeric ID scopes evidence.
+#[must_use]
+pub fn valid_github_organization(value: &str) -> bool {
+    (1..=39).contains(&value.len())
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        && !value.starts_with('-')
+        && !value.ends_with('-')
+        && !value.contains("--")
+}
 pub const fn connector_type(provider: Provider) -> &'static str {
     match provider {
         Provider::Teams => "teams_inventory_v1",

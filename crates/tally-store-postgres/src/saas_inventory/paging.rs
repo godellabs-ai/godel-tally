@@ -92,10 +92,11 @@ impl PostgresStore {
     ) -> Result<Option<(i64, Option<String>, String)>, PostgresStoreError> {
         Ok(sqlx::query_as("SELECT next_page,digest,status FROM saas_snapshot_scopes WHERE installation_id=$1 AND connector_instance_id=$2 AND run_id=$3 AND scope_key=$4").bind(installation).bind(connector).bind(run).bind(scope).fetch_optional(self.pool()).await?)
     }
-    /// Detect source churn before a conflicting page enters the durable outbox.
+    /// Reject repeated members across freshly acquired pages before queuing the outbox.
+    /// Exact outbox replay is handled before acquisition and never calls this check.
     /// # Errors
     /// Returns database or serialization errors.
-    pub async fn saas_member_conflicts(
+    pub async fn saas_members_seen(
         &self,
         observations: &[Observation],
     ) -> Result<bool, PostgresStoreError> {
@@ -104,13 +105,13 @@ impl PostgresStore {
             if let Some(p) = &o.saas_inventory
                 && let Some(entity) = &p.entity_key
             {
-                members.push(serde_json::json!({"installation_id":o.installation_id,"connector_instance_id":o.connector.instance_id,"run_id":p.collection_run_id,"scope_key":p.scope_key,"entity_key":entity,"digest":snapshot_digest(&(o.observed_at,p))?,"observation_id":o.observation_id}));
+                members.push(serde_json::json!({"installation_id":o.installation_id,"connector_instance_id":o.connector.instance_id,"run_id":p.collection_run_id,"scope_key":p.scope_key,"entity_key":entity}));
             }
         }
         if members.is_empty() {
             return Ok(false);
         }
-        Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM jsonb_to_recordset($1) AS candidate(installation_id uuid,connector_instance_id uuid,run_id uuid,scope_key text,entity_key text,digest text,observation_id uuid) JOIN saas_snapshot_members m USING(installation_id,connector_instance_id,run_id,scope_key,entity_key) WHERE m.digest<>candidate.digest OR m.observation_id<>candidate.observation_id)").bind(serde_json::json!(members)).fetch_one(self.pool()).await?)
+        Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM jsonb_to_recordset($1) AS candidate(installation_id uuid,connector_instance_id uuid,run_id uuid,scope_key text,entity_key text) JOIN saas_snapshot_members m USING(installation_id,connector_instance_id,run_id,scope_key,entity_key))").bind(serde_json::json!(members)).fetch_one(self.pool()).await?)
     }
 
     pub(super) async fn record_saas_pages(

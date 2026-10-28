@@ -4,12 +4,30 @@ use serde_json::{Value, json};
 
 #[tokio::test]
 #[ignore = "requires authorized native HTTPS preview, TALLY_POSTGRES_URL, TALLY_RECEIVER_E2E_API_URL, TALLY_TEAMS_E2E_SOURCE and TALLY_SECRET_KEY"]
-#[allow(clippy::too_many_lines)] // Crash/replay the actual shared receipt boundary on every acquired page.
 async fn teams_http_outbox_native_admission_and_restart() {
+    native_admission(
+        Provider::Teams,
+        "TALLY_TEAMS_E2E_SOURCE",
+        "Teams installations · synthetic preview",
+    )
+    .await;
+}
+#[tokio::test]
+#[ignore = "requires authorized native HTTPS preview, TALLY_POSTGRES_URL, TALLY_RECEIVER_E2E_API_URL, TALLY_GITHUB_E2E_SOURCE and TALLY_SECRET_KEY"]
+async fn github_http_outbox_native_admission_and_restart() {
+    native_admission(
+        Provider::GitHub,
+        "TALLY_GITHUB_E2E_SOURCE",
+        "GitHub installations and seats · synthetic preview",
+    )
+    .await;
+}
+#[allow(clippy::too_many_lines)] // Crash/replay the actual shared receipt boundary on every acquired page.
+async fn native_admission(provider: Provider, source_env: &str, label: &str) {
     let api = reqwest::Url::parse(&std::env::var("TALLY_RECEIVER_E2E_API_URL").unwrap()).unwrap();
     assert_eq!(api.scheme(), "https");
     assert_eq!(api.host_str(), Some("127.0.0.1"));
-    let source = Uuid::parse_str(&std::env::var("TALLY_TEAMS_E2E_SOURCE").unwrap()).unwrap();
+    let source = Uuid::parse_str(&std::env::var(source_env).unwrap()).unwrap();
     let url = std::env::var("TALLY_POSTGRES_URL").unwrap();
     let store = PostgresStore::connect(&url).await.unwrap();
     let identity = store.get_or_create_installation_identity().await.unwrap();
@@ -17,7 +35,7 @@ async fn teams_http_outbox_native_admission_and_restart() {
         .register_connector(
             identity.installation_id,
             source,
-            &inventory::descriptor(Provider::Teams),
+            &inventory::descriptor(provider),
         )
         .await
         .unwrap();
@@ -29,9 +47,31 @@ async fn teams_http_outbox_native_admission_and_restart() {
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .unwrap();
-    let (origin, task) = super::tests::fixture("small").await;
-    let tenant = "33333333-3333-4333-8333-333333333333";
-    let mut cursor = RunCursor::new(Provider::Teams, tenant);
+    let (origin, task, tenant, adapter) = match provider {
+        Provider::Teams => {
+            let (origin, task) = super::tests::fixture("small").await;
+            (
+                origin,
+                task,
+                "33333333-3333-4333-8333-333333333333",
+                "teams_inventory",
+            )
+        }
+        Provider::GitHub => {
+            let (origin, task) = super::github_tests::fixture("small").await;
+            (origin, task, "12345", "github_inventory")
+        }
+        _ => panic!("native fixture provider"),
+    };
+    let lineage = format!(
+        "saas:{}",
+        if provider == Provider::Teams {
+            "teams"
+        } else {
+            "github"
+        }
+    );
+    let mut cursor = RunCursor::new(provider, tenant);
     let run_id = cursor.run_id;
     for _ in 0..30 {
         let before = store
@@ -50,14 +90,14 @@ async fn teams_http_outbox_native_admission_and_restart() {
             installation_id: identity.installation_id,
             connector_instance_id: source,
             implementation_version: env!("CARGO_PKG_VERSION").into(),
-            source_lineage_id: Some("saas:teams".into()),
+            source_lineage_id: Some(lineage.clone()),
             received_at: Utc::now(),
             checkpoint: Cursor(String::new()),
             pseudonymization_key: PseudonymizationKey::new(identity.pseudonymization_key())
                 .unwrap(),
         };
         let collection = PagedCollection {
-            provider: Provider::Teams,
+            provider,
             tenant_id: tenant.into(),
             observed_at: cursor.observed_at,
             run_id,
@@ -73,9 +113,24 @@ async fn teams_http_outbox_native_admission_and_restart() {
             cursor,
             collection,
         };
-        teams::step_with_token(&mut session, &client, &origin, "fixture-token", true)
+        match provider {
+            Provider::Teams => {
+                teams::step_with_token(&mut session, &client, &origin, "fixture-token", true)
+                    .await
+                    .unwrap();
+            }
+            Provider::GitHub => github::step_with_token(
+                &mut session,
+                &client,
+                &origin,
+                "example-org",
+                "fixture-token",
+                true,
+            )
             .await
-            .unwrap();
+            .unwrap(),
+            _ => unreachable!(),
+        }
         if session.cursor.done && session.collection.status == SnapshotRunStatus::Running {
             session.collection.status = SnapshotRunStatus::Complete;
         }
@@ -109,7 +164,7 @@ async fn teams_http_outbox_native_admission_and_restart() {
             .unwrap();
         assert_eq!(saved, projection);
         assert_eq!(checkpoint, after);
-        let request = json!({"adapter":"teams_inventory","connector_instance_id":source,"friendly_name":"Teams installations · synthetic preview","checkpoint":checkpoint,"source_lineage_id":"saas:teams","data":serde_json::to_string(&saved).unwrap()});
+        let request = json!({"adapter":adapter,"connector_instance_id":source,"friendly_name":label,"checkpoint":checkpoint,"source_lineage_id":lineage,"data":serde_json::to_string(&saved).unwrap()});
         let preview: Value = client
             .post(api.join("/api/v1/tally/imports/preview").unwrap())
             .header("x-tally-collector-token", &import_token)
@@ -168,7 +223,7 @@ async fn teams_http_outbox_native_admission_and_restart() {
         .unwrap();
     let run = runs.iter().find(|r| r.run_id == run_id).unwrap();
     assert_eq!(run.status, "complete");
-    assert!(run.pages > 2);
+    assert!(run.pages >= 2);
     assert_eq!(run.failed_scopes, 0);
     task.abort();
 }

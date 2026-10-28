@@ -111,7 +111,7 @@ async fn collect(
     let mut cursor = RunCursor::new(Provider::Teams, TENANT);
     cursor.observed_at = Utc::now() - Duration::minutes(1);
     let refs = json!({"kind":"saas_inventory_v1","provider":"teams","collect_user_apps":users});
-    cursor.configuration_digest = tally_core::snapshot_digest(&refs).unwrap();
+    cursor.configuration_digest = configuration_digest(&refs, TENANT, None).unwrap();
     let mut rows = vec![];
     let mut before = String::new();
     for _ in 0..40 {

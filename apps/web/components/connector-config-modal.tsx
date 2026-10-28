@@ -73,6 +73,10 @@ export type ConnectorSchema = ConnectorDefinition & {
 };
 
 export const CONNECTOR_SCHEMAS: Record<ConnectorSchemaId, ConnectorSchema> = {
+  github_inventory: { ...getConnectorDefinitionBySchemaId("github_inventory"), source_kind: "github_inventory",
+    permissions: ["GitHub.com organization owner context with a fine-grained token: Administration (read) for app installations. Optional Copilot seat collection also accepts GitHub Copilot Business (read).", "Provide the organization's stable numeric ID from GET /orgs/{organization}; it is checked during collection to prevent joining a renamed or recreated organization incorrectly. Repository contents and Copilot activity telemetry are not collected. Copilot's seat API is in public preview."],
+    fields: [{name:"organization",label:"Organization login",type:"text",placeholder:"example-org"},{name:"tenant_id",label:"Numeric organization ID",type:"text",help:"The id field from GitHub's organization API, not the name or node_id."},{name:"api_token",label:"Read-only GitHub token",type:"secret"},{name:"collect_copilot_seats",label:"Collect billed Copilot seat assignments",type:"boolean",defaultValue:"false"}]
+  },
   teams_inventory: { ...getConnectorDefinitionBySchemaId("teams_inventory"), source_kind: "teams_inventory",
     permissions: ["Microsoft Graph global cloud, application credentials with administrator consent: Team.ReadBasic.All and TeamsAppInstallation.ReadForTeam.All.", "Optional personal app inventory also requires User.Read.All and TeamsAppInstallation.ReadForUser.All. Each team/user has independent coverage. Tally reads installed-app metadata; it does not read messages or assume catalog availability means installation."],
     fields: [{name:"tenant_id",label:"Directory tenant ID",type:"text"},{name:"client_id",label:"Application client ID",type:"text"},{name:"client_secret",label:"Client secret",type:"secret"},{name:"collect_user_apps",label:"Collect personal user app installations",type:"boolean",defaultValue:"false"}]

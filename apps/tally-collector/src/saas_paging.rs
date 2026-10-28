@@ -1,4 +1,7 @@
 //! Resumable `SaaS` acquisition in the existing leased job and authenticated import pipeline.
+mod github;
+#[cfg(test)]
+mod github_tests;
 #[cfg(test)]
 mod native_tests;
 mod teams;
@@ -32,7 +35,21 @@ struct RunCursor {
     sequence: u32,
     previous_digest: Option<String>,
     done: bool,
-    state: teams::TeamsCursor,
+    state: SourceCursor,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+enum SourceCursor {
+    Teams(teams::TeamsCursor),
+    GitHub(github::GitHubCursor),
+}
+impl SourceCursor {
+    fn new(provider: Provider) -> Self {
+        match provider {
+            Provider::GitHub => Self::GitHub(github::GitHubCursor::default()),
+            _ => Self::Teams(teams::TeamsCursor::default()),
+        }
+    }
 }
 impl RunCursor {
     fn new(provider: Provider, tenant: &str) -> Self {
@@ -46,7 +63,7 @@ impl RunCursor {
             sequence: 0,
             previous_digest: None,
             done: false,
-            state: teams::TeamsCursor::default(),
+            state: SourceCursor::new(provider),
         }
     }
     fn encode(&self) -> Result<String> {
@@ -146,6 +163,13 @@ impl Session<'_> {
         Ok(())
     }
 }
+fn configuration_digest(
+    refs: &serde_json::Value,
+    tenant: &str,
+    organization: Option<&str>,
+) -> Result<String> {
+    Ok(tally_core::snapshot_digest(&(refs, tenant, organization))?)
+}
 pub(crate) async fn prepare(
     store: &PostgresStore,
     credentials: &JobCredentials,
@@ -155,10 +179,12 @@ pub(crate) async fn prepare(
     let tenant = credentials
         .require("tenant_id")
         .map_err(|_| "saas_configuration_invalid")?;
-    if job.config_refs["provider"] != "teams" {
-        return Err("saas_configuration_invalid");
-    }
-    prepare_inner(store, credentials, client, job, Provider::Teams, tenant)
+    let provider = match job.config_refs["provider"].as_str() {
+        Some("teams") => Provider::Teams,
+        Some("github") => Provider::GitHub,
+        _ => return Err("saas_configuration_invalid"),
+    };
+    prepare_inner(store, credentials, client, job, provider, tenant)
         .await
         .map_err(|_| "saas_collection_failed")
 }
@@ -176,13 +202,20 @@ async fn prepare_inner(
         job.connector_type == inventory::connector_type(provider),
         "SaaS source type"
     );
-    ensure!(provider == Provider::Teams, "SaaS provider mismatch");
+    ensure!(
+        matches!(provider, Provider::Teams | Provider::GitHub),
+        "SaaS provider mismatch"
+    );
     let identity = store.get_or_create_installation_identity().await?;
     let before = store
         .connector_cursor(job.connector_instance_id)
         .await?
         .unwrap_or_default();
-    let configuration_digest = tally_core::snapshot_digest(&job.config_refs)?;
+    let configuration_digest = configuration_digest(
+        &job.config_refs,
+        tenant,
+        credentials.0.get("organization").map(String::as_str),
+    )?;
     let mut config = VendorImportConfig {
         installation_id: identity.installation_id,
         connector_instance_id: job.connector_instance_id,
@@ -202,11 +235,9 @@ async fn prepare_inner(
         .await?
     {
         let page: PagedCollection = serde_json::from_value(projection)?;
-        ensure!(
-            page.provider == provider && page.tenant_id == tenant,
-            "SaaS queued source mismatch"
-        );
-        if Utc::now() - page.observed_at < Duration::hours(71)
+        if page.provider == provider
+            && page.tenant_id == tenant
+            && Utc::now() - page.observed_at < Duration::hours(71)
             && RunCursor::decode(&after)?.is_some_and(|c| {
                 c.signature_version == inventory::signature_version()
                     && c.configuration_digest == configuration_digest
@@ -222,31 +253,22 @@ async fn prepare_inner(
     let mut cursor = match RunCursor::decode(&before)? {
         Some(cursor)
             if !cursor.done
+                && cursor.provider == provider
+                && cursor.tenant == tenant
                 && Utc::now() - cursor.observed_at < Duration::hours(71)
                 && cursor.signature_version == inventory::signature_version()
-                && cursor.configuration_digest == configuration_digest =>
+                && cursor.configuration_digest == configuration_digest
+                && store
+                    .saas_run_resumable(
+                        identity.installation_id,
+                        job.connector_instance_id,
+                        cursor.run_id,
+                        cursor.sequence,
+                        cursor.previous_digest.as_deref(),
+                    )
+                    .await? =>
         {
-            ensure!(
-                cursor.provider == provider && cursor.tenant == tenant,
-                "SaaS checkpoint source mismatch"
-            );
-            if store
-                .saas_run_resumable(
-                    identity.installation_id,
-                    job.connector_instance_id,
-                    cursor.run_id,
-                    cursor.sequence,
-                    cursor.previous_digest.as_deref(),
-                )
-                .await?
-            {
-                cursor
-            } else {
-                store
-                    .abandon_saas_collection(identity.installation_id, job.connector_instance_id)
-                    .await?;
-                RunCursor::new(provider, tenant)
-            }
+            cursor
         }
         _ => {
             store
@@ -279,7 +301,11 @@ async fn prepare_inner(
         session.cursor.done = true;
         session.collection.status = SnapshotRunStatus::Incomplete;
     } else {
-        teams::step(&mut session, credentials, client, job).await?;
+        match provider {
+            Provider::Teams => teams::step(&mut session, credentials, client, job).await?,
+            Provider::GitHub => github::step(&mut session, credentials, client, job).await?,
+            _ => anyhow::bail!("SaaS acquisition provider"),
+        }
         if session.cursor.done && session.collection.status == SnapshotRunStatus::Running {
             session.collection.status = SnapshotRunStatus::Complete;
         }
@@ -333,7 +359,7 @@ async fn project_step(
     let outcome = if let Ok(outcome) = projected {
         if session
             .store
-            .saas_member_conflicts(&outcome.batch.observations)
+            .saas_members_seen(&outcome.batch.observations)
             .await?
         {
             None
@@ -362,7 +388,11 @@ fn prepared(input: &[u8], provider: Provider, config: &VendorImportConfig) -> Re
     let outcome = inventory::import_json(input, provider, config)?;
     Ok(PreparedJob::Source {
         descriptor: inventory::descriptor(provider),
-        adapter: VendorAdapter::TeamsInventory,
+        adapter: match provider {
+            Provider::Teams => VendorAdapter::TeamsInventory,
+            Provider::GitHub => VendorAdapter::GithubInventory,
+            _ => anyhow::bail!("SaaS acquisition provider"),
+        },
         input: input.to_vec(),
         checkpoint: config.checkpoint.0.clone(),
         source_lineage_id: config.source_lineage_id.clone().context("SaaS lineage")?,

@@ -218,3 +218,42 @@ fn teams_schedule_keeps_application_credentials_sealed_and_opt_out_explicit() {
     let invalid = serde_json::from_value(input).unwrap();
     assert!(connector_schedule_source_with_existing(&invalid, Some(&plan.credentials)).is_err());
 }
+
+#[test]
+fn github_schedule_scopes_identity_and_retains_only_sealed_token() {
+    let mut input = json!({"source_kind":"github_inventory","organization":"Example-Org","tenant_id":"12345","api_token":"fixture-CANARY","collect_copilot_seats":true});
+    let source = serde_json::from_value(input.clone()).unwrap();
+    let plan = connector_schedule_source_with_existing(&source, None).unwrap();
+    assert_eq!(plan.descriptor.connector_type, "github_inventory_v1");
+    assert!(!plan.config_refs.to_string().contains("CANARY"));
+    let form = connector_form_configuration(&plan.config_refs, &plan.credentials);
+    assert_eq!(form["organization"], "example-org");
+    assert_eq!(form["tenant_id"], "12345");
+    assert_eq!(form["collect_copilot_seats"], "true");
+    assert!(!form.contains_key("api_token"));
+    input["api_token"] = json!("");
+    let edit = serde_json::from_value(input.clone()).unwrap();
+    assert_eq!(
+        connector_schedule_source_with_existing(&edit, Some(&plan.credentials))
+            .unwrap()
+            .credentials["api_token"],
+        "fixture-CANARY"
+    );
+    for (key, value) in [
+        ("organization", "../other"),
+        ("organization", "https://github.com/example"),
+        ("tenant_id", "0"),
+        ("tenant_id", "012345"),
+        ("tenant_id", "54321"),
+    ] {
+        let mut invalid = input.clone();
+        invalid[key] = json!(value);
+        assert!(
+            connector_schedule_source_with_existing(
+                &serde_json::from_value(invalid).unwrap(),
+                Some(&plan.credentials)
+            )
+            .is_err()
+        );
+    }
+}

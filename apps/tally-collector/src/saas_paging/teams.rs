@@ -99,7 +99,9 @@ pub(super) async fn step_with_token(
     token: &str,
     collect_users: bool,
 ) -> Result<()> {
-    let mut state = session.cursor.state.clone();
+    let super::SourceCursor::Teams(mut state) = session.cursor.state.clone() else {
+        anyhow::bail!("Teams checkpoint type");
+    };
     match state.phase {
         Phase::Groups | Phase::Users => {
             roots(session, &mut state, client, origin, token, collect_users).await?;
@@ -125,7 +127,7 @@ pub(super) async fn step_with_token(
             session.cursor.done = true;
         }
     }
-    session.cursor.state = state;
+    session.cursor.state = super::SourceCursor::Teams(state);
     Ok(())
 }
 async fn roots(
