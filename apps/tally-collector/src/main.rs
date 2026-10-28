@@ -66,6 +66,7 @@ mod managed_agents;
 mod mdm;
 mod nextdns;
 mod oauth;
+mod okta_oauth;
 mod provider;
 mod pull_support;
 mod s3_logpush;
@@ -548,6 +549,8 @@ enum VendorAdapter {
     EntraOAuth,
     #[value(name = "google-workspace-oauth")]
     GoogleWorkspaceOAuth,
+    #[value(name = "okta-oauth")]
+    OktaOAuth,
     DefenderStream,
     ServicenowAgents,
     N8nAgents,
@@ -645,6 +648,7 @@ impl VendorAdapter {
             Self::JamfInventory => "jamf_inventory",
             Self::EntraOAuth => "entra_oauth",
             Self::GoogleWorkspaceOAuth => "google_workspace_oauth",
+            Self::OktaOAuth => "okta_oauth",
             Self::DefenderStream => "defender_stream",
             Self::ServicenowAgents => "servicenow_agents",
             Self::N8nAgents => "n8n_agents",
@@ -709,6 +713,7 @@ impl VendorAdapter {
             "jamf_inventory" => Some(Self::JamfInventory),
             "entra_oauth" => Some(Self::EntraOAuth),
             "google_workspace_oauth" => Some(Self::GoogleWorkspaceOAuth),
+            "okta_oauth" => Some(Self::OktaOAuth),
             "defender_stream" => Some(Self::DefenderStream),
             "servicenow_agents" => Some(Self::ServicenowAgents),
             "n8n_agents" => Some(Self::N8nAgents),
@@ -775,6 +780,7 @@ impl VendorAdapter {
             Self::EntraOAuth => {
                 tally_connectors::oauth::descriptor(tally_core::OAuthProvider::Entra)
             }
+            Self::OktaOAuth => tally_connectors::oauth::descriptor(tally_core::OAuthProvider::Okta),
             Self::GoogleWorkspaceOAuth => {
                 tally_connectors::oauth::descriptor(tally_core::OAuthProvider::GoogleWorkspace)
             }
@@ -898,6 +904,10 @@ impl VendorAdapter {
                 config,
             )
             .map_err(Into::into),
+            Self::OktaOAuth => {
+                tally_connectors::oauth::import_json(input, tally_core::OAuthProvider::Okta, config)
+                    .map_err(Into::into)
+            }
             Self::GoogleWorkspaceOAuth => tally_connectors::oauth::import_json(
                 input,
                 tally_core::OAuthProvider::GoogleWorkspace,
@@ -3054,6 +3064,9 @@ async fn prepare_scheduled_job(
         "mdm_inventory_v1" => mdm::prepare(postgres, &credentials, client, job).await,
         "oauth_inventory_v1" if job.config_refs["provider"] == "google_workspace" => {
             google_oauth::prepare(postgres, &credentials, client, job).await
+        }
+        "oauth_inventory_v1" if job.config_refs["provider"] == "okta" => {
+            okta_oauth::prepare(postgres, &credentials, client, job).await
         }
         "oauth_inventory_v1" => oauth::prepare(postgres, &credentials, client, job).await,
         "file_env_v1" => prepare_scheduled_file(postgres, &credentials, job).await,

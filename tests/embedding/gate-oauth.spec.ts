@@ -16,10 +16,12 @@ test("Gate displays Tally OAuth consent without sanctions or invented runtime us
     evidence: { type: "grant", source_id: "grant-one", principal: { kind: "user", source_id: "user-one", identity: { email: "owner@example.test" } }, resource_id: "resource-one", permissions: ["Files.Read", "User.Read"], revoked_at: null } };
   const consent = { id: "consent", record_type: "node", first_seen: Date.parse(at), last_seen: Date.parse(at), sanctioned: null,
     detail: { kind: "oauth_grant", name: "ChatGPT consent", state: "reported_present", hostname: null, platform: null, confidence: "source_reported", basis: "Source-reported consent; AI usage is not implied", connector_id: "entra", connector_type: "entra_oauth_v1", observation_id: "event", registry_entry_id: null, source: null, target: null, oauth } };
+  const native = {...consent,id:"native",detail:{...consent.detail,kind:"identity_application",name:"Claude SAML",oauth:{...oauth,dataset:"application_registrations",application:{...oauth.application,name:"Claude",client_id:null,protocol:"saml2"},evidence:{type:"application"}}}};
+  const metadata = {...consent,id:"token",detail:{...consent.detail,kind:"oauth_token",name:"ChatGPT token metadata",oauth:{...oauth,provider:"okta",dataset:"refresh_tokens",evidence:{type:"token_metadata",source_id:"token",principal:oauth.evidence.principal,permissions:["openid"],issuer:"https://fixture.okta.com/oauth2/default",created_at:at,expires_at:at,reported_status:"active"}}}};
   await page.route("**/api/v1/**", route => {
     const path = new URL(route.request().url()).pathname;
     const json = path === "/api/v1/registration" ? { registered: true }
-      : path === "/api/v1/tally/estate-map" ? { records: [{ ...consent, oauth_context: { state, collection_status: "access_denied", last_attempt: at, last_complete: at, as_of: at } }], next_cursor: null, coverage: { scope: "OAuth inventory", limits: [] } }
+      : path === "/api/v1/tally/estate-map" ? { records: [consent,native,metadata].map(record=>({...record,oauth_context:{state:record.id === "token" ? "token_expired" : state,collection_status:"access_denied",last_attempt:at,last_complete:at,as_of:at}})), next_cursor: null, coverage: { scope: "OAuth inventory", limits: [] } }
       : path === "/api/v1/events/flow" ? { paths: [], events: 0, verdicts: [], truncated: false }
       : path === "/api/v1/inventory" ? { agents: [], mcp_servers: [], repos: [], providers: [] }
       : path === "/api/v1/agent-registry" || path === "/api/v1/tally/registry/providers" ? []
@@ -54,5 +56,7 @@ test("Gate displays Tally OAuth consent without sanctions or invented runtime us
   await page.getByLabel("Refresh overview").click();
   await expect(row).toContainText("No longer reported");
   await expect(page.getByRole("region", { name: "Overview event flow", exact: true })).not.toContainText("ChatGPT consent");
+  await assets.getByRole("button",{name:"Claude SAML",exact:true}).click();await expect(drawer).toContainText("Application evidence");await expect(drawer).toContainText("SAML 2.0");await expect(drawer.getByText("Client ID",{exact:true})).toHaveCount(0);await page.keyboard.press("Escape");
+  await assets.getByRole("button",{name:"ChatGPT token metadata",exact:true}).click();await expect(drawer).toContainText("Token expired");await expect(drawer).toContainText("Token subject (not actor)");await expect(drawer).toContainText("Token expires");await expect(drawer.getByRole("button",{name:/^(Sanction|Unsanction|Use source policy)$/})).toHaveCount(0);
   expect(errors).toEqual([]);
 });

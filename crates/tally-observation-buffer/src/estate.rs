@@ -78,7 +78,11 @@ pub fn project(observation: &Observation) -> Vec<EstateRecord> {
             match &oauth.evidence {
                 tally_core::OAuthEvidence::Application => {
                     graph.node(
-                        "oauth_application",
+                        if app.client_id.is_some() {
+                            "oauth_application"
+                        } else {
+                            "identity_application"
+                        },
                         &format!(
                             "{}:{}",
                             observation.connector.instance_id,
@@ -106,6 +110,18 @@ pub fn project(observation: &Observation) -> Vec<EstateRecord> {
                                 "principal"
                             }
                         ),
+                        None,
+                    );
+                }
+                tally_core::OAuthEvidence::TokenMetadata(_) => {
+                    graph.node(
+                        "oauth_token",
+                        &format!(
+                            "{}:{}",
+                            observation.connector.instance_id,
+                            oauth.entity_key.as_deref().unwrap_or(key)
+                        ),
+                        &format!("{} · refresh-token metadata", app.name),
                         None,
                     );
                 }

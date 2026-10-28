@@ -60,14 +60,26 @@ impl PostgresStore {
         tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
         o: &Observation,
     ) -> Result<bool, PostgresStoreError> {
-        let grant = o.oauth.as_ref().and_then(|payload| {
-            if let tally_core::OAuthEvidence::Grant(grant) = &payload.evidence {
-                Some(grant)
-            } else {
-                None
-            }
-        });
-        if grant.is_none()
+        let subject = o
+            .oauth
+            .as_ref()
+            .and_then(|payload| match &payload.evidence {
+                tally_core::OAuthEvidence::Grant(grant) => Some((
+                    &grant.principal,
+                    grant.revoked_at.is_some()
+                        || grant.reported_status == Some(tally_core::OAuthReportedStatus::Revoked),
+                    None,
+                    "oauth_grant_subject",
+                )),
+                tally_core::OAuthEvidence::TokenMetadata(token) => Some((
+                    &token.principal,
+                    token.reported_status == tally_core::OAuthReportedStatus::Revoked,
+                    token.expires_at,
+                    "oauth_token_subject",
+                )),
+                _ => None,
+            });
+        if subject.is_none()
             && !matches!(
                 o.kind,
                 ObservationKind::CloudResource | ObservationKind::SaasCapability
@@ -91,14 +103,14 @@ impl PostgresStore {
         ))
         .then_some(o.actor.identity.as_ref())
         .flatten();
-        let (role, identity) = grant.map_or((role, identity), |grant| {
+        let (role, identity) = subject.map_or((role, identity), |(principal, _, _, _)| {
             (
-                if grant.principal.kind == tally_core::OAuthPrincipalKind::ServicePrincipal {
+                if principal.kind == tally_core::OAuthPrincipalKind::ServicePrincipal {
                     IdentityRole::ServicePrincipal
                 } else {
                     IdentityRole::AssociatedUser
                 },
-                grant.principal.identity.as_ref(),
+                principal.identity.as_ref(),
             )
         });
         let expiry = o
@@ -106,14 +118,17 @@ impl PostgresStore {
             .valid_until
             .unwrap_or(o.observed_at + Duration::days(7))
             .min(o.observed_at + Duration::days(7));
-        let retired = grant.is_some_and(|grant| grant.revoked_at.is_some())
+        let expiry = subject
+            .and_then(|(_, _, expires, _)| expires)
+            .map_or(expiry, |expires| expiry.min(expires));
+        let retired = subject.is_some_and(|(_, retired, _, _)| retired)
             || o.inventory.retired
             || matches!(
                 o.cloud.lifecycle_state,
                 Some(CloudLifecycleState::Deleting | CloudLifecycleState::Deleted)
             )
             || matches!(o.agent.state.as_deref(), Some("deleted" | "retired"));
-        let context = json!({"identity":identity,"role":role,"connector":o.connector,"source":o.source,"oauth":o.oauth,"relationship":grant.map(|_|"oauth_grant_subject")});
+        let context = json!({"identity":identity,"role":role,"connector":o.connector,"source":o.source,"oauth":o.oauth,"relationship":subject.map(|(_,_,_,relationship)|relationship)});
         Ok(sqlx::query("INSERT INTO resource_identity_facts(installation_id,connector_instance_id,observation_id,resource_ref,observed_at,valid_until,retired,context) VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING")
             .bind(o.installation_id).bind(o.connector.instance_id).bind(o.observation_id)
             .bind(reference).bind(o.observed_at).bind(expiry).bind(retired).bind(context)
@@ -144,14 +159,18 @@ impl PostgresStore {
         for row in rows.into_iter().take(100) {
             let active = !row.retired && row.valid_until > activity.observed_at;
             let context = row.context;
-            source_claims
-                .entry(row.connector_instance_id)
-                .or_default()
-                .insert(if active {
-                    json!([context["identity"], context["role"]]).to_string()
-                } else {
-                    "inactive".into()
-                });
+            // OAuth membership is per grant/token, not one exclusive claim per connector.
+            // A revoked entity cannot contradict another entity's active association.
+            if !context["oauth"].is_object() {
+                source_claims
+                    .entry(row.connector_instance_id)
+                    .or_default()
+                    .insert(if active {
+                        json!([context["identity"], context["role"]]).to_string()
+                    } else {
+                        "inactive".into()
+                    });
+            }
             if !active {
                 continue;
             }

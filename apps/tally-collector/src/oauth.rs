@@ -261,7 +261,8 @@ fn app(row: &Value) -> Result<SourceApplication> {
     domains.dedup();
     Ok(SourceApplication {
         id: uuid(row, "id")?,
-        client_id: uuid(row, "appId")?,
+        client_id: Some(uuid(row, "appId")?),
+        protocol: None,
         name: text(row, "displayName", 256)?,
         publisher: optional(row, "publisherName", 256)?.or(optional(row, "publisherDomain", 256)?),
         enabled: row
@@ -433,6 +434,7 @@ async fn grants(
                     resource_id: Some(resource),
                     permissions,
                     revoked_at: None,
+                    reported_status: None,
                 },
             })
         })
@@ -448,9 +450,11 @@ async fn sign_ins(
     window: i64,
     budget: &mut usize,
 ) -> CollectedDataset {
+    // Entra application parsing requires this authoritative client ID.
+    let client_id = app.client_id.as_deref().expect("validated Entra client ID");
     let result = dataset(
         Dataset::UserSignIns,
-        &app.client_id,
+        client_id,
         Status::NotCollected,
         now,
         window,
@@ -459,7 +463,7 @@ async fn sign_ins(
         "createdDateTime ge {} and createdDateTime le {} and appId eq '{}'",
         (now - Duration::seconds(window)).to_rfc3339(),
         now.to_rfc3339(),
-        app.client_id
+        client_id
     );
     let rows = match pages(
         client,
@@ -482,7 +486,7 @@ async fn sign_ins(
         .iter()
         .map(|row| -> Result<_> {
             ensure!(
-                uuid(row, "appId")? == app.client_id,
+                uuid(row, "appId")? == client_id,
                 "OAuth sign-in application mismatch"
             );
             let code = u32::try_from(
@@ -592,7 +596,7 @@ pub(crate) async fn collect(
             } else {
                 dataset(
                     Dataset::UserSignIns,
-                    &app.client_id,
+                    app.client_id.as_deref().expect("validated Entra client ID"),
                     Status::NotCollected,
                     now,
                     window,

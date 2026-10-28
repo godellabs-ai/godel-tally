@@ -3919,6 +3919,33 @@ fn connector_schedule_source_with_existing(
         ));
     }
     match source {
+        ConnectorScheduleSourceInput::OktaOAuth {
+            base_url,
+            client_id,
+            key_id,
+            private_key_pem,
+        } => {
+            let key =
+                retained_credential(private_key_pem, existing_credentials, "private_key_pem")?;
+            if !tally_connectors::oauth::valid_okta_configuration(base_url, client_id, key_id, &key)
+            {
+                return Err(schedule_invalid());
+            }
+            let origin =
+                tally_connectors::oauth::okta_origin(base_url).ok_or_else(schedule_invalid)?;
+            let credentials = credential_bundle([
+                ("base_url", origin.as_str()),
+                ("client_id", client_id.as_str()),
+                ("key_id", key_id.as_str()),
+                ("private_key_pem", key.as_str()),
+            ]);
+            Ok(ConnectorSchedulePlan {
+                descriptor: tally_connectors::oauth::descriptor(tally_core::OAuthProvider::Okta),
+                config_refs: serde_json::json!({"kind":"oauth_inventory_v1","provider":"okta"}),
+                credentials,
+                identity_suffix: Some(credential_identity(&["okta", &origin])),
+            })
+        }
         ConnectorScheduleSourceInput::GoogleWorkspaceOAuth {
             customer_id,
             admin_email,
@@ -5670,7 +5697,14 @@ fn connector_form_configuration(
             add_credential_fields(
                 &mut fields,
                 credentials,
-                &["tenant_id", "client_id", "customer_id", "admin_email"],
+                &[
+                    "tenant_id",
+                    "client_id",
+                    "customer_id",
+                    "admin_email",
+                    "base_url",
+                    "key_id",
+                ],
             );
         }
         "mdm_inventory_v1" => {
@@ -6888,6 +6922,8 @@ pub enum ImportAdapterInput {
     EntraOAuth,
     #[serde(rename = "google_workspace_oauth")]
     GoogleWorkspaceOAuth,
+    #[serde(rename = "okta_oauth")]
+    OktaOAuth,
     DefenderStream,
     ServicenowAgents,
     N8nAgents,
@@ -6952,6 +6988,7 @@ impl ImportAdapterInput {
             Self::EntraOAuth => {
                 tally_connectors::oauth::descriptor(tally_core::OAuthProvider::Entra)
             }
+            Self::OktaOAuth => tally_connectors::oauth::descriptor(tally_core::OAuthProvider::Okta),
             Self::GoogleWorkspaceOAuth => {
                 tally_connectors::oauth::descriptor(tally_core::OAuthProvider::GoogleWorkspace)
             }
@@ -7113,6 +7150,9 @@ impl ImportAdapterInput {
                 tally_core::OAuthProvider::Entra,
                 config,
             ),
+            Self::OktaOAuth => {
+                tally_connectors::oauth::import_json(input, tally_core::OAuthProvider::Okta, config)
+            }
             Self::GoogleWorkspaceOAuth => tally_connectors::oauth::import_json(
                 input,
                 tally_core::OAuthProvider::GoogleWorkspace,
@@ -8848,6 +8888,14 @@ pub struct ConnectorScheduleRequest {
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 #[serde(tag = "source_kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ConnectorScheduleSourceInput {
+    #[serde(rename = "okta_oauth")]
+    OktaOAuth {
+        base_url: String,
+        client_id: String,
+        key_id: String,
+        #[serde(default)]
+        private_key_pem: String,
+    },
     #[serde(rename = "google_workspace_oauth")]
     GoogleWorkspaceOAuth {
         customer_id: String,

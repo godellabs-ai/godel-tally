@@ -8,10 +8,11 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeSet, sync::OnceLock};
 use tally_core::{
-    ConnectorRef, DigestAlgorithm, EvidenceReceipt, IdentityAuthority, IdentityObservation,
-    IdentityRole, IdentitySubjectKind, OAuthApplication, OAuthCollectionStatus, OAuthDataset,
-    OAuthEvidence, OAuthGrant, OAuthMembershipRef, OAuthObservation, OAuthPrincipal,
-    OAuthPrincipalKind, OAuthProvider, OAuthSignIn, OAuthSnapshot, Observation, ObservationKind,
+    ApplicationProtocol, ConnectorRef, DigestAlgorithm, EvidenceReceipt, IdentityAuthority,
+    IdentityObservation, IdentityRole, IdentitySubjectKind, OAuthApplication,
+    OAuthCollectionStatus, OAuthDataset, OAuthEvidence, OAuthGrant, OAuthMembershipRef,
+    OAuthObservation, OAuthPrincipal, OAuthPrincipalKind, OAuthProvider, OAuthReportedStatus,
+    OAuthSignIn, OAuthSnapshot, OAuthTokenMetadata, Observation, ObservationKind,
 };
 
 pub fn provider_name(provider: OAuthProvider) -> &'static str {
@@ -30,7 +31,7 @@ pub fn connector_type(provider: OAuthProvider) -> &'static str {
 }
 pub fn descriptor(provider: OAuthProvider) -> ConnectorDescriptor {
     ConnectorDescriptor { connector_type:connector_type(provider).into(), display_name:format!("{} OAuth discovery",provider_name(provider)), implementation_version:env!("CARGO_PKG_VERSION").into(), source_vendor:provider_name(provider).into(), source_product:"OAuth application, grant and sign-in metadata".into(), record_variants:vec!["oauth_inventory_v1".into()], transport:ConnectorTransport::Pull,
-        required_permissions:vec![match provider { OAuthProvider::Entra=>"Application.Read.All for applications/service principals/app roles; Directory.Read.All for delegated grants; AuditLog.Read.All and eligible Entra license for optional user sign-ins",OAuthProvider::GoogleWorkspace=>"admin.directory.user.readonly and admin.directory.user.security",OAuthProvider::Okta=>"okta.apps.read and okta.appGrants.read; source-specific user/sign-in datasets require separate permissions"}.into()],
+        required_permissions:vec![match provider { OAuthProvider::Entra=>"Application.Read.All for applications/service principals/app roles; Directory.Read.All for delegated grants; AuditLog.Read.All and eligible Entra license for optional user sign-ins",OAuthProvider::GoogleWorkspace=>"admin.directory.user.readonly and admin.directory.user.security",OAuthProvider::Okta=>"okta.apps.read and okta.appGrants.read with service-app admin resource roles; private_key_jwt authentication"}.into()],
         requested_fields:vec!["scoped application/client IDs, source-reported name and publisher, enabled state".into(),"grant IDs, resource IDs, bounded permissions and explicit grant subjects".into(),"supported sign-in IDs, principal, source time and outcome; dataset coverage".into()],
         prohibited_fields:vec!["access/refresh tokens, client secrets, certificate keys, raw configurations, prompts, responses, unrelated application/user history".into()], cursor_semantics:"Independent complete snapshots per dataset/scope; failed reads cannot retire prior membership; sign-ins use bounded time windows".into(), replay_capability:ReplayCapability::OverlapWindow,
         health_capabilities:vec!["per-dataset complete/denied/unsupported/incomplete/not-collected status".into()], coverage_capabilities:vec!["AI-capable application candidates, grants, supported authentication metadata; none establish AI usage or Tally sanctions".into()], privacy_contract:"Only typed, bounded metadata for matching applications survives; identification does not verify publisher ownership. Grant subjects are not request actors.".into() }
@@ -40,7 +41,8 @@ pub fn descriptor(provider: OAuthProvider) -> ConnectorDescriptor {
 #[serde(deny_unknown_fields)]
 pub struct SourceApplication {
     pub id: String,
-    pub client_id: String,
+    pub client_id: Option<String>,
+    pub protocol: Option<ApplicationProtocol>,
     pub name: String,
     pub publisher: Option<String>,
     pub enabled: Option<bool>,
@@ -62,6 +64,18 @@ pub struct SourceGrant {
     pub resource_id: Option<String>,
     pub permissions: Vec<String>,
     pub revoked_at: Option<DateTime<Utc>>,
+    pub reported_status: Option<OAuthReportedStatus>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SourceTokenMetadata {
+    pub id: String,
+    pub principal: SourcePrincipal,
+    pub issuer: String,
+    pub permissions: Vec<String>,
+    pub created_at: Option<DateTime<Utc>>,
+    pub expires_at: Option<DateTime<Utc>>,
+    pub reported_status: OAuthReportedStatus,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -82,6 +96,10 @@ pub enum SourceRecord {
     Grant {
         app: SourceApplication,
         grant: SourceGrant,
+    },
+    TokenMetadata {
+        app: SourceApplication,
+        token: SourceTokenMetadata,
     },
     SignIn {
         app: SourceApplication,
@@ -382,9 +400,10 @@ fn canonical_entra_ids(collection: &mut Collection) -> Result<(), VendorImportEr
                     }
                     app
                 }
+                SourceRecord::TokenMetadata { .. } => return Err(invalid()),
             };
             canonical(&mut app.id)?;
-            canonical(&mut app.client_id)?;
+            canonical(app.client_id.as_mut().ok_or_else(invalid)?)?;
         }
     }
     Ok(())
@@ -405,6 +424,9 @@ pub fn import_json(
     let mut collection: Collection =
         serde_json::from_slice(input).map_err(|_| VendorImportError::MalformedRecord { row: 1 })?;
     canonical_entra_ids(&mut collection)?;
+    if provider == OAuthProvider::Okta {
+        collection.tenant_id = okta_origin(&collection.tenant_id).ok_or_else(invalid)?;
+    }
     if collection.provider != provider
         || !identifier(&collection.tenant_id)
         || collection.datasets.is_empty()
@@ -450,6 +472,7 @@ pub fn import_json(
                 OAuthDataset::DelegatedGrants
                     | OAuthDataset::AppRoleAssignments
                     | OAuthDataset::ApplicationGrants
+                    | OAuthDataset::RefreshTokens
             )
             && dataset.scope_id != "unqueried"
         {
@@ -459,7 +482,11 @@ pub fn import_json(
                 (
                     provider,
                     &collection.tenant_id,
-                    OAuthDataset::ServicePrincipals,
+                    if provider == OAuthProvider::Okta {
+                        OAuthDataset::ApplicationRegistrations
+                    } else {
+                        OAuthDataset::ServicePrincipals
+                    },
                     "tenant",
                 ),
             )?;
@@ -476,10 +503,14 @@ pub fn import_json(
             let (app, id) = match record {
                 SourceRecord::Application { app } => (app, app.id.as_str()),
                 SourceRecord::Grant { app, grant } => (app, grant.id.as_str()),
+                SourceRecord::TokenMetadata { app, token } => (app, token.id.as_str()),
                 SourceRecord::SignIn { app, sign_in } => (app, sign_in.id.as_str()),
             };
             if !identifier(&app.id)
-                || !identifier(&app.client_id)
+                || app.client_id.as_ref().is_some_and(|id| !identifier(id))
+                || (app.client_id.is_none()
+                    && (provider != OAuthProvider::Okta
+                        || app.protocol.is_none_or(ApplicationProtocol::is_oauth)))
                 || !identifier(id)
                 || !ids.insert(id)
                 || !bounded(&app.name, 256)
@@ -494,23 +525,34 @@ pub fn import_json(
             }
             if (parent_application.is_some() && dataset.scope_id != app.id)
                 || (provider == OAuthProvider::Entra
-                    && [app.id.as_str(), app.client_id.as_str()]
-                        .iter()
-                        .any(|id| uuid::Uuid::parse_str(id).map_or(true, |id| id.is_nil())))
+                    && [
+                        app.id.as_str(),
+                        app.client_id.as_deref().unwrap_or_default(),
+                    ]
+                    .iter()
+                    .any(|id| uuid::Uuid::parse_str(id).map_or(true, |id| id.is_nil())))
                 || (provider == OAuthProvider::Entra
                     && dataset.dataset.is_authentication()
-                    && dataset.scope_id != app.client_id)
+                    && Some(dataset.scope_id.as_str()) != app.client_id.as_deref())
             {
                 return Err(invalid());
             }
             let Some((signature, basis)) = identify(app) else {
                 continue;
             };
-            let app_key = key(
-                config,
-                "oauth_application",
-                (provider, &collection.tenant_id, &app.client_id),
-            )?;
+            let app_key = if let Some(client_id) = &app.client_id {
+                key(
+                    config,
+                    "oauth_application",
+                    (provider, &collection.tenant_id, client_id),
+                )?
+            } else {
+                key(
+                    config,
+                    "identity_application",
+                    (provider, &collection.tenant_id, &app.id),
+                )?
+            };
             let entity_key = key(config, "oauth_entity", (&scope_key, id))?;
             let (evidence, at) = match record {
                 SourceRecord::Application { .. }
@@ -571,6 +613,39 @@ pub fn import_json(
                             resource_id: grant.resource_id.clone(),
                             permissions,
                             revoked_at: grant.revoked_at,
+                            reported_status: grant.reported_status,
+                        }),
+                        collection.observed_at,
+                    )
+                }
+                SourceRecord::TokenMetadata { token, .. }
+                    if dataset.dataset == OAuthDataset::RefreshTokens
+                        && provider == OAuthProvider::Okta =>
+                {
+                    if !identifier(&token.issuer)
+                        || token.permissions.len() > 512
+                        || token
+                            .permissions
+                            .iter()
+                            .any(|p| !bounded(p, 256) || p.chars().any(char::is_whitespace))
+                        || token
+                            .created_at
+                            .is_some_and(|at| at > collection.observed_at)
+                    {
+                        return Err(invalid());
+                    }
+                    let mut permissions = token.permissions.clone();
+                    permissions.sort();
+                    permissions.dedup();
+                    (
+                        OAuthEvidence::TokenMetadata(OAuthTokenMetadata {
+                            source_id: token.id.clone(),
+                            principal: principal(&token.principal, &collection, &app_key, config)?,
+                            issuer: token.issuer.clone(),
+                            permissions,
+                            created_at: token.created_at,
+                            expires_at: token.expires_at,
+                            reported_status: token.reported_status,
                         }),
                         collection.observed_at,
                     )
@@ -621,6 +696,7 @@ pub fn import_json(
                     application: Some(OAuthApplication {
                         source_id: app.id.clone(),
                         client_id: app.client_id.clone(),
+                        protocol: app.protocol,
                         name: app.name.clone(),
                         publisher: app.publisher.clone(),
                         enabled: app.enabled,
@@ -678,4 +754,50 @@ pub fn import_json(
             source_bytes_retained: false,
         },
     })
+}
+
+/// Canonical Okta org origin. Custom and government domains need a separately validated policy.
+pub fn okta_origin(value: &str) -> Option<String> {
+    let url = url::Url::parse(value).ok()?;
+    let host = url.host_str()?;
+    if url.scheme() != "https"
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port().is_some()
+        || url.path() != "/"
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || ![".okta.com", ".oktapreview.com", ".okta-emea.com"]
+            .iter()
+            .any(|suffix| {
+                host.strip_suffix(suffix).is_some_and(|org| {
+                    !org.is_empty()
+                        && !org.contains('.')
+                        && org.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                })
+            })
+    {
+        return None;
+    }
+    Some(url.origin().ascii_serialization())
+}
+pub fn valid_okta_configuration(
+    origin: &str,
+    client_id: &str,
+    key_id: &str,
+    private_key: &str,
+) -> bool {
+    okta_origin(origin).is_some()
+        && [client_id, key_id]
+            .iter()
+            .all(|v| identifier(v) && v.len() <= 256)
+        && private_key.len() <= 32768
+        && ["PRIVATE KEY", "RSA PRIVATE KEY"].iter().any(|label| {
+            private_key
+                .trim()
+                .starts_with(&format!("-----BEGIN {label}-----"))
+                && private_key
+                    .trim()
+                    .ends_with(&format!("-----END {label}-----"))
+        })
 }

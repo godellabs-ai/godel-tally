@@ -294,7 +294,8 @@ async fn grants(
             );
             let app = SourceApplication {
                 id: client_id.clone(),
-                client_id: client_id.clone(),
+                client_id: Some(client_id.clone()),
+                protocol: Some(tally_core::ApplicationProtocol::OAuth2),
                 name: crate::oauth::text(row, "displayText", 256)?,
                 publisher: None,
                 enabled: None,
@@ -321,6 +322,7 @@ async fn grants(
                     resource_id: None,
                     permissions,
                     revoked_at: None,
+                    reported_status: None,
                 },
             });
         }
@@ -379,12 +381,12 @@ async fn collect(
                                 for record in &records {
                                     if let SourceRecord::Grant { app, .. } = record {
                                         if apps
-                                            .get(&app.client_id)
+                                            .get(&app.id)
                                             .is_some_and(|prior| prior.name != app.name)
                                         {
                                             aggregate.status = Status::Incomplete;
                                         } else {
-                                            apps.insert(app.client_id.clone(), app.clone());
+                                            apps.insert(app.id.clone(), app.clone());
                                         }
                                     }
                                 }

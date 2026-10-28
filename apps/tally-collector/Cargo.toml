@@ -9,6 +9,9 @@ publish = false
 
 [dependencies]
 anyhow.workspace = true
+base64.workspace = true
+ring.workspace = true
+pem.workspace = true
 tally-config.workspace = true
 tally-api = { workspace = true, features = ["embedded-registry"] }
 tally-connectors.workspace = true

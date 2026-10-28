@@ -15,6 +15,8 @@ import { mcpEvidenceLabel, saveMcpDecision } from "../lib/mcp";
 import { useCurrentUser } from "../lib/current-user";
 
 const statusStyle = {
+  application_configuration: {label: "Application configuration", icon: Plug, className: "border-border bg-muted text-muted-foreground"},
+  token_metadata: {label: "Refresh-token metadata", icon: Plug, className: "border-border bg-muted text-muted-foreground"},
   oauth_configuration: { label: "OAuth configuration", icon: Plug, className: "border-border bg-muted text-muted-foreground" },
   authentication: { label: "Authentication", icon: UserRound, className: "border-border bg-muted text-muted-foreground" },
   installation: { label: "Installation evidence", icon: Laptop, className: "border-border bg-muted text-muted-foreground" },
@@ -37,7 +39,7 @@ export function EventDetails({ row, onClose, onInvestigate, onReviewed }: { row:
 function EventDetailsBody({ row, onInvestigate, onReviewed }: { row: EventRow; onInvestigate: (query: string) => void; onReviewed?: (complete: boolean) => void }) {
   const e = row.event, person = eventPerson(e), ips = sourceAddresses(e), destination = eventDestination(e);
   const providers = eventProviders(row), models = eventModels(row), status = eventStatus(row);
-  const oauthPrincipal = e.oauth && (e.oauth.evidence.type === "grant" || e.oauth.evidence.type === "sign_in") ? e.oauth.evidence.principal : undefined;
+  const oauthPrincipal = e.oauth && (e.oauth.evidence.type === "grant" || e.oauth.evidence.type === "sign_in" || e.oauth.evidence.type === "token_metadata") ? e.oauth.evidence.principal : undefined;
   const workload = e.workload?.workload_name ? e.workload : e.actor?.workload;
   const [copyState, setCopyState] = useState("");
   async function copy(value: string, label: string) {
@@ -55,9 +57,9 @@ function EventDetailsBody({ row, onInvestigate, onReviewed }: { row: EventRow; o
     </div>
     <div className="custom-scrollbar min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-5">
       <section data-drawer-section="Overview" className="grid gap-3 sm:grid-cols-2" aria-label="Activity overview">
-        <Summary icon={UserRound} label={e.oauth ? e.oauth.evidence.type === "grant" ? "Consent subject" : e.oauth.evidence.type === "sign_in" ? "Sign-in principal" : "Evidence" : e.inventory?.user_role ? eventLabel(e.inventory.user_role) : "Source identity"} value={e.oauth ? oauthPrincipal ? `${eventLabel(oauthPrincipal.kind)} · ${oauthPrincipal.identity?.email ?? oauthPrincipal.source_id}` : eventActivity(row) : person ?? "Not identified"} secondary={e.oauth?.evidence.type === "grant" ? "Not a request actor" : e.actor?.identity?.source_subject_kind === "source_user_id" && !e.actor.identity.email ? "Source user ID" : undefined}/>
+        <Summary icon={UserRound} label={e.oauth ? e.oauth.evidence.type === "grant" ? "Consent subject" : e.oauth.evidence.type === "sign_in" ? "Sign-in principal" : e.oauth.evidence.type === "token_metadata" ? "Token subject" : "Evidence" : e.inventory?.user_role ? eventLabel(e.inventory.user_role) : "Source identity"} value={e.oauth ? oauthPrincipal ? `${eventLabel(oauthPrincipal.kind)} · ${oauthPrincipal.identity?.email ?? oauthPrincipal.source_id}` : eventActivity(row) : person ?? "Not identified"} secondary={e.oauth?.evidence.type === "grant" || e.oauth?.evidence.type === "token_metadata" ? "Not a request actor" : e.actor?.identity?.source_subject_kind === "source_user_id" && !e.actor.identity.email ? "Source user ID" : undefined}/>
         {e.oauth ? <Summary icon={Plug} label="Dataset" value={eventLabel(e.oauth.dataset)} secondary={eventLabel(row.oauth?.collection_status ?? "not_collected")}/> : <Summary icon={Laptop} label="Endpoint" value={e.actor?.hostname ?? ips[0] ?? "Not reported"} secondary={e.actor?.hostname ? ips.join(" · ") : undefined}/>}
-        <Summary icon={Bot} label={e.oauth ? "OAuth application" : e.software ? "Installed application" : e.mcp ? "MCP server / tool" : "AI provider / model"} value={providers.join(", ") || "Provider not identified"} secondary={e.oauth ? "Source-reported candidate" : e.software ? e.software.version ?? "Version not reported" : e.mcp ? e.mcp.tool_name ?? "Tool not reported" : models.join(", ") || "Model not reported"}/>
+        <Summary icon={Bot} label={e.oauth ? e.oauth.application?.client_id === null ? "Identity application" : "OAuth application" : e.software ? "Installed application" : e.mcp ? "MCP server / tool" : "AI provider / model"} value={providers.join(", ") || "Provider not identified"} secondary={e.oauth ? "Source-reported candidate" : e.software ? e.software.version ?? "Version not reported" : e.mcp ? e.mcp.tool_name ?? "Tool not reported" : models.join(", ") || "Model not reported"}/>
         <Summary icon={Plug} label="Connector" value={row.connector} secondary={connectorTypeLabel(e.connector.connector_type)}/>
       </section>
       {!e.software && !e.oauth ? <Section title="Authorization">

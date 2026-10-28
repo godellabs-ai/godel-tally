@@ -20,3 +20,12 @@ test('authentication and collection status are explicit and snapshots do not cre
  const snapshot={...event,oauth:{...oauth,application:null,evidence:{type:'snapshot',status:'access_denied'}}};
  assert.deepEqual(agentPaths({items:[snapshot],findings:[],sources:[]}),[]);
 });
+test('SAML inventory and refresh-token metadata keep their protocol and evidence boundaries',()=>{
+ const saml={...event,oauth:{...oauth,provider:'okta',application:{...oauth.application,source_id:'native1',client_id:null,protocol:'saml2'},evidence:{type:'application'}}};
+ const row={event:saml,connector:'Okta',findings:[]};
+ assert.equal(eventStatus(row),'application_configuration');assert.equal(eventActivity(row),'Application configuration reported');assert.match(eventHandoff(row),/Protocol: SAML 2.0/);assert.doesNotMatch(eventHandoff(row),/Client ID:/);
+ assert.equal(agentPaths({items:[saml],findings:[],sources:[]})[0].nodes.at(-1).kind,'identity_application');
+ const token={...event,oauth:{...oauth,provider:'okta',evidence:{type:'token_metadata',source_id:'token',principal:oauth.evidence.principal,issuer:'https://fixture.okta.com',permissions:['openid'],reported_status:'revoked',expires_at:'2026-10-28T11:00:00Z'}}};
+ const tokenRow={event:token,connector:'Okta',findings:[]};assert.equal(eventStatus(tokenRow),'token_metadata');assert.deepEqual(eventModels(tokenRow),[]);assert.match(eventHandoff(tokenRow),/Token subject \(not request actor\)/);assert.match(eventHandoff(tokenRow),/Reported token status: Revoked/);assert.equal(eventPerson(token),undefined);
+ const nodes=agentPaths({items:[token],findings:[],sources:[]})[0].nodes;assert.equal(nodes.at(-1).kind,'oauth_token');assert.equal(nodes.at(-1).associated,true);
+});

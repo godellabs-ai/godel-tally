@@ -230,3 +230,60 @@ fn google_per_user_grants_require_the_native_scope_and_do_not_invent_resource_id
         .is_err()
     );
 }
+
+#[test]
+fn okta_native_app_ids_never_alias_clients_and_non_oauth_cannot_claim_grants() {
+    let native =
+        json!({"id":"same-id","client_id":null,"protocol":"saml2","name":"ChatGPT","enabled":true});
+    let client = json!({"id":"oidc-app","client_id":"same-id","protocol":"open_id_connect","name":"ChatGPT","enabled":true});
+    let source = json!({"provider":"okta","tenant_id":"https://fixture.okta.com","observed_at":config().received_at,"datasets":[{"dataset":"application_registrations","scope_id":"tenant","status":"complete","examined":2,"records":[{"type":"application","app":native},{"type":"application","app":client}]}]});
+    let import_okta = |value: &Value| {
+        oauth::import_json(
+            &serde_json::to_vec(value).unwrap(),
+            OAuthProvider::Okta,
+            &config(),
+        )
+    };
+    let result = import_okta(&source).unwrap();
+    assert_ne!(
+        result.batch.observations[0].saas.application_key,
+        result.batch.observations[1].saas.application_key
+    );
+    let mut invalid = source.clone();
+    invalid["datasets"][0]["records"][0]["app"]["client_id"] = json!("invented");
+    assert!(import_okta(&invalid).is_err());
+    let mut invalid = source.clone();
+    invalid["datasets"][0]["records"][0]["app"]["protocol"] = Value::Null;
+    assert!(import_okta(&invalid).is_err());
+    let mut invalid = source;
+    invalid["datasets"][0] = json!({"dataset":"application_grants","scope_id":"same-id","status":"complete","examined":1,"records":[{"type":"grant","app":native,"grant":{"id":"grant","principal":{"kind":"user","id":"user","email":null},"permissions":["openid"],"resource_id":"https://fixture.okta.com"}}]});
+    assert!(import_okta(&invalid).is_err());
+}
+#[test]
+fn okta_origin_validation_excludes_custom_and_lookalike_destinations() {
+    for origin in [
+        "https://example.okta.com/",
+        "https://example.oktapreview.com",
+        "https://example.okta-emea.com",
+    ] {
+        assert!(oauth::okta_origin(origin).is_some());
+    }
+    for origin in [
+        "http://example.okta.com",
+        "https://example.okta.com.attacker.test",
+        "https://okta.com",
+        "https://example.okta.com:444",
+        "https://example.okta.com/api/v1/apps",
+        "https://key@example.okta.com",
+        "https://example.okta.com?token=x",
+        "https://127.0.0.1",
+        "https://custom.example.com",
+        "https://evil.nested.okta.com",
+    ] {
+        assert!(oauth::okta_origin(origin).is_none(), "{origin}");
+    }
+    assert_eq!(
+        serde_json::to_value(tally_core::ApplicationProtocol::OAuth2).unwrap(),
+        json!("oauth2")
+    );
+}

@@ -143,3 +143,14 @@ no sanction controls and no invented runtime flow. Run it using the same copy/st
 procedure as the software fixture. It uses API fixtures, not a live Entra tenant.
 
 No Gate product files, deployment or published submodule pointer were changed.
+
+
+### Okta application increment
+
+Against the same isolated Gate revision, API/worker all-target checks, web type
+checking, lint (67 existing warnings) and production build passed. The expanded
+OAuth browser fixture passed with non-OAuth SAML inventory and refresh-token
+metadata as well as consent. It verifies protocol labels, absent client IDs,
+expiry, token subjects and absent sanction controls in Gate's actual shared UI.
+These are API fixtures, not a live Okta tenant. No Gate product deployment or
+published submodule pointer changed.

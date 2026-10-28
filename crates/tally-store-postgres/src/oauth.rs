@@ -102,6 +102,7 @@ impl PostgresStore {
     /// Resolve durable estate or event evidence without relying on log retention.
     /// # Errors
     /// Returns database errors. Missing membership is explicitly unknown.
+    #[allow(clippy::too_many_lines)] // Keep shared lifecycle precedence explicit in one place.
     pub async fn oauth_context(
         &self,
         installation: Uuid,
@@ -172,9 +173,25 @@ impl PostgresStore {
                 context.state = parent_state.into();
             }
         }
-        match &payload.evidence {
-            OAuthEvidence::Grant(grant) if grant.revoked_at.is_some_and(|at| at <= as_of) => {
+        let latest = self
+            .oauth_latest_metadata(installation, connector, payload, context.last_complete)
+            .await?;
+        match latest.as_ref().unwrap_or(&payload.evidence) {
+            OAuthEvidence::Grant(grant)
+                if grant.revoked_at.is_some_and(|at| at <= as_of)
+                    || grant.reported_status == Some(tally_core::OAuthReportedStatus::Revoked) =>
+            {
                 context.state = "explicitly_revoked".into();
+            }
+            OAuthEvidence::TokenMetadata(token)
+                if token.reported_status == tally_core::OAuthReportedStatus::Revoked =>
+            {
+                context.state = "explicitly_revoked".into();
+            }
+            OAuthEvidence::TokenMetadata(token)
+                if token.expires_at.is_some_and(|at| at <= as_of) =>
+            {
+                context.state = "token_expired".into();
             }
             OAuthEvidence::SignIn(sign_in) => {
                 context.state = if sign_in.succeeded {
@@ -194,6 +211,23 @@ impl PostgresStore {
             Some(true) => (),
         }
         Ok(context)
+    }
+    /// Current membership can refer to a newer revision than the displayed event.
+    async fn oauth_latest_metadata(
+        &self,
+        installation: Uuid,
+        connector: Uuid,
+        payload: &OAuthObservation,
+        complete_at: Option<DateTime<Utc>>,
+    ) -> Result<Option<OAuthEvidence>, PostgresStoreError> {
+        if !matches!(
+            payload.evidence,
+            OAuthEvidence::Grant(_) | OAuthEvidence::TokenMetadata(_)
+        ) {
+            return Ok(None);
+        }
+        Ok(sqlx::query_scalar::<_,sqlx::types::Json<OAuthObservation>>("SELECT context->'oauth' FROM resource_identity_facts WHERE installation_id=$1 AND connector_instance_id=$2 AND observed_at=$3 AND context#>>'{oauth,scope_key}'=$4 AND context#>>'{oauth,entity_key}'=$5 ORDER BY observation_id LIMIT 1")
+                .bind(installation).bind(connector).bind(complete_at).bind(&payload.scope_key).bind(&payload.entity_key).fetch_optional(self.pool()).await?.map(|value|value.0.evidence))
     }
     /// Per-dataset coverage includes successful empty scans and unavailable datasets.
     /// # Errors

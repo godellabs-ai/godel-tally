@@ -1,7 +1,7 @@
 import { eventDestination, eventLabel, eventPerson, eventStatus, unique, type EventIdentityContext, type EventObservation, type EventRow, type EventStreamResponse } from "./event-stream";
 import { mcpEvidenceLabel } from "./mcp";
 
-export type AgentNodeKind = "organisation" | "surface" | "person" | "identity" | "device" | "workload" | "agent" | "software" | "oauth_application" | "oauth_grant" | "client" | "process" | "unknown" | "mcp" | "tool" | "destination";
+export type AgentNodeKind = "organisation" | "surface" | "person" | "identity" | "device" | "workload" | "agent" | "software" | "oauth_application" | "identity_application" | "oauth_token" | "oauth_grant" | "client" | "process" | "unknown" | "mcp" | "tool" | "destination";
 export interface AgentPath {
   id: string; row: EventRow; identity?: EventIdentityContext;
   nodes: Array<{ key: string; kind: AgentNodeKind; label: string; hint: string; associated?: boolean }>;
@@ -45,9 +45,11 @@ export function agentPaths(data: Pick<EventStreamResponse, "items" | "findings" 
     nodes.push({ key: surface, kind: "surface", label: surface, hint: cloud ? "Cloud resources & workloads" : saas ? "Business applications" : "People & endpoints" });
     if (event.oauth) {
       const oauth = event.oauth, evidence = oauth.evidence;
-      nodes.push({key:key(scope,oauth.application_key ?? undefined),kind:"oauth_application",label:oauth.application?.name ?? "OAuth application",hint:`${eventLabel(oauth.provider)} · ${eventLabel(row.oauth?.state ?? "unknown")} · candidate identification`});
+      nodes.push({key:key(scope,oauth.application_key ?? undefined),kind:oauth.application?.client_id === null ? "identity_application" : "oauth_application",label:oauth.application?.name ?? "OAuth application",hint:`${eventLabel(oauth.provider)}${oauth.application?.protocol ? ` · ${eventLabel(oauth.application.protocol)}` : ""} · ${eventLabel(row.oauth?.state ?? "unknown")} · candidate identification`});
       if (evidence.type === "grant") {
         nodes.push({key:key(scope,oauth.entity_key ?? undefined),kind:"oauth_grant",label:`${eventLabel(evidence.principal.kind)} consent`,hint:`${evidence.principal.identity?.email ?? evidence.principal.source_id} · ${evidence.permissions.join(", ")} · not request actor`,associated:true});
+      } else if (evidence.type === "token_metadata") {
+        nodes.push({key:key(scope,oauth.entity_key ?? undefined),kind:"oauth_token",label:"Refresh-token metadata",hint:`${evidence.principal.identity?.email ?? evidence.principal.source_id} · ${eventLabel(evidence.reported_status)} · not request actor`,associated:true});
       } else if (evidence.type === "sign_in") {
         nodes.push({key:key(scope,evidence.principal.source_id),kind:"identity",label:evidence.principal.identity?.email ?? evidence.principal.source_id,hint:`${evidence.succeeded ? "Sign-in succeeded" : "Sign-in failed"} · authentication only`});
       }
@@ -146,7 +148,7 @@ export function searchAgentPaths(paths: AgentPath[], query: string) {
 export function flattenAgentTree(root: AgentNode): AgentNode[] { return [root, ...root.children.flatMap(flattenAgentTree)]; }
 export interface PositionedAgentNode { node: AgentNode; x: number; y: number; hidden: number }
 export function agentColumns(nodes: PositionedAgentNode[]) {
-  const labels: Record<AgentNodeKind, string> = { oauth_application: "OAUTH APPLICATION", oauth_grant: "OAUTH CONSENT", organisation: "ORGANISATION", surface: "PLATFORM", person: "PERSON", identity: "IDENTITY", device: "DEVICE", workload: "WORKLOAD", agent: "AGENT", software: "SOFTWARE", client: "CLIENT", process: "PROCESS", unknown: "AGENT", mcp: "MCP SERVER", tool: "MCP TOOL", destination: "DESTINATION" };
+  const labels: Record<AgentNodeKind, string> = { identity_application: "IDENTITY APPLICATION", oauth_token: "TOKEN METADATA", oauth_application: "OAUTH APPLICATION", oauth_grant: "OAUTH CONSENT", organisation: "ORGANISATION", surface: "PLATFORM", person: "PERSON", identity: "IDENTITY", device: "DEVICE", workload: "WORKLOAD", agent: "AGENT", software: "SOFTWARE", client: "CLIENT", process: "PROCESS", unknown: "AGENT", mcp: "MCP SERVER", tool: "MCP TOOL", destination: "DESTINATION" };
   const columns = new Map<number, Set<string>>();
   for (const { node, x } of nodes) {
     const column = columns.get(x) ?? new Set<string>();

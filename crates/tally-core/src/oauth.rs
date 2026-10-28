@@ -26,6 +26,7 @@ pub enum OAuthDataset {
     AppRoleAssignments,
     UserGrants,
     ApplicationGrants,
+    RefreshTokens,
     UserSignIns,
     ServicePrincipalSignIns,
 }
@@ -53,6 +54,34 @@ pub enum OAuthPrincipalKind {
     Tenant,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ApplicationProtocol {
+    #[serde(rename = "oauth2")]
+    OAuth2,
+    OpenIdConnect,
+    Saml11,
+    Saml2,
+    AutoLogin,
+    BasicAuth,
+    Bookmark,
+    BrowserPlugin,
+    SecurePasswordStore,
+    WsFederation,
+}
+impl ApplicationProtocol {
+    pub const fn is_oauth(self) -> bool {
+        matches!(self, Self::OAuth2 | Self::OpenIdConnect)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum OAuthReportedStatus {
+    Active,
+    Revoked,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct OAuthPrincipal {
@@ -66,7 +95,8 @@ pub struct OAuthPrincipal {
 #[serde(deny_unknown_fields)]
 pub struct OAuthApplication {
     pub source_id: String,
-    pub client_id: String,
+    pub client_id: Option<String>,
+    pub protocol: Option<ApplicationProtocol>,
     pub name: String,
     pub publisher: Option<String>,
     pub enabled: Option<bool>,
@@ -85,6 +115,20 @@ pub struct OAuthGrant {
     pub permissions: Vec<String>,
     /// Present only when the source explicitly reports revocation; absence is not revocation.
     pub revoked_at: Option<DateTime<Utc>>,
+    pub reported_status: Option<OAuthReportedStatus>,
+}
+
+/// Refresh-token metadata is neither a credential value, consent grant nor authentication event.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OAuthTokenMetadata {
+    pub source_id: String,
+    pub principal: OAuthPrincipal,
+    pub issuer: String,
+    pub permissions: Vec<String>,
+    pub created_at: Option<DateTime<Utc>>,
+    pub expires_at: Option<DateTime<Utc>>,
+    pub reported_status: OAuthReportedStatus,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ToSchema)]
@@ -114,6 +158,7 @@ pub struct OAuthSnapshot {
 pub enum OAuthEvidence {
     Application,
     Grant(OAuthGrant),
+    TokenMetadata(OAuthTokenMetadata),
     SignIn(OAuthSignIn),
     Snapshot(OAuthSnapshot),
 }
@@ -129,7 +174,8 @@ pub struct OAuthObservation {
     /// Installation-HMAC provider/tenant/dataset collection scope.
     pub scope_key: String,
     pub entity_key: Option<String>,
-    /// Installation-HMAC provider/tenant/client ID. Never derived from a name or domain.
+    /// Installation-HMAC provider/tenant/client ID, or separately namespaced native app ID.
+    /// Never derived from a name or domain.
     pub application_key: Option<String>,
     pub application: Option<OAuthApplication>,
     pub evidence: OAuthEvidence,
@@ -145,6 +191,7 @@ pub struct OAuthMembershipRef {
 impl OAuthObservation {
     /// Enforce the metadata and evidence boundary for native and embedding ingestion alike.
     #[must_use]
+    #[allow(clippy::too_many_lines)] // One evidence boundary, with independent typed variants.
     pub fn is_valid(&self) -> bool {
         fn text(value: &str, max: usize) -> bool {
             !value.is_empty() && value.len() <= max && !value.chars().any(char::is_control)
@@ -176,7 +223,11 @@ impl OAuthObservation {
         }
         let application_valid = self.application.as_ref().is_some_and(|a| {
             text(&a.source_id, 512)
-                && text(&a.client_id, 512)
+                && a.client_id.as_ref().is_none_or(|id| text(id, 512))
+                && (a.client_id.is_none() || a.protocol.is_none_or(ApplicationProtocol::is_oauth))
+                && (a.client_id.is_some()
+                    || (self.provider == OAuthProvider::Okta
+                        && a.protocol.is_some_and(|p| !p.is_oauth())))
                 && text(&a.name, 256)
                 && a.publisher.as_ref().is_none_or(|p| text(p, 256))
                 && text(&a.signature_id, 128)
@@ -199,6 +250,10 @@ impl OAuthObservation {
             }
             OAuthEvidence::Grant(grant) => {
                 application_valid
+                    && self.application.as_ref().is_some_and(|a| {
+                        a.client_id.is_some()
+                            && a.protocol.is_none_or(ApplicationProtocol::is_oauth)
+                    })
                     && matches!(
                         self.dataset,
                         OAuthDataset::DelegatedGrants
@@ -216,8 +271,31 @@ impl OAuthObservation {
                         .iter()
                         .all(|p| text(p, 256) && !p.chars().any(char::is_whitespace))
             }
+            OAuthEvidence::TokenMetadata(token) => {
+                application_valid
+                    && self.provider == OAuthProvider::Okta
+                    && self.dataset == OAuthDataset::RefreshTokens
+                    && self.application.as_ref().is_some_and(|a| {
+                        a.client_id.is_some()
+                            && a.protocol.is_none_or(ApplicationProtocol::is_oauth)
+                    })
+                    && text(&token.source_id, 512)
+                    && text(&token.issuer, 512)
+                    && token.principal.kind == OAuthPrincipalKind::User
+                    && principal(&token.principal)
+                    && token.permissions.len() <= 512
+                    && token
+                        .permissions
+                        .iter()
+                        .all(|p| text(p, 256) && !p.chars().any(char::is_whitespace))
+                    && !matches!((token.created_at,token.expires_at),(Some(created),Some(expires)) if expires<created)
+            }
             OAuthEvidence::SignIn(sign_in) => {
                 application_valid
+                    && self.application.as_ref().is_some_and(|a| {
+                        a.client_id.is_some()
+                            && a.protocol.is_none_or(ApplicationProtocol::is_oauth)
+                    })
                     && self.dataset.is_authentication()
                     && text(&sign_in.source_id, 512)
                     && principal(&sign_in.principal)

@@ -104,9 +104,9 @@ Browser checks exercise the production UI with both API fixtures and an authenti
 native deployment fed by the HTTP collector fixture. These are not live Microsoft
 tenant tests; customer-tenant permission and license validation remains necessary.
 
-Google Workspace is the next increment described below; Okta acquisition remains
-pending. Network scanning and TUI remain later phases in issue #6. Code scanning
-remains after launch.
+Google Workspace and Okta are described below. Active network scanning is deferred
+by user decision until the other work is complete. Passive telemetry and the TUI
+remain later increments in issue #6; code scanning remains after launch.
 
 Entra checkpoint validation on 28 October 2026: 548 Rust tests passed (32 ignored),
 strict workspace Clippy and formatting passed, generated schemas and registry
@@ -182,3 +182,74 @@ The HTTP collector fixture was admitted through the deployed native API; public
 HTTPS browser checks for both Workspace and Entra passed. Gate's API/worker compile,
 web type check and lint passed (67 existing host warnings). No live vendor tenant
 or Gate cutover is claimed.
+
+
+## Okta application discovery
+
+Select **Okta application discovery** and enter the canonical Okta org URL, service
+app client ID, registered signing key ID (`kid`), and an RSA private key PEM file.
+The key uses the existing encrypted credential store and is not returned to the UI.
+Blank key fields on edits retain the existing key. Authentication uses RS256
+`private_key_jwt` with a five-minute assertion and the org `/oauth2/v1/token`
+endpoint. The service app needs `okta.apps.read`, `okta.appGrants.read` and admin
+resource roles covering the applications to collect. No endpoint software is installed.
+
+Supported API origins are organization domains on `okta.com`, `oktapreview.com`, and
+`okta-emea.com`. Custom and government domains are not supported by this version.
+A dataset is complete only within the service app's visible resource permissions;
+this is not a claim to see hidden applications or user assignments.
+
+`GET /api/v1/apps?limit=200&includeNonDeleted=true` supplies application metadata.
+Tally retains matching AI candidates for OIDC, SAML 1.1/2.0, bookmarks, auto-login,
+basic auth, browser plugins, secure-password-store and WS-Federation integrations.
+Schema `1.0.0-alpha.8` records the actual protocol and a nullable OAuth client ID.
+Apps without a client ID use provider + tenant + native app ID in a distinct HMAC
+namespace. They never join an OAuth client through a name, domain, or coincident ID.
+Existing Entra and Google client keys retain their meaning. PostgreSQL migration 21
+is unchanged; these typed fields use the existing observation/snapshot pipeline.
+
+For OIDC applications, `/api/v1/apps/{id}/grants` collects consent separately from
+`/api/v1/apps/{id}/tokens` refresh-token metadata. `END_USER` consent uses the native
+user subject; `ADMIN` consent is associated with the application principal, not the
+administrator who changed it. Explicit ACTIVE/REVOKED status is retained without
+inventing a revocation timestamp from `lastUpdated`. Token metadata has its own
+record and dataset, native user subject, issuer, scopes, created time and expiry.
+Token values, embedded arbitrary objects and application credentials are discarded.
+Token expiry bounds correlation and appears as expired in the drawer. Grant/token
+subjects never become request actors; application presence, consent and tokens do
+not count as AI requests or Tally sanctions. Sign-in datasets are explicitly unsupported.
+SAML/bookmark apps report OAuth grant/token datasets as unsupported.
+
+Pagination follows only the original origin and exact dataset path, detects cycles,
+and bounds bytes, rows, requests and retries. Each failed dataset discards its partial
+records and reports denied/incomplete coverage while preserving prior membership.
+Complete-empty results retire membership; removing an app retires its child evidence.
+The current atomic import supports up to 500 matched apps and 8,000 total retained
+grant/token metadata records, within the shared 2,000-scope/10,000-observation limits.
+Overflow is incomplete coverage, never a truncated complete snapshot. Larger snapshots
+need the previously tracked batching/checkpoint design before these bounds can increase.
+
+Source kind/import adapter: `okta_oauth`; CLI adapter: `okta-oauth`.
+The existing map, events, coverage, source configuration and shared Gate inventory
+components consume the same typed records. Native app nodes show their protocol;
+refresh-token nodes and drawers remain distinct from consent.
+
+Primary contracts: [Okta service app OAuth](https://developer.okta.com/docs/guides/implement-oauth-for-okta-serviceapp/main/),
+[Applications](https://developer.okta.com/docs/api/openapi/okta-management/management/tags/application/),
+[Application grants](https://developer.okta.com/docs/api/openapi/okta-management/management/tags/applicationgrants/),
+[Application tokens](https://developer.okta.com/docs/api/openapi/okta-management/management/tags/applicationtokens/).
+Automated fixtures do not validate a live customer's Okta scopes or resource roles.
+
+Okta validation on 28 October 2026: `make check` passed with 566 Rust tests
+(38 ignored), strict all-feature Clippy, formatting, schemas/registry validation,
+62 UI tests, types, lint (two existing image warnings) and production build. A final
+optional-IPv6-URL guard passed the four focused Okta collector tests and collector
+Clippy. Real PostgreSQL/ClickHouse lifecycle tests passed serially for all three
+providers; the fresh migration-upgrade and sample-workspace tests also passed.
+The HTTP collector fixture to authenticated native API passed, followed by three
+public-browser checks for Entra, Workspace and Okta, including protocol labels,
+absent client IDs and distinct token subjects. The final preview redeployment was
+2026-10-28T12:53:22Z. Gitleaks passed against history and working files; its new
+allowlist is restricted to the exact deliberately public RSA test key. See
+`gate-embedding.md` for independent consumer checks. Live customer permissions,
+licenses and Okta resource roles remain unverified without authorized tenants.

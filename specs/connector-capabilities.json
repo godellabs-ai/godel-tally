@@ -1340,6 +1340,45 @@
       ],
       "live_smoke_prerequisite": "Explicit Workspace customer ID, a domain-wide-delegated service account, delegated admin, both Directory API scopes and representative consent metadata",
       "compatibility": "Per-user grant snapshots and client aggregation are distinct; nativeApp is not device installation. Maximum 1900 subjects and shared batch limits; larger tenants report incomplete coverage. No token values or user census retained."
+    },
+    {
+      "catalog_id": "okta_oauth",
+      "name": "Okta application discovery",
+      "connector_types": [
+        "okta_oauth_v1"
+      ],
+      "evidence_family": "oauth",
+      "boundary": "Application configuration, OAuth consent and refresh-token metadata are distinct. None establish AI inference, Tally authorization, installation, a sign-in or MCP invocation. Grant/token subjects are associations, never request actors.",
+      "source_contract": "https://developer.okta.com/docs/api/openapi/okta-management/management/tags/application/",
+      "live_verification": "pending_customer_environment",
+      "transports_require_separate_verification": true,
+      "implementation": {
+        "collector": "apps/tally-collector/src/okta_oauth.rs",
+        "normalizer": "crates/tally-connectors/src/oauth.rs",
+        "collection_tests": "apps/tally-collector/src/okta_oauth.rs#tests",
+        "projection_tests": "crates/tally-connectors/tests/oauth.rs",
+        "storage_tests": "crates/tally-api/src/oauth_tests.rs"
+      },
+      "fields": {
+        "user": "Source-scoped native user ID or application principal; consent/token subject only",
+        "device": "unavailable",
+        "process": "unavailable",
+        "agent": "unavailable",
+        "model": "unavailable: configuration and authentication only",
+        "application": "Actual sign-on protocol; OAuth client ID when reported, separately namespaced native application ID otherwise",
+        "grants": "App-scoped consent with explicit source-reported status; no invented revocation timestamp",
+        "sign_in": "unsupported",
+        "refresh_token": "Separate issuer, scopes, subject, created/expiry time and explicit status; never a token value"
+      },
+      "client_hint": "unavailable",
+      "transports": [
+        {
+          "connector_type": "okta_oauth_v1",
+          "status": "implemented; local HTTP and durable-store acceptance; live tenant verification pending"
+        }
+      ],
+      "live_smoke_prerequisite": "Okta org origin, OAuth service app with registered RSA signing key, okta.apps.read and okta.appGrants.read plus admin resource roles",
+      "compatibility": "Okta public/preview/EMEA org domains; custom domains unsupported. Up to 500 matched apps and 8000 retained grant/token metadata records in the current atomic batch; overflow reports incomplete. No token values or unrelated app records retained."
     }
   ],
   "additional_surfaces": [

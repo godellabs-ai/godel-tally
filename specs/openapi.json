@@ -1965,6 +1965,21 @@
           }
         }
       },
+      "ApplicationProtocol": {
+        "type": "string",
+        "enum": [
+          "oauth2",
+          "open_id_connect",
+          "saml11",
+          "saml2",
+          "auto_login",
+          "basic_auth",
+          "bookmark",
+          "browser_plugin",
+          "secure_password_store",
+          "ws_federation"
+        ]
+      },
       "AuditEventResponse": {
         "type": "object",
         "required": [
@@ -2463,6 +2478,35 @@
       },
       "ConnectorScheduleSourceInput": {
         "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "base_url",
+              "client_id",
+              "key_id",
+              "source_kind"
+            ],
+            "properties": {
+              "base_url": {
+                "type": "string"
+              },
+              "client_id": {
+                "type": "string"
+              },
+              "key_id": {
+                "type": "string"
+              },
+              "private_key_pem": {
+                "type": "string"
+              },
+              "source_kind": {
+                "type": "string",
+                "enum": [
+                  "okta_oauth"
+                ]
+              }
+            }
+          },
           {
             "type": "object",
             "required": [
@@ -4261,6 +4305,7 @@
           "jamf_inventory",
           "entra_oauth",
           "google_workspace_oauth",
+          "okta_oauth",
           "defender_stream",
           "servicenow_agents",
           "n8n_agents",
@@ -5083,7 +5128,6 @@
         "type": "object",
         "required": [
           "source_id",
-          "client_id",
           "name",
           "signature_id",
           "signature_version",
@@ -5091,7 +5135,10 @@
         ],
         "properties": {
           "client_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "enabled": {
             "type": [
@@ -5105,6 +5152,16 @@
           },
           "name": {
             "type": "string"
+          },
+          "protocol": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApplicationProtocol"
+              }
+            ]
           },
           "publisher": {
             "type": [
@@ -5271,6 +5328,7 @@
           "app_role_assignments",
           "user_grants",
           "application_grants",
+          "refresh_tokens",
           "user_sign_ins",
           "service_principal_sign_ins"
         ]
@@ -5306,6 +5364,27 @@
                     "type": "string",
                     "enum": [
                       "grant"
+                    ]
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/OAuthTokenMetadata"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "type"
+                ],
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "token_metadata"
                     ]
                   }
                 }
@@ -5373,6 +5452,16 @@
           "principal": {
             "$ref": "#/components/schemas/OAuthPrincipal"
           },
+          "reported_status": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/OAuthReportedStatus"
+              }
+            ]
+          },
           "resource_id": {
             "type": [
               "string",
@@ -5434,7 +5523,7 @@
               "string",
               "null"
             ],
-            "description": "Installation-HMAC provider/tenant/client ID. Never derived from a name or domain."
+            "description": "Installation-HMAC provider/tenant/client ID, or separately namespaced native app ID.\nNever derived from a name or domain."
           },
           "dataset": {
             "$ref": "#/components/schemas/OAuthDataset"
@@ -5515,6 +5604,13 @@
           "okta"
         ]
       },
+      "OAuthReportedStatus": {
+        "type": "string",
+        "enum": [
+          "active",
+          "revoked"
+        ]
+      },
       "OAuthSignIn": {
         "type": "object",
         "required": [
@@ -5589,6 +5685,52 @@
             ],
             "format": "date-time",
             "description": "Sign-in completeness is bounded by this source-time interval, not an inventory claim."
+          }
+        },
+        "additionalProperties": false
+      },
+      "OAuthTokenMetadata": {
+        "type": "object",
+        "description": "Refresh-token metadata is neither a credential value, consent grant nor authentication event.",
+        "required": [
+          "source_id",
+          "principal",
+          "issuer",
+          "permissions",
+          "reported_status"
+        ],
+        "properties": {
+          "created_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "issuer": {
+            "type": "string"
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "principal": {
+            "$ref": "#/components/schemas/OAuthPrincipal"
+          },
+          "reported_status": {
+            "$ref": "#/components/schemas/OAuthReportedStatus"
+          },
+          "source_id": {
+            "type": "string"
           }
         },
         "additionalProperties": false

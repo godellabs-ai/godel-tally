@@ -323,13 +323,24 @@ async fn oauth_durable_lifecycle_correlation_replay_and_zero_usage() {
             .filter(|r| r["detail"]["connector_id"] == source.to_string())
             .all(|r| r["sanctioned"].is_null() && r["oauth_context"]["state"].is_string())
     );
-    let mut revoked = payload.clone();
-    if let OAuthEvidence::Grant(grant) = &mut revoked.evidence {
-        grant.revoked_at = Some(at);
-    }
+    // Revocation must come from admitted source evidence, not an edited display payload.
+    let revoked_source = uuid::Uuid::new_v4();
+    let mut revocation = request(revoked_source, at, true, "complete", true);
+    let mut evidence: serde_json::Value = serde_json::from_str(&revocation.data).unwrap();
+    evidence["datasets"][1]["records"][0]["grant"]["revoked_at"] = json!(at);
+    revocation.data = evidence.to_string();
+    let revoked = admit(&state, revocation).await;
+    let revoked_payload = revoked
+        .iter()
+        .find_map(|o| {
+            o.oauth
+                .as_ref()
+                .filter(|p| matches!(p.evidence, OAuthEvidence::Grant(_)))
+        })
+        .unwrap();
     assert_eq!(
         store
-            .oauth_context(installation, source, &revoked, Utc::now())
+            .oauth_context(installation, revoked_source, revoked_payload, Utc::now())
             .await
             .unwrap()
             .state,
@@ -657,5 +668,225 @@ async fn google_oauth_storage_preserves_independent_user_scopes_and_exact_correl
             .await
             .unwrap(),
         Vec::<String>::new()
+    );
+}
+
+#[test]
+fn okta_schedule_retains_key_on_edit_and_returns_only_nonsecret_configuration() {
+    let key = "-----BEGIN PRIVATE KEY-----\nTEST-ONLY-CANARY\n-----END PRIVATE KEY-----";
+    let mut input = json!({"source_kind":"okta_oauth","base_url":"https://fixture.okta.com/","client_id":"service-app","key_id":"key1","private_key_pem":key});
+    let source: ConnectorScheduleSourceInput = serde_json::from_value(input.clone()).unwrap();
+    let plan = connector_schedule_source_with_existing(&source, None).unwrap();
+    assert_eq!(plan.descriptor.connector_type, "okta_oauth_v1");
+    assert!(!plan.config_refs.to_string().contains("CANARY"));
+    let form = connector_form_configuration(&plan.config_refs, &plan.credentials);
+    assert_eq!(form["base_url"], "https://fixture.okta.com");
+    assert_eq!(form["key_id"], "key1");
+    assert!(!form.contains_key("private_key_pem"));
+    input["private_key_pem"] = json!("");
+    let edit: ConnectorScheduleSourceInput = serde_json::from_value(input).unwrap();
+    assert_eq!(
+        connector_schedule_source_with_existing(&edit, Some(&plan.credentials))
+            .unwrap()
+            .credentials["private_key_pem"],
+        key
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires disposable TALLY_OAUTH_TEST_POSTGRES_URL ending in tally_oauth_test and TALLY_TEST_CLICKHOUSE_URL"]
+#[allow(clippy::too_many_lines)] // Real admission, expiry, revocation and parent-removal lifecycle.
+async fn okta_storage_keeps_native_apps_consent_and_token_lifecycles_distinct() {
+    let url = std::env::var("TALLY_OAUTH_TEST_POSTGRES_URL").unwrap();
+    assert!(url.ends_with("/tally_oauth_test"));
+    let store = Arc::new(PostgresStore::connect(&url).await.unwrap());
+    store.migrate().await.unwrap();
+    let identity = store.get_or_create_installation_identity().await.unwrap();
+    let installation = identity.installation_id;
+    let state = state_from_store(
+        store.clone(),
+        SecretCipher::from_hex(&"11".repeat(32)).unwrap(),
+    )
+    .await
+    .unwrap();
+    let state = estate::with_clickhouse(
+        state,
+        &std::env::var("TALLY_TEST_CLICKHOUSE_URL").unwrap(),
+        "tally_oauth_test",
+        90,
+        true,
+    )
+    .await
+    .unwrap();
+    let source = uuid::Uuid::new_v4();
+    let at = DateTime::from_timestamp_millis(
+        (Utc::now() - chrono::Duration::hours(2)).timestamp_millis(),
+    )
+    .unwrap();
+    let app = json!({"id":"app1","client_id":"client1","protocol":"open_id_connect","name":"ChatGPT","enabled":true});
+    let saml =
+        json!({"id":"client1","client_id":null,"protocol":"saml2","name":"Claude","enabled":true});
+    let input = |when: DateTime<Utc>, mode: &str| {
+        let apps = if mode == "removed" {
+            json!([])
+        } else {
+            json!([{"type":"application","app":app},{"type":"application","app":saml}])
+        };
+        let grants = if mode == "removed" {
+            json!([])
+        } else {
+            json!([{"type":"grant","app":app,"grant":{"id":"grant1","principal":{"kind":"user","id":"user1","email":null},"resource_id":"https://fixture.okta.com","permissions":["openid"],"reported_status":"revoked"}}])
+        };
+        let tokens = if matches!(mode, "denied" | "empty" | "removed") {
+            json!([])
+        } else {
+            json!([{"type":"token_metadata","app":app,"token":{"id":"token1","principal":{"kind":"user","id":"user2","email":null},"issuer":"https://fixture.okta.com/oauth2/default","permissions":["openid"],"created_at":at-chrono::Duration::days(1),"expires_at":if mode=="expired" {at-chrono::Duration::minutes(1)}else{at+chrono::Duration::days(1)},"reported_status":if mode=="revoked"{"revoked"}else{"active"}}}])
+        };
+        serde_json::from_value::<ImportPreviewRequest>(json!({"adapter":"okta_oauth","connector_instance_id":source,"checkpoint":when.timestamp_millis().to_string(),"data":json!({"provider":"okta","tenant_id":format!("https://{}.okta.com",source.simple()),"observed_at":when,"datasets":[
+            {"dataset":"application_registrations","scope_id":"tenant","status":"complete","examined":apps.as_array().unwrap().len(),"records":apps},
+            {"dataset":"application_grants","scope_id":"app1","status":"complete","examined":grants.as_array().unwrap().len(),"records":grants},
+            {"dataset":"refresh_tokens","scope_id":"app1","status":if mode=="denied"{"access_denied"}else{"complete"},"examined":tokens.as_array().unwrap().len(),"records":tokens}
+        ]}).to_string()})).unwrap()
+    };
+    let rows = admit(&state, input(at, "active")).await;
+    let token = rows
+        .iter()
+        .find(|o| {
+            matches!(
+                o.oauth.as_ref().unwrap().evidence,
+                OAuthEvidence::TokenMetadata(_)
+            )
+        })
+        .unwrap();
+    let grant = rows
+        .iter()
+        .find(|o| matches!(o.oauth.as_ref().unwrap().evidence, OAuthEvidence::Grant(_)))
+        .unwrap();
+    let native = rows
+        .iter()
+        .find(|o| {
+            o.oauth
+                .as_ref()
+                .unwrap()
+                .application
+                .as_ref()
+                .is_some_and(|a| a.client_id.is_none())
+        })
+        .unwrap();
+    assert_ne!(native.saas.application_key, token.saas.application_key);
+    assert_eq!(
+        store
+            .oauth_context(
+                installation,
+                source,
+                grant.oauth.as_ref().unwrap(),
+                Utc::now()
+            )
+            .await
+            .unwrap()
+            .state,
+        "explicitly_revoked"
+    );
+    let mut activity = tally_core::ActivityAttribution::from(token);
+    activity.observed_at = at + chrono::Duration::minutes(1);
+    let context = store
+        .activity_identity_context(installation, &activity)
+        .await
+        .unwrap();
+    assert_eq!(context["resource"]["status"], "correlated");
+    assert_eq!(
+        context["resource"]["candidates"][0]["relationship"],
+        "oauth_token_subject"
+    );
+    assert_eq!(
+        context["resource"]["candidates"][0]["identity"]["source_subject"],
+        "user2"
+    );
+    assert_eq!(context["resource"]["request_actor_inferred"], false);
+    let before = state.observations.observation_count().await.unwrap();
+    admit(&state, input(at, "active")).await;
+    assert_eq!(
+        state.observations.observation_count().await.unwrap(),
+        before
+    );
+    for (minute, mode, expected_state, expected_correlation) in [
+        (2, "denied", "reported_present", "correlated"),
+        (4, "expired", "token_expired", "unresolved"),
+        (6, "revoked", "explicitly_revoked", "unresolved"),
+        (8, "active", "reported_present", "correlated"),
+        (10, "empty", "no_longer_reported", "unresolved"),
+        (12, "active", "reported_present", "correlated"),
+        (
+            14,
+            "removed",
+            "application_no_longer_reported",
+            "unresolved",
+        ),
+    ] {
+        let newer = admit(&state, input(at + chrono::Duration::minutes(minute), mode)).await;
+        let payload = newer
+            .iter()
+            .find(|o| {
+                matches!(
+                    o.oauth.as_ref().unwrap().evidence,
+                    OAuthEvidence::TokenMetadata(_)
+                )
+            })
+            .unwrap_or(token)
+            .oauth
+            .as_ref()
+            .unwrap();
+        assert_eq!(
+            store
+                .oauth_context(installation, source, payload, Utc::now())
+                .await
+                .unwrap()
+                .state,
+            expected_state,
+            "{mode}"
+        );
+        assert_eq!(
+            store
+                .oauth_context(
+                    installation,
+                    source,
+                    token.oauth.as_ref().unwrap(),
+                    Utc::now()
+                )
+                .await
+                .unwrap()
+                .state,
+            expected_state,
+            "original event follows current {mode}"
+        );
+        activity.observed_at = at + chrono::Duration::minutes(minute + 1);
+        assert_eq!(
+            store
+                .activity_identity_context(installation, &activity)
+                .await
+                .unwrap()["resource"]["status"],
+            expected_correlation,
+            "{mode}"
+        );
+    }
+    let projected = rows
+        .iter()
+        .flat_map(tally_observation_buffer::estate::project)
+        .collect::<Vec<_>>();
+    let serialized = serde_json::to_value(projected).unwrap();
+    let text = serialized.to_string();
+    assert!(text.contains("identity_application") && text.contains("oauth_token"));
+    assert!(
+        rows.iter()
+            .all(|o| o.actor.identity.is_none() && !o.service.ai_request && o.agent.key.is_none())
+    );
+    assert_eq!(
+        state
+            .observations
+            .activity(installation, None, 0, Utc::now().timestamp_millis())
+            .await
+            .unwrap()
+            .requests,
+        0
     );
 }

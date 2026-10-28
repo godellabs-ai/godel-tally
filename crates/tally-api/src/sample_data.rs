@@ -61,6 +61,7 @@ fn sample_descriptors() -> Vec<ConnectorDescriptor> {
         ImportAdapterInput::JamfInventory,
         ImportAdapterInput::EntraOAuth,
         ImportAdapterInput::GoogleWorkspaceOAuth,
+        ImportAdapterInput::OktaOAuth,
         ImportAdapterInput::DefenderStream,
         ImportAdapterInput::ServicenowAgents,
         ImportAdapterInput::N8nAgents,
@@ -329,7 +330,7 @@ fn oauth_sample_observations(
 ) -> Option<Vec<Observation>> {
     if !matches!(
         descriptor.connector_type.as_str(),
-        "entra_oauth_v1" | "google_workspace_oauth_v1"
+        "entra_oauth_v1" | "google_workspace_oauth_v1" | "okta_oauth_v1"
     ) {
         return None;
     }
@@ -349,6 +350,22 @@ fn oauth_sample_observations(
     };
     let app = serde_json::json!({"id":plan.id("oauth-sp"),"client_id":plan.id("oauth-client"),"name":"ChatGPT","publisher":"OpenAI","enabled":true,"domains":["openai.com"]});
     let principal = serde_json::json!({"kind":"user","id":plan.id("oauth-user"),"email":format!("alex@{ns}.example")});
+    if descriptor.connector_type == "okta_oauth_v1" {
+        let mut oidc = app.clone();
+        oidc["protocol"] = serde_json::json!("open_id_connect");
+        let saml = serde_json::json!({"id":plan.id("okta-saml"),"client_id":null,"protocol":"saml2","name":"Claude","enabled":true});
+        let input=serde_json::to_vec(&serde_json::json!({"provider":"okta","tenant_id":format!("https://{}.okta.com",plan.dataset_id.simple()),"observed_at":at,"datasets":[
+            {"dataset":"application_registrations","scope_id":"tenant","status":"complete","examined":2,"records":[{"type":"application","app":oidc},{"type":"application","app":saml}]},
+            {"dataset":"application_grants","scope_id":oidc["id"],"status":"complete","examined":1,"records":[{"type":"grant","app":oidc,"grant":{"id":plan.id("okta-grant"),"principal":principal,"resource_id":"https://sample.okta.com","permissions":["openid"],"reported_status":"active"}}]},
+            {"dataset":"refresh_tokens","scope_id":oidc["id"],"status":"complete","examined":1,"records":[{"type":"token_metadata","app":oidc,"token":{"id":plan.id("okta-token"),"principal":principal,"issuer":"https://sample.okta.com/oauth2/default","permissions":["openid"],"created_at":at-chrono::Duration::hours(1),"expires_at":at+chrono::Duration::days(1),"reported_status":"active"}}]}
+        ]})).expect("Okta sample metadata serializes");
+        return Some(
+            tally_connectors::oauth::import_json(&input, tally_core::OAuthProvider::Okta, &config)
+                .expect("checked Okta fixture")
+                .batch
+                .observations,
+        );
+    }
     if descriptor.connector_type == "google_workspace_oauth_v1" {
         let customer = format!("C{}", plan.dataset_id.simple());
         let input = serde_json::to_vec(&serde_json::json!({"provider":"google_workspace","tenant_id":customer,"observed_at":at,"datasets":[

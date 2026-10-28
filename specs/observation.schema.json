@@ -303,6 +303,21 @@
         }
       }
     },
+    "ApplicationProtocol": {
+      "type": "string",
+      "enum": [
+        "oauth2",
+        "open_id_connect",
+        "saml11",
+        "saml2",
+        "auto_login",
+        "basic_auth",
+        "bookmark",
+        "browser_plugin",
+        "secure_password_store",
+        "ws_federation"
+      ]
+    },
     "CloudLifecycleState": {
       "type": "string",
       "enum": [
@@ -1034,7 +1049,10 @@
       "type": "object",
       "properties": {
         "client_id": {
-          "type": "string"
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "enabled": {
           "type": [
@@ -1048,6 +1066,16 @@
         },
         "name": {
           "type": "string"
+        },
+        "protocol": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ApplicationProtocol"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "publisher": {
           "type": [
@@ -1068,7 +1096,6 @@
       "additionalProperties": false,
       "required": [
         "source_id",
-        "client_id",
         "name",
         "signature_id",
         "signature_version",
@@ -1095,6 +1122,7 @@
         "app_role_assignments",
         "user_grants",
         "application_grants",
+        "refresh_tokens",
         "user_sign_ins",
         "service_principal_sign_ins"
       ]
@@ -1126,6 +1154,16 @@
             "principal": {
               "$ref": "#/$defs/OAuthPrincipal"
             },
+            "reported_status": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/OAuthReportedStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "resource_id": {
               "type": [
                 "string",
@@ -1154,6 +1192,57 @@
             "source_id",
             "principal",
             "permissions"
+          ]
+        },
+        {
+          "description": "Refresh-token metadata is neither a credential value, consent grant nor authentication event.",
+          "type": "object",
+          "properties": {
+            "created_at": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date-time"
+            },
+            "expires_at": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date-time"
+            },
+            "issuer": {
+              "type": "string"
+            },
+            "permissions": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "principal": {
+              "$ref": "#/$defs/OAuthPrincipal"
+            },
+            "reported_status": {
+              "$ref": "#/$defs/OAuthReportedStatus"
+            },
+            "source_id": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "token_metadata"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "source_id",
+            "principal",
+            "issuer",
+            "permissions",
+            "reported_status"
           ]
         },
         {
@@ -1276,7 +1365,7 @@
           ]
         },
         "application_key": {
-          "description": "Installation-HMAC provider/tenant/client ID. Never derived from a name or domain.",
+          "description": "Installation-HMAC provider/tenant/client ID, or separately namespaced native app ID.\nNever derived from a name or domain.",
           "type": [
             "string",
             "null"
@@ -1366,6 +1455,13 @@
         "entra",
         "google_workspace",
         "okta"
+      ]
+    },
+    "OAuthReportedStatus": {
+      "type": "string",
+      "enum": [
+        "active",
+        "revoked"
       ]
     },
     "ObservationKind": {

@@ -16,4 +16,4 @@ export function agentLogo(node: AgentNode): string | undefined {
   });
   return candidates.every(value => value && value === candidates[0]) ? candidates[0] : undefined;
 }
-export const nodeColors = { oauth_application: "#e0e7ff", oauth_grant: "#e0e7ff", organisation: "#6366f1", surface: "#059669", person: "#7057d9", identity: "#7057d9", device: "#64748b", workload: "#1687c8", agent: "#0c9b8e", software: "#7057d9", client: "#64748b", process: "#64748b", unknown: "#64748b", mcp: "#1687c8", tool: "#0c9b8e", destination: "#1687c8" };
+export const nodeColors = { identity_application: "#e0e7ff", oauth_token: "#e0e7ff", oauth_application: "#e0e7ff", oauth_grant: "#e0e7ff", organisation: "#6366f1", surface: "#059669", person: "#7057d9", identity: "#7057d9", device: "#64748b", workload: "#1687c8", agent: "#0c9b8e", software: "#7057d9", client: "#64748b", process: "#64748b", unknown: "#64748b", mcp: "#1687c8", tool: "#0c9b8e", destination: "#1687c8" };
