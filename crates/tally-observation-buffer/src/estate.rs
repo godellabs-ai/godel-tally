@@ -16,6 +16,8 @@ pub struct EstateRecord {
 pub struct EstateDetail {
     #[serde(default)]
     pub oauth: Option<tally_core::OAuthObservation>,
+    #[serde(default)]
+    pub saas_inventory: Option<tally_core::SaasInventoryObservation>,
     pub kind: String,
     pub name: String,
     pub source: Option<Uuid>,
@@ -72,6 +74,43 @@ pub fn project(observation: &Observation) -> Vec<EstateRecord> {
         observation,
         records: Vec::new(),
     };
+    if let Some(payload) = &observation.saas_inventory {
+        if let tally_core::SaasInventoryEvidence::Record(record) = &payload.evidence {
+            let (kind, name) = match record {
+                tally_core::SaasInventoryRecord::ApplicationInstallation {
+                    application, ..
+                } => ("saas_application", application.name.clone()),
+                tally_core::SaasInventoryRecord::SeatAssignment {
+                    application,
+                    subject,
+                    ..
+                } => (
+                    "saas_seat",
+                    format!(
+                        "{} · assigned to {}",
+                        application.name,
+                        subject
+                            .identity
+                            .as_ref()
+                            .and_then(|i| i.email.as_deref().or(i.display_label.as_deref()))
+                            .unwrap_or(&subject.source_id)
+                    ),
+                ),
+                tally_core::SaasInventoryRecord::ManagedAgent { name, .. } => {
+                    ("managed_agent_inventory", name.clone())
+                }
+            };
+            if let Some(key) = &payload.entity_key {
+                graph.node(
+                    kind,
+                    &format!("{}:{key}", observation.connector.instance_id),
+                    &name,
+                    None,
+                );
+            }
+        }
+        return graph.records;
+    }
     // Snapshot health stays in coverage/events; authentication stays in events. Neither is a runtime.
     if let Some(oauth) = &observation.oauth {
         if let (Some(app), Some(key)) = (&oauth.application, &oauth.application_key) {
@@ -496,6 +535,7 @@ impl Projection<'_> {
             mcp_evidence: o.mcp.as_ref().map(|mcp| mcp.evidence),
             software: o.software.clone(),
             oauth: o.oauth.clone(),
+            saas_inventory: o.saas_inventory.clone(),
             software_device_key: o.software.as_ref().and(o.actor.device_key.clone()),
             software_source_scope: o
                 .software

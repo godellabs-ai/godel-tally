@@ -174,6 +174,10 @@ export const CONNECTOR_SCHEMAS: Record<ConnectorSchemaId, ConnectorSchema> = {
     ...getConnectorDefinitionBySchemaId("route53_resolver"), source_kind: "browser_upload", uploadAdapter: "route53_resolver",
     permissions: ["Read existing Route 53 Resolver query logs, format 1.1. Upload JSON/NDJSON exports or send them through an existing authorized log forwarder to Tally's HTTPS receiver. Resolver caching limits coverage; profile-based logs without a VPC ID cannot identify a VPC from private IP. This connector does not enable AWS logging or scan networks. Setup and forwarding: docs/passive-network.md."], fields: [],
   },
+  generic_saas_inventory: {
+    ...getConnectorDefinitionBySchemaId("generic_saas_inventory"), source_kind: "browser_upload", uploadAdapter: "generic_saas_inventory",
+    permissions: ["Authorized metadata export projected into docs/saas-inventory.md. Supply explicit tenant, scope, run, page and completion status. Only AI-matching records are retained. Commit returns a checkpoint for the next page; partial collection preserves the prior complete snapshot. No messages, repository content or usage hints."], fields: [],
+  },
   generic_dns: {
     ...getConnectorDefinitionBySchemaId("generic_dns"), source_kind: "browser_upload", uploadAdapter: "generic_dns",
     permissions: ["Read authorized resolver logs and project the metadata contract in docs/passive-network.md. Every JSON/NDJSON record requires timestamp, producer, event_id and query. Unknown fields are rejected. Forward continuously using the authenticated receiver on Tally infrastructure; no device agent is needed."], fields: [],
@@ -886,7 +890,11 @@ export function ConnectorConfigModal({
         }),
       });
       if (!response.ok) throw new Error(await importProblemMessage(response, "Tally did not admit the uploaded batch."));
-      void ((await response.json()) as ImportCommitResponse);
+      const receipt = (await response.json()) as ImportCommitResponse;
+      if (receipt.saas_checkpoint) {
+        const url = URL.createObjectURL(new Blob([JSON.stringify({connector_instance_id: uploadPreview.connector_instance_id, ...receipt.saas_checkpoint}, null, 2)], {type: "application/json"}));
+        const link = document.createElement("a"); link.href = url; link.download = `tally-saas-checkpoint-${receipt.saas_checkpoint.run_id}.json`; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
       onSuccess?.();
       onOpenChange(false);
     } catch (uploadError) {

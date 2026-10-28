@@ -4,8 +4,8 @@ use chrono::{DateTime, Duration, Utc};
 use serde_json::Value;
 use sqlx::{Postgres, Transaction};
 use tally_core::{
-    OAuthCollectionProgress, OAuthEvidence, OAuthObservation, OAuthRunStatus, OAuthSnapshotPage,
-    Observation, oauth_digest,
+    OAuthCollectionProgress, OAuthEvidence, OAuthObservation, OAuthSnapshotPage, Observation,
+    SnapshotRunStatus, snapshot_digest,
 };
 use uuid::Uuid;
 
@@ -41,6 +41,40 @@ struct StoredScope {
     next_page: i64,
     digest: Option<String>,
     status: String,
+}
+
+fn checked_members(
+    payload: &OAuthObservation,
+    page: &OAuthSnapshotPage,
+    observations: &[&Observation],
+) -> Result<Vec<(String, String, Uuid)>, PostgresStoreError> {
+    let scope = &payload.scope_key;
+    let mut records = Vec::new();
+    for o in observations {
+        if let Some(p) = o.oauth.as_ref().filter(|p| p.scope_key == *scope)
+            && let Some(entity) = &p.entity_key
+        {
+            records.push((
+                entity.clone(),
+                snapshot_digest(&(o.observed_at, p))?,
+                o.observation_id,
+            ));
+        }
+    }
+    records.sort();
+    let manifest: Vec<_> = records
+        .iter()
+        .map(|(key, digest, _)| (key.clone(), digest.clone()))
+        .collect();
+    if records
+        .iter()
+        .map(|(key, _, _)| key)
+        .ne(page.snapshot.entity_keys.iter())
+        || page.compute_digest(scope, &manifest)? != page.digest
+    {
+        return Err(invalid());
+    }
+    Ok(records)
 }
 
 impl PostgresStore {
@@ -82,7 +116,7 @@ impl PostgresStore {
             if let Some(p) = &o.oauth
                 && let (Some(run), Some(entity)) = (p.collection_run_id, &p.entity_key)
             {
-                members.push(serde_json::json!({"installation_id":o.installation_id,"connector_instance_id":o.connector.instance_id,"run_id":run,"scope_key":p.scope_key,"entity_key":entity,"digest":oauth_digest(&(o.observed_at,p))?}));
+                members.push(serde_json::json!({"installation_id":o.installation_id,"connector_instance_id":o.connector.instance_id,"run_id":run,"scope_key":p.scope_key,"entity_key":entity,"digest":snapshot_digest(&(o.observed_at,p))?}));
             }
         }
         if members.is_empty() {
@@ -177,6 +211,8 @@ impl PostgresStore {
                 if o.observed_at != control.observed_at {
                     return Err(invalid());
                 }
+                // Validate records even on replay, before trusting a previously accepted manifest.
+                checked_members(p, page, observations)?;
                 manifests.push((p.scope_key.clone(), page.digest.clone()));
                 pages.push((p, page));
             }
@@ -227,7 +263,7 @@ impl PostgresStore {
         for (p, page) in pages {
             Self::record_oauth_page(tx, control, p, page, observations).await?;
         }
-        if progress.status == OAuthRunStatus::Complete {
+        if progress.status == SnapshotRunStatus::Complete {
             let unfinished: bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM oauth_snapshot_scopes WHERE installation_id=$1 AND connector_instance_id=$2 AND run_id=$3 AND status='collecting')")
                 .bind(installation).bind(connector).bind(run_id).fetch_one(&mut **tx).await?;
             if unfinished {
@@ -258,31 +294,7 @@ impl PostgresStore {
         let connector = control.connector.instance_id;
         let run = page.run_id;
         let scope = &payload.scope_key;
-        let mut records = Vec::new();
-        for o in observations {
-            if let Some(p) = o.oauth.as_ref().filter(|p| p.scope_key == *scope)
-                && let Some(entity) = &p.entity_key
-            {
-                records.push((
-                    entity.clone(),
-                    oauth_digest(&(o.observed_at, p))?,
-                    o.observation_id,
-                ));
-            }
-        }
-        records.sort();
-        let manifest: Vec<_> = records
-            .iter()
-            .map(|(key, digest, _)| (key.clone(), digest.clone()))
-            .collect();
-        if records
-            .iter()
-            .map(|(key, _, _)| key)
-            .ne(page.snapshot.entity_keys.iter())
-            || page.compute_digest(scope, &manifest)? != page.digest
-        {
-            return Err(invalid());
-        }
+        let records = checked_members(payload, page, observations)?;
         let parent_scope = payload.parent_application.as_ref().map(|p| &p.scope_key);
         let parent_entity = payload.parent_application.as_ref().map(|p| &p.entity_key);
         let snap = &page.snapshot;
@@ -435,7 +447,7 @@ impl PostgresStore {
             serde_json::from_value(projection.clone())?;
         if page.pages.len() > 32
             || page.pages.iter().any(|p| {
-                p.collection.records.len() > tally_core::OAUTH_PAGE_SIZE
+                p.collection.records.len() > tally_core::SNAPSHOT_PAGE_SIZE
                     || p.collection.records.iter().any(|record| {
                         use tally_connectors::oauth::SourceRecord;
                         let app = match record {

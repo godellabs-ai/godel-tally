@@ -1,4 +1,5 @@
 //! OAuth configuration and authentication evidence never imply AI inference or authorization.
+use crate::{SnapshotCollectionStatus, SnapshotManifest};
 use chrono::{DateTime, Utc};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -36,16 +37,6 @@ impl OAuthDataset {
     pub const fn is_authentication(self) -> bool {
         matches!(self, Self::UserSignIns | Self::ServicePrincipalSignIns)
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum OAuthCollectionStatus {
-    Complete,
-    NotCollected,
-    Unsupported,
-    AccessDenied,
-    Incomplete,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ToSchema)]
@@ -144,25 +135,13 @@ pub struct OAuthSignIn {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ToSchema)]
-#[serde(deny_unknown_fields)]
-pub struct OAuthSnapshot {
-    pub status: OAuthCollectionStatus,
-    pub entity_keys: Vec<String>,
-    pub examined: u32,
-    pub signature_version: String,
-    /// Sign-in completeness is bounded by this source-time interval, not an inventory claim.
-    pub window_start: Option<DateTime<Utc>>,
-    pub window_end: Option<DateTime<Utc>>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ToSchema)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum OAuthEvidence {
     Application,
     Grant(OAuthGrant),
     TokenMetadata(OAuthTokenMetadata),
     SignIn(OAuthSignIn),
-    Snapshot(OAuthSnapshot),
+    Snapshot(SnapshotManifest),
     SnapshotPage(crate::OAuthSnapshotPage),
     CollectionProgress(crate::OAuthCollectionProgress),
 }
@@ -336,7 +315,7 @@ impl OAuthObservation {
                     && snapshot.entity_keys.len() <= snapshot.examined as usize
                     && snapshot.entity_keys.iter().all(|k| key(k))
                     && snapshot.entity_keys.windows(2).all(|w| w[0] < w[1])
-                    && (snapshot.status == OAuthCollectionStatus::Complete
+                    && (snapshot.status == SnapshotCollectionStatus::Complete
                         || snapshot.entity_keys.is_empty())
                     && text(&snapshot.signature_version, 128)
                     && if self.dataset.is_authentication() {

@@ -156,7 +156,7 @@ export interface ConnectorJob {
 }
 
 export interface SoftwareCoverage { connector_instance_id: string; devices: number; complete: number; access_denied: number; incomplete: number; not_collected: number; unsupported: number; stale: number; last_device_snapshot: string }
-export interface ConnectorStatesResponse { items: ConnectorState[]; jobs: ConnectorJob[]; software_coverage?: SoftwareCoverage[]; oauth_coverage?: OAuthCoverage[]; oauth_runs?: OAuthRun[] }
+export interface ConnectorStatesResponse { items: ConnectorState[]; jobs: ConnectorJob[]; software_coverage?: SoftwareCoverage[]; saas_inventory_coverage?: OAuthCoverage[]; saas_inventory_runs?: OAuthRun[]; oauth_coverage?: OAuthCoverage[]; oauth_runs?: OAuthRun[] }
 export interface ConnectorConfigurationResponse { fields: Record<string, string>; credential_reentry_required: boolean }
 export interface ConnectorSyncResponse { requested_at: string; job: ConnectorJob; content_retained: false }
 export interface ConnectorSyncSweepResponse { requested_at: string; triggered: number; skipped_leased: number; skipped_paused: number; jobs: ConnectorJob[]; content_retained: false }
@@ -167,8 +167,9 @@ export interface AuditResponse {
 }
 export type AuditEvent = AuditResponse["items"][number];
 
-export type ImportAdapter = "cloudflare_mcp" | "kong_mcp" | "mcpx" | "docker_mcp" | "openai_agents" | "claude_agents" | "gemini_agents" | "defender_stream" | "servicenow_agents" | "n8n_agents" | "nextdns" | "cloudflare_gateway" | "zscaler" | "palo_alto" | "route53_resolver" | "generic_dns" | "generic_proxy" | "aws_managed_ai" | "azure_openai" | "azure_ai_foundry" | "gcp_vertex_ai" | "aws_cloud_flow" | "aws_network_mapping" | "azure_cloud_flow" | "azure_network_mapping" | "gcp_cloud_flow" | "gcp_network_mapping" | "cloudflare_casb" | "kubernetes_api" | "litellm" | "cloudflare_ai_gateway";
+export type ImportAdapter = "generic_saas_inventory" | "cloudflare_mcp" | "kong_mcp" | "mcpx" | "docker_mcp" | "openai_agents" | "claude_agents" | "gemini_agents" | "defender_stream" | "servicenow_agents" | "n8n_agents" | "nextdns" | "cloudflare_gateway" | "zscaler" | "palo_alto" | "route53_resolver" | "generic_dns" | "generic_proxy" | "aws_managed_ai" | "azure_openai" | "azure_ai_foundry" | "gcp_vertex_ai" | "aws_cloud_flow" | "aws_network_mapping" | "azure_cloud_flow" | "azure_network_mapping" | "gcp_cloud_flow" | "gcp_network_mapping" | "cloudflare_casb" | "kubernetes_api" | "litellm" | "cloudflare_ai_gateway";
 export interface ImportPreviewResponse {
+  saas_checkpoint?: SaasImportCheckpoint;
   descriptor: { connector_type: string; display_name: string; source_vendor: string; source_product: string; transport: string; required_permissions: string[]; requested_fields: string[]; prohibited_fields: string[]; privacy_contract: string };
   records_read: number;
   accepted: number;
@@ -183,7 +184,7 @@ export interface ImportPreviewResponse {
   source_bytes_retained: false;
   content_retained: false;
 }
-export interface ImportCommitResponse { run_id: string; batch_id: string; disposition: "accepted" | "retry" | "duplicate"; status: "completed" | "duplicate"; accepted: number; deduplicated: number; findings_updated: number; canonical_digest: string; content_retained: false }
+export interface ImportCommitResponse { saas_checkpoint?: SaasImportCheckpoint; run_id: string; batch_id: string; disposition: "accepted" | "retry" | "duplicate"; status: "completed" | "duplicate"; accepted: number; deduplicated: number; findings_updated: number; canonical_digest: string; content_retained: false }
 
 export interface DataInventory { ai_logs: number; inventory_entities: number; findings: number; endpoint_hosts: number; destination_hosts: number; endpoint_users: number; connectors: number; connector_runs: number; ingestion_receipts: number; scanner_runs: number; audit_events: number; registry_sanctions: number }
 export type TallyMutationResult<T> = { ok: true; data: T } | { ok: false; error: string };
@@ -285,3 +286,5 @@ export function previewTallyData(request: { scopes: string[]; before: string | n
 
 export interface OAuthRun { connector_instance_id: string; run_id: string; provider: string; status: string; started_at: string; updated_at: string; pages: number; scopes: number; complete_scopes: number; failed_scopes: number; examined: number; matched: number }
 export interface OAuthCoverage { collecting: number; pages: number; connector_instance_id: string; dataset: string; scopes: number; complete: number; access_denied: number; incomplete: number; not_collected: number; unsupported: number; stale: number; examined: number; matched: number; last_attempt: string; last_complete: string | null }
+
+export interface SaasImportCheckpoint {run_id:string; next_sequence:number; previous_digest:string; status:string; scopes:Array<{dataset:string; scope_kind:string; scope_id:string; next_page:number; previous_digest:string; final_page:boolean}>}

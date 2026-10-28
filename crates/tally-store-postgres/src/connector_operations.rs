@@ -26,8 +26,13 @@ impl PostgresStore {
         }
         let value=sqlx::query_scalar::<_,Value>("UPDATE connector_jobs SET status=$2,next_run_at=$3,updated_at=$4 WHERE job_id=$1 RETURNING connector_job_json(connector_jobs)")
             .bind(job_id).bind(if paused {"paused"}else{"enabled"}).bind(if paused {None}else{Some(at)}).bind(at).fetch_one(&mut *tx).await?;
-        if paused && kind.as_deref() == Some("oauth_inventory_v1") {
-            cancel_oauth_acquisition(&mut tx, connector, at).await?;
+        if paused
+            && matches!(
+                kind.as_deref(),
+                Some("oauth_inventory_v1" | "saas_inventory_v1")
+            )
+        {
+            cancel_inventory_acquisition(&mut tx, connector, at).await?;
         }
         sqlx::query("INSERT INTO identity_replay_jobs(installation_id) VALUES($1) ON CONFLICT(installation_id) DO UPDATE SET requested_generation=identity_replay_jobs.requested_generation+1,updated_at=now()")
             .bind(installation).execute(&mut *tx).await?;
@@ -77,13 +82,18 @@ impl PostgresStore {
 }
 
 // Both configuration edits and direct schedule controls cancel the same durable acquisition.
-pub(super) async fn cancel_oauth_acquisition(
+pub(super) async fn cancel_inventory_acquisition(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     connector: Uuid,
     at: DateTime<Utc>,
 ) -> Result<(), PostgresStoreError> {
     sqlx::query("UPDATE oauth_collection_runs SET status='cancelled',updated_at=$2 WHERE connector_instance_id=$1 AND status='running'").bind(connector).bind(at).execute(&mut **tx).await?;
     sqlx::query("DELETE FROM oauth_collection_outbox WHERE connector_instance_id=$1")
+        .bind(connector)
+        .execute(&mut **tx)
+        .await?;
+    sqlx::query("UPDATE saas_collection_runs SET status='cancelled',updated_at=$2 WHERE connector_instance_id=$1 AND status='running'").bind(connector).bind(at).execute(&mut **tx).await?;
+    sqlx::query("DELETE FROM saas_collection_outbox WHERE connector_instance_id=$1")
         .bind(connector)
         .execute(&mut **tx)
         .await?;

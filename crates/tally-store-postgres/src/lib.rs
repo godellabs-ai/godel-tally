@@ -7,6 +7,7 @@ mod event_authorization;
 pub mod identity;
 pub mod oauth;
 mod resource_identity;
+pub mod saas_inventory;
 pub mod software;
 pub use event_authorization::{EventFindingContext, EventRegistryEntity};
 
@@ -165,7 +166,7 @@ const GOVERNANCE_FINDINGS_SQL: &str = r"
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations/postgres");
 
 /// Latest `PostgreSQL` schema version understood by this Tally binary.
-pub const POSTGRES_MIGRATION_HEAD: i64 = 22;
+pub const POSTGRES_MIGRATION_HEAD: i64 = 23;
 
 const RELATIONSHIP_JSON_SELECT: &str = r"
     SELECT jsonb_build_object(
@@ -1950,6 +1951,9 @@ impl PostgresStore {
             "DELETE FROM inventory_source_presence WHERE installation_id=$1",
             "DELETE FROM inventory_sync_status WHERE installation_id=$1",
             "DELETE FROM software_inventory_snapshots WHERE installation_id=$1",
+            "DELETE FROM saas_inventory_snapshots WHERE installation_id=$1",
+            "DELETE FROM saas_collection_runs WHERE installation_id=$1",
+            "DELETE FROM saas_collection_outbox WHERE installation_id=$1",
             "DELETE FROM oauth_inventory_snapshots WHERE installation_id=$1",
             "DELETE FROM oauth_collection_runs WHERE installation_id=$1",
             "DELETE FROM oauth_collection_outbox WHERE installation_id=$1",
@@ -2220,13 +2224,14 @@ impl PostgresStore {
         sqlx::query("INSERT INTO identity_replay_jobs(installation_id) SELECT installation_id FROM connector_states WHERE connector_instance_id=$1 ON CONFLICT(installation_id) DO UPDATE SET requested_generation=identity_replay_jobs.requested_generation+1,updated_at=now()")
             .bind(job.connector_instance_id).execute(&mut *transaction).await?;
         if job.status == ConnectorJobStatus::Paused
-            && job
-                .config_refs
-                .get("kind")
-                .and_then(serde_json::Value::as_str)
-                == Some("oauth_inventory_v1")
+            && matches!(
+                job.config_refs
+                    .get("kind")
+                    .and_then(serde_json::Value::as_str),
+                Some("oauth_inventory_v1" | "saas_inventory_v1")
+            )
         {
-            connector_operations::cancel_oauth_acquisition(
+            connector_operations::cancel_inventory_acquisition(
                 &mut transaction,
                 job.connector_instance_id,
                 job.updated_at,
@@ -2405,8 +2410,13 @@ impl PostgresStore {
             )
         {
             let continuation = completion.finished_at + chrono::Duration::seconds(15);
-            if current.0 == "one_shot" && current.3.as_deref() == Some("oauth_inventory_v1") {
-                // One OAuth run spans pages; its job pauses only after the final step.
+            if current.0 == "one_shot"
+                && matches!(
+                    current.3.as_deref(),
+                    Some("oauth_inventory_v1" | "saas_inventory_v1")
+                )
+            {
+                // One inventory run spans pages; its job pauses only after the final step.
                 status = "enabled";
                 next_run_at = Some(continuation);
             } else if let Some(next) = next_run_at.as_mut() {
@@ -6569,6 +6579,12 @@ impl PostgresStore {
             sqlx::query("DELETE FROM inventory_source_presence WHERE installation_id=$1 AND ($2::boolean OR last_snapshot_at<$3)").bind(installation).bind(before.is_none()).bind(cutoff).execute(&mut *transaction).await?;
             sqlx::query("DELETE FROM inventory_sync_status WHERE installation_id=$1 AND ($2::boolean OR completed_at<$3)").bind(installation).bind(before.is_none()).bind(cutoff).execute(&mut *transaction).await?;
             sqlx::query("DELETE FROM software_inventory_snapshots WHERE installation_id=$1 AND ($2::boolean OR observed_at<$3)").bind(installation).bind(before.is_none()).bind(cutoff).execute(&mut *transaction).await?;
+            sqlx::query("DELETE FROM saas_inventory_snapshots WHERE installation_id=$1 AND ($2::boolean OR observed_at<$3)").bind(installation).bind(before.is_none()).bind(cutoff).execute(&mut *transaction).await?;
+            sqlx::query("DELETE FROM saas_collection_runs WHERE installation_id=$1 AND ($2::boolean OR observed_at<$3)").bind(installation).bind(before.is_none()).bind(cutoff).execute(&mut *transaction).await?;
+            sqlx::query("DELETE FROM saas_collection_outbox WHERE installation_id=$1")
+                .bind(installation)
+                .execute(&mut *transaction)
+                .await?;
             sqlx::query("DELETE FROM oauth_inventory_snapshots WHERE installation_id=$1 AND ($2::boolean OR observed_at<$3)").bind(installation).bind(before.is_none()).bind(cutoff).execute(&mut *transaction).await?;
             sqlx::query("DELETE FROM oauth_collection_runs WHERE installation_id=$1 AND ($2::boolean OR observed_at<$3)").bind(installation).bind(before.is_none()).bind(cutoff).execute(&mut *transaction).await?;
             sqlx::query("DELETE FROM oauth_collection_outbox WHERE installation_id=$1")

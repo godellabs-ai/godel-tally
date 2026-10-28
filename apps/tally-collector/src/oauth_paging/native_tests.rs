@@ -63,7 +63,7 @@ async fn oauth_paged_http_outbox_native_admission_and_restart() {
             run_id,
             sequence: cursor.sequence,
             previous_digest: cursor.previous_digest.clone(),
-            status: OAuthRunStatus::Running,
+            status: SnapshotRunStatus::Running,
             completed_traversals: vec![],
             pages: vec![],
         };
@@ -76,8 +76,8 @@ async fn oauth_paged_http_outbox_native_admission_and_restart() {
         okta::step_with_token(&mut session, &client, &origin, "fixture-token")
             .await
             .unwrap();
-        if session.cursor.done && session.collection.status == OAuthRunStatus::Running {
-            session.collection.status = OAuthRunStatus::Complete;
+        if session.cursor.done && session.collection.status == SnapshotRunStatus::Running {
+            session.collection.status = SnapshotRunStatus::Complete;
         }
         let (_, outcome) = project_step(&mut session).await.unwrap();
         session.cursor.previous_digest =

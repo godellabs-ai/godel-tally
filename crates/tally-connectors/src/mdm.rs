@@ -401,13 +401,13 @@ fn project_software(
     ),
     VendorImportError,
 > {
-    use tally_core::{SoftwareCollectionStatus, SoftwareObservation, SoftwareSnapshot};
+    use tally_core::{SnapshotCollectionStatus, SoftwareObservation, SoftwareSnapshot};
     let invalid = || VendorImportError::InvalidField {
         row,
         field: "software_inventory",
     };
     let mut metadata = SoftwareSnapshot {
-        status: SoftwareCollectionStatus::NotCollected,
+        status: SnapshotCollectionStatus::NotCollected,
         application_keys: vec![],
         examined: 0,
         signature_version: crate::software_signature_version().into(),
@@ -419,7 +419,7 @@ fn project_software(
     metadata.examined = inventory.examined;
     if inventory.applications.len() > 2_000
         || inventory.applications.len() > inventory.examined as usize
-        || (inventory.status != SoftwareCollectionStatus::Complete
+        || (inventory.status != SnapshotCollectionStatus::Complete
             && !inventory.applications.is_empty())
     {
         return Err(invalid());

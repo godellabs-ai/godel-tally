@@ -14,7 +14,7 @@ use tally_connectors::oauth::{
 #[cfg(test)]
 use tally_connectors::{PseudonymizationKey, VendorImportConfig, oauth::Collection};
 #[cfg(test)]
-use tally_core::OAuthCollectionStatus as Status;
+use tally_core::SnapshotCollectionStatus as Status;
 use tally_core::{
     ApplicationProtocol as Protocol, OAuthDataset as Dataset, OAuthPrincipalKind as Principal,
     OAuthProvider, OAuthReportedStatus,

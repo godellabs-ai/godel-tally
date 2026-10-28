@@ -192,3 +192,19 @@ These host tests inject Gate's authenticated boundary and use its in-memory
 observation buffer with real PostgreSQL; they do not certify SSO or live vendor
 feeds. Standalone receiver/ClickHouse and public-browser checks are recorded
 separately in issue #6. No Gate deployment or published submodule pointer changed.
+
+### P1 SaaS inventory foundation
+
+The isolated Gate consumer at the same revision passes API/worker all-target
+compilation and all three real PostgreSQL host tests with migration 23. The
+expanded `gate_software.rs` fixture checks SaaS preview/commit authorization,
+checkpoint responses, published membership and inventory-read permissions.
+Seat assignments remain associations and do not increment usage or become actors.
+Directory ownership and MCP routes remain with Gate. Web type checking, lint
+(67 existing warnings) and production build passed.
+
+The host tests inject authentication and use the in-memory host observation
+buffer with real PostgreSQL. They do not certify SSO or vendor access. Standalone
+PostgreSQL/ClickHouse and public-browser acceptance are recorded in issue #6.
+The temporary host fixture was removed after validation; the reproducible source
+remains in Tally. No Gate product deployment or submodule pointer changed.

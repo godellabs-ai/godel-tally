@@ -48,7 +48,7 @@ async fn fetch(
     let body = crate::pull_support::bounded_response(response, "Okta page").await?;
     let rows: Vec<serde_json::Value> = serde_json::from_slice(&body)?;
     ensure!(
-        rows.len() <= tally_core::OAUTH_PAGE_SIZE,
+        rows.len() <= tally_core::SNAPSHOT_PAGE_SIZE,
         "Okta page row bound"
     );
     Ok((rows, next.map(String::from), url.into()))
@@ -85,7 +85,7 @@ async fn grant_chunk(
             .all(|w| grant_id(&w[0]) != grant_id(&w[1])),
         "Duplicate Okta grant ID"
     );
-    let digest = tally_core::oauth_digest(&records)?;
+    let digest = tally_core::snapshot_digest(&records)?;
     ensure!(
         state.metadata_offset <= records.len()
             && state
@@ -95,7 +95,7 @@ async fn grant_chunk(
         "Okta grant response changed during collection"
     );
     let start = state.metadata_offset;
-    let end = (start + tally_core::OAUTH_PAGE_SIZE).min(records.len());
+    let end = (start + tally_core::SNAPSHOT_PAGE_SIZE).min(records.len());
     let final_page = end == records.len();
     state.metadata_offset = end;
     state.metadata_digest = Some(digest);

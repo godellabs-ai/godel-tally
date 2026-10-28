@@ -72,6 +72,16 @@
     "saas": {
       "$ref": "#/$defs/SaasObservation"
     },
+    "saas_inventory": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/SaasInventoryObservation"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "schema_version": {
       "type": "string"
     },
@@ -844,6 +854,15 @@
       },
       "additionalProperties": false
     },
+    "ManagedAgentKind": {
+      "type": "string",
+      "enum": [
+        "agent",
+        "assistant",
+        "workflow",
+        "agent_runtime"
+      ]
+    },
     "McpEvidence": {
       "oneOf": [
         {
@@ -1102,16 +1121,6 @@
         "match_basis"
       ]
     },
-    "OAuthCollectionStatus": {
-      "type": "string",
-      "enum": [
-        "complete",
-        "not_collected",
-        "unsupported",
-        "access_denied",
-        "incomplete"
-      ]
-    },
     "OAuthDataset": {
       "type": "string",
       "enum": [
@@ -1304,7 +1313,7 @@
               "type": "string"
             },
             "status": {
-              "$ref": "#/$defs/OAuthCollectionStatus"
+              "$ref": "#/$defs/SnapshotCollectionStatus"
             },
             "type": {
               "type": "string",
@@ -1363,7 +1372,7 @@
               "$ref": "#/$defs/OAuthScopeRole"
             },
             "snapshot": {
-              "$ref": "#/$defs/OAuthSnapshot"
+              "$ref": "#/$defs/SnapshotManifest"
             },
             "source_page_key": {
               "type": "string"
@@ -1425,7 +1434,7 @@
               "minimum": 0
             },
             "status": {
-              "$ref": "#/$defs/OAuthRunStatus"
+              "$ref": "#/$defs/SnapshotRunStatus"
             },
             "type": {
               "type": "string",
@@ -1583,15 +1592,6 @@
         "revoked"
       ]
     },
-    "OAuthRunStatus": {
-      "type": "string",
-      "enum": [
-        "running",
-        "complete",
-        "incomplete",
-        "cancelled"
-      ]
-    },
     "OAuthScopeRole": {
       "type": "string",
       "enum": [
@@ -1616,50 +1616,6 @@
       "required": [
         "dataset",
         "scope_role"
-      ]
-    },
-    "OAuthSnapshot": {
-      "type": "object",
-      "properties": {
-        "entity_keys": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "examined": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 0
-        },
-        "signature_version": {
-          "type": "string"
-        },
-        "status": {
-          "$ref": "#/$defs/OAuthCollectionStatus"
-        },
-        "window_end": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "format": "date-time"
-        },
-        "window_start": {
-          "description": "Sign-in completeness is bounded by this source-time interval, not an inventory claim.",
-          "type": [
-            "string",
-            "null"
-          ],
-          "format": "date-time"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "status",
-        "entity_keys",
-        "examined",
-        "signature_version"
       ]
     },
     "ObservationKind": {
@@ -1694,6 +1650,11 @@
           "description": "Source-reported installed software; never an inference or process event.",
           "type": "string",
           "const": "software_inventory"
+        },
+        {
+          "description": "Installed `SaaS` applications, assigned seats and configured managed agents; never usage.",
+          "type": "string",
+          "const": "saas_inventory"
         },
         {
           "description": "Application/grant configuration, separate from authorization decisions and usage.",
@@ -1825,6 +1786,400 @@
         "unknown"
       ]
     },
+    "SaasCollectionProgress": {
+      "type": "object",
+      "properties": {
+        "completed_traversals": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SaasScopeTraversal"
+          }
+        },
+        "digest": {
+          "type": "string"
+        },
+        "previous_digest": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "scope_pages": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "sequence": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "status": {
+          "$ref": "#/$defs/SnapshotRunStatus"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "sequence",
+        "digest",
+        "status",
+        "scope_pages",
+        "completed_traversals"
+      ]
+    },
+    "SaasInventoryApplication": {
+      "type": "object",
+      "properties": {
+        "match_basis": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "publisher": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "signature_id": {
+          "type": "string"
+        },
+        "signature_version": {
+          "type": "string"
+        },
+        "source_id": {
+          "type": "string"
+        },
+        "version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "source_id",
+        "name",
+        "signature_id",
+        "signature_version",
+        "match_basis"
+      ]
+    },
+    "SaasInventoryDataset": {
+      "type": "string",
+      "enum": [
+        "applications",
+        "seats",
+        "managed_agents",
+        "group_traversal",
+        "user_traversal",
+        "collection_progress"
+      ]
+    },
+    "SaasInventoryEvidence": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "record"
+            },
+            "value": {
+              "$ref": "#/$defs/SaasInventoryRecord"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "value"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "snapshot_page"
+            },
+            "value": {
+              "$ref": "#/$defs/SaasSnapshotPage"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "value"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "collection_progress"
+            },
+            "value": {
+              "$ref": "#/$defs/SaasCollectionProgress"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "value"
+          ]
+        }
+      ]
+    },
+    "SaasInventoryObservation": {
+      "type": "object",
+      "properties": {
+        "application_key": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "collection_run_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "dataset": {
+          "$ref": "#/$defs/SaasInventoryDataset"
+        },
+        "entity_key": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "evidence": {
+          "$ref": "#/$defs/SaasInventoryEvidence"
+        },
+        "provider": {
+          "$ref": "#/$defs/SaasInventoryProvider"
+        },
+        "scope_id": {
+          "type": "string"
+        },
+        "scope_key": {
+          "type": "string"
+        },
+        "scope_kind": {
+          "$ref": "#/$defs/SaasInventoryScopeKind"
+        },
+        "tenant_id": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "provider",
+        "tenant_id",
+        "collection_run_id",
+        "dataset",
+        "scope_kind",
+        "scope_id",
+        "scope_key",
+        "evidence"
+      ]
+    },
+    "SaasInventoryProvider": {
+      "type": "string",
+      "enum": [
+        "teams",
+        "slack",
+        "github",
+        "generic"
+      ]
+    },
+    "SaasInventoryRecord": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "application": {
+              "$ref": "#/$defs/SaasInventoryApplication"
+            },
+            "created_at": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date-time"
+            },
+            "source_id": {
+              "type": "string"
+            },
+            "status": {
+              "$ref": "#/$defs/SaasResourceStatus"
+            },
+            "subject": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SaasInventorySubject"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": {
+              "type": "string",
+              "const": "application_installation"
+            },
+            "updated_at": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date-time"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "source_id",
+            "application",
+            "status"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "application": {
+              "$ref": "#/$defs/SaasInventoryApplication"
+            },
+            "assigned_at": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date-time"
+            },
+            "pending_cancellation_date": {
+              "description": "A future cancellation is not a current removal or proof of use.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date"
+            },
+            "plan": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "source_id": {
+              "type": "string"
+            },
+            "status": {
+              "$ref": "#/$defs/SaasResourceStatus"
+            },
+            "subject": {
+              "$ref": "#/$defs/SaasInventorySubject"
+            },
+            "type": {
+              "type": "string",
+              "const": "seat_assignment"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "source_id",
+            "application",
+            "subject",
+            "status"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "application": {
+              "$ref": "#/$defs/SaasInventoryApplication"
+            },
+            "configured_model": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "$ref": "#/$defs/ManagedAgentKind"
+            },
+            "name": {
+              "type": "string"
+            },
+            "source_id": {
+              "type": "string"
+            },
+            "status": {
+              "$ref": "#/$defs/SaasResourceStatus"
+            },
+            "type": {
+              "type": "string",
+              "const": "managed_agent"
+            },
+            "updated_at": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date-time"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "source_id",
+            "name",
+            "application",
+            "kind",
+            "status"
+          ]
+        }
+      ]
+    },
+    "SaasInventoryScopeKind": {
+      "type": "string",
+      "enum": [
+        "tenant",
+        "group",
+        "user",
+        "application"
+      ]
+    },
+    "SaasInventorySubject": {
+      "type": "object",
+      "properties": {
+        "identity": {
+          "description": "Explicit source association only; never copied into the observation's request actor.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IdentityObservation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kind": {
+          "$ref": "#/$defs/SaasSubjectKind"
+        },
+        "source_id": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "source_id"
+      ]
+    },
     "SaasObservation": {
       "type": "object",
       "properties": {
@@ -1866,6 +2221,17 @@
         }
       }
     },
+    "SaasResourceStatus": {
+      "type": "string",
+      "enum": [
+        "installed",
+        "assigned",
+        "configured",
+        "suspended",
+        "disabled",
+        "removed"
+      ]
+    },
     "SaasSanctionStatus": {
       "type": "string",
       "enum": [
@@ -1873,6 +2239,66 @@
         "unsanctioned",
         "monitored",
         "unknown"
+      ]
+    },
+    "SaasScopeTraversal": {
+      "type": "object",
+      "properties": {
+        "dataset": {
+          "$ref": "#/$defs/SaasInventoryDataset"
+        },
+        "scope_kind": {
+          "$ref": "#/$defs/SaasInventoryScopeKind"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "dataset",
+        "scope_kind"
+      ]
+    },
+    "SaasSnapshotPage": {
+      "type": "object",
+      "properties": {
+        "digest": {
+          "type": "string"
+        },
+        "final_page": {
+          "type": "boolean"
+        },
+        "page_number": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "previous_digest": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "snapshot": {
+          "$ref": "#/$defs/SnapshotManifest"
+        },
+        "source_page_key": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "page_number",
+        "source_page_key",
+        "digest",
+        "final_page",
+        "snapshot"
+      ]
+    },
+    "SaasSubjectKind": {
+      "type": "string",
+      "enum": [
+        "user",
+        "group",
+        "service_principal"
       ]
     },
     "ServiceObservation": {
@@ -1925,7 +2351,7 @@
         }
       }
     },
-    "SoftwareCollectionStatus": {
+    "SnapshotCollectionStatus": {
       "type": "string",
       "enum": [
         "complete",
@@ -1933,6 +2359,59 @@
         "unsupported",
         "access_denied",
         "incomplete"
+      ]
+    },
+    "SnapshotManifest": {
+      "type": "object",
+      "properties": {
+        "entity_keys": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "examined": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "signature_version": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/SnapshotCollectionStatus"
+        },
+        "window_end": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "window_start": {
+          "description": "Sign-in completeness is bounded by this source-time interval, not an inventory claim.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "entity_keys",
+        "examined",
+        "signature_version"
+      ]
+    },
+    "SnapshotRunStatus": {
+      "type": "string",
+      "enum": [
+        "running",
+        "complete",
+        "incomplete",
+        "cancelled"
       ]
     },
     "SoftwareObservation": {
@@ -2013,7 +2492,7 @@
           "type": "string"
         },
         "status": {
-          "$ref": "#/$defs/SoftwareCollectionStatus"
+          "$ref": "#/$defs/SnapshotCollectionStatus"
         }
       },
       "additionalProperties": false,

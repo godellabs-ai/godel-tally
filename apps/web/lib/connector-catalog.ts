@@ -5,6 +5,7 @@ export type ConnectorCategoryId =
   | "infrastructure";
 
 export type ConnectorSchemaId =
+  | "generic_saas_inventory"
   | "entra_oauth"
   | "google_workspace_oauth"
   | "okta_oauth"
@@ -75,6 +76,7 @@ export const CONNECTOR_CATEGORIES: ReadonlyArray<{
 
 export const CONNECTOR_CATALOG: readonly ConnectorDefinition[] = [
   { schemaId: "route53_resolver", title: "Route 53 Resolver logs", vendorIdentifier: "aws", description: "Discover AI destination queries from existing AWS Resolver logs. Cache hits are absent; DNS queries do not establish AI usage.", category: "internet-security", connectorTypes: ["aws_route53_resolver_v1"] },
+  { schemaId: "generic_saas_inventory", title: "SaaS inventory metadata", vendorIdentifier: "other", description: "Import authorized app installations, seat assignments and configured agent resources with explicit collection completeness. Inventory does not establish usage.", category: "ai-platforms", connectorTypes: ["generic_saas_inventory_v1"] },
   { schemaId: "generic_dns", title: "Corporate DNS logs", vendorIdentifier: "other", description: "Import or forward metadata from your existing resolvers, with explicit producer identities and network scopes. No endpoint installation.", category: "internet-security", connectorTypes: ["generic_dns_logs_v1"] },
   { schemaId: "generic_proxy", title: "Corporate proxy logs", vendorIdentifier: "other", description: "Import or forward existing proxy metadata with source-reported device and authenticated-user evidence. Host contact does not establish inference or MCP invocation.", category: "internet-security", connectorTypes: ["generic_proxy_logs_v1"] },
   { schemaId: "cloudflare_mcp", title: "Cloudflare MCP Portal logs", vendorIdentifier: "cloudflare", description: "Import or stream MCP Portal Logpush metadata: upstream server, reported tools and authenticated user. Separate from AI Gateway model logs.", category: "ai-gateways", connectorTypes: ["cloudflare_mcp_portal_v1"] },

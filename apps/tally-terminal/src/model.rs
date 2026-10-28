@@ -137,7 +137,13 @@ pub(crate) fn rows(tab: Tab, value: &Value, history: bool) -> Vec<Row> {
                     .find(|j| j["connector_instance_id"] == id);
                 let mut detail = v.clone();
                 detail["job"] = json!(job);
-                for field in ["software_coverage", "oauth_coverage", "oauth_runs"] {
+                for field in [
+                    "software_coverage",
+                    "oauth_coverage",
+                    "oauth_runs",
+                    "saas_inventory_coverage",
+                    "saas_inventory_runs",
+                ] {
                     detail[field] = json!(
                         list(value, field)
                             .into_iter()
@@ -184,6 +190,7 @@ pub(crate) fn rows(tab: Tab, value: &Value, history: bool) -> Vec<Row> {
                     "identities",
                     "software_states",
                     "oauth_states",
+                    "saas_inventory_states",
                     "mcp_decisions",
                 ] {
                     if let Some(context) = value[field].get(&id) {
@@ -197,6 +204,8 @@ pub(crate) fn rows(tab: Tab, value: &Value, history: bool) -> Vec<Row> {
                         .collect::<Vec<_>>()
                 );
                 let title = [
+                    "/saas_inventory/evidence/value/name",
+                    "/saas_inventory/evidence/value/application/name",
                     "/oauth/application/name",
                     "/software/name",
                     "/mcp/server_name",
@@ -214,7 +223,9 @@ pub(crate) fn rows(tab: Tab, value: &Value, history: bool) -> Vec<Row> {
                     title,
                     kind: text(&v, "/kind"),
                     state: v
-                        .pointer("/oauth/evidence/type")
+                        .pointer("/saas_inventory/evidence/value/type")
+                        .or_else(|| v.pointer("/saas_inventory/evidence/type"))
+                        .or_else(|| v.pointer("/oauth/evidence/type"))
                         .or_else(|| v.pointer("/outcome/action"))
                         .and_then(Value::as_str)
                         .unwrap_or("reported")
@@ -296,6 +307,27 @@ pub(crate) fn rows(tab: Tab, value: &Value, history: bool) -> Vec<Row> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn saas_inventory_keeps_assignment_and_coverage_context() {
+        let data = json!({"items":[{"observation_id":"seat","kind":"saas_inventory","saas_inventory":{"evidence":{"type":"record","value":{"type":"seat_assignment","application":{"name":"GitHub Copilot"}}}}}],"saas_inventory_states":{"seat":{"state":"reported_present","collection_status":"access_denied"}}});
+        let result = rows(Tab::Events, &data, false);
+        assert_eq!(result[0].title, "GitHub Copilot");
+        assert_eq!(result[0].state, "seat_assignment");
+        assert_eq!(
+            result[0].detail["saas_inventory_states"]["collection_status"],
+            "access_denied"
+        );
+        let sources = json!({"items":[{"connector_instance_id":"source","display_name":"SaaS"}],"saas_inventory_coverage":[{"connector_instance_id":"source","incomplete":1}],"saas_inventory_runs":[{"connector_instance_id":"source","status":"incomplete"}]});
+        let result = rows(Tab::Connectors, &sources, false);
+        assert_eq!(
+            result[0].detail["saas_inventory_coverage"][0]["incomplete"],
+            1
+        );
+        assert_eq!(
+            result[0].detail["saas_inventory_runs"][0]["status"],
+            "incomplete"
+        );
+    }
     #[test]
     fn installation_and_process_evidence_keep_context_and_never_become_usage() {
         let data = json!({"items":[{"observation_id":"installation","kind":"software_inventory","software":{"name":"AI editor"}},{"observation_id":"process","kind":"process_start","process":{"executable":"editor"}}],"software_states":{"installation":{"state":"no_longer_reported"}},"identities":{"process":{"request_actor_inferred":false}}});

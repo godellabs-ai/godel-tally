@@ -53,16 +53,16 @@ decisions. Schedule configuration and pause/resume require an administrator;
 standalone MCP decisions also require an administrator.
 
 An actively leased job returns a conflict when paused; wait for its bounded step
-to finish. Pausing an OAuth schedule cancels unfinished paged acquisition and clears
+to finish. Pausing an OAuth or SaaS inventory schedule cancels unfinished paged acquisition and clears
 its outbox/checkpoint. The last complete inventory remains. Resuming schedules a
 fresh run. This does not claim to interrupt a vendor request already in flight.
 Run history includes durable import receipts, failed collection attempts and empty
 polls. The connector details separately show the job's current lease/outcome and
-OAuth run/scope progress.
+OAuth and SaaS run/scope progress.
 
 Evidence retains its source meaning: an installation, grant, assigned subject,
 process start or configured resource is not an inferred request actor or invocation.
-The evidence view includes the server's identity, software/OAuth lifecycle and MCP
+The evidence view includes the server's identity, software/OAuth/SaaS lifecycle and MCP
 decision context. It does not compute a second correlation model.
 
 ## JSON CLI

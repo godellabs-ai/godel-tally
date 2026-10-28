@@ -1,14 +1,14 @@
 //! One current import contract: bounded pages with explicit scope roles and chained manifests.
 use super::{
-    BTreeSet, CollectedDataset, Collection, DateTime, Deserialize, Digest, Duration,
-    OAuthCollectionStatus, OAuthDataset, OAuthEvidence, OAuthObservation, OAuthProvider,
-    ObservationBatch, RedactionProof, Serialize, Sha256, Utc, VendorImportConfig,
-    VendorImportError, VendorImportOutcome, VendorImportStats, canonical_entra_ids, connector_type,
-    identifier, invalid, key, observation, okta_origin, project_scopes,
+    BTreeSet, CollectedDataset, Collection, DateTime, Deserialize, Digest, Duration, OAuthDataset,
+    OAuthEvidence, OAuthObservation, OAuthProvider, ObservationBatch, RedactionProof, Serialize,
+    Sha256, SnapshotCollectionStatus, Utc, VendorImportConfig, VendorImportError,
+    VendorImportOutcome, VendorImportStats, canonical_entra_ids, connector_type, identifier,
+    invalid, key, observation, okta_origin, project_scopes,
 };
 use tally_core::{
-    OAUTH_PAGE_SIZE, OAuthCollectionProgress, OAuthRunStatus, OAuthScopeRole, OAuthScopeTraversal,
-    OAuthSnapshotPage, oauth_digest,
+    OAuthCollectionProgress, OAuthScopeRole, OAuthScopeTraversal, OAuthSnapshotPage,
+    SNAPSHOT_PAGE_SIZE, SnapshotRunStatus, snapshot_digest,
 };
 use uuid::Uuid;
 
@@ -31,7 +31,7 @@ pub struct PagedCollection {
     pub run_id: Uuid,
     pub sequence: u32,
     pub previous_digest: Option<String>,
-    pub status: OAuthRunStatus,
+    pub status: SnapshotRunStatus,
     pub completed_traversals: Vec<OAuthScopeTraversal>,
     pub pages: Vec<ScopePage>,
 }
@@ -83,7 +83,7 @@ impl PagedCollection {
             run_id,
             sequence: 0,
             previous_digest: None,
-            status: OAuthRunStatus::Complete,
+            status: SnapshotRunStatus::Complete,
             completed_traversals: vec![],
             pages: collection
                 .datasets
@@ -121,7 +121,7 @@ pub fn import_json(
         || !identifier(&page.tenant_id)
         || page.observed_at > config.received_at + Duration::minutes(5)
         || page.pages.iter().any(|p| {
-            p.collection.records.len() > OAUTH_PAGE_SIZE
+            p.collection.records.len() > SNAPSHOT_PAGE_SIZE
                 || p.scope_role
                     != scope_role(provider, p.collection.dataset, &p.collection.scope_id)
                 || p.collection.dataset == OAuthDataset::CollectionProgress
@@ -166,7 +166,7 @@ pub fn import_json(
             } else {
                 members.push((
                     payload.entity_key.clone().ok_or_else(invalid)?,
-                    oauth_digest(&(o.observed_at, &payload))
+                    snapshot_digest(&(o.observed_at, &payload))
                         .map_err(|_| VendorImportError::Serialization)?,
                 ));
                 observations.push(observation(
@@ -237,7 +237,7 @@ pub fn import_json(
     let control = CollectedDataset {
         dataset: OAuthDataset::CollectionProgress,
         scope_id: "tenant".into(),
-        status: OAuthCollectionStatus::Complete,
+        status: SnapshotCollectionStatus::Complete,
         examined: 0,
         records: vec![],
         window_start: None,

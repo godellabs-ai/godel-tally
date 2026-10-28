@@ -286,7 +286,7 @@ async fn gate_software_import_preserves_host_permissions_directory_and_lifecycle
         // Paged OAuth uses this same Gate-owned router, RBAC and PostgreSQL pool.
         let oauth_source = Uuid::new_v4();
         let run = Uuid::new_v4();
-        let mut page = json!({"provider":"okta","tenant_id":"https://fixture.okta.com","observed_at":at,"run_id":run,"sequence":0,"previous_digest":null,"status":"running","completed_traversals":[],"pages":[{"scope_role":"tenant","page_number":0,"source_page_key":tally_core::oauth_digest(&"gate-page-0").unwrap(),"previous_digest":null,"final_page":false,"collection":{"dataset":"application_registrations","scope_id":"tenant","status":"complete","examined":1,"records":[{"type":"application","app":{"id":"app1","client_id":"client1","protocol":"open_id_connect","name":"ChatGPT","publisher":null,"enabled":true,"domains":[]}}],"window_start":null,"window_end":null}}]});
+        let mut page = json!({"provider":"okta","tenant_id":"https://fixture.okta.com","observed_at":at,"run_id":run,"sequence":0,"previous_digest":null,"status":"running","completed_traversals":[],"pages":[{"scope_role":"tenant","page_number":0,"source_page_key":tally_core::snapshot_digest(&"gate-page-0").unwrap(),"previous_digest":null,"final_page":false,"collection":{"dataset":"application_registrations","scope_id":"tenant","status":"complete","examined":1,"records":[{"type":"application","app":{"id":"app1","client_id":"client1","protocol":"open_id_connect","name":"ChatGPT","publisher":null,"enabled":true,"domains":[]}}],"window_start":null,"window_end":null}}]});
         let input = |page: &Value, step| json!({"adapter":"okta_oauth","connector_instance_id":oauth_source,"checkpoint":format!("gate-page-{step}"),"data":page.to_string()});
         request(
             &app,
@@ -333,7 +333,7 @@ async fn gate_software_import_preserves_host_permissions_directory_and_lifecycle
         page["status"] = json!("complete");
         page["pages"][0]["page_number"] = json!(1);
         page["pages"][0]["source_page_key"] =
-            json!(tally_core::oauth_digest(&"gate-page-1").unwrap());
+            json!(tally_core::snapshot_digest(&"gate-page-1").unwrap());
         page["pages"][0]["final_page"] = json!(true);
         page["pages"][0]["collection"]["examined"] = json!(0);
         page["pages"][0]["collection"]["records"] = json!([]);
@@ -412,6 +412,19 @@ async fn gate_software_import_preserves_host_permissions_directory_and_lifecycle
             let owned:Vec<_>=findings.as_object().unwrap().values().flat_map(|v|v.as_array().unwrap()).filter(|f|f["connectors"].as_array().unwrap().iter().any(|c|c["connector_instance_id"]==source.to_string())).collect();
             assert!(!owned.is_empty());assert!(owned.iter().all(|f|f["evidence_kind"]=="network_activity"));
         }
+
+        // Typed SaaS assignments use Gate's protected admission and inventory routes too.
+        let source=Uuid::new_v4();
+        let collection=json!({"provider":"generic","tenant_id":"gate-fixture","observed_at":at,"run_id":Uuid::new_v4(),"sequence":0,"previous_digest":null,"status":"complete","completed_traversals":[],"pages":[{"dataset":"seats","scope_kind":"tenant","scope_id":"tenant","page_number":0,"previous_digest":null,"source_page_key":"a".repeat(64),"final_page":true,"status":"complete","examined":1,"records":[{"type":"seat_assignment","id":"seat-1","app":{"id":"copilot","name":"GitHub Copilot","domains":[]},"subject":{"kind":"user","id":"user-1","email":"owner@example.test"},"status":"assigned"}]}]});
+        let mut input=json!({"adapter":"generic_saas_inventory","connector_instance_id":source,"checkpoint":"gate-saas","data":collection.to_string()});
+        request(&app,"POST","/api/v1/tally/imports/preview",input.clone(),Some(&["inventory:read"]),403).await;
+        let preview=request(&app,"POST","/api/v1/tally/imports/preview",input.clone(),Some(&["connectors:write"]),200).await;
+        input["confirm_canonical_digest"]=preview["canonical_digest"].clone();
+        let receipt=request(&app,"POST","/api/v1/tally/imports",input,Some(&["connectors:write"]),200).await;
+        assert_eq!(receipt["findings_updated"],0);assert_eq!(receipt["saas_checkpoint"]["status"],"complete");
+        let events=request(&app,"GET",&format!("/api/v1/tally/event-stream?connector_id={source}"),Value::Null,Some(&["inventory:read"]),200).await;
+        let event=events["items"].as_array().unwrap().iter().find(|e|e["saas_inventory"]["evidence"]["type"]=="record").unwrap();
+        assert!(event["actor"]["identity"].is_null());assert_ne!(event["service"]["ai_request"],true);assert!(events["findings"].as_array().unwrap().is_empty());assert_eq!(events["saas_inventory_states"][event["observation_id"].as_str().unwrap()]["state"],"reported_present");
 
         // Gate's own directory and login tables survive both software admission and retirement.
         assert_eq!(

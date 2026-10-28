@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 use tally_connectors::{
     Cursor, MdmProvider, PseudonymizationKey, VendorImportConfig, import_mdm_json,
 };
-use tally_core::{ObservationKind, SoftwareCollectionStatus};
+use tally_core::{ObservationKind, SnapshotCollectionStatus};
 
 fn config() -> VendorImportConfig {
     VendorImportConfig {
@@ -100,7 +100,7 @@ fn incomplete_and_legacy_inventory_cannot_claim_software_absence() {
             .find_map(|o| o.inventory.software_snapshot.as_ref())
             .unwrap()
             .status,
-        SoftwareCollectionStatus::NotCollected
+        SnapshotCollectionStatus::NotCollected
     );
     assert!(
         !imported

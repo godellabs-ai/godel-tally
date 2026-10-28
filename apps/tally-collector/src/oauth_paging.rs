@@ -18,8 +18,8 @@ use tally_connectors::{
     oauth::{self, CollectedDataset, PagedCollection, ScopePage, SourceApplication},
 };
 use tally_core::{
-    OAuthCollectionStatus as Status, OAuthDataset as Dataset, OAuthEvidence,
-    OAuthProvider as Provider, OAuthRunStatus, OAuthScopeRole, OAuthScopeTraversal,
+    OAuthDataset as Dataset, OAuthEvidence, OAuthProvider as Provider, OAuthScopeRole,
+    OAuthScopeTraversal, SnapshotCollectionStatus as Status, SnapshotRunStatus,
 };
 use tally_store_postgres::{LeasedConnectorJob, PostgresStore};
 use uuid::Uuid;
@@ -147,7 +147,7 @@ impl RunCursor {
         ensure!(value.len() <= 65_536, "OAuth checkpoint bound");
         let cursor: Self = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(value)?)?;
         ensure!(
-            !cursor.run_id.is_nil() && cursor.sequence <= tally_core::OAUTH_MAX_RUN_STEPS,
+            !cursor.run_id.is_nil() && cursor.sequence <= tally_core::SNAPSHOT_MAX_RUN_STEPS,
             "OAuth checkpoint identity"
         );
         Ok(Some(cursor))
@@ -204,10 +204,10 @@ impl Session<'_> {
         final_page: bool,
         source_page: &str,
     ) -> Result<()> {
-        if self.collection.status == OAuthRunStatus::Incomplete {
+        if self.collection.status == SnapshotRunStatus::Incomplete {
             return Ok(());
         }
-        let source_page_key = tally_core::oauth_digest(&source_page)?;
+        let source_page_key = tally_core::snapshot_digest(&source_page)?;
         if self
             .store
             .oauth_source_page_seen(
@@ -222,7 +222,7 @@ impl Session<'_> {
             // A provider cycle invalidates the remaining traversal. Prior complete scopes survive.
             self.collection.pages.clear();
             self.collection.completed_traversals.clear();
-            self.collection.status = OAuthRunStatus::Incomplete;
+            self.collection.status = SnapshotRunStatus::Incomplete;
             self.cursor.done = true;
             return Ok(());
         }
@@ -280,7 +280,7 @@ pub(crate) async fn prepare(
         .connector_cursor(job.connector_instance_id)
         .await?
         .unwrap_or_default();
-    let configuration_digest = tally_core::oauth_digest(&job.config_refs)?;
+    let configuration_digest = tally_core::snapshot_digest(&job.config_refs)?;
     let mut config = VendorImportConfig {
         installation_id: identity.installation_id,
         connector_instance_id: job.connector_instance_id,
@@ -356,7 +356,7 @@ pub(crate) async fn prepare(
         run_id: cursor.run_id,
         sequence: cursor.sequence,
         previous_digest: cursor.previous_digest.clone(),
-        status: OAuthRunStatus::Running,
+        status: SnapshotRunStatus::Running,
         completed_traversals: vec![],
         pages: vec![],
     };
@@ -367,23 +367,23 @@ pub(crate) async fn prepare(
         collection,
     };
     if Utc::now() - session.cursor.observed_at > Duration::hours(71)
-        || session.cursor.sequence >= tally_core::OAUTH_MAX_RUN_STEPS - 1
+        || session.cursor.sequence >= tally_core::SNAPSHOT_MAX_RUN_STEPS - 1
     {
         session.cursor.done = true;
-        session.collection.status = OAuthRunStatus::Incomplete;
+        session.collection.status = SnapshotRunStatus::Incomplete;
     } else {
         match provider {
             Provider::Entra => entra::step(&mut session, credentials, client, job).await?,
             Provider::Okta => okta::step(&mut session, credentials, client).await?,
             Provider::GoogleWorkspace => google::step(&mut session, credentials, client).await?,
         }
-        if session.cursor.done && session.collection.status == OAuthRunStatus::Running {
-            session.collection.status = OAuthRunStatus::Complete;
+        if session.cursor.done && session.collection.status == SnapshotRunStatus::Running {
+            session.collection.status = SnapshotRunStatus::Complete;
         }
     }
     if session.cursor.encode().is_err() {
         session.cursor.done = true;
-        session.collection.status = OAuthRunStatus::Incomplete;
+        session.collection.status = SnapshotRunStatus::Incomplete;
         session.collection.pages.clear();
         session.collection.completed_traversals.clear();
     }
@@ -446,7 +446,7 @@ async fn project_step(
         session.cursor.done = true;
         session.cursor.state =
             RunCursor::new(session.cursor.provider, &session.cursor.tenant).state;
-        session.collection.status = OAuthRunStatus::Incomplete;
+        session.collection.status = SnapshotRunStatus::Incomplete;
         session.collection.pages.clear();
         session.collection.completed_traversals.clear();
         input = serde_json::to_vec(&session.collection)?;

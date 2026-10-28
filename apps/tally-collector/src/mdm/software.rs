@@ -4,9 +4,9 @@ use anyhow::{Context, Result, ensure};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use tally_connectors::{MdmApplication, MdmSoftwareInventory, identify_software};
-use tally_core::SoftwareCollectionStatus;
+use tally_core::SnapshotCollectionStatus;
 
-fn empty(status: SoftwareCollectionStatus) -> MdmSoftwareInventory {
+fn empty(status: SnapshotCollectionStatus) -> MdmSoftwareInventory {
     MdmSoftwareInventory {
         status,
         examined: 0,
@@ -22,7 +22,7 @@ fn installation_id(dataset: &str, name: &str, bundle: Option<&str>, path: Option
 
 pub(super) fn jamf(row: &Value) -> MdmSoftwareInventory {
     let Some(applications) = row.get("applications").filter(|v| !v.is_null()) else {
-        return empty(SoftwareCollectionStatus::NotCollected);
+        return empty(SnapshotCollectionStatus::NotCollected);
     };
     jamf_applications(applications).unwrap_or_else(|error| failed(&error))
 }
@@ -30,7 +30,7 @@ pub(super) fn jamf(row: &Value) -> MdmSoftwareInventory {
 fn jamf_applications(value: &Value) -> Result<MdmSoftwareInventory> {
     let rows = value.as_array().context("applications must be an array")?;
     ensure!(rows.len() <= 10_000, "software snapshot size");
-    let mut inventory = empty(SoftwareCollectionStatus::Complete);
+    let mut inventory = empty(SnapshotCollectionStatus::Complete);
     let mut ids = BTreeSet::new();
     for row in rows {
         let name = required(row, "name", 256)?;
@@ -86,7 +86,7 @@ async fn addigy_device(
     device: &str,
     budget: &mut usize,
 ) -> Result<MdmSoftwareInventory> {
-    let mut inventory = empty(SoftwareCollectionStatus::Complete);
+    let mut inventory = empty(SnapshotCollectionStatus::Complete);
     // Both are read-only queries of already collected inventory. Neither triggers a device
     // command. Only publish their union if both datasets finish; failure must not remove apps.
     for dataset in ["agent", "mdm"] {
@@ -178,9 +178,9 @@ fn failed(error: &anyhow::Error) -> MdmSoftwareInventory {
         .is_some_and(|s| {
             s == reqwest::StatusCode::FORBIDDEN || s == reqwest::StatusCode::UNAUTHORIZED
         }) {
-        SoftwareCollectionStatus::AccessDenied
+        SnapshotCollectionStatus::AccessDenied
     } else {
-        SoftwareCollectionStatus::Incomplete
+        SnapshotCollectionStatus::Incomplete
     };
     MdmSoftwareInventory {
         status,
@@ -220,7 +220,7 @@ async fn iru_device(
         .push(device)
         .push("apps");
     let mut inventory = MdmSoftwareInventory {
-        status: SoftwareCollectionStatus::Complete,
+        status: SnapshotCollectionStatus::Complete,
         examined: 0,
         applications: vec![],
     };
@@ -339,9 +339,9 @@ pub(super) async fn intune(
                 .is_some_and(|s| {
                     s == reqwest::StatusCode::FORBIDDEN || s == reqwest::StatusCode::UNAUTHORIZED
                 }) {
-                SoftwareCollectionStatus::AccessDenied
+                SnapshotCollectionStatus::AccessDenied
             } else {
-                SoftwareCollectionStatus::Incomplete
+                SnapshotCollectionStatus::Incomplete
             };
             // Never publish a partial membership set. Device identity collection can still succeed.
             for device in devices {
@@ -374,7 +374,7 @@ async fn intune_inner(
             (
                 d.id.clone(),
                 MdmSoftwareInventory {
-                    status: SoftwareCollectionStatus::Complete,
+                    status: SnapshotCollectionStatus::Complete,
                     examined: 0,
                     applications: vec![],
                 },
@@ -550,7 +550,7 @@ mod tests {
         intune(&origin, "fixture", &client, &mut devices).await;
         assert_eq!(
             devices[0].software.as_ref().unwrap().status,
-            SoftwareCollectionStatus::Complete
+            SnapshotCollectionStatus::Complete
         );
         let data = serde_json::to_string(&MdmSnapshot {
             provider: MdmProvider::Intune,
@@ -597,7 +597,7 @@ mod tests {
             {"name":"Ordinary-CANARY","path":"/Applications/Other.app","version":"2.0"}
         ]});
         let inventory = jamf(&row);
-        assert_eq!(inventory.status, SoftwareCollectionStatus::Complete);
+        assert_eq!(inventory.status, SnapshotCollectionStatus::Complete);
         assert_eq!(inventory.examined, 3);
         assert_eq!(inventory.applications.len(), 2);
         assert_ne!(inventory.applications[0].id, inventory.applications[1].id);
@@ -608,15 +608,15 @@ mod tests {
         );
         assert_eq!(
             jamf(&json!({})).status,
-            SoftwareCollectionStatus::NotCollected
+            SnapshotCollectionStatus::NotCollected
         );
         assert_eq!(
             jamf(&json!({"applications":[]})).status,
-            SoftwareCollectionStatus::Complete
+            SnapshotCollectionStatus::Complete
         );
         assert_eq!(
             jamf(&json!({"applications":[{"name":3}]})).status,
-            SoftwareCollectionStatus::Incomplete
+            SnapshotCollectionStatus::Incomplete
         );
     }
     #[tokio::test]
@@ -644,7 +644,7 @@ mod tests {
         )
         .await;
         let inventory = devices[0].software.as_ref().unwrap();
-        assert_eq!(inventory.status, SoftwareCollectionStatus::Complete);
+        assert_eq!(inventory.status, SnapshotCollectionStatus::Complete);
         assert_eq!(inventory.examined, 3);
         assert_eq!(inventory.applications.len(), 2);
         assert!(
@@ -682,9 +682,9 @@ mod tests {
             assert_eq!(
                 inventory.status,
                 if foreign {
-                    SoftwareCollectionStatus::Incomplete
+                    SnapshotCollectionStatus::Incomplete
                 } else {
-                    SoftwareCollectionStatus::AccessDenied
+                    SnapshotCollectionStatus::AccessDenied
                 }
             );
             assert!(inventory.applications.is_empty());
@@ -707,7 +707,7 @@ mod tests {
         let mut devices = devices();
         iru(&origin, "fixture", &reqwest::Client::new(), &mut devices).await;
         let software = devices[0].software.as_ref().unwrap();
-        assert_eq!(software.status, SoftwareCollectionStatus::Complete);
+        assert_eq!(software.status, SnapshotCollectionStatus::Complete);
         assert_eq!(software.examined, 3);
         assert_eq!(software.applications.len(), 3);
         assert!(
@@ -732,7 +732,7 @@ mod tests {
             let mut devices = devices();
             iru(&origin, "fixture", &reqwest::Client::new(), &mut devices).await;
             let software = devices[0].software.as_ref().unwrap();
-            assert_eq!(software.status, SoftwareCollectionStatus::Incomplete);
+            assert_eq!(software.status, SnapshotCollectionStatus::Incomplete);
             assert!(software.applications.is_empty());
             task.abort();
         }
@@ -749,7 +749,7 @@ mod tests {
         let mut devices = devices();
         intune(&origin, "fixture", &reqwest::Client::new(), &mut devices).await;
         let software = devices[0].software.as_ref().unwrap();
-        assert_eq!(software.status, SoftwareCollectionStatus::Complete);
+        assert_eq!(software.status, SnapshotCollectionStatus::Complete);
         assert_eq!(software.applications.len(), 1);
         assert!(software.applications[0].reported_at.is_none());
         assert!(
@@ -773,9 +773,9 @@ mod tests {
             assert_eq!(
                 software.status,
                 if denied {
-                    SoftwareCollectionStatus::AccessDenied
+                    SnapshotCollectionStatus::AccessDenied
                 } else {
-                    SoftwareCollectionStatus::Incomplete
+                    SnapshotCollectionStatus::Incomplete
                 }
             );
             assert!(software.applications.is_empty());

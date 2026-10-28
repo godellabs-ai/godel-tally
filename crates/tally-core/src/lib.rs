@@ -17,19 +17,30 @@ mod mcp;
 mod oauth;
 mod oauth_paging;
 pub use oauth_paging::{
-    OAUTH_MAX_RUN_STEPS, OAUTH_MAX_SCOPE_PAGES, OAUTH_PAGE_SIZE, OAuthCollectionProgress,
-    OAuthRunStatus, OAuthScopeRole, OAuthScopeTraversal, OAuthSnapshotPage, oauth_digest,
-    valid_oauth_digest,
+    OAuthCollectionProgress, OAuthScopeRole, OAuthScopeTraversal, OAuthSnapshotPage,
 };
 mod observation;
 pub use oauth::{
-    ApplicationProtocol, OAuthApplication, OAuthCollectionStatus, OAuthDataset, OAuthEvidence,
-    OAuthGrant, OAuthMembershipRef, OAuthObservation, OAuthPrincipal, OAuthPrincipalKind,
-    OAuthProvider, OAuthReportedStatus, OAuthSignIn, OAuthSnapshot, OAuthTokenMetadata,
+    ApplicationProtocol, OAuthApplication, OAuthDataset, OAuthEvidence, OAuthGrant,
+    OAuthMembershipRef, OAuthObservation, OAuthPrincipal, OAuthPrincipalKind, OAuthProvider,
+    OAuthReportedStatus, OAuthSignIn, OAuthTokenMetadata,
+};
+mod saas_inventory;
+pub use saas_inventory::{
+    ManagedAgentKind, SaasCollectionProgress, SaasInventoryApplication, SaasInventoryDataset,
+    SaasInventoryEvidence, SaasInventoryObservation, SaasInventoryProvider, SaasInventoryRecord,
+    SaasInventoryScopeKind, SaasInventorySubject, SaasResourceStatus, SaasScopeTraversal,
+    SaasSnapshotPage, SaasSubjectKind,
 };
 mod software;
 pub use mcp::{McpEvidence, McpMethod, McpObservation, valid_mcp_identifier};
-pub use software::{SoftwareCollectionStatus, SoftwareObservation, SoftwareSnapshot};
+pub use software::{SoftwareObservation, SoftwareSnapshot};
+mod snapshots;
+pub use snapshots::{
+    SNAPSHOT_MAX_RUN_STEPS, SNAPSHOT_MAX_SCOPE_PAGES, SNAPSHOT_PAGE_SIZE, SnapshotCollectionStatus,
+    SnapshotManifest, SnapshotRunStatus, snapshot_digest, valid_snapshot_chain,
+    valid_snapshot_digest,
+};
 
 pub use attribution::{
     AttributionConflict, AttributionConflictStatus, AttributionConflictType,
@@ -65,4 +76,4 @@ pub use observation::{
 };
 
 /// Current wire schema for canonical observations.
-pub const OBSERVATION_SCHEMA_VERSION: &str = "1.0.0-alpha.10";
+pub const OBSERVATION_SCHEMA_VERSION: &str = "1.0.0-alpha.11";

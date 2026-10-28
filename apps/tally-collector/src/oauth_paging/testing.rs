@@ -102,7 +102,7 @@ pub(crate) async fn collect(
             run_id: cursor.run_id,
             sequence: cursor.sequence,
             previous_digest: cursor.previous_digest.clone(),
-            status: OAuthRunStatus::Running,
+            status: SnapshotRunStatus::Running,
             completed_traversals: vec![],
             pages: vec![],
         };
@@ -127,8 +127,8 @@ pub(crate) async fn collect(
                     .unwrap();
             }
         }
-        if session.cursor.done && session.collection.status == OAuthRunStatus::Running {
-            session.collection.status = OAuthRunStatus::Complete;
+        if session.cursor.done && session.collection.status == SnapshotRunStatus::Running {
+            session.collection.status = SnapshotRunStatus::Complete;
         }
         assert!(session.collection.pages.len() <= 32);
         assert!(

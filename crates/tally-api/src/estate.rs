@@ -42,12 +42,25 @@ pub async fn with_clickhouse(
 
 /// Common admission boundary for every connector. AI model/control-plane inventory
 /// is retained even without invocation evidence. Explicitly evaluated non-AI HTTP is rejected.
+#[allow(clippy::too_many_lines)] // Admission, identification and enrichment share one evidence boundary.
 fn retained_ai(
     observations: &[Observation],
     registry: &RegistryBundle,
 ) -> Result<Vec<Observation>, ApiError> {
     let mut retained = Vec::new();
     for observation in observations {
+        if observation
+            .saas_inventory
+            .as_ref()
+            .is_some_and(|p| !p.valid_for(observation))
+            || (observation.kind == tally_core::ObservationKind::SaasInventory
+                && observation.saas_inventory.is_none())
+        {
+            return Err(ApiError::new(
+                StatusCode::BAD_REQUEST,
+                "invalid_saas_inventory_evidence",
+            ));
+        }
         if observation
             .oauth
             .as_ref()
@@ -67,6 +80,7 @@ fn retained_ai(
             && observation.mcp.is_none()
             && observation.software.is_none()
             && observation.oauth.is_none()
+            && observation.saas_inventory.is_none()
         {
             continue;
         }
@@ -107,6 +121,7 @@ fn retained_ai(
             && observation.mcp.is_none()
             && observation.software.is_none()
             && observation.oauth.is_none()
+            && observation.saas_inventory.is_none()
         {
             continue;
         }
@@ -154,9 +169,12 @@ pub(super) async fn append_ai(
     observations: &[Observation],
     digest: &str,
 ) -> Result<(), ApiError> {
-    // Validate chained OAuth admission under the existing inventory transaction before
+    // Validate chained inventory admission under the existing inventory transaction before
     // writing immutable logs. Publish membership only after every append succeeds.
-    let mut oauth_admission = if observations.iter().any(|o| o.oauth.is_some()) {
+    let mut inventory_admission = if observations
+        .iter()
+        .any(|o| o.oauth.is_some() || o.saas_inventory.is_some())
+    {
         let mut tx = state
             .postgres
             .pool()
@@ -226,7 +244,7 @@ pub(super) async fn append_ai(
         )
         .await
         .map_err(ApiError::dependency)?;
-    if let Some(tx) = oauth_admission.take() {
+    if let Some(tx) = inventory_admission.take() {
         tx.commit().await.map_err(ApiError::dependency)
     } else {
         state
@@ -314,6 +332,7 @@ pub(super) async fn inventory(
     let mcp_rules = crate::mcp::rules(&state).await?;
     let software_contexts = software_inventory_contexts(&state, &records).await?;
     let oauth_contexts = oauth_inventory_contexts(&state, &records).await?;
+    let saas_contexts = saas_inventory_contexts(&state, &records).await?;
     let records = records
         .into_iter()
         .map(|mut record| {
@@ -401,7 +420,13 @@ pub(super) async fn inventory(
                 record.detail.state = Some(context.state.clone());
                 sanctioned = None;
             }
+            let saas_context = saas_contexts.get(&record.id);
+            if let Some(context) = saas_context {
+                record.detail.state = Some(context.state.clone());
+                sanctioned = None;
+            }
             let mut value = serde_json::to_value(record).map_err(ApiError::dependency)?;
+            value["saas_inventory_context"] = serde_json::json!(saas_context);
             value["oauth_context"] = serde_json::json!(oauth_context);
             value["software_context"] = serde_json::json!(software_context);
             value["sanctioned"] = serde_json::json!(sanctioned);
@@ -718,6 +743,58 @@ async fn oauth_inventory_contexts(
                         installation,
                         record.detail.connector_id,
                         record.detail.oauth.as_ref().expect("filtered OAuth record"),
+                        as_of,
+                    )
+                    .await?;
+                Ok::<_, tally_store_postgres::PostgresStoreError>((record.id, context))
+            });
+        }
+        while let Some(result) = tasks.join_next().await {
+            let (id, context) = result
+                .map_err(ApiError::dependency)?
+                .map_err(ApiError::dependency)?;
+            contexts.insert(id, context);
+        }
+    }
+    Ok(contexts)
+}
+
+async fn saas_inventory_contexts(
+    state: &AppState,
+    records: &[tally_observation_buffer::estate::EstateRecord],
+) -> Result<
+    std::collections::BTreeMap<
+        uuid::Uuid,
+        tally_store_postgres::saas_inventory::SaasInventoryContext,
+    >,
+    ApiError,
+> {
+    let mut contexts = std::collections::BTreeMap::new();
+    let as_of = Utc::now();
+    let installation = state
+        .postgres
+        .get_or_create_installation_identity()
+        .await
+        .map_err(ApiError::dependency)?
+        .installation_id;
+    for chunk in records.chunks(8) {
+        let mut tasks = tokio::task::JoinSet::new();
+        for record in chunk
+            .iter()
+            .filter(|r| r.record_type == "node" && r.detail.saas_inventory.is_some())
+        {
+            let store = state.postgres.clone();
+            let record = record.clone();
+            tasks.spawn(async move {
+                let context = store
+                    .saas_inventory_context(
+                        installation,
+                        record.detail.connector_id,
+                        record
+                            .detail
+                            .saas_inventory
+                            .as_ref()
+                            .expect("filtered SaaS inventory record"),
                         as_of,
                     )
                     .await?;

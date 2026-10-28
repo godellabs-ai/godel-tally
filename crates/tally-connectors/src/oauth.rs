@@ -11,10 +11,10 @@ use sha2::{Digest, Sha256};
 use std::{collections::BTreeSet, sync::OnceLock};
 use tally_core::{
     ApplicationProtocol, ConnectorRef, DigestAlgorithm, EvidenceReceipt, IdentityAuthority,
-    IdentityObservation, IdentityRole, IdentitySubjectKind, OAuthApplication,
-    OAuthCollectionStatus, OAuthDataset, OAuthEvidence, OAuthGrant, OAuthMembershipRef,
-    OAuthObservation, OAuthPrincipal, OAuthPrincipalKind, OAuthProvider, OAuthReportedStatus,
-    OAuthSignIn, OAuthSnapshot, OAuthTokenMetadata, Observation, ObservationKind,
+    IdentityObservation, IdentityRole, IdentitySubjectKind, OAuthApplication, OAuthDataset,
+    OAuthEvidence, OAuthGrant, OAuthMembershipRef, OAuthObservation, OAuthPrincipal,
+    OAuthPrincipalKind, OAuthProvider, OAuthReportedStatus, OAuthSignIn, OAuthTokenMetadata,
+    Observation, ObservationKind, SnapshotCollectionStatus, SnapshotManifest,
 };
 
 pub fn provider_name(provider: OAuthProvider) -> &'static str {
@@ -113,7 +113,7 @@ pub enum SourceRecord {
 pub struct CollectedDataset {
     pub dataset: OAuthDataset,
     pub scope_id: String,
-    pub status: OAuthCollectionStatus,
+    pub status: SnapshotCollectionStatus,
     pub examined: u32,
     pub records: Vec<SourceRecord>,
     pub window_start: Option<DateTime<Utc>>,
@@ -440,7 +440,7 @@ fn project_scopes(
             || !scopes.insert((dataset.dataset, &dataset.scope_id))
             || dataset.records.len() > dataset.examined as usize
             || dataset.records.len() > crate::MAX_BATCH_OBSERVATIONS
-            || (dataset.status != OAuthCollectionStatus::Complete && !dataset.records.is_empty())
+            || (dataset.status != SnapshotCollectionStatus::Complete && !dataset.records.is_empty())
         {
             return Err(invalid());
         }
@@ -718,7 +718,7 @@ fn project_scopes(
                 entity_key: None,
                 application_key: None,
                 application: None,
-                evidence: OAuthEvidence::Snapshot(OAuthSnapshot {
+                evidence: OAuthEvidence::Snapshot(SnapshotManifest {
                     status: dataset.status,
                     entity_keys: members,
                     examined: dataset.examined,

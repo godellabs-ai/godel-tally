@@ -6,7 +6,7 @@ import { eventPerson, eventStatus } from "../../lib/event-stream";
 import { agentLogo, nodeColors } from "./agent-logos";
 import styles from "./agent-map.module.css";
 
-const icons = { identity_application: BriefcaseBusiness, oauth_token: Fingerprint, oauth_application: BriefcaseBusiness, oauth_grant: Fingerprint, organisation: Building2, surface: BriefcaseBusiness, person: UserRound, identity: Fingerprint, device: Laptop, workload: Boxes, agent: Bot, software: Boxes, client: Terminal, process: Terminal, unknown: Bot, mcp: Plug, tool: Wrench, destination: Globe };
+const icons = {saas_application: BriefcaseBusiness, saas_seat: Fingerprint, managed_agent_inventory: Bot, identity_application: BriefcaseBusiness, oauth_token: Fingerprint, oauth_application: BriefcaseBusiness, oauth_grant: Fingerprint, organisation: Building2, surface: BriefcaseBusiness, person: UserRound, identity: Fingerprint, device: Laptop, workload: Boxes, agent: Bot, software: Boxes, client: Terminal, process: Terminal, unknown: Bot, mcp: Plug, tool: Wrench, destination: Globe };
 const short = (value: string, max = 25) => value.length > max ? `${value.slice(0, max - 1)}…` : value;
 const activate = (event: KeyboardEvent, action: () => void) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); action(); } };
 export function AgentEstateMap({ paths, loading, onDetails, onReview, renderToolbar, freshness }: { paths: AgentPath[]; loading?: boolean; onDetails: (node: AgentNode) => void; onReview?: (node: AgentNode) => void; renderToolbar: (search: ReactNode) => ReactNode; freshness?: ReactNode }) {

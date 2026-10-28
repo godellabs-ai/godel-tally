@@ -24,6 +24,7 @@ mod flow;
 mod gateway;
 pub mod mcp;
 pub mod purview;
+pub mod saas_inventory;
 mod vendor;
 
 pub use cloud::{
@@ -187,6 +188,15 @@ impl ObservationBatch {
         let implementation_version = first.connector.implementation_version.clone();
 
         for observation in &observations {
+            if observation
+                .saas_inventory
+                .as_ref()
+                .is_some_and(|p| !p.valid_for(observation))
+                || (observation.kind == tally_core::ObservationKind::SaasInventory
+                    && observation.saas_inventory.is_none())
+            {
+                return Err(AdmissionError::InvalidSaasInventoryMetadata);
+            }
             if observation
                 .oauth
                 .as_ref()
@@ -549,6 +559,8 @@ pub enum AdmissionError {
     InvalidMcpMetadata,
     #[error("invalid OAuth metadata or evidence semantics")]
     InvalidOAuthMetadata,
+    #[error("invalid SaaS inventory metadata")]
+    InvalidSaasInventoryMetadata,
     #[error("observation batch is empty")]
     EmptyBatch,
     #[error("observation batch contains {0} records; maximum is {MAX_BATCH_OBSERVATIONS}")]

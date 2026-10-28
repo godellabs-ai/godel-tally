@@ -1,7 +1,7 @@
 //! Read-only package identification. Signature data is not executable scanner code.
 use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
-use tally_core::SoftwareCollectionStatus;
+use tally_core::SnapshotCollectionStatus;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -17,7 +17,7 @@ pub struct MdmApplication {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MdmSoftwareInventory {
-    pub status: SoftwareCollectionStatus,
+    pub status: SnapshotCollectionStatus,
     pub examined: u32,
     pub applications: Vec<MdmApplication>,
 }

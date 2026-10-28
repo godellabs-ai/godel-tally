@@ -1,0 +1,197 @@
+//! Real `PostgreSQL` + `ClickHouse` admission and resource-association acceptance.
+use super::*;
+use serde_json::json;
+fn request(source: uuid::Uuid, at: DateTime<Utc>, present: bool) -> ImportPreviewRequest {
+    let records = if present {
+        json!([{"type":"seat_assignment","id":"seat-1","app":{"id":"copilot","name":"GitHub Copilot","domains":[]},"subject":{"kind":"user","id":"user-1","email":"person@example.test"},"status":"assigned"}])
+    } else {
+        json!([])
+    };
+    serde_json::from_value(json!({"adapter":"generic_saas_inventory","connector_instance_id":source,"checkpoint":format!("saas:{}",at.timestamp_millis()),"data":json!({"provider":"generic","tenant_id":"example","observed_at":at,"run_id":uuid::Uuid::now_v7(),"sequence":0,"previous_digest":null,"status":"complete","completed_traversals":[],"pages":[{"dataset":"seats","scope_kind":"tenant","scope_id":"tenant","page_number":0,"previous_digest":null,"source_page_key":"a".repeat(64),"final_page":true,"status":"complete","examined":records.as_array().unwrap().len(),"records":records}]}).to_string()})).unwrap()
+}
+async fn admit(state: &AppState, request: ImportPreviewRequest) -> Vec<Observation> {
+    let identity = state
+        .postgres
+        .get_or_create_installation_identity()
+        .await
+        .unwrap();
+    let (_, normalized) = normalize_import(&request, &identity).unwrap();
+    let Json(preview) = preview_import(axum::extract::State(state.clone()), Json(request.clone()))
+        .await
+        .unwrap();
+    assert!(preview.saas_checkpoint.is_some());
+    let Json(receipt) = commit_import(
+        axum::extract::State(state.clone()),
+        Json(ImportCommitRequest {
+            preview: request,
+            confirm_canonical_digest: preview.canonical_digest,
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(receipt.findings_updated, 0);
+    assert!(!receipt.content_retained);
+    assert_eq!(
+        receipt.saas_checkpoint.unwrap().previous_digest,
+        preview.saas_checkpoint.unwrap().previous_digest
+    );
+    normalized.batch.observations
+}
+#[tokio::test]
+#[ignore = "requires disposable TALLY_SAAS_API_TEST_POSTGRES_URL ending in tally_saas_api_test and TALLY_TEST_CLICKHOUSE_URL"]
+#[allow(clippy::too_many_lines)]
+async fn saas_durable_admission_associations_and_failed_append_do_not_invent_usage() {
+    let url = std::env::var("TALLY_SAAS_API_TEST_POSTGRES_URL").unwrap();
+    assert!(url.ends_with("/tally_saas_api_test"));
+    let store = Arc::new(PostgresStore::connect(&url).await.unwrap());
+    store.migrate().await.unwrap();
+    let installation = store
+        .get_or_create_installation_identity()
+        .await
+        .unwrap()
+        .installation_id;
+    let state = state_from_store(
+        store.clone(),
+        SecretCipher::from_hex(&"11".repeat(32)).unwrap(),
+    )
+    .await
+    .unwrap();
+    let state = estate::with_clickhouse(
+        state,
+        &std::env::var("TALLY_TEST_CLICKHOUSE_URL").unwrap(),
+        "tally_saas_api_test",
+        90,
+        true,
+    )
+    .await
+    .unwrap();
+    let source = uuid::Uuid::now_v7();
+    let at = DateTime::from_timestamp_millis(Utc::now().timestamp_millis()).unwrap()
+        - chrono::Duration::hours(1);
+    let initial = request(source, at, true);
+    let rows = admit(&state, initial.clone()).await;
+    let record = rows
+        .iter()
+        .find(|o| o.saas_inventory.as_ref().unwrap().entity_key.is_some())
+        .unwrap();
+    let payload = record.saas_inventory.as_ref().unwrap();
+    assert_eq!(
+        store
+            .saas_inventory_context(installation, source, payload, Utc::now())
+            .await
+            .unwrap()
+            .state,
+        "reported_present"
+    );
+    let count = state.observations.observation_count().await.unwrap();
+    admit(&state, initial).await;
+    assert_eq!(count, state.observations.observation_count().await.unwrap());
+    assert_eq!(
+        state
+            .observations
+            .activity(installation, None, 0, Utc::now().timestamp_millis())
+            .await
+            .unwrap()
+            .requests,
+        0
+    );
+    let mut attribution = tally_core::ActivityAttribution::from(record);
+    attribution.observed_at = at + chrono::Duration::seconds(30);
+    assert_eq!(
+        store
+            .activity_identity_context(installation, &attribution)
+            .await
+            .unwrap()["resource"]["status"],
+        "unresolved"
+    );
+    attribution.observed_at = Utc::now();
+    let ctx = store
+        .activity_identity_context(installation, &attribution)
+        .await
+        .unwrap();
+    assert_eq!(ctx["resource"]["status"], "correlated");
+    assert_eq!(ctx["resource"]["request_actor_inferred"], false);
+    assert_eq!(
+        ctx["resource"]["candidates"][0]["relationship"],
+        "seat_assignee"
+    );
+    assert!(record.actor.identity.is_none());
+    let mut other = attribution.clone();
+    other.saas.tenant_key = Some("other".into());
+    assert_eq!(
+        store
+            .activity_identity_context(installation, &other)
+            .await
+            .unwrap()["resource"]["status"],
+        "unresolved"
+    );
+    let projected = tally_observation_buffer::estate::project(record);
+    assert_eq!(projected.len(), 1);
+    assert_eq!(projected[0].detail.kind, "saas_seat");
+    assert!(projected[0].detail.saas_inventory.is_some());
+    let identity = store.get_or_create_installation_identity().await.unwrap();
+    let (_, empty) = normalize_import(
+        &request(source, at + chrono::Duration::minutes(1), false),
+        &identity,
+    )
+    .unwrap();
+    let mut unavailable = state.clone();
+    unavailable.observations = Arc::new(
+        ObservationBuffer::persistent(
+            "http://127.0.0.1:9",
+            "tally_saas_api_test",
+            installation,
+            90,
+        )
+        .unwrap(),
+    );
+    assert!(
+        estate::append_ai(
+            &unavailable,
+            &empty.batch.observations,
+            &empty.batch.receipt.canonical_digest
+        )
+        .await
+        .is_err()
+    );
+    assert_eq!(
+        store
+            .saas_inventory_context(installation, source, payload, Utc::now())
+            .await
+            .unwrap()
+            .state,
+        "reported_present"
+    );
+    let Json(stream) = event_stream::event_stream(
+        axum::extract::State(state.clone()),
+        Query(serde_json::from_value(json!({"page_size":100,"include_identity":true})).unwrap()),
+    )
+    .await
+    .unwrap();
+    let stream = serde_json::to_value(stream).unwrap();
+    assert_eq!(
+        stream["saas_inventory_states"][record.observation_id.to_string()]["state"],
+        "reported_present"
+    );
+    admit(
+        &state,
+        request(source, at + chrono::Duration::minutes(2), false),
+    )
+    .await;
+    assert_eq!(
+        store
+            .saas_inventory_context(installation, source, payload, Utc::now())
+            .await
+            .unwrap()
+            .state,
+        "no_longer_reported"
+    );
+    attribution.observed_at = Utc::now();
+    assert_eq!(
+        store
+            .activity_identity_context(installation, &attribution)
+            .await
+            .unwrap()["resource"]["status"],
+        "unresolved"
+    );
+}

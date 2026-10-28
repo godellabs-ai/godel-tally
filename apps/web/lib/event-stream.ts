@@ -4,6 +4,7 @@ export interface EventWorkload {
   namespace_name?: string; workload_name?: string; workload_kind?: string; runtime_image?: string;
 }
 export interface EventObservation {
+  saas_inventory?: SaasInventoryObservation;
   oauth?: OAuthObservation;
   observation_id: string;
   observed_at: string;
@@ -36,7 +37,7 @@ export const authorizationFilters = [
   { value: "sanctioned", label: "Sanctioned" },
 ] as const;
 export type EventAuthorizationStatus = typeof authorizationFilters[number]["value"];
-export type EventStatus = Exclude<EventAuthorizationStatus, "all"> | "installation" | "oauth_configuration" | "application_configuration" | "token_metadata" | "authentication" | "process_start";
+export type EventStatus = Exclude<EventAuthorizationStatus, "all"> | "installation" | "oauth_configuration" | "application_configuration" | "token_metadata" | "authentication" | "process_start" | "saas_inventory";
 export interface EventRegistryEntity { id: string; name: string; key: string; sanctioned: boolean | null }
 export interface EventFindingContext {
   observation_id: string; finding_id: string; evidence_kind: string; status: EventStatus;
@@ -54,6 +55,7 @@ export interface EventStreamResponse {
   identities?: Record<string, EventIdentityContext>;
   mcp_decisions?: Record<string, McpDecision>;
   software_states?: Record<string, SoftwareContext>;
+  saas_inventory_states?: Record<string, SaasInventoryContext>;
   oauth_states?: Record<string, OAuthContext>;
 }
 export interface DirectoryContext {
@@ -80,9 +82,10 @@ export interface ResourceIdentityContext {
   }>;
 }
 export interface SoftwareContext { state: string; collection_status: string; last_attempt: string | null; last_complete: string | null; as_of: string }
-export interface EventRow { oauth?: OAuthContext; software?: SoftwareContext; event: EventObservation; findings: EventFindingContext[]; connector: string; mcp?: McpDecision }
-export const eventKinds = ["oauth_inventory", "oauth_sign_in","software_inventory", "process_start", "agent_activity", "dns_query", "http_metadata", "network_flow", "network_mapping", "scan_fingerprint", "cloud_resource", "cloud_usage", "saas_capability", "kubernetes_resource", "registry_pull", "connector_health"];
+export interface EventRow { saas_inventory?: SaasInventoryContext; oauth?: OAuthContext; software?: SoftwareContext; event: EventObservation; findings: EventFindingContext[]; connector: string; mcp?: McpDecision }
+export const eventKinds = ["saas_inventory", "oauth_inventory", "oauth_sign_in","software_inventory", "process_start", "agent_activity", "dns_query", "http_metadata", "network_flow", "network_mapping", "scan_fingerprint", "cloud_resource", "cloud_usage", "saas_capability", "kubernetes_resource", "registry_pull", "connector_health"];
 const labels: Record<string, string> = {
+  saas_inventory: "SaaS inventory", saas_application: "Installed SaaS app", saas_seat: "Assigned seat", managed_agent_inventory: "Configured agent",
   collecting: "Collecting", collection_in_progress: "Collection in progress", collection_incomplete: "Collection incomplete", snapshot_page: "Collection page", collection_progress: "Collection progress", principal_traversal: "Directory traversal",
   application_configuration: "Application configuration", identity_application: "Identity application", oauth_token: "Refresh-token metadata", token_metadata: "Refresh-token metadata", token_expired: "Token expired", oauth2: "OAuth 2.0", open_id_connect: "OpenID Connect", saml11: "SAML 1.1", saml2: "SAML 2.0", ws_federation: "WS-Federation",
   installation: "Installation evidence", oauth_configuration: "OAuth configuration", authentication: "Authentication", reported_present: "Reported present", explicitly_revoked: "Explicitly revoked", application_no_longer_reported: "Application no longer reported", sign_in_succeeded: "Sign-in succeeded", sign_in_failed: "Sign-in failed", collection_status: "Collection status", oauth_application: "OAuth application", oauth_grant: "OAuth grant",
@@ -100,14 +103,15 @@ const labels: Record<string, string> = {
 };
 export const eventLabel = (value: string) => labels[value] ?? value.replaceAll("_", " ").replace(/^./, char => char.toUpperCase());
 export const unique = (values: (string | undefined | null)[]) => [...new Set(values.filter((value): value is string => Boolean(value)))];
-export const eventStatus = (row: EventRow): EventStatus => row.event.kind === "process_start" ? "process_start" : row.event.oauth ? row.event.oauth.evidence.type === "sign_in" ? "authentication" : row.event.oauth.evidence.type === "token_metadata" ? "token_metadata" : row.event.oauth.application?.client_id === null ? "application_configuration" : "oauth_configuration" : row.event.software ? "installation" : row.event.mcp ? row.mcp?.sanctioned == null ? "authorization_queue" : row.mcp.sanctioned ? "sanctioned" : "unsanctioned" : row.findings.some(f => f.status === "unsanctioned") ? "unsanctioned" : !row.findings.length || row.findings.some(f => f.status === "authorization_queue") ? "authorization_queue" : "sanctioned";
+export const eventStatus = (row: EventRow): EventStatus => row.event.saas_inventory ? "saas_inventory" : row.event.kind === "process_start" ? "process_start" : row.event.oauth ? row.event.oauth.evidence.type === "sign_in" ? "authentication" : row.event.oauth.evidence.type === "token_metadata" ? "token_metadata" : row.event.oauth.application?.client_id === null ? "application_configuration" : "oauth_configuration" : row.event.software ? "installation" : row.event.mcp ? row.mcp?.sanctioned == null ? "authorization_queue" : row.mcp.sanctioned ? "sanctioned" : "unsanctioned" : row.findings.some(f => f.status === "unsanctioned") ? "unsanctioned" : !row.findings.length || row.findings.some(f => f.status === "authorization_queue") ? "authorization_queue" : "sanctioned";
 export const eventPerson = (event: EventObservation) => event.actor?.identity?.email ?? event.actor?.identity?.source_subject ?? event.actor?.identity?.display_label;
 export const sourceAddresses = (event: EventObservation) => unique([event.actor?.source_ip, ...(event.actor?.additional_source_ips ?? [])]);
 export const eventDestination = (event: EventObservation) => event.destination?.host ?? event.service?.tls_server_name ?? event.destination?.ip;
-export const eventProviders = (row: EventRow) => row.event.oauth ? [row.event.oauth.application?.name ?? eventLabel(row.event.oauth.dataset)] : row.event.software ? [row.event.software.name] : row.event.mcp ? [row.event.mcp.server_name] : unique(row.findings.map(f => f.provider.name));
-export const eventModels = (row: EventRow) => row.event.kind === "process_start" || row.event.oauth || row.event.software || row.event.mcp || row.event.kind === "network_flow" && !row.event.service?.declared_model_id ? [] : unique([...row.findings.map(f => f.model?.name), ...(!row.findings.some(f => f.model) ? [row.event.service?.declared_model_id] : [])]);
+export const eventProviders = (row: EventRow) => row.event.saas_inventory ? [row.event.saas_inventory.evidence.type === "record" ? row.event.saas_inventory.evidence.value.application.name : eventLabel(row.event.saas_inventory.dataset)] : row.event.oauth ? [row.event.oauth.application?.name ?? eventLabel(row.event.oauth.dataset)] : row.event.software ? [row.event.software.name] : row.event.mcp ? [row.event.mcp.server_name] : unique(row.findings.map(f => f.provider.name));
+export const eventModels = (row: EventRow) => row.event.saas_inventory || row.event.kind === "process_start" || row.event.oauth || row.event.software || row.event.mcp || row.event.kind === "network_flow" && !row.event.service?.declared_model_id ? [] : unique([...row.findings.map(f => f.model?.name), ...(!row.findings.some(f => f.model) ? [row.event.service?.declared_model_id] : [])]);
 export function eventActivity(row: EventRow) {
   const event = row.event;
+  if (event.saas_inventory) return event.saas_inventory.evidence.type === "record" ? eventLabel(event.saas_inventory.evidence.value.type) + " reported" : "SaaS collection status";
   if (event.kind === "process_start") return "Process start reported";
   if (event.oauth) return event.oauth.evidence.type === "sign_in" ? event.oauth.evidence.succeeded ? "Sign-in succeeded" : "Sign-in failed" : event.oauth.evidence.type === "grant" ? "OAuth consent reported" : event.oauth.evidence.type === "token_metadata" ? "Refresh-token metadata reported" : ["snapshot", "snapshot_page", "collection_progress"].includes(event.oauth.evidence.type) ? "Application collection status" : event.oauth.application?.client_id === null ? "Application configuration reported" : "OAuth application reported";
   if (event.software) return "Software installation reported";
@@ -117,6 +121,7 @@ export function eventActivity(row: EventRow) {
   return eventLabel(event.kind);
 }
 export function authorizationReason(row: EventRow) {
+  if (row.event.saas_inventory) return "Installation, assignment and configuration do not establish execution, AI requests or MCP invocation. Associated subjects are not request actors.";
   if (row.event.oauth) return "Application configuration, consent, token metadata and authentication do not establish AI requests, enabled AI features, or Tally authorization. Application names and domains are source-reported identification evidence, not publisher verification.";
   if (row.event.software) return "Installation identifies an AI-capable application. It does not establish enabled AI features, execution, or a sanctioned provider.";
   if (row.event.mcp) return `MCP authorization ${row.mcp?.decision_source === "tool_override" ? "uses a tool override" : "inherits the server decision"} in AI Registry → MCP. ${eventStatus(row) === "authorization_queue" ? "An admin decision is required." : "Tally records this decision; the external gateway enforces access."}`;
@@ -128,6 +133,10 @@ export function authorizationReason(row: EventRow) {
 }
 export function eventHandoff(row: EventRow) {
   const e = row.event;
+  if (e.saas_inventory) {
+    const p = e.saas_inventory, record = p.evidence.type === "record" ? p.evidence.value : null;
+    return ["SaaS inventory investigation", eventActivity(row), authorizationReason(row), `Observed: ${e.observed_at}`, `Tenant: ${p.tenant_id}`, `Scope: ${p.scope_kind} / ${p.scope_id}`, `Application: ${record?.application.name ?? "Collection status"}`, `Resource: ${record?.source_id ?? "None"}`, `State: ${row.saas_inventory?.state ?? "unknown"}`, `Collection: ${row.saas_inventory?.collection_status ?? "not_collected"}`, `Connector: ${row.connector}`, `Event ID: ${e.observation_id}`].join("\n");
+  }
   if (e.oauth) {
     const oauth = e.oauth, evidence = oauth.evidence;
     const principal = evidence.type === "grant" || evidence.type === "sign_in" || evidence.type === "token_metadata" ? evidence.principal : undefined;
@@ -162,3 +171,15 @@ export interface OAuthObservation {
 }
 export interface OAuthSnapshot { status: string; entity_keys: string[]; examined: number; signature_version: string; window_start: string | null; window_end: string | null }
 export interface OAuthContext extends SoftwareContext { parent_state: string | null; window_start: string | null; window_end: string | null; run_id?: string | null; scope_role?: string | null; pages?: number; examined?: number; matched?: number }
+
+export interface SaasInventorySubject { kind: string; source_id: string; identity: NonNullable<EventObservation["actor"]>["identity"] | null }
+export interface SaasInventoryApplication { source_id:string; name:string; publisher:string|null; version:string|null; signature_id:string; signature_version:string; match_basis:string }
+export type SaasInventoryRecord = { source_id:string; application:SaasInventoryApplication; status:string } & (
+  {type:"application_installation"; subject:SaasInventorySubject|null; created_at:string|null; updated_at:string|null} |
+  {type:"seat_assignment"; subject:SaasInventorySubject; plan:string|null; assigned_at:string|null; pending_cancellation_date:string|null} |
+  {type:"managed_agent"; name:string; kind:string; configured_model:string|null; updated_at:string|null});
+export interface SaasInventoryObservation {
+  provider:string; tenant_id:string; collection_run_id:string; dataset:string; scope_kind:string; scope_id:string; scope_key:string; entity_key:string|null; application_key:string|null;
+  evidence: {type:"record"; value:SaasInventoryRecord} | {type:"snapshot_page"; value:{page_number:number; final_page:boolean; snapshot:{status:string; examined:number; entity_keys:string[]}}} | {type:"collection_progress"; value:{sequence:number; status:string; scope_pages:number}};
+}
+export interface SaasInventoryContext {state:string; collection_status:string; last_attempt:string|null; last_complete:string|null; run_id:string|null; pages:number; examined:number; matched:number; as_of:string}

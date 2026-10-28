@@ -154,7 +154,7 @@ async fn user_step(
             state.page_token.as_deref(),
         )
         .await?;
-        let digest = tally_core::oauth_digest(&users)?;
+        let digest = tally_core::snapshot_digest(&users)?;
         ensure!(
             state
                 .page_digest
@@ -223,7 +223,7 @@ async fn user_step(
         let projected = match result {
             Ok((mut records, examined)) => {
                 records.sort_by(|a, b| record_id(a).cmp(record_id(b)));
-                let digest = tally_core::oauth_digest(&records)?;
+                let digest = tally_core::snapshot_digest(&records)?;
                 if state
                     .grant_digest
                     .as_ref()
@@ -241,7 +241,7 @@ async fn user_step(
         };
         let final_page = match projected {
             Ok((records, examined, digest)) => {
-                let end = (state.grant_offset + tally_core::OAUTH_PAGE_SIZE).min(records.len());
+                let end = (state.grant_offset + tally_core::SNAPSHOT_PAGE_SIZE).min(records.len());
                 dataset.records = records[state.grant_offset..end].to_vec();
                 dataset.examined = u32::try_from(dataset.records.len())?;
                 if state.grant_offset == 0 {
@@ -341,7 +341,7 @@ pub(super) async fn step_with_token(
                         dataset.status = Status::Incomplete;
                         true
                     } else {
-                        let final_page = rows.len() < tally_core::OAUTH_PAGE_SIZE;
+                        let final_page = rows.len() < tally_core::SNAPSHOT_PAGE_SIZE;
                         for (value, _) in rows {
                             let app: tally_core::OAuthApplication = serde_json::from_value(value)?;
                             state.aggregate_after.clone_from(&app.source_id);

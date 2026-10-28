@@ -8,8 +8,8 @@ use tally_connectors::{
     },
 };
 use tally_core::{
-    OAuthCollectionStatus as Status, OAuthDataset as Dataset, OAuthEvidence, OAuthProvider,
-    OAuthRunStatus, OAuthScopeRole, Observation,
+    OAuthDataset as Dataset, OAuthEvidence, OAuthProvider, OAuthScopeRole, Observation,
+    SnapshotCollectionStatus as Status, SnapshotRunStatus,
 };
 use tally_store_postgres::PostgresStore;
 use uuid::Uuid;
@@ -126,12 +126,12 @@ async fn paged_membership_is_atomic_per_scope_replay_safe_and_bounded() {
         run_id: Uuid::now_v7(),
         sequence: 0,
         previous_digest: None,
-        status: OAuthRunStatus::Running,
+        status: SnapshotRunStatus::Running,
         completed_traversals: vec![],
         pages: vec![ScopePage {
             scope_role: OAuthScopeRole::Tenant,
             page_number: 0,
-            source_page_key: tally_core::oauth_digest(&"page-0").unwrap(),
+            source_page_key: tally_core::snapshot_digest(&"page-0").unwrap(),
             previous_digest: None,
             final_page: false,
             collection: dataset((0..500).map(app).collect()),
@@ -140,6 +140,14 @@ async fn paged_membership_is_atomic_per_scope_replay_safe_and_bounded() {
     let first = normalize(&run, &config);
     store.record_identity_observations(&first).await.unwrap();
     store.record_identity_observations(&first).await.unwrap();
+    let mut forged = first.clone();
+    let application = forged
+        .iter_mut()
+        .find_map(|o| o.oauth.as_mut().and_then(|p| p.application.as_mut()))
+        .unwrap();
+    application.name = "Tampered application".into();
+    assert!(store.record_identity_observations(&forged).await.is_err());
+
     let pending = first
         .iter()
         .find_map(|o| o.oauth.as_ref().filter(|p| p.entity_key.is_some()))
@@ -209,7 +217,7 @@ async fn paged_membership_is_atomic_per_scope_replay_safe_and_bounded() {
     run.previous_digest = Some(previous);
     run.pages[0].page_number = 2;
     run.pages[0].previous_digest = Some(page_digest.clone());
-    run.pages[0].source_page_key = tally_core::oauth_digest(&"page-1").unwrap();
+    run.pages[0].source_page_key = tally_core::snapshot_digest(&"page-1").unwrap();
     assert!(
         store
             .record_identity_observations(&normalize(&run, &config))
@@ -225,10 +233,10 @@ async fn paged_membership_is_atomic_per_scope_replay_safe_and_bounded() {
     run.previous_digest = Some(previous);
     run.pages[0].page_number = 2;
     run.pages[0].previous_digest = Some(page_digest);
-    run.pages[0].source_page_key = tally_core::oauth_digest(&"page-2").unwrap();
+    run.pages[0].source_page_key = tally_core::snapshot_digest(&"page-2").unwrap();
     run.pages[0].collection = dataset(vec![app(1000)]);
     run.pages[0].final_page = true;
-    run.status = OAuthRunStatus::Complete;
+    run.status = SnapshotRunStatus::Complete;
     let final_rows = normalize(&run, &config);
     store
         .record_identity_observations(&final_rows)
@@ -449,7 +457,7 @@ async fn empty_scope_coverage_traversal_expiration_and_pause_preserve_history() 
         .unwrap();
     assert_eq!((grants.scopes, grants.access_denied), (1, 1));
     let mut pending = run(3, vec![dataset(vec![app(3)])]);
-    pending.status = OAuthRunStatus::Running;
+    pending.status = SnapshotRunStatus::Running;
     pending.pages[0].final_page = false;
     let rows = normalize(&pending, &config);
     store.record_identity_observations(&rows).await.unwrap();
@@ -478,7 +486,7 @@ async fn empty_scope_coverage_traversal_expiration_and_pause_preserve_history() 
         "expired"
     );
     let mut cancelled = run(4, vec![dataset(vec![app(4)])]);
-    cancelled.status = OAuthRunStatus::Running;
+    cancelled.status = SnapshotRunStatus::Running;
     cancelled.pages[0].final_page = false;
     let rows = normalize(&cancelled, &config);
     store.record_identity_observations(&rows).await.unwrap();
@@ -547,9 +555,9 @@ async fn empty_scope_coverage_traversal_expiration_and_pause_preserve_history() 
     continuation.previous_digest = Some(digest);
     continuation.pages[0].page_number = 1;
     continuation.pages[0].previous_digest = Some(page);
-    continuation.pages[0].source_page_key = tally_core::oauth_digest(&"next").unwrap();
+    continuation.pages[0].source_page_key = tally_core::snapshot_digest(&"next").unwrap();
     continuation.pages[0].final_page = true;
-    continuation.status = OAuthRunStatus::Complete;
+    continuation.status = SnapshotRunStatus::Complete;
     assert!(
         store
             .record_identity_observations(&normalize(&continuation, &config))

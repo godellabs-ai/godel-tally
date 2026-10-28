@@ -575,6 +575,7 @@ enum VendorAdapter {
     CloudflareGateway,
     Zscaler,
     PaloAlto,
+    GenericSaasInventory,
     Route53Resolver,
     GenericDns,
     GenericProxy,
@@ -684,6 +685,7 @@ impl VendorAdapter {
             Self::CloudflareGateway => "cloudflare_gateway",
             Self::Zscaler => "zscaler",
             Self::PaloAlto => "palo_alto",
+            Self::GenericSaasInventory => "generic_saas_inventory",
             Self::Route53Resolver => "route53_resolver",
             Self::GenericDns => "generic_dns",
             Self::GenericProxy => "generic_proxy",
@@ -729,6 +731,7 @@ impl VendorAdapter {
 
     fn from_key(value: &str) -> Option<Self> {
         match value {
+            "generic_saas_inventory" => Some(Self::GenericSaasInventory),
             "cloudflare_mcp" => Some(Self::CloudflareMcp),
             "kong_mcp" => Some(Self::KongMcp),
             "mcpx" => Some(Self::Mcpx),
@@ -800,6 +803,9 @@ impl VendorAdapter {
 
     fn descriptor(self) -> ConnectorDescriptor {
         match self {
+            Self::GenericSaasInventory => tally_connectors::saas_inventory::descriptor(
+                tally_core::SaasInventoryProvider::Generic,
+            ),
             Self::CloudflareMcp => tally_connectors::mcp::McpSource::Cloudflare.descriptor(),
             Self::KongMcp => tally_connectors::mcp::McpSource::Kong.descriptor(),
             Self::Mcpx => tally_connectors::mcp::McpSource::Mcpx.descriptor(),
@@ -961,6 +967,12 @@ impl VendorAdapter {
             }
             Self::Zscaler => import_zscaler_ndjson(input, config).map_err(Into::into),
             Self::PaloAlto => import_palo_alto_ndjson(input, config).map_err(Into::into),
+            Self::GenericSaasInventory => tally_connectors::saas_inventory::import_json(
+                input,
+                tally_core::SaasInventoryProvider::Generic,
+                config,
+            )
+            .map_err(Into::into),
             Self::Route53Resolver => tally_connectors::import_passive_network_json(
                 input,
                 tally_connectors::PassiveNetworkSource::Route53Resolver,
@@ -1361,6 +1373,8 @@ struct CloudNetworkRuntimeValues {
 
 #[derive(Debug, Deserialize)]
 struct CommitReceipt {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    saas_checkpoint: Option<tally_connectors::saas_inventory::ImportCheckpoint>,
     run_id: Uuid,
     batch_id: Uuid,
     disposition: String,
@@ -5753,6 +5767,7 @@ async fn run_file(args: RunFileArgs) -> Result<()> {
         "{}",
         serde_json::to_string_pretty(&serde_json::json!({
             "mode": "commit",
+            "saas_checkpoint": receipt.saas_checkpoint,
             "run_id": receipt.run_id,
             "batch_id": receipt.batch_id,
             "disposition": receipt.disposition,

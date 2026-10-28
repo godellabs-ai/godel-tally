@@ -1,18 +1,9 @@
 //! MDM installation evidence is distinct from process activity or AI invocation.
+use crate::SnapshotCollectionStatus;
 use chrono::{DateTime, Utc};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum SoftwareCollectionStatus {
-    Complete,
-    NotCollected,
-    Unsupported,
-    AccessDenied,
-    Incomplete,
-}
 
 /// Bounded, AI-relevant metadata only. Presence does not prove execution or configuration.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ToSchema)]
@@ -35,7 +26,7 @@ pub struct SoftwareObservation {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SoftwareSnapshot {
-    pub status: SoftwareCollectionStatus,
+    pub status: SnapshotCollectionStatus,
     pub application_keys: Vec<String>,
     pub examined: u32,
     pub signature_version: String,

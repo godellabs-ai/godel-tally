@@ -46,6 +46,8 @@ pub struct Observation {
     pub software: Option<crate::SoftwareObservation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub oauth: Option<crate::OAuthObservation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saas_inventory: Option<crate::SaasInventoryObservation>,
     pub source: EvidenceReceipt,
 }
 
@@ -79,6 +81,7 @@ impl Observation {
             mcp: None,
             software: None,
             oauth: None,
+            saas_inventory: None,
             source,
         }
     }
@@ -106,6 +109,8 @@ pub enum ObservationKind {
     ProcessStart,
     /// Source-reported installed software; never an inference or process event.
     SoftwareInventory,
+    /// Installed `SaaS` applications, assigned seats and configured managed agents; never usage.
+    SaasInventory,
     /// Application/grant configuration, separate from authorization decisions and usage.
     #[serde(rename = "oauth_inventory")]
     OAuthInventory,

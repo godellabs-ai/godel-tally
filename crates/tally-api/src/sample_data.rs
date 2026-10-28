@@ -79,6 +79,7 @@ fn sample_descriptors() -> Vec<ConnectorDescriptor> {
         ImportAdapterInput::Route53Resolver,
         ImportAdapterInput::GenericDns,
         ImportAdapterInput::GenericProxy,
+        ImportAdapterInput::GenericSaasInventory,
         ImportAdapterInput::AwsManagedAi,
         ImportAdapterInput::AwsManagedAiApi,
         ImportAdapterInput::AzureOpenai,
@@ -125,7 +126,7 @@ fn sample_descriptors() -> Vec<ConnectorDescriptor> {
     descriptors
 }
 
-const KINDS: [ObservationKind; 15] = [
+const KINDS: [ObservationKind; 16] = [
     ObservationKind::AgentActivity,
     ObservationKind::DnsQuery,
     ObservationKind::HttpMetadata,
@@ -134,6 +135,7 @@ const KINDS: [ObservationKind; 15] = [
     ObservationKind::CloudResource,
     ObservationKind::CloudUsage,
     ObservationKind::SaasCapability,
+    ObservationKind::SaasInventory,
     ObservationKind::KubernetesResource,
     ObservationKind::RegistryPull,
     ObservationKind::ConnectorHealth,
@@ -375,6 +377,56 @@ fn passive_sample_observations(
     )
 }
 
+fn saas_sample_observations(
+    plan: &SamplePlan,
+    installation: Uuid,
+    descriptor: &ConnectorDescriptor,
+    connector: Uuid,
+) -> Option<Vec<Observation>> {
+    use tally_connectors::{Cursor, PseudonymizationKey, VendorImportConfig};
+    if descriptor.connector_type != "generic_saas_inventory_v1" {
+        return None;
+    }
+    let ns = format!("sample.{}", plan.dataset_id.simple());
+    let config = VendorImportConfig {
+        installation_id: installation,
+        connector_instance_id: connector,
+        implementation_version: descriptor.implementation_version.clone(),
+        source_lineage_id: Some(ns.clone()),
+        received_at: plan.created_at,
+        checkpoint: Cursor("evaluation".into()),
+        pseudonymization_key: PseudonymizationKey::new(&Sha256::digest(plan.dataset_id.as_bytes()))
+            .expect("digest key"),
+    };
+    let app = serde_json::json!({"id":"copilot","name":"GitHub Copilot","domains":[]});
+    let records = [
+        (
+            "applications",
+            serde_json::json!({"type":"application_installation","id":"install-one","app":app,"status":"installed"}),
+        ),
+        (
+            "seats",
+            serde_json::json!({"type":"seat_assignment","id":"seat-one","app":app,"subject":{"kind":"user","id":"alex","email":format!("alex@{ns}.example")},"plan":"business","status":"assigned"}),
+        ),
+        (
+            "managed_agents",
+            serde_json::json!({"type":"managed_agent","id":"assistant-one","name":"Support triage assistant","app":{"id":"chatgpt","name":"ChatGPT","domains":[]},"kind":"assistant","status":"configured","configured_model":"gpt-5"}),
+        ),
+    ];
+    let pages:Vec<_>=records.into_iter().map(|(dataset,record)|serde_json::json!({"dataset":dataset,"scope_kind":"tenant","scope_id":"tenant","page_number":0,"previous_digest":null,"source_page_key":"a".repeat(64),"final_page":true,"status":"complete","examined":1,"records":[record]})).collect();
+    let input = serde_json::json!({"provider":"generic","tenant_id":ns,"observed_at":plan.created_at,"run_id":plan.id("saas-inventory-run"),"sequence":0,"previous_digest":null,"status":"complete","completed_traversals":[],"pages":pages});
+    Some(
+        tally_connectors::saas_inventory::import_json(
+            &serde_json::to_vec(&input).expect("sample JSON"),
+            tally_core::SaasInventoryProvider::Generic,
+            &config,
+        )
+        .expect("checked SaaS sample")
+        .batch
+        .observations,
+    )
+}
+
 fn mdm_sample_observations(
     plan: &SamplePlan,
     installation: Uuid,
@@ -543,6 +595,7 @@ fn build_plan(installation: Uuid, created_at: DateTime<Utc>) -> SamplePlan {
         let inventory = mcp_sample_observations(&plan, installation, &descriptor, connector)
             .or_else(|| process_sample_observations(&plan, installation, &descriptor, connector))
             .or_else(|| passive_sample_observations(&plan, installation, &descriptor, connector))
+            .or_else(|| saas_sample_observations(&plan, installation, &descriptor, connector))
             .or_else(|| mdm_sample_observations(&plan, installation, &descriptor, connector))
             .or_else(|| oauth_sample_observations(&plan, installation, &descriptor, connector));
         let observation_count = inventory.as_ref().map_or(3, Vec::len);
@@ -1338,6 +1391,9 @@ mod tests {
             "model",
             "provider",
             "endpoint",
+            "saas_application",
+            "saas_seat",
+            "managed_agent_inventory",
         ] {
             assert!(kinds.contains(kind), "missing graph node {kind}");
         }
@@ -1417,6 +1473,18 @@ mod tests {
                 assert_eq!(
                     o.inventory.user_role,
                     Some(tally_core::IdentityRole::ProcessAccount)
+                );
+                continue;
+            }
+            if let Some(inventory) = &o.saas_inventory {
+                assert!(inventory.valid_for(o));
+                assert!(o.actor.is_empty());
+                assert!(o.agent.is_empty());
+                assert!(o.service.is_empty());
+                assert!(
+                    inventory
+                        .tenant_id
+                        .contains(&plan.dataset_id.simple().to_string())
                 );
                 continue;
             }

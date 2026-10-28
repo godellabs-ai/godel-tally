@@ -946,7 +946,7 @@ async fn oauth_paged_admission_rejects_bad_chains_before_logging_and_activates_o
     let mut first = request(source, at, true, "complete", true);
     let mut page: tally_connectors::oauth::PagedCollection =
         serde_json::from_str(&first.data).unwrap();
-    page.status = tally_core::OAuthRunStatus::Running;
+    page.status = tally_core::SnapshotRunStatus::Running;
     page.pages[1].final_page = false;
     first.data = serde_json::to_string(&page).unwrap();
     let rows = admit(&state, first.clone()).await;
@@ -988,11 +988,11 @@ async fn oauth_paged_admission_rejects_bad_chains_before_logging_and_activates_o
     });
     page.pages[0].page_number = 1;
     page.pages[0].final_page = true;
-    page.pages[0].source_page_key = tally_core::oauth_digest(&"native-second-page").unwrap();
+    page.pages[0].source_page_key = tally_core::snapshot_digest(&"native-second-page").unwrap();
     page.pages[0].collection.records.clear();
     page.pages[0].collection.examined = 0;
     page.sequence = 2;
-    page.status = tally_core::OAuthRunStatus::Complete;
+    page.status = tally_core::SnapshotRunStatus::Complete;
     let mut next = first.clone();
     next.checkpoint = "paged-second".into();
     next.data = serde_json::to_string(&page).unwrap();

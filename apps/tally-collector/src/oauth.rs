@@ -11,8 +11,8 @@ use tally_connectors::oauth::{
 #[cfg(test)]
 use tally_connectors::{PseudonymizationKey, VendorImportConfig, oauth::Collection};
 use tally_core::{
-    OAuthCollectionStatus as Status, OAuthDataset as Dataset, OAuthPrincipalKind as Principal,
-    OAuthProvider,
+    OAuthDataset as Dataset, OAuthPrincipalKind as Principal, OAuthProvider,
+    SnapshotCollectionStatus as Status,
 };
 use tally_store_postgres::{LeasedConnectorJob, PostgresStore};
 

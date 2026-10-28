@@ -78,7 +78,7 @@ async fn fetch(
             .context("Entra page rows")?
             .clone();
         ensure!(
-            rows.len() <= tally_core::OAUTH_PAGE_SIZE,
+            rows.len() <= tally_core::SNAPSHOT_PAGE_SIZE,
             "Entra page row bound"
         );
         let next = value

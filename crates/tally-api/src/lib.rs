@@ -2974,12 +2974,24 @@ async fn connectors(
         .oauth_runs(installation.installation_id)
         .await
         .map_err(ApiError::dependency)?;
+    let saas_inventory_coverage = state
+        .postgres
+        .saas_inventory_coverage(installation.installation_id)
+        .await
+        .map_err(ApiError::dependency)?;
+    let saas_inventory_runs = state
+        .postgres
+        .saas_inventory_runs(installation.installation_id)
+        .await
+        .map_err(ApiError::dependency)?;
     Ok(Json(ConnectorStatesResponse {
         items,
         jobs,
         software_coverage,
         oauth_coverage,
         oauth_runs,
+        saas_inventory_coverage,
+        saas_inventory_runs,
     }))
 }
 
@@ -3315,6 +3327,8 @@ fn connector_source_family(connector_type: &str) -> Result<ConnectorSourceFamily
         || connector_type.contains("generic_proxy")
     {
         ConnectorSourceFamily::SecureWebGateway
+    } else if connector_type == "generic_saas_inventory_v1" {
+        ConnectorSourceFamily::FileImport
     } else if connector_type.contains("scanner") {
         ConnectorSourceFamily::NetworkScanner
     } else if connector_type.contains("kubernetes") {
@@ -5414,6 +5428,9 @@ async fn commit_import(
         .await
         .map_err(ApiError::dependency)?;
     Ok(Json(ImportCommitResponse {
+        saas_checkpoint: tally_connectors::saas_inventory::import_checkpoint(
+            &outcome.batch.observations,
+        ),
         run_id,
         batch_id: admission.batch_id,
         disposition: enum_name(admission.disposition, "accepted"),
@@ -6306,7 +6323,7 @@ fn usage_from_observation(
     // Preserve what the evidence actually proves. Generic inventory, capability, mapping, and
     // health records remain ineligible. An explicitly registry-matched Kubernetes runtime is an
     // actionable resource discovery, not a model invocation.
-    if observation.oauth.is_some() {
+    if observation.oauth.is_some() || observation.saas_inventory.is_some() {
         return Ok(None);
     }
     let evidence_kind = match observation.kind {
@@ -6923,6 +6940,9 @@ fn import_preview_response(
     outcome: &VendorImportOutcome,
 ) -> ImportPreviewResponse {
     ImportPreviewResponse {
+        saas_checkpoint: tally_connectors::saas_inventory::import_checkpoint(
+            &outcome.batch.observations,
+        ),
         descriptor: ImportDescriptorResponse {
             connector_type: descriptor.connector_type.clone(),
             display_name: descriptor.display_name.clone(),
@@ -6996,6 +7016,7 @@ pub enum ImportAdapterInput {
     CloudflareGateway,
     Zscaler,
     PaloAlto,
+    GenericSaasInventory,
     Route53Resolver,
     GenericDns,
     GenericProxy,
@@ -7071,6 +7092,9 @@ impl ImportAdapterInput {
             Self::CloudflareGateway => cloudflare_gateway_descriptor(),
             Self::Zscaler => zscaler_descriptor(),
             Self::PaloAlto => palo_alto_descriptor(),
+            Self::GenericSaasInventory => tally_connectors::saas_inventory::descriptor(
+                tally_core::SaasInventoryProvider::Generic,
+            ),
             Self::Route53Resolver => {
                 tally_connectors::PassiveNetworkSource::Route53Resolver.descriptor()
             }
@@ -7235,6 +7259,11 @@ impl ImportAdapterInput {
             Self::CloudflareGateway => import_cloudflare_gateway_ndjson(input, config),
             Self::Zscaler => import_zscaler_ndjson(input, config),
             Self::PaloAlto => import_palo_alto_ndjson(input, config),
+            Self::GenericSaasInventory => tally_connectors::saas_inventory::import_json(
+                input,
+                tally_core::SaasInventoryProvider::Generic,
+                config,
+            ),
             Self::Route53Resolver => tally_connectors::import_passive_network_json(
                 input,
                 tally_connectors::PassiveNetworkSource::Route53Resolver,
@@ -8954,6 +8983,8 @@ pub struct ConnectorStatesResponse {
     pub software_coverage: Vec<tally_store_postgres::software::SoftwareCoverage>,
     pub oauth_coverage: Vec<tally_store_postgres::oauth::OAuthCoverage>,
     pub oauth_runs: Vec<tally_store_postgres::oauth::OAuthRunView>,
+    pub saas_inventory_coverage: Vec<tally_store_postgres::saas_inventory::SaasInventoryCoverage>,
+    pub saas_inventory_runs: Vec<tally_store_postgres::saas_inventory::SaasInventoryRun>,
 }
 
 #[derive(Debug, Clone, Deserialize, ToSchema)]
@@ -9520,6 +9551,8 @@ pub struct ImportSampleResponse {
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct ImportPreviewResponse {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub saas_checkpoint: Option<tally_connectors::saas_inventory::ImportCheckpoint>,
     pub descriptor: ImportDescriptorResponse,
     pub records_read: u64,
     pub accepted: u64,
@@ -9537,6 +9570,8 @@ pub struct ImportPreviewResponse {
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct ImportCommitResponse {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub saas_checkpoint: Option<tally_connectors::saas_inventory::ImportCheckpoint>,
     pub run_id: uuid::Uuid,
     pub batch_id: uuid::Uuid,
     pub disposition: String,
@@ -12943,3 +12978,6 @@ const fn default_oauth_window() -> u32 {
 
 #[cfg(test)]
 mod oauth_tests;
+
+#[cfg(test)]
+mod saas_inventory_tests;
