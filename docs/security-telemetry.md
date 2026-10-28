@@ -39,12 +39,19 @@ preserve these on restart. For an existing GUI-created connector, pass its UUID
 with `--connector-instance-id` and keep the same lineage. A new UUID creates a
 new source and does not deduplicate against the old source.
 
-**Palo Alto scope requirement:** use one connector per firewall and log-type
-sequence namespace. The current adapter scopes native sequence numbers by
-connector; a combined multi-firewall or multi-log-type feed can reuse sequence
-numbers and is not supported. Separate forwarding profiles/receiver instances
-avoid that collision. Automatic producer/log-type sub-scoping remains pending.
-Do not switch an existing connector to a different sequence namespace.
+**Palo Alto event identity:** every record must include `DeviceSN`,
+`Type`/`LogType` (`TRAFFIC` or `URL`), and a nonnegative 64-bit
+`SequenceNumber`/`SequenceNo`. Tally derives a pseudonymous receipt identity from
+installation, connector, lineage, producer, log type and sequence. A single feed
+can combine firewalls and log types without collapsing equal sequence numbers.
+Missing/invalid identity fields reject the batch. Hostnames, HEC envelope fields
+and client endpoint IDs cannot replace the producer identity. Prisma Access feeds
+that omit `DeviceSN` are unsupported by this contract.
+
+This is the only supported connector contract. Existing stored evidence is kept
+as originally reported; old events without producer provenance are not rewritten.
+Re-importing historical events across the contract change can create new event
+identities. Restart/retry deduplication is verified within the corrected contract.
 
 For a service manager, use the command above as `ExecStart`, load the private
 installation/feed environment with `EnvironmentFile`, set `Restart=on-failure`,
@@ -67,10 +74,10 @@ receiver cannot recover logs after the vendor drops them.
 Sources: [feed setup](https://help.zscaler.com/zia/adding-cloud-nss-feeds-web-logs)
 and [response behavior](https://help.zscaler.com/zia/about-cloud-nss-feeds).
 
-For Palo Alto, select the appropriate traffic **or** URL feed and JSON HTTPS
+For Palo Alto, select traffic and/or URL feeds and JSON HTTPS
 delivery. The parser accepts JSON arrays, NDJSON and concatenated/pretty-printed
 HEC objects with an `event` object. It understands `TimeGenerated`,
-`SequenceNumber`, `Type`/`LogType`, source/destination addresses, source user,
+`DeviceSN`, `SequenceNumber`/`SequenceNo`, `Type`/`LogType`, source/destination addresses, source user,
 hostname, URL/domain, action and counters. Gzip is supported. Chronicle-specific
 envelopes, syslog/CEF and arbitrary log families are not this adapter's contract.
 Configure the vendor's Basic or Splunk authorization to match the listener.
@@ -129,3 +136,33 @@ through native authenticated Tally API/storage, restarts listeners and replays
 both feeds; `security-receiver-live.spec.ts` checks the resulting GUI evidence.
 Run the latter checks against a disposable installation with explicitly synthetic
 sources. Local fixtures do not certify a live Zscaler or Palo Alto tenant.
+
+## Existing EDR process telemetry
+
+No Tally endpoint component is required. Configure these connections in
+**Connectors → Internet access & security**, using the organization's existing
+licensed telemetry and read-only API access.
+
+| Source | Collection and permissions | Evidence and limits |
+| --- | --- | --- |
+| CrowdStrike Falcon NGSIEM | Existing `base_sensor` search access; DNS, `NetworkConnectIP4/IP6` and `ProcessRollup2` in bounded time windows. | DNS, network contact and process starts remain distinct. `TargetProcessId` identifies process creation; `ContextProcessId` identifies the process on network/DNS events. `RawProcessId` is the OS PID. Command lines are inspected transiently for AI/MCP signatures and discarded. Host/account fields are retained only when the event supplies them. |
+| Microsoft Defender Graph | `ThreatHunting.Read.All`; select **Network events**, **Process starts**, or **Device inventory**. Add a connection per dataset for independent credentials, cursors and failure status. Requires the existing Defender service to populate the selected table. | `DeviceProcessEvents` accepts `ProcessCreated` only. The newly created process's account and native ID are separate from its initiating parent. Unrelated process rows are discarded by the API collector. DeviceInfo can supply Entra device aliases; network events provide contact evidence. Busy source windows are subdivided without advancing over uncollected records. |
+| Defender streaming | Existing Defender export and Azure Event Hubs Data Receiver. | The same process-start semantics apply to source `ProcessCreated` records. File/configuration events, network events and device inventory retain their own semantics. |
+| Rapid7 InsightIDR Process Start | Read-only Insight API key with Log Search access to the selected **Process Start** log. Existing Endpoint Activity telemetry and its supported license are required; Tally does not install or configure the vendor's endpoint software. | Separate from the DNS Query connector. Read up to 500 records per page in settled source-time windows, checkpointing after admission. Project only AI/MCP candidates, `r7_hostid`, process/parent `r7_id`, PID, start time, account, OS and hostname. Commands, paths, environment and hashes are discarded. This dataset does not provide generic network-flow coverage. |
+
+A process start establishes **neither current liveness nor AI requests nor MCP
+invocations**. Signatures label candidates and carry a version in the evidence.
+Native process identities are source/device scoped; PID fallback requires an
+exact start time. A bare parent PID does not merge process runs. Process accounts
+are labelled as associations, not inferred request actors. The existing map and
+evidence drawer show these records with a neutral **Process start reported**
+status; they do not enter the authorization queue or increment usage findings.
+
+Source contracts: [Defender process fields](https://learn.microsoft.com/en-us/defender-xdr/advanced-hunting-deviceprocessevents-table),
+[Graph hunting API](https://learn.microsoft.com/en-us/graph/api/security-security-runhuntingquery?view=graph-rest-1.0),
+[CrowdStrike process/DNS identity example](https://github.com/CrowdStrike/logscale-community-content/blob/main/Queries-Only/Helpful-CQL-Queries/PR2%20%2B%20DNS%20Cheat%20Join.md),
+[Rapid7 Endpoint Activity fields and licensing](https://docs.rapid7.com/insightidr/leverage-enhanced-endpoint-telemetry-data/).
+
+Validation uses local vendor-contract fixtures and Tally's real ingestion,
+PostgreSQL/ClickHouse and browser paths. It does not certify a live vendor tenant;
+that requires authorized customer credentials and enabled datasets.

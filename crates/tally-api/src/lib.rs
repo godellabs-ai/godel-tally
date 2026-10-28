@@ -3290,6 +3290,7 @@ fn connector_source_family(connector_type: &str) -> Result<ConnectorSourceFamily
     } else if connector_type.contains("cloudflare_gateway")
         || connector_type.contains("crowdstrike_edr")
         || connector_type.contains("rapid7_edr")
+        || connector_type.contains("rapid7_process")
         || connector_type.contains("netskope_events")
         || connector_type.contains("zscaler")
         || connector_type.contains("palo_alto")
@@ -4346,6 +4347,33 @@ fn connector_schedule_source_with_existing(
                 identity_suffix: Some(format!("rapid7:{}", credential_identity(&[region, log_id]))),
             })
         }
+        ConnectorScheduleSourceInput::Rapid7Processes {
+            region,
+            log_id,
+            api_key,
+            initial_backfill_seconds,
+        } => {
+            let api_key = retained_credential(api_key, existing_credentials, "api_key")?;
+            if tally_connectors::rapid7_api_origin(region).is_none()
+                || uuid::Uuid::parse_str(log_id).is_err()
+                || !safe_credential_value(&api_key)
+                || !valid_initial_backfill_seconds(*initial_backfill_seconds)
+            {
+                return Err(schedule_invalid());
+            }
+            Ok(ConnectorSchedulePlan {
+                descriptor: tally_connectors::SecurityLogSource::Rapid7Processes.descriptor(),
+                config_refs: serde_json::json!({"kind":"rapid7_process_start_api_v1", "source_lineage_id":"rapid7:process_start", "region":region, "backfill_seconds":initial_backfill_seconds.to_string(), "initial_start":(Utc::now().timestamp() - 300 - i64::from(*initial_backfill_seconds)) * 1000}),
+                credentials: credential_bundle([
+                    ("log_id", log_id.as_str()),
+                    ("api_key", api_key.as_str()),
+                ]),
+                identity_suffix: Some(format!(
+                    "rapid7-process:{}",
+                    credential_identity(&[region, log_id])
+                )),
+            })
+        }
         ConnectorScheduleSourceInput::Netskope {
             tenant_url,
             event_type,
@@ -4393,6 +4421,7 @@ fn connector_schedule_source_with_existing(
             )
         }
         ConnectorScheduleSourceInput::MicrosoftDefenderApi {
+            dataset,
             tenant_id,
             client_id,
             client_secret,
@@ -4403,6 +4432,7 @@ fn connector_schedule_source_with_existing(
             let client_secret =
                 retained_credential(client_secret, existing_credentials, "client_secret")?;
             connector_microsoft_defender_schedule(
+                dataset,
                 tenant_id,
                 &client_id,
                 &client_secret,
@@ -4593,13 +4623,15 @@ fn connector_crowdstrike_edr_schedule(
 }
 
 fn connector_microsoft_defender_schedule(
+    dataset: &str,
     tenant_id: &str,
     client_id: &str,
     client_secret: &str,
     initial_backfill_seconds: u32,
     initial_record_limit: u32,
 ) -> Result<ConnectorSchedulePlan, ApiError> {
-    if uuid::Uuid::parse_str(tenant_id).is_err()
+    if !matches!(dataset, "network" | "process" | "device_info")
+        || uuid::Uuid::parse_str(tenant_id).is_err()
         || uuid::Uuid::parse_str(client_id).is_err()
         || !safe_credential_value(client_secret)
         || !valid_initial_backfill_seconds(initial_backfill_seconds)
@@ -4611,7 +4643,8 @@ fn connector_microsoft_defender_schedule(
         descriptor: microsoft_defender_edr_api_descriptor(),
         config_refs: serde_json::json!({
             "kind": "microsoft_defender_graph_hunting_v1",
-            "source_lineage_id": "microsoft_defender:device_network_events",
+            "source_lineage_id": format!("microsoft_defender:{dataset}"),
+            "dataset": dataset,
             "backfill_seconds": initial_backfill_seconds.to_string(),
             "record_limit": initial_record_limit.to_string(),
         }),
@@ -4622,7 +4655,7 @@ fn connector_microsoft_defender_schedule(
         ]),
         identity_suffix: Some(format!(
             "microsoft-defender:{}",
-            credential_identity(&[tenant_id, client_id])
+            credential_identity(&[tenant_id, client_id, dataset])
         )),
     })
 }
@@ -5787,7 +5820,9 @@ fn connector_form_configuration(
                 "initial_record_limit",
             );
         }
-        "rapid7_edr_insightidr_api_v1" | "netskope_events_api_v1" => {
+        "rapid7_edr_insightidr_api_v1"
+        | "rapid7_process_start_api_v1"
+        | "netskope_events_api_v1" => {
             add_reference_fields(&mut fields, config_refs, &["region", "event_type"]);
             add_credential_fields(&mut fields, credentials, &["log_id", "tenant_url"]);
             add_renamed_reference_field(
@@ -5813,6 +5848,7 @@ fn connector_form_configuration(
             );
         }
         "microsoft_defender_graph_hunting_v1" => {
+            add_reference_fields(&mut fields, config_refs, &["dataset"]);
             add_credential_fields(&mut fields, credentials, &["tenant_id", "client_id"]);
             add_renamed_reference_field(
                 &mut fields,
@@ -6968,6 +7004,7 @@ pub enum ImportAdapterInput {
     CloudflareAiGatewayApi,
     CrowdstrikeEdr,
     Rapid7Edr,
+    Rapid7Processes,
     Netskope,
     MicrosoftDefenderApi,
     CatoNetworksApi,
@@ -7035,6 +7072,9 @@ impl ImportAdapterInput {
             Self::CloudflareAiGateway => cloudflare_ai_gateway_descriptor(),
             Self::CloudflareAiGatewayApi => cloudflare_ai_gateway_api_descriptor(),
             Self::Rapid7Edr => tally_connectors::SecurityLogSource::Rapid7Edr.descriptor(),
+            Self::Rapid7Processes => {
+                tally_connectors::SecurityLogSource::Rapid7Processes.descriptor()
+            }
             Self::Netskope => tally_connectors::SecurityLogSource::Netskope.descriptor(),
             Self::CrowdstrikeEdr => crowdstrike_edr_api_descriptor(),
             Self::MicrosoftDefenderApi => microsoft_defender_edr_api_descriptor(),
@@ -7202,6 +7242,11 @@ impl ImportAdapterInput {
             Self::Rapid7Edr => tally_connectors::import_security_logs_json(
                 input,
                 tally_connectors::SecurityLogSource::Rapid7Edr,
+                config,
+            ),
+            Self::Rapid7Processes => tally_connectors::import_security_logs_json(
+                input,
+                tally_connectors::SecurityLogSource::Rapid7Processes,
                 config,
             ),
             Self::Netskope => tally_connectors::import_security_logs_json(
@@ -9032,6 +9077,15 @@ pub enum ConnectorScheduleSourceInput {
         #[schema(minimum = 60, maximum = 604_800)]
         initial_backfill_seconds: u32,
     },
+    Rapid7Processes {
+        region: String,
+        log_id: String,
+        #[serde(default)]
+        api_key: String,
+        #[serde(default = "default_initial_backfill_seconds")]
+        #[schema(minimum = 60, maximum = 604_800)]
+        initial_backfill_seconds: u32,
+    },
     Netskope {
         tenant_url: String,
         event_type: String,
@@ -9054,6 +9108,7 @@ pub enum ConnectorScheduleSourceInput {
         initial_record_limit: u32,
     },
     MicrosoftDefenderApi {
+        dataset: String,
         tenant_id: String,
         #[serde(default)]
         client_id: String,
@@ -10197,6 +10252,20 @@ mod tests {
         }
     }
 
+    #[test]
+    fn process_start_never_becomes_provider_or_model_usage() {
+        let (registry, _) = embedded_registry().expect("registry");
+        let mut observation = usage_observation(ObservationKind::ProcessStart);
+        observation.service.ai_request = true;
+        observation.service.declared_model_id = Some("gpt-4o".into());
+        observation.destination.host = Some(Hostname::parse("api.openai.com").unwrap());
+        assert!(
+            usage_from_observation(&observation, &registry)
+                .unwrap()
+                .is_none()
+        );
+    }
+
     pub(super) fn usage_observation(kind: ObservationKind) -> Observation {
         let mut observation = Observation::new(
             uuid::Uuid::now_v7(),
@@ -10679,7 +10748,7 @@ mod tests {
         );
 
         let palo_alto = import_palo_alto_ndjson(
-            br#"{"TimeGenerated":"2026-08-13T10:00:03Z","SequenceNo":"pa-1","Type":"traffic","SourceAddress":"10.0.0.11","DestinationAddress":"203.0.113.11","DestinationDeviceHost":"CHATGPT.COM","SourceUser":"palo@example.com","SourceDeviceHost":"LAPTOP-43","Protocol":"tcp","Action":"allow"}"#,
+            br#"{"DeviceSN":"fixture-firewall","TimeGenerated":"2026-08-13T10:00:03Z","SequenceNo":"1","Type":"traffic","SourceAddress":"10.0.0.11","DestinationAddress":"203.0.113.11","DestinationDeviceHost":"CHATGPT.COM","SourceUser":"palo@example.com","SourceDeviceHost":"LAPTOP-43","Protocol":"tcp","Action":"allow"}"#,
             &config,
         )
         .expect("Palo Alto import");
@@ -11394,6 +11463,7 @@ mod tests {
                 1_000,
             ),
             connector_microsoft_defender_schedule(
+                "network",
                 "734a9822-652b-4efe-a23e-13afcb6e5578",
                 "11111111-2222-4333-8444-555555555555",
                 "client-secret",
@@ -11965,6 +12035,7 @@ mod tests {
     fn security_logs_schedule_seals_credentials_and_round_trips_edits() {
         for mut input in [
             serde_json::json!({"source_kind":"rapid7_edr", "region":"us", "log_id":"00000000-0000-0000-0000-000000000001", "api_key":"secret-canary", "initial_backfill_seconds":3600}),
+            serde_json::json!({"source_kind":"rapid7_processes", "region":"us", "log_id":"00000000-0000-0000-0000-000000000001", "api_key":"secret-canary", "initial_backfill_seconds":3600}),
             serde_json::json!({"source_kind":"netskope", "tenant_url":"https://company.goskope.com/", "event_type":"page", "api_token":"secret-canary", "initial_backfill_seconds":3600}),
         ] {
             let source: ConnectorScheduleSourceInput =
@@ -12039,6 +12110,7 @@ mod tests {
     fn defender_and_cato_schedules_are_bounded_and_seal_credentials() {
         let defender =
             connector_schedule_source(&ConnectorScheduleSourceInput::MicrosoftDefenderApi {
+                dataset: "network".into(),
                 tenant_id: "734a9822-652b-4efe-a23e-13afcb6e5578".into(),
                 client_id: "11111111-2222-4333-8444-555555555555".into(),
                 client_secret: "defender-secret-canary".into(),

@@ -44,7 +44,8 @@ import { formatDateTime } from "../lib/datetime";
 export type ConnectorSchemaField = {
   name: string;
   label: string;
-  type: "text" | "number" | "secret" | "file" | "boolean";
+  type: "text" | "number" | "secret" | "file" | "boolean" | "select";
+  options?: Array<{value: string; label: string}>;
   defaultValue?: string | number;
   min?: number;
   max?: number;
@@ -165,7 +166,7 @@ export const CONNECTOR_SCHEMAS: Record<ConnectorSchemaId, ConnectorSchema> = {
     ...getConnectorDefinitionBySchemaId("palo_alto"),
     source_kind: "browser_upload",
     uploadAdapter: "palo_alto",
-    permissions: ["Authorized Strata Logging Service traffic/URL logs in JSON arrays or stacked HEC JSON; gzip is supported. For continuous delivery, run tallyd collector receive --adapter palo-alto --authorization-env TALLY_PALO_AUTH behind HTTPS on Tally infrastructure. Configure matching Basic or Splunk Authorization; proxy the vendor endpoint to /ingest. Use a separate source per firewall and log type to keep sequence numbers distinct. The receiver acknowledges committed batches only. See docs/security-telemetry.md."],
+    permissions: ["Authorized Strata Logging Service traffic/URL logs in JSON arrays or stacked HEC JSON; gzip is supported. For continuous delivery, run tallyd collector receive --adapter palo-alto --authorization-env TALLY_PALO_AUTH behind HTTPS on Tally infrastructure. Configure matching Basic or Splunk Authorization; proxy the vendor endpoint to /ingest. Every record must include DeviceSN, Type/LogType (TRAFFIC or URL), and SequenceNumber/SequenceNo. One feed may combine producers and log types; their sequence identities remain distinct. Feeds without a producer ID are unsupported. The receiver acknowledges committed batches only. See docs/security-telemetry.md."],
     fields: []
   },
   nextdns: {
@@ -197,6 +198,17 @@ export const CONNECTOR_SCHEMAS: Record<ConnectorSchemaId, ConnectorSchema> = {
     fields: [
       { name: "region", label: "Rapid7 region", type: "text", defaultValue: "us", help: "Supported regions: us, us2, us3, eu, ca, au, ap." },
       { name: "log_id", label: "DNS Query log ID", type: "text", placeholder: "Log UUID from InsightIDR Log Search", help: "Select a normalized DNS Query log. Raw Endpoint Agent process logs are not supported." },
+      { name: "api_key", label: "Insight API key", type: "secret" },
+      { name: "initial_backfill_seconds", label: "Initial Backfill (seconds)", type: "number", defaultValue: 3600, min: 60, max: 604800, help: "Reads a bounded window, then resumes from saved pages. Recent events settle for five minutes." },
+    ],
+  },
+  rapid7_processes: {
+    ...getConnectorDefinitionBySchemaId("rapid7_processes"),
+    source_kind: "rapid7_processes",
+    permissions: ["Insight platform API key with read-only Log Search access to the selected Process Start log. Endpoint Activity telemetry and the required Rapid7 license must already exist. Tally installs and configures no endpoint agents."],
+    fields: [
+      { name: "region", label: "Rapid7 region", type: "text", defaultValue: "us", help: "Supported regions: us, us2, us3, eu, ca, au, ap." },
+      { name: "log_id", label: "Process Start log ID", type: "text", placeholder: "Log UUID from InsightIDR Log Search", help: "Select the Endpoint Activity Process Start log. This connection is separate from DNS discovery." },
       { name: "api_key", label: "Insight API key", type: "secret" },
       { name: "initial_backfill_seconds", label: "Initial Backfill (seconds)", type: "number", defaultValue: 3600, min: 60, max: 604800, help: "Reads a bounded window, then resumes from saved pages. Recent events settle for five minutes." },
     ],
@@ -529,11 +541,12 @@ export const CONNECTOR_SCHEMAS: Record<ConnectorSchemaId, ConnectorSchema> = {
       "Microsoft Graph application permission ThreatHunting.Read.All"
     ],
     fields: [
+      { name: "dataset", label: "Dataset", type: "select", defaultValue: "network", options: [{ value: "network", label: "Network events" }, { value: "process", label: "Process starts" }, { value: "device_info", label: "Device inventory" }], help: "Add a separate connection for each dataset. Each has independent access checks, freshness and a durable cursor. Process starts do not establish AI usage." },
       { name: "tenant_id", label: "Tenant ID", type: "text", placeholder: "Azure AD Tenant ID" },
       { name: "client_id", label: "Client ID", type: "text", placeholder: "App Registration Client ID" },
       { name: "client_secret", label: "Client Secret", type: "secret", placeholder: "App Registration Client Secret" },
       { name: "initial_backfill_seconds", label: "Initial Backfill (seconds)", type: "number", defaultValue: 3600, min: 60, max: 604800, help: "Reads only the selected metadata window on first setup (60 to 604800 seconds)." },
-      { name: "initial_record_limit", label: "Network events per poll", type: "number", defaultValue: 1000, help: "Up to 5000 network events per import. Tally splits busy time windows and catches up from its durable cursor; recent events settle for five minutes." }
+      { name: "initial_record_limit", label: "Records per poll", type: "number", defaultValue: 1000, help: "Up to 5000 source records per import. Tally splits busy time windows and catches up from its durable cursor; recent events settle for five minutes." }
     ]
   },
   cato_networks: {
@@ -1100,7 +1113,7 @@ export function ConnectorConfigModal({
                         )}
                       </label>
                       <div className="relative">
-                        {field.type === "boolean" ? <input id={`connector-field-${field.name}`} type="checkbox" checked={formData[field.name] === "true"} disabled={formDisabled} onChange={event => handleFieldChange(field.name, String(event.target.checked), "text")}/> : isCredentialFile ? (
+                        {field.type === "select" ? <select id={`connector-field-${field.name}`} value={formData[field.name] ?? ""} disabled={formDisabled} required={!field.optional} onChange={event => handleFieldChange(field.name, event.target.value, "text")} className="h-9 w-full rounded-md border border-input bg-card px-3 text-xs">{field.options?.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select> : field.type === "boolean" ? <input id={`connector-field-${field.name}`} type="checkbox" checked={formData[field.name] === "true"} disabled={formDisabled} onChange={event => handleFieldChange(field.name, String(event.target.checked), "text")}/> : isCredentialFile ? (
                           <Input
                             id={`connector-field-${field.name}`}
                             type="file"

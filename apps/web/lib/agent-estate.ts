@@ -23,7 +23,7 @@ export function agentIdentityEvidence(event: EventObservation) {
   const label = eventPerson(event) || (identity?.subject_key ? "Unresolved identity" : undefined);
   if (!label) return undefined;
   const role = event.inventory?.user_role ?? event.agent?.identity_kind ?? (identity?.authority === "cloud_iam" ? "cloud_principal" : undefined);
-  const associated = configuredEvent(event) || Boolean(role && !["request_actor", "process_account", "cloud_principal", "service_principal"].includes(role));
+  const associated = event.kind === "process_start" || configuredEvent(event) || Boolean(role && !["request_actor", "process_account", "cloud_principal", "service_principal"].includes(role));
   return { label, role: role ? eventLabel(role) : "Source identity", associated,
     hint: [role ? eventLabel(role) : "Source-reported identity", configuredEvent(event) ? "configuration" : associated ? "not request actor" : undefined, !eventPerson(event) ? "name not reported" : undefined].filter(Boolean).join(" · ") };
 }
@@ -40,7 +40,7 @@ export function agentPaths(data: Pick<EventStreamResponse, "items" | "findings" 
     const row: EventRow = { event, oauth: data.oauth_states?.[event.observation_id], software: data.software_states?.[event.observation_id], findings: findings.get(event.observation_id) ?? [], connector: sources.get(source) ?? eventLabel(event.connector.connector_type), mcp: data.mcp_decisions?.[event.observation_id] };
     const nodes: AgentPath["nodes"] = [{ key: "organisation", kind: "organisation", label: "AI estate", hint: "Connected evidence" }];
     const cloud = Boolean(event.cloud?.provider) || event.kind === "kubernetes_resource";
-    const saas = !cloud && (event.kind === "saas_capability" || Boolean(event.saas?.application_key));
+    const saas = !cloud && event.kind !== "process_start" && (event.kind === "saas_capability" || Boolean(event.saas?.application_key));
     const surface = cloud ? "Cloud" : saas ? "SaaS" : "Corp IT";
     nodes.push({ key: surface, kind: "surface", label: surface, hint: cloud ? "Cloud resources & workloads" : saas ? "Business applications" : "People & endpoints" });
     if (event.oauth) {
@@ -86,7 +86,7 @@ export function agentPaths(data: Pick<EventStreamResponse, "items" | "findings" 
     } else {
       const owners = identity?.related_users.filter(user => (event.software ? ["assigned_owner", "primary_user", "associated_user"] : ["assigned_owner", "primary_user"]).includes(user.role) && identityLabel(user.identity)) ?? [];
       const owner = !person && new Set(owners.map(user => user.user_id)).size === 1 ? owners[0] : undefined;
-      nodes.push({ key: personId ? key(personId, actorRole) : (owner ? key("associated", owner.user_id) : "unknown-person"), kind: "person", label: (person ? profile?.display_name || person : null) ?? identityLabel(owner?.identity) ?? "Unknown person", hint: person ? [actorRole, profile?.department].filter(Boolean).join(" · ") : owner ? `${eventLabel(owner.role)} · not request actor` : "User not reported", associated: Boolean(owner) || Boolean(role && !["request_actor", "process_account"].includes(role)) || configuredEvent(event) });
+      nodes.push({ key: personId ? key(personId, actorRole) : (owner ? key("associated", owner.user_id) : "unknown-person"), kind: "person", label: (person ? profile?.display_name || person : null) ?? identityLabel(owner?.identity) ?? "Unknown person", hint: person ? [actorRole, profile?.department].filter(Boolean).join(" · ") : owner ? `${eventLabel(owner.role)} · not request actor` : "User not reported", associated: event.kind === "process_start" || Boolean(owner) || Boolean(role && !["request_actor", "process_account"].includes(role)) || configuredEvent(event) });
       nodes.push({ key: deviceId ?? key("reported-endpoint", scope, event.actor?.hostname, event.actor?.source_ip), kind: "device", label: event.actor?.hostname ?? (resolved ? identity?.device.hostname : undefined) ?? (deviceId ? "Identified device" : event.actor?.source_ip ?? "Unresolved endpoints"), hint: deviceId ? resolved ? `${eventLabel(identity!.device.status)} device` : "Source device ID" : "Reported endpoint · unresolved" });
     }
     if (event.software) {
@@ -106,8 +106,8 @@ export function agentPaths(data: Pick<EventStreamResponse, "items" | "findings" 
     const agentId = agent ? key(location, agentKey) : undefined;
     const parentAgentId = event.agent?.parent_key ? key(location, event.agent.parent_key) : undefined;
     if (parentAgentId) nodes.push({ key: scopedNodeKey("agent", event.agent!.parent_key), kind: "agent", label: event.agent!.parent_name ?? "Parent agent", hint: "Source-reported parent agent" });
-    if (!mcp || !parentAgentId) nodes.push({ key: scopedNodeKey(agent ? "agent" : process ? "process" : client ? "client" : "unknown", agentKey ?? process ?? client ?? "unknown"), kind: agent ? "agent" : process ? "process" : client ? "client" : "unknown", label: agent ?? process ?? (client ? eventLabel(client) : "Unknown agent"), hint: agent ? configuredEvent(event) ? "Configured agent" : "Identified agent" : process ? correlatedProcess && !event.process?.executable ? "Correlated process" : "Observed process" : client ? "Client hint · source reported" : "Agent not reported" });
-    if (mcp) nodes.push({ key: scopedNodeKey("mcp", event.mcp?.server_key ?? event.agent?.key ?? event.agent?.name), kind: "mcp", label: event.mcp?.server_name ?? event.agent?.name ?? "MCP server", hint: event.mcp ? mcpEvidenceLabel(event.mcp.evidence) : event.agent?.kind === "mcp_config" ? "MCP configuration file · server not identified" : "MCP source hint" });
+    if (!mcp || !parentAgentId) nodes.push({ key: scopedNodeKey(agent ? "agent" : process ? "process" : client ? "client" : "unknown", agentKey ?? process ?? client ?? "unknown"), kind: agent ? "agent" : process ? "process" : client ? "client" : "unknown", label: agent ?? process ?? (client ? eventLabel(client) : "Unknown agent"), hint: event.kind === "process_start" ? "Process start · candidate identification" : agent ? configuredEvent(event) ? "Configured agent" : "Identified agent" : process ? correlatedProcess && !event.process?.executable ? "Correlated process" : "Observed process" : client ? "Client hint · source reported" : "Agent not reported" });
+    if (mcp) nodes.push({ key: scopedNodeKey("mcp", event.mcp?.server_key ?? event.agent?.key ?? event.agent?.name), kind: "mcp", label: event.mcp?.server_name ?? event.agent?.name ?? "MCP server", hint: event.kind === "process_start" ? "Process start · MCP candidate" : event.mcp ? mcpEvidenceLabel(event.mcp.evidence) : event.agent?.kind === "mcp_config" ? "MCP configuration file · server not identified" : "MCP source hint" });
     if (event.mcp?.tool_name) nodes.push({ key: scopedNodeKey("mcp-tool", event.mcp.server_key, event.mcp.tool_name), kind: "tool", label: event.mcp.tool_name, hint: mcpEvidenceLabel(event.mcp.evidence) });
     const destination = eventDestination(event);
     // A configured model is displayed as configuration; a vendor domain never proves a model.
@@ -135,7 +135,7 @@ export function agentTree(paths: AgentPath[]): AgentNode {
 }
 export function agentStats(paths: AgentPath[]) {
   return { events: new Set(paths.map(path => path.id)).size, agents: unique(paths.flatMap(path => [path.agentId, path.parentAgentId])).length,
-    devices: unique(paths.map(path => path.deviceId)).length, people: unique(paths.map(path => path.personId)).length,
+    devices: unique(paths.map(path => path.deviceId)).length, people: unique(paths.filter(path => path.row.event.kind !== "process_start").map(path => path.personId)).length,
     destinations: unique(paths.map(path => path.destinationId)).length, unsanctioned: paths.filter(path => eventStatus(path.row) === "unsanctioned").length,
     unknown: paths.filter(path => path.nodes.some(node => node.kind === "unknown")).length };
 }

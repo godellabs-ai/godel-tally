@@ -20,7 +20,7 @@ test("continuous proxy and firewall delivery uses the existing map and evidence"
     const data = await response.json();
     expect(data.total).toBeGreaterThanOrEqual(2);
     expect(JSON.stringify(data)).not.toContain("PRIVATE_RECEIVER_CANARY");
-    const request = data.items.find((e: { destination?: { host?: string } }) => e.destination?.host === "api.anthropic.com");
+    const request = data.items.find((e: { kind: string; destination?: { host?: string } }) => e.kind === "http_metadata" && e.destination?.host === "api.anthropic.com");
     expect(request).toBeTruthy();
     expect(request.kind).toBe("http_metadata");
     expect(request.actor.identity.email).toBe(actor);

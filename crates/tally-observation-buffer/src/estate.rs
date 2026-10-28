@@ -257,7 +257,9 @@ pub fn project(observation: &Observation) -> Vec<EstateRecord> {
         graph.edge(
             parent,
             child,
-            if observation.mcp.is_some() || agent.kind.as_deref() == Some("mcp_server") {
+            if observation.kind == tally_core::ObservationKind::ProcessStart {
+                "parent of"
+            } else if observation.mcp.is_some() || agent.kind.as_deref() == Some("mcp_server") {
                 "calls"
             } else {
                 "spawns"
@@ -280,7 +282,9 @@ pub fn project(observation: &Observation) -> Vec<EstateRecord> {
             graph.edge(
                 device,
                 runtime,
-                if agent.platform.as_deref() == Some("remote") {
+                if observation.kind == tally_core::ObservationKind::ProcessStart {
+                    "reported start"
+                } else if agent.platform.as_deref() == Some("remote") {
                     "connects to"
                 } else if agent.kind.as_deref() == Some("mcp_config") {
                     "declares"
@@ -542,6 +546,21 @@ mod tests {
         assert!(records.iter().any(|r| r.detail.kind == "calls"
             && r.detail.source == Some(parent.id)
             && r.detail.target == Some(child.id)));
+        observation.kind = tally_core::ObservationKind::ProcessStart;
+        observation.actor.device_key = Some("device".into());
+        let process_records = project(&observation);
+        assert!(process_records.iter().any(|r| r.detail.kind == "parent of"));
+        assert!(
+            process_records
+                .iter()
+                .any(|r| r.detail.kind == "reported start")
+        );
+        assert!(
+            !process_records
+                .iter()
+                .any(|r| ["calls", "runs", "spawns"].contains(&r.detail.kind.as_str()))
+        );
+        observation.kind = tally_core::ObservationKind::AgentActivity;
         observation.agent.kind = Some("agent".into());
         assert!(
             project(&observation)

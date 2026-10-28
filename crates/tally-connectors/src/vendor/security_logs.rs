@@ -14,6 +14,7 @@ use url::Url;
 #[serde(rename_all = "snake_case")]
 pub enum SecurityLogSource {
     Rapid7Edr,
+    Rapid7Processes,
     Netskope,
 }
 
@@ -22,6 +23,7 @@ impl SecurityLogSource {
     pub const fn connector_type(self) -> &'static str {
         match self {
             Self::Rapid7Edr => "rapid7_edr_insightidr_api_v1",
+            Self::Rapid7Processes => "rapid7_process_start_api_v1",
             Self::Netskope => "netskope_events_api_v1",
         }
     }
@@ -30,6 +32,7 @@ impl SecurityLogSource {
     pub const fn cursor_prefix(self) -> &'static str {
         match self {
             Self::Rapid7Edr => "rapid7-v1:",
+            Self::Rapid7Processes => "rapid7-process-v1:",
             Self::Netskope => "netskope-v1:",
         }
     }
@@ -37,6 +40,7 @@ impl SecurityLogSource {
     #[must_use]
     pub fn descriptor(self) -> ConnectorDescriptor {
         let (name, vendor, product, permissions) = match self {
+            Self::Rapid7Processes => return super::rapid7_process::descriptor(),
             Self::Rapid7Edr => (
                 "Rapid7 EDR",
                 "Rapid7",
@@ -119,6 +123,7 @@ pub fn import_security_logs_json(
     config: &VendorImportConfig,
 ) -> Result<VendorImportOutcome, VendorImportError> {
     let normalize = match source {
+        SecurityLogSource::Rapid7Processes => return super::rapid7_process::import(input, config),
         SecurityLogSource::Rapid7Edr => normalize_rapid7,
         SecurityLogSource::Netskope => normalize_netskope,
     };
@@ -213,6 +218,12 @@ fn normalize(
     };
     let kind = match source {
         SecurityLogSource::Rapid7Edr => ObservationKind::DnsQuery,
+        SecurityLogSource::Rapid7Processes => {
+            return Err(VendorImportError::InvalidField {
+                row,
+                field: "wrong_security_dataset",
+            });
+        }
         SecurityLogSource::Netskope => ObservationKind::HttpMetadata,
     };
     let observation = observation_from_safe(&safe, config, source.connector_type(), kind)?;

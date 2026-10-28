@@ -2978,6 +2978,37 @@
           {
             "type": "object",
             "required": [
+              "region",
+              "log_id",
+              "source_kind"
+            ],
+            "properties": {
+              "api_key": {
+                "type": "string"
+              },
+              "initial_backfill_seconds": {
+                "type": "integer",
+                "format": "int32",
+                "maximum": 604800,
+                "minimum": 60
+              },
+              "log_id": {
+                "type": "string"
+              },
+              "region": {
+                "type": "string"
+              },
+              "source_kind": {
+                "type": "string",
+                "enum": [
+                  "rapid7_processes"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
               "tenant_url",
               "event_type",
               "source_kind"
@@ -3044,6 +3075,7 @@
           {
             "type": "object",
             "required": [
+              "dataset",
               "tenant_id",
               "source_kind"
             ],
@@ -3052,6 +3084,9 @@
                 "type": "string"
               },
               "client_secret": {
+                "type": "string"
+              },
+              "dataset": {
                 "type": "string"
               },
               "initial_backfill_seconds": {
@@ -4350,6 +4385,7 @@
           "cloudflare_ai_gateway_api",
           "crowdstrike_edr",
           "rapid7_edr",
+          "rapid7_processes",
           "netskope",
           "microsoft_defender_api",
           "cato_networks_api",
@@ -5849,6 +5885,7 @@
           "http_metadata",
           "network_flow",
           "network_mapping",
+          "process_start",
           "software_inventory",
           "oauth_inventory",
           "oauth_sign_in",

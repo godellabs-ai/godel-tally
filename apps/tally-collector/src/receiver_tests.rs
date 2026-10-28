@@ -272,16 +272,23 @@ async fn receiver_native_intake_restart_replay_and_privacy() {
         state.request_timeout = Duration::from_secs(90);
         let input = if adapter == VendorAdapter::Zscaler {
             serde_json::to_vec(&json!([
-                {"time":at.to_rfc3339(),"record_id":"synthetic-proxy-contact","host":"api.openai.com","login":"proxy-preview@example.test","device_hostname":"synthetic-proxy-laptop","user_agent":"PRIVATE_RECEIVER_CANARY"},
-                {"time":at.to_rfc3339(),"record_id":"synthetic-proxy-request","url":"https://api.anthropic.com/v1/messages?secret=PRIVATE_RECEIVER_CANARY","login":"proxy-preview@example.test","device_hostname":"synthetic-proxy-laptop","cookies":"PRIVATE_RECEIVER_CANARY"}
+                {"time":at.to_rfc3339(),"record_id":format!("synthetic-proxy-contact-{}",at.timestamp_millis()),"host":"api.openai.com","login":"proxy-preview@example.test","device_hostname":"synthetic-proxy-laptop","user_agent":"PRIVATE_RECEIVER_CANARY"},
+                {"time":at.to_rfc3339(),"record_id":format!("synthetic-proxy-request-{}",at.timestamp_millis()),"url":"https://api.anthropic.com/v1/messages?secret=PRIVATE_RECEIVER_CANARY","login":"proxy-preview@example.test","device_hostname":"synthetic-proxy-laptop","cookies":"PRIVATE_RECEIVER_CANARY"}
             ])).unwrap()
         } else {
-            let first = json!({"event":{"TimeGenerated":at.to_rfc3339(),"SequenceNumber":7_003_061_085_139_304_175_i64,"LogType":"URL","URL":"api.anthropic.com/v1/messages?secret=PRIVATE_RECEIVER_CANARY","SourceAddress":"10.92.0.10","SourceUser":"firewall-preview@example.test","SourceDeviceHost":"synthetic-firewall-laptop","HTTPHeaders":"PRIVATE_RECEIVER_CANARY"},"host":"PRIVATE_RECEIVER_CANARY"});
-            let second = json!({"event":{"TimeGenerated":at.to_rfc3339(),"SequenceNumber":7_003_061_085_139_304_176_i64,"LogType":"URL","URLDomain":"api.openai.com","DestinationAddress":"203.0.113.10","DestinationPort":443,"SourceAddress":"10.92.0.10","SourceDeviceHost":"synthetic-firewall-laptop","Protocol":"tcp"}});
+            let sequence = 7_003_061_085_139_304_175_i64 + at.timestamp_millis() * 2;
+            let first = json!({"event":{"DeviceSN":"fixture-firewall","TimeGenerated":at.to_rfc3339(),"SequenceNumber":sequence,"LogType":"URL","URL":"api.anthropic.com/v1/messages?secret=PRIVATE_RECEIVER_CANARY","SourceAddress":"10.92.0.10","SourceUser":"firewall-preview@example.test","SourceDeviceHost":"synthetic-firewall-laptop","HTTPHeaders":"PRIVATE_RECEIVER_CANARY"},"host":"PRIVATE_RECEIVER_CANARY"});
+            let second = json!({"event":{"DeviceSN":"fixture-firewall","TimeGenerated":at.to_rfc3339(),"SequenceNumber":sequence+1,"LogType":"URL","URLDomain":"api.openai.com","DestinationAddress":"203.0.113.10","DestinationPort":443,"SourceAddress":"10.92.0.10","SourceDeviceHost":"synthetic-firewall-laptop","Protocol":"tcp"}});
+            let mut other_producer = first.clone();
+            other_producer["event"]["DeviceSN"] = json!("fixture-firewall-b");
+            let mut other_type = first.clone();
+            other_type["event"]["LogType"] = json!("TRAFFIC");
             format!(
-                "{}{}",
+                "{}{}{}{}",
                 serde_json::to_string_pretty(&first).unwrap(),
-                serde_json::to_string_pretty(&second).unwrap()
+                serde_json::to_string_pretty(&second).unwrap(),
+                serde_json::to_string_pretty(&other_producer).unwrap(),
+                serde_json::to_string_pretty(&other_type).unwrap()
             )
             .into_bytes()
         };

@@ -85,6 +85,9 @@ pub(crate) async fn needs_catch_up(
         Some("rapid7_edr_insightidr_api_v1") => {
             Some(tally_connectors::SecurityLogSource::Rapid7Edr)
         }
+        Some("rapid7_process_start_api_v1") => {
+            Some(tally_connectors::SecurityLogSource::Rapid7Processes)
+        }
         Some("netskope_events_api_v1") => Some(tally_connectors::SecurityLogSource::Netskope),
         _ => None,
     } {

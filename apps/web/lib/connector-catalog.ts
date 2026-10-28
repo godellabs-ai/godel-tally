@@ -24,6 +24,7 @@ export type ConnectorSchemaId =
   | "nextdns"
   | "ai_gateway"
   | "rapid7_edr"
+  | "rapid7_processes"
   | "netskope"
   | "crowdstrike_edr"
   | "casb_api"
@@ -181,6 +182,14 @@ export const CONNECTOR_CATALOG: readonly ConnectorDefinition[] = [
     connectorTypes: ["rapid7_edr_insightidr_api_v1"],
   },
   {
+    schemaId: "rapid7_processes",
+    title: "Rapid7 Process Start",
+    vendorIdentifier: "rapid7",
+    description: "Discover AI and MCP process-start candidates from existing InsightIDR Endpoint Activity logs. Starts do not establish inference or current liveness.",
+    category: "internet-security",
+    connectorTypes: ["rapid7_process_start_api_v1"],
+  },
+  {
     schemaId: "netskope",
     title: "Netskope",
     vendorIdentifier: "netskope",
@@ -224,7 +233,7 @@ export const CONNECTOR_CATALOG: readonly ConnectorDefinition[] = [
     schemaId: "palo_alto",
     title: "Palo Alto Networks",
     vendorIdentifier: "palo_alto",
-    description: "Import Strata traffic/URL exports or forward gzip JSON continuously to an authenticated Tally receiver. Use a separate source per firewall and log type.",
+    description: "Import Strata traffic/URL exports or forward gzip JSON continuously to an authenticated Tally receiver. Combined feeds require producer, log type and sequence identity on every record.",
     category: "internet-security",
     connectorTypes: ["palo_alto_strata_https_v1"],
   },
@@ -254,7 +263,7 @@ export const CONNECTOR_CATALOG: readonly ConnectorDefinition[] = [
     schemaId: "microsoft_defender",
     title: "Microsoft Defender EDR",
     vendorIdentifier: "microsoft",
-    description: "Observe endpoint events and threats from Microsoft Defender for Endpoint.",
+    description: "Collect network events, process-start candidates and device inventory independently from existing Defender telemetry.",
     category: "internet-security",
     connectorTypes: ["microsoft_defender_edr_api_v1"],
   },

@@ -106,6 +106,7 @@ fn sample_descriptors() -> Vec<ConnectorDescriptor> {
         ImportAdapterInput::CloudflareAiGatewayApi,
         ImportAdapterInput::CrowdstrikeEdr,
         ImportAdapterInput::Rapid7Edr,
+        ImportAdapterInput::Rapid7Processes,
         ImportAdapterInput::Netskope,
         ImportAdapterInput::MicrosoftDefenderApi,
         ImportAdapterInput::CatoNetworksApi,
@@ -121,7 +122,7 @@ fn sample_descriptors() -> Vec<ConnectorDescriptor> {
     descriptors
 }
 
-const KINDS: [ObservationKind; 14] = [
+const KINDS: [ObservationKind; 15] = [
     ObservationKind::AgentActivity,
     ObservationKind::DnsQuery,
     ObservationKind::HttpMetadata,
@@ -136,6 +137,7 @@ const KINDS: [ObservationKind; 14] = [
     ObservationKind::SoftwareInventory,
     ObservationKind::OAuthInventory,
     ObservationKind::OAuthSignIn,
+    ObservationKind::ProcessStart,
 ];
 const CATEGORIES: [&str; 4] = [
     "AI platforms",
@@ -281,6 +283,45 @@ fn mcp_sample_observations(
         };
     }
     Some(observations)
+}
+
+fn process_sample_observations(
+    plan: &SamplePlan,
+    installation: Uuid,
+    descriptor: &ConnectorDescriptor,
+    connector: Uuid,
+) -> Option<Vec<Observation>> {
+    use tally_connectors::{Cursor, PseudonymizationKey, SecurityLogSource, VendorImportConfig};
+    if descriptor.connector_type != "rapid7_process_start_api_v1" {
+        return None;
+    }
+    let ns = format!("sample.{}", plan.dataset_id.simple());
+    let key = Sha256::digest(plan.dataset_id.as_bytes());
+    let config = VendorImportConfig {
+        installation_id: installation,
+        connector_instance_id: connector,
+        implementation_version: descriptor.implementation_version.clone(),
+        source_lineage_id: Some(ns.clone()),
+        received_at: plan.created_at,
+        checkpoint: Cursor("evaluation".into()),
+        pseudonymization_key: PseudonymizationKey::new(&key).expect("digest key"),
+    };
+    let input = serde_json::to_vec(&serde_json::json!([{
+        "id":"process-start-one","observed_at":plan.created_at,"host_id":"laptop-one",
+        "hostname":format!("alex-laptop.{ns}.example"),"user":format!("alex@{ns}.example"),"os":"WINDOWS",
+        "process":{"executable":"codex.exe","pid":"42","unique_id":"process-one","started_at":plan.created_at},
+        "candidate":{"kind":"agent","name":"Codex"}
+    }])).expect("process sample serializes");
+    Some(
+        tally_connectors::import_security_logs_json(
+            &input,
+            SecurityLogSource::Rapid7Processes,
+            &config,
+        )
+        .expect("checked process fixture")
+        .batch
+        .observations,
+    )
 }
 
 fn mdm_sample_observations(
@@ -434,6 +475,7 @@ fn build_plan(installation: Uuid, created_at: DateTime<Utc>) -> SamplePlan {
         let batch = plan.id(&format!("batch:{index}"));
         let digest = hex::encode(Sha256::digest(format!("sample:{batch}")));
         let inventory = mcp_sample_observations(&plan, installation, &descriptor, connector)
+            .or_else(|| process_sample_observations(&plan, installation, &descriptor, connector))
             .or_else(|| mdm_sample_observations(&plan, installation, &descriptor, connector))
             .or_else(|| oauth_sample_observations(&plan, installation, &descriptor, connector));
         let observation_count = inventory.as_ref().map_or(3, Vec::len);
@@ -712,6 +754,13 @@ fn build_plan(installation: Uuid, created_at: DateTime<Utc>) -> SamplePlan {
             o.kind = *kind;
             o.service.ai_request = false;
             o.network.request_count = None;
+            if *kind == ObservationKind::ProcessStart {
+                o.service = tally_core::ServiceObservation::default();
+                o.destination = tally_core::DestinationObservation::default();
+                o.inventory.user_role = Some(tally_core::IdentityRole::ProcessAccount);
+                o.agent.state = Some("start_reported".into());
+                o.agent.attribution_confidence = Some("inferred".into());
+            }
             o.source = EvidenceReceipt::ExternalPointer {
                 source_record_id: format!("sample:{}", o.observation_id),
                 location_hint: Some("Platform operations".into()),
@@ -1269,6 +1318,17 @@ mod tests {
         );
         assert!(plan.rows["findings"].len() < plan.observations.len());
         for o in &plan.observations {
+            if o.kind == ObservationKind::ProcessStart {
+                assert_eq!(o.agent.state.as_deref(), Some("start_reported"));
+                assert!(!o.service.ai_request);
+                assert!(o.service.declared_model_id.is_none());
+                assert!(o.network.request_count.is_none());
+                assert_eq!(
+                    o.inventory.user_role,
+                    Some(tally_core::IdentityRole::ProcessAccount)
+                );
+                continue;
+            }
             if let Some(oauth) = &o.oauth {
                 assert!(oauth.valid_for(o));
                 assert!(o.agent.name.is_none());

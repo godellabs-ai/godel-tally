@@ -102,6 +102,8 @@ pub enum ObservationKind {
     HttpMetadata,
     NetworkFlow,
     NetworkMapping,
+    /// Source-reported process creation, not current liveness, inference or MCP invocation.
+    ProcessStart,
     /// Source-reported installed software; never an inference or process event.
     SoftwareInventory,
     /// Application/grant configuration, separate from authorization decisions and usage.

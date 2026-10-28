@@ -29,3 +29,11 @@ test('software installation has a neutral evidence status rather than an unsuppo
   assert.equal(eventStatus(row), 'installation');
   assert.match(eventHandoff(row), /Installation evidence/);
 });
+
+test('a process start stays neutral even if a candidate has a provider or MCP review', () => {
+  const row = {...base, findings:[finding('sanctioned',true,{name:'model',sanctioned:true})], mcp:{sanctioned:true}, event:{...base.event,kind:'process_start',agent:{name:'Codex',kind:'agent',state:'start_reported'}}};
+  assert.equal(eventStatus(row),'process_start');
+  assert.equal(eventActivity(row),'Process start reported');
+  const {eventModels} = sourceModule('lib/event-stream.ts');
+  assert.deepEqual(eventModels(row),[]);
+});

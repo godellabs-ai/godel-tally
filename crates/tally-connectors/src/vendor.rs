@@ -1,4 +1,6 @@
+mod rapid7_process;
 mod security_logs;
+pub use rapid7_process::Rapid7ProcessRecord;
 pub use security_logs::{
     SecurityLogRecord, SecurityLogSource, import_security_logs_json, netskope_api_origin,
     rapid7_api_origin,
@@ -357,7 +359,7 @@ pub fn zscaler_descriptor() -> ConnectorDescriptor {
 pub fn palo_alto_descriptor() -> ConnectorDescriptor {
     ConnectorDescriptor {
         connector_type: "palo_alto_strata_https_v1".into(),
-        display_name: "Palo Alto Prisma Access".into(),
+        display_name: "Palo Alto Strata logs".into(),
         implementation_version: IMPLEMENTATION_VERSION.into(),
         source_vendor: "Palo Alto Networks".into(),
         source_product: "Strata Logging Service HTTPS forwarding".into(),
@@ -365,7 +367,7 @@ pub fn palo_alto_descriptor() -> ConnectorDescriptor {
         transport: ConnectorTransport::Push,
         required_permissions: vec!["Strata Logging Service HTTPS log forwarding".into()],
         requested_fields: vec![
-            "TimeGenerated".into(), "SequenceNumber".into(), "Type or LogType".into(),
+            "TimeGenerated".into(), "DeviceSN".into(), "SequenceNumber or SequenceNo".into(), "Type or LogType (TRAFFIC/URL)".into(),
             "SourceAddress".into(), "DestinationAddress".into(), "DestinationPort".into(),
             "SourceUser".into(), "SourceDeviceHost".into(), "DestinationDeviceHost".into(),
             "SourceUserInfoName, SourceUserInfoDomain, and SourceUserInfoUUID".into(),
@@ -379,7 +381,7 @@ pub fn palo_alto_descriptor() -> ConnectorDescriptor {
             "user agent".into(), "threat payload".into(),
             "outer time/host/source".into(),
         ],
-        cursor_semantics: "sequence number and canonical metadata; reuse connector instance and feed lineage on retry".into(),
+        cursor_semantics: "producer + log type + sequence identity, scoped to installation, connector and lineage; reuse source identity on retry".into(),
         replay_capability: ReplayCapability::SourceManagedRetry,
         health_capabilities: vec!["last committed batch".into(), "source timestamp freshness".into(), "normalization quality".into()],
         coverage_capabilities: vec!["endpoint user".into(), "endpoint hostname".into(), "source lag".into()],
@@ -1655,6 +1657,8 @@ fn normalize_zscaler(
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct PaloAltoRecord {
+    #[serde(rename = "DeviceSN")]
+    device_sn: String,
     #[serde(alias = "time_generated")]
     time_generated: TimeValue,
     #[serde(
@@ -1767,6 +1771,47 @@ fn normalize_palo_alto(
     row: usize,
     config: &VendorImportConfig,
 ) -> Result<Option<Observation>, VendorImportError> {
+    let producer = record.device_sn.as_str();
+    if producer.is_empty()
+        || producer.len() > 128
+        || !producer
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+    {
+        return Err(VendorImportError::InvalidField {
+            row,
+            field: "DeviceSN",
+        });
+    }
+    let log_type = record
+        .log_type
+        .as_deref()
+        .map(str::to_ascii_lowercase)
+        .filter(|kind| matches!(kind.as_str(), "traffic" | "url"))
+        .ok_or(VendorImportError::InvalidField {
+            row,
+            field: "LogType",
+        })?;
+    let sequence = record
+        .sequence_number
+        .as_ref()
+        .and_then(|id| id.0.parse::<u64>().ok())
+        .ok_or(VendorImportError::InvalidField {
+            row,
+            field: "SequenceNumber",
+        })?;
+    let identity = serde_json::to_string(&(
+        config.installation_id,
+        config.connector_instance_id,
+        &config.source_lineage_id,
+        producer,
+        &log_type,
+        sequence,
+    ))
+    .map_err(|_| VendorImportError::Serialization)?;
+    let source_record_id = config
+        .pseudonymization_key
+        .pseudonym_exact("palo_event", &identity);
     let mcp_url = record.url.clone();
     let request_client = record
         .user_agent
@@ -1776,8 +1821,11 @@ fn normalize_palo_alto(
             name: Some(name),
             agent_id: None,
         });
-    let (ai_request_evaluated, ai_request, declared_model_id) =
-        ai_request_signature(record.url.as_deref(), None, None);
+    let (ai_request_evaluated, ai_request, declared_model_id) = if log_type == "url" {
+        ai_request_signature(record.url.as_deref(), None, None)
+    } else {
+        (false, false, None)
+    };
     let source_identity = palo_source_identity(&record);
     let host = palo_destination_host(&record, row)?;
     drop((
@@ -1832,9 +1880,7 @@ fn normalize_palo_alto(
         .as_deref()
         .filter(|value| !value.trim().is_empty())
         .map(|value| config.pseudonymization_key.pseudonym("device", value));
-    let record_id = record.sequence_number.map(|value| value.0);
-    let source_record_id = validate_record_id(record_id.as_deref(), row)?;
-    let log_type = optional_token(record.log_type.as_deref(), row, "Type")?;
+
     let safe = SafeRecord {
         request_client,
         observed_at,
@@ -1851,13 +1897,13 @@ fn normalize_palo_alto(
         hostname: endpoint_hostname.as_deref(),
         protocol: protocol.as_deref(),
         action: action.as_deref(),
-        result: log_type.as_deref(),
+        result: Some(&log_type),
         category: category.as_deref(),
         application: application.as_deref(),
         bytes_sent: record.bytes_sent,
         bytes_received: record.bytes_received,
         request_count: 1,
-        source_record_id: source_record_id.as_deref(),
+        source_record_id: Some(&source_record_id),
         ai_request,
         ai_request_evaluated,
         declared_model_id: declared_model_id.as_deref(),
@@ -1866,13 +1912,15 @@ fn normalize_palo_alto(
         &safe,
         config,
         "palo_alto_strata_https_v1",
-        if host.is_some() {
+        if log_type == "url" {
             ObservationKind::HttpMetadata
         } else {
             ObservationKind::NetworkFlow
         },
     )?;
-    crate::mcp::enrich_url(&mut observation, mcp_url.as_deref());
+    if log_type == "url" {
+        crate::mcp::enrich_url(&mut observation, mcp_url.as_deref());
+    }
     Ok(Some(observation))
 }
 
@@ -2594,7 +2642,7 @@ mod tests {
                 value => value.as_u64(),
             };
             let zscaler = serde_json::to_vec(&serde_json::json!({"time":"2026-08-13T10:05:00Z","host":"api.openai.com","reqsize":sent,"respsize":"512"})).expect("fixture");
-            let palo = serde_json::to_vec(&serde_json::json!({"time_generated":"2026-08-13T10:05:00Z","URLDomain":"api.openai.com","bytes_sent":sent,"bytes_recv":"512"})).expect("fixture");
+            let palo = serde_json::to_vec(&serde_json::json!({"DeviceSN":"fixture-firewall","time_generated":"2026-08-13T10:05:00Z","URLDomain":"api.openai.com","SequenceNo":"1","LogType":"URL","bytes_sent":sent,"bytes_recv":"512"})).expect("fixture");
             let z = import_zscaler_ndjson(&zscaler, &config()).expect("NSS string counters");
             let p =
                 import_palo_alto_ndjson(&palo, &config()).expect("firewall snake-case counters");
@@ -3065,7 +3113,7 @@ mod tests {
     #[test]
     fn palo_alto_stacked_hec_json_preserves_ids_and_discards_outer_metadata() {
         let event = serde_json::json!({
-            "event": { "TimeGenerated": 1_786_615_200_000_000_i64,
+            "event": { "DeviceSN":"fixture-firewall", "TimeGenerated": 1_786_615_200_000_000_i64,
                 "SequenceNumber": 7_003_061_085_139_304_175_i64, "LogType": "TRAFFIC",
                 "DestinationAddress": "203.0.113.10", "SourceAddress": "10.0.0.7",
                 "HTTPHeaders": "PRIVATE_CANARY" },
@@ -3107,8 +3155,69 @@ mod tests {
     }
 
     #[test]
+    fn palo_sequences_are_scoped_to_producer_type_and_feed() {
+        let base = serde_json::json!({"DeviceSN":"producer-a","TimeGenerated":"2026-08-13T10:00:00Z","SequenceNo":"18446744073709551615","LogType":"URL","URL":"api.openai.com"});
+        let mut other_producer = base.clone();
+        other_producer["DeviceSN"] = serde_json::json!("producer-b");
+        let mut other_type = base.clone();
+        other_type["LogType"] = serde_json::json!("TRAFFIC");
+        let input = serde_json::to_vec(&vec![base.clone(), other_producer, other_type]).unwrap();
+        let first = import_palo_alto_ndjson(&input, &config()).unwrap();
+        assert_eq!(first.batch.observations.len(), 3);
+        let replay = import_palo_alto_ndjson(&input, &config()).unwrap();
+        assert_eq!(
+            first.batch.receipt.canonical_digest,
+            replay.batch.receipt.canonical_digest
+        );
+        let encoded = serde_json::to_string(&first).unwrap();
+        assert!(!encoded.contains("producer-a"));
+        assert!(!encoded.contains("18446744073709551615"));
+        let mut changed = config();
+        changed.source_lineage_id = Some("different-feed".into());
+        let other_feed = import_palo_alto_ndjson(&input, &changed).unwrap();
+        assert!(!first.batch.observations.iter().any(|event| {
+            other_feed
+                .batch
+                .observations
+                .iter()
+                .any(|other| event.observation_id == other.observation_id)
+        }));
+        for (field, value) in [
+            ("DeviceSN", serde_json::Value::Null),
+            ("DeviceSN", serde_json::json!("")),
+            ("LogType", serde_json::json!("THREAT")),
+            ("SequenceNo", serde_json::json!("18446744073709551616")),
+            ("SequenceNo", serde_json::json!(-1)),
+        ] {
+            let mut invalid = base.clone();
+            invalid[field] = value;
+            assert!(
+                import_palo_alto_ndjson(
+                    &serde_json::to_vec(&vec![base.clone(), invalid]).unwrap(),
+                    &config()
+                )
+                .is_err()
+            );
+        }
+        let mut integer = base.clone();
+        integer["SequenceNo"] = serde_json::json!(u64::MAX);
+        assert_eq!(
+            import_palo_alto_ndjson(&serde_json::to_vec(&integer).unwrap(), &config())
+                .unwrap()
+                .batch
+                .receipt
+                .canonical_digest,
+            import_palo_alto_ndjson(&serde_json::to_vec(&base).unwrap(), &config())
+                .unwrap()
+                .batch
+                .receipt
+                .canonical_digest
+        );
+    }
+
+    #[test]
     fn palo_alto_url_and_headers_never_survive() {
-        let input = b"{\"TimeGenerated\":1786615200000000,\"SequenceNumber\":7003061085139304175,\"Type\":\"url\",\"SourceAddress\":\"10.0.0.7\",\"DestinationAddress\":\"203.0.113.10\",\"DestinationPort\":443,\"SourceUser\":\"person@example.com\",\"URL\":\"api.anthropic.com/v1/messages?prompt=ULTRA_SECRET_PROMPT_CANARY\",\"Application\":\"ssl\",\"URLCategory\":\"AI and ML\",\"Protocol\":\"tcp\",\"Action\":\"allow\",\"HTTPHeaders\":\"Authorization: ULTRA_SECRET_PROMPT_CANARY\"}\n";
+        let input = b"{\"DeviceSN\":\"fixture-firewall\",\"TimeGenerated\":1786615200000000,\"SequenceNumber\":7003061085139304175,\"Type\":\"url\",\"SourceAddress\":\"10.0.0.7\",\"DestinationAddress\":\"203.0.113.10\",\"DestinationPort\":443,\"SourceUser\":\"person@example.com\",\"URL\":\"api.anthropic.com/v1/messages?prompt=ULTRA_SECRET_PROMPT_CANARY\",\"Application\":\"ssl\",\"URLCategory\":\"AI and ML\",\"Protocol\":\"tcp\",\"Action\":\"allow\",\"HTTPHeaders\":\"Authorization: ULTRA_SECRET_PROMPT_CANARY\"}\n";
         let outcome = import_palo_alto_ndjson(input, &config()).expect("normalize");
         let serialized = serde_json::to_string(&outcome).expect("serialize");
         assert!(serialized.contains("api.anthropic.com"));
@@ -3121,8 +3230,8 @@ mod tests {
     #[test]
     fn palo_alto_accepts_gzip_receiver_json_array_shape_after_decompression() {
         let input = br#"[
-            {"TimeGenerated":"2026-08-13T10:00:00Z","SequenceNumber":1,"Type":"traffic","DestinationAddress":"203.0.113.10","DestinationPort":443,"Application":"ssl","Protocol":"tcp","Action":"allow"},
-            {"TimeGenerated":"2026-08-13T10:00:01Z","SequenceNumber":2,"Type":"url","URL":"api.openai.com/v1/chat?prompt=ULTRA_SECRET_PROMPT_CANARY","HTTPHeaders":"Authorization: ULTRA_SECRET_PROMPT_CANARY"}
+            {"DeviceSN":"fixture-firewall", "TimeGenerated":"2026-08-13T10:00:00Z","SequenceNumber":1,"Type":"traffic","DestinationAddress":"203.0.113.10","DestinationPort":443,"Application":"ssl","Protocol":"tcp","Action":"allow"},
+            {"DeviceSN":"fixture-firewall", "TimeGenerated":"2026-08-13T10:00:01Z","SequenceNumber":2,"Type":"url","URL":"api.openai.com/v1/chat?prompt=ULTRA_SECRET_PROMPT_CANARY","HTTPHeaders":"Authorization: ULTRA_SECRET_PROMPT_CANARY"}
         ]"#;
         let outcome = import_palo_alto_ndjson(input, &config()).expect("JSON array");
         assert_eq!(outcome.stats.records_read, 2);
@@ -3134,7 +3243,7 @@ mod tests {
 
     #[test]
     fn palo_alto_accepts_snake_case_https_field_names() {
-        let input = br#"{"time_generated":"2026-08-13T10:00:00Z","sequence_no":"3","Type":"url","src":"10.0.0.7","dst":"203.0.113.10","dport":443,"user":"person@example.com","source_device_host":"LAPTOP-43","URL":"api.anthropic.com/v1/messages","Protocol":"tcp","Action":"allow"}"#;
+        let input = br#"{"DeviceSN":"fixture-firewall","time_generated":"2026-08-13T10:00:00Z","sequence_no":"3","Type":"url","src":"10.0.0.7","dst":"203.0.113.10","dport":443,"user":"person@example.com","source_device_host":"LAPTOP-43","URL":"api.anthropic.com/v1/messages","Protocol":"tcp","Action":"allow"}"#;
         let _: PaloAltoRecord = serde_json::from_slice(input).expect("Palo Alto record shape");
         let outcome = import_palo_alto_ndjson(input, &config()).expect("HTTPS field names");
         let observation = &outcome.batch.observations[0];
@@ -3152,7 +3261,7 @@ mod tests {
 
     #[test]
     fn palo_alto_retains_documented_destination_device_hostname() {
-        let input = br#"{"TimeGenerated":"2026-08-13T10:00:00Z","SequenceNo":"4","Type":"traffic","SourceAddress":"10.0.0.7","DestinationAddress":"203.0.113.10","DestinationPort":443,"SourceUser":"person@example.com","SourceDeviceHost":"LAPTOP-43","DestinationDeviceHost":"API.OPENAI.COM","Protocol":"tcp","Action":"allow"}"#;
+        let input = br#"{"DeviceSN":"fixture-firewall", "TimeGenerated":"2026-08-13T10:00:00Z","SequenceNo":"4","Type":"traffic","SourceAddress":"10.0.0.7","DestinationAddress":"203.0.113.10","DestinationPort":443,"SourceUser":"person@example.com","SourceDeviceHost":"LAPTOP-43","DestinationDeviceHost":"API.OPENAI.COM","Protocol":"tcp","Action":"allow"}"#;
         let outcome = import_palo_alto_ndjson(input, &config()).expect("HTTPS fields");
         let observation = &outcome.batch.observations[0];
         assert_eq!(
@@ -3164,7 +3273,7 @@ mod tests {
 
     #[test]
     fn palo_alto_retains_documented_user_domain_destination_and_forwarded_ip() {
-        let input = br#"{"TimeGenerated":"2026-08-13T10:00:00Z","SequenceNo":"5","Type":"url","SourceAddress":"10.0.0.7","X-Forwarded-ForIP":"198.51.100.7","DestinationAddress":"203.0.113.10","DestinationPort":443,"SourceUserInfoName":"alice","SourceUserInfoDomain":"CORP","SourceDeviceHost":"LAPTOP-43","URLDomain":"API.OPENAI.COM","Protocol":"tcp","Action":"allow"}"#;
+        let input = br#"{"DeviceSN":"fixture-firewall", "TimeGenerated":"2026-08-13T10:00:00Z","SequenceNo":"5","Type":"url","SourceAddress":"10.0.0.7","X-Forwarded-ForIP":"198.51.100.7","DestinationAddress":"203.0.113.10","DestinationPort":443,"SourceUserInfoName":"alice","SourceUserInfoDomain":"CORP","SourceDeviceHost":"LAPTOP-43","URLDomain":"API.OPENAI.COM","Protocol":"tcp","Action":"allow"}"#;
         let outcome = import_palo_alto_ndjson(input, &config()).expect("HTTPS fields");
         let observation = &outcome.batch.observations[0];
         assert_eq!(
@@ -3192,7 +3301,7 @@ mod tests {
 
     #[test]
     fn palo_alto_accepts_stacked_json_event_wrapper() {
-        let input = br#"{"time":1786615200,"host":"stream-logfwd20","source":"Palo Alto Networks FLS LF","event":{"TimeGenerated":"2026-08-13T10:00:00Z","SequenceNumber":1,"Type":"url","URL":"api.anthropic.com/v1/messages?prompt=ULTRA_SECRET_PROMPT_CANARY","Action":"allow"}}"#;
+        let input = br#"{"time":1786615200,"host":"stream-logfwd20","source":"Palo Alto Networks FLS LF","event":{"DeviceSN":"fixture-firewall", "TimeGenerated":"2026-08-13T10:00:00Z","SequenceNumber":1,"Type":"url","URL":"api.anthropic.com/v1/messages?prompt=ULTRA_SECRET_PROMPT_CANARY","Action":"allow"}}"#;
         let outcome = import_palo_alto_ndjson(input, &config()).expect("stacked JSON");
         assert_eq!(outcome.stats.accepted, 1);
         let serialized = serde_json::to_string(&outcome).expect("serialize");

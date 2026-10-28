@@ -1488,6 +1488,11 @@
           "const": "agent_activity"
         },
         {
+          "description": "Source-reported process creation, not current liveness, inference or MCP invocation.",
+          "type": "string",
+          "const": "process_start"
+        },
+        {
           "description": "Source-reported installed software; never an inference or process event.",
           "type": "string",
           "const": "software_inventory"

@@ -133,7 +133,10 @@ fn matches(item: &Observation, filter: &EventStreamFilter) -> bool {
             .is_some_and(|id| item.connector.instance_id != id)
         || filter.authorization.as_ref().is_some_and(|authorization| {
             // Installation evidence has no provider/model or MCP authorization decision.
-            if item.software.is_some() || item.oauth.is_some() {
+            if item.software.is_some()
+                || item.oauth.is_some()
+                || item.kind == tally_core::ObservationKind::ProcessStart
+            {
                 return true;
             }
             if let Some(mcp) = &item.mcp {

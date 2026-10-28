@@ -604,6 +604,7 @@ enum VendorAdapter {
     CloudflareAiGatewayApi,
     CrowdstrikeEdr,
     Rapid7Edr,
+    Rapid7Processes,
     Netskope,
     MicrosoftDefenderApi,
     CatoNetworksApi,
@@ -701,6 +702,7 @@ impl VendorAdapter {
             Self::CloudflareAiGateway => "cloudflare_ai_gateway",
             Self::CloudflareAiGatewayApi => "cloudflare_ai_gateway_api",
             Self::Rapid7Edr => "rapid7_edr",
+            Self::Rapid7Processes => "rapid7_processes",
             Self::Netskope => "netskope",
             Self::CrowdstrikeEdr => "crowdstrike_edr",
             Self::MicrosoftDefenderApi => "microsoft_defender_api",
@@ -766,6 +768,7 @@ impl VendorAdapter {
             "cloudflare_ai_gateway" => Some(Self::CloudflareAiGateway),
             "cloudflare_ai_gateway_api" => Some(Self::CloudflareAiGatewayApi),
             "rapid7_edr" => Some(Self::Rapid7Edr),
+            "rapid7_processes" => Some(Self::Rapid7Processes),
             "netskope" => Some(Self::Netskope),
             "crowdstrike_edr" => Some(Self::CrowdstrikeEdr),
             "microsoft_defender_api" => Some(Self::MicrosoftDefenderApi),
@@ -836,6 +839,9 @@ impl VendorAdapter {
             Self::CloudflareAiGateway => cloudflare_ai_gateway_descriptor(),
             Self::CloudflareAiGatewayApi => cloudflare_ai_gateway_api_descriptor(),
             Self::Rapid7Edr => tally_connectors::SecurityLogSource::Rapid7Edr.descriptor(),
+            Self::Rapid7Processes => {
+                tally_connectors::SecurityLogSource::Rapid7Processes.descriptor()
+            }
             Self::Netskope => tally_connectors::SecurityLogSource::Netskope.descriptor(),
             Self::CrowdstrikeEdr => crowdstrike_edr_api_descriptor(),
             Self::MicrosoftDefenderApi => microsoft_defender_edr_api_descriptor(),
@@ -993,6 +999,12 @@ impl VendorAdapter {
                 config,
             )
             .map_err(Into::into),
+            Self::Rapid7Processes => tally_connectors::import_security_logs_json(
+                input,
+                tally_connectors::SecurityLogSource::Rapid7Processes,
+                config,
+            )
+            .map_err(Into::into),
             Self::Netskope => tally_connectors::import_security_logs_json(
                 input,
                 tally_connectors::SecurityLogSource::Netskope,
@@ -1093,6 +1105,7 @@ impl VendorAdapter {
                 | Self::LitellmApi
                 | Self::CloudflareAiGatewayApi
                 | Self::Rapid7Edr
+                | Self::Rapid7Processes
                 | Self::Netskope
                 | Self::CrowdstrikeEdr
                 | Self::MicrosoftDefenderApi
@@ -1224,6 +1237,7 @@ struct ScheduledCrowdstrikeEdrConfig {
 #[serde(deny_unknown_fields)]
 struct ScheduledMicrosoftDefenderConfig {
     kind: String,
+    dataset: String,
     source_lineage_id: String,
     #[serde(default = "default_backfill_seconds_ref")]
     backfill_seconds: String,
@@ -3159,6 +3173,16 @@ async fn prepare_scheduled_job(
             )
             .await
         }
+        "rapid7_process_start_api_v1" => {
+            security_logs::prepare(
+                postgres,
+                &credentials,
+                client,
+                job,
+                tally_connectors::SecurityLogSource::Rapid7Processes,
+            )
+            .await
+        }
         "netskope_events_api_v1" => {
             security_logs::prepare(
                 postgres,
@@ -3199,7 +3223,11 @@ async fn prepare_scheduled_microsoft_defender(
     let config: ScheduledMicrosoftDefenderConfig =
         serde_json::from_value(job.config_refs.clone()).map_err(|_| "connector_config_invalid")?;
     if config.kind != "microsoft_defender_graph_hunting_v1"
-        || config.source_lineage_id != "microsoft_defender:device_network_events"
+        || !matches!(
+            config.dataset.as_str(),
+            "network" | "process" | "device_info"
+        )
+        || config.source_lineage_id != format!("microsoft_defender:{}", config.dataset)
     {
         return Err("connector_config_invalid");
     }
@@ -3259,7 +3287,8 @@ async fn prepare_scheduled_microsoft_defender(
         });
     };
     let pull = loop {
-        let pull = defender::pull_defender_network_events(
+        let pull = defender::pull_defender_events(
+            &config.dataset,
             tenant_id,
             client_id,
             client_secret,
@@ -6485,3 +6514,6 @@ mod tests {
 
 #[cfg(test)]
 mod receiver_tests;
+
+#[cfg(test)]
+mod process_tests;

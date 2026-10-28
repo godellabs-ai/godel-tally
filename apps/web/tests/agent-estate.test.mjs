@@ -204,3 +204,13 @@ test('reported workloads remain between the platform identity and agent', () => 
  assert.deepEqual(path.nodes.slice(1,6).map(n=>n.label),['Cloud','AWS','owner@example.test','production-runner','code-review-prod']);
  assert.equal(path.nodes[3].associated,true);
 });
+
+test('process start candidates show in Corp IT with an associated process account', () => {
+ const event={...base,kind:'process_start',saas:{application_key:'vendor-candidate'},agent:{...base.agent,state:'start_reported'},destination:undefined,service:{}};
+ const paths=agentPaths(data([event],{'event-1':context}));
+ assert.equal(paths[0].nodes[1].label,'Corp IT');
+ assert.equal(paths[0].nodes.find(n=>n.kind==='person').associated,true);
+ assert.match(paths[0].nodes.find(n=>n.kind==='agent').hint,/Process start/);
+ assert.equal(agentStats(paths).people,0);
+ assert.equal(paths[0].nodes.some(n=>n.kind==='destination'),false);
+});
