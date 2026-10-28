@@ -31,6 +31,12 @@ pub(crate) async fn needs_catch_up(
         .config_refs
         .get("kind")
         .and_then(serde_json::Value::as_str);
+    if kind == Some("saas_inventory_v1") {
+        let cursor = postgres.connector_cursor(job.connector_instance_id).await?;
+        return Ok(cursor
+            .as_deref()
+            .is_some_and(crate::saas_paging::cursor_has_more));
+    }
     if kind == Some("oauth_inventory_v1") {
         let cursor = postgres.connector_cursor(job.connector_instance_id).await?;
         return Ok(cursor

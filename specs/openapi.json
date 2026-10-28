@@ -2616,6 +2616,34 @@
           {
             "type": "object",
             "required": [
+              "tenant_id",
+              "client_id",
+              "source_kind"
+            ],
+            "properties": {
+              "client_id": {
+                "type": "string"
+              },
+              "client_secret": {
+                "type": "string"
+              },
+              "collect_user_apps": {
+                "type": "boolean"
+              },
+              "source_kind": {
+                "type": "string",
+                "enum": [
+                  "teams_inventory"
+                ]
+              },
+              "tenant_id": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
               "base_url",
               "client_id",
               "key_id",
@@ -4511,6 +4539,7 @@
           "cloudflare_gateway",
           "zscaler",
           "palo_alto",
+          "teams_inventory",
           "generic_saas_inventory",
           "route53_resolver",
           "generic_dns",

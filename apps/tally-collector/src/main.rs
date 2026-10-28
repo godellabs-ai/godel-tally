@@ -74,6 +74,7 @@ mod okta_oauth;
 mod provider;
 mod pull_support;
 mod s3_logpush;
+mod saas_paging;
 mod security_logs;
 
 const INITIAL_BACKFILL_MIN_SECONDS: u32 = 60;
@@ -575,6 +576,7 @@ enum VendorAdapter {
     CloudflareGateway,
     Zscaler,
     PaloAlto,
+    TeamsInventory,
     GenericSaasInventory,
     Route53Resolver,
     GenericDns,
@@ -685,6 +687,7 @@ impl VendorAdapter {
             Self::CloudflareGateway => "cloudflare_gateway",
             Self::Zscaler => "zscaler",
             Self::PaloAlto => "palo_alto",
+            Self::TeamsInventory => "teams_inventory",
             Self::GenericSaasInventory => "generic_saas_inventory",
             Self::Route53Resolver => "route53_resolver",
             Self::GenericDns => "generic_dns",
@@ -731,6 +734,7 @@ impl VendorAdapter {
 
     fn from_key(value: &str) -> Option<Self> {
         match value {
+            "teams_inventory" => Some(Self::TeamsInventory),
             "generic_saas_inventory" => Some(Self::GenericSaasInventory),
             "cloudflare_mcp" => Some(Self::CloudflareMcp),
             "kong_mcp" => Some(Self::KongMcp),
@@ -803,6 +807,9 @@ impl VendorAdapter {
 
     fn descriptor(self) -> ConnectorDescriptor {
         match self {
+            Self::TeamsInventory => tally_connectors::saas_inventory::descriptor(
+                tally_core::SaasInventoryProvider::Teams,
+            ),
             Self::GenericSaasInventory => tally_connectors::saas_inventory::descriptor(
                 tally_core::SaasInventoryProvider::Generic,
             ),
@@ -967,6 +974,12 @@ impl VendorAdapter {
             }
             Self::Zscaler => import_zscaler_ndjson(input, config).map_err(Into::into),
             Self::PaloAlto => import_palo_alto_ndjson(input, config).map_err(Into::into),
+            Self::TeamsInventory => tally_connectors::saas_inventory::import_json(
+                input,
+                tally_core::SaasInventoryProvider::Teams,
+                config,
+            )
+            .map_err(Into::into),
             Self::GenericSaasInventory => tally_connectors::saas_inventory::import_json(
                 input,
                 tally_core::SaasInventoryProvider::Generic,
@@ -3211,6 +3224,7 @@ async fn prepare_scheduled_job(
             okta_oauth::prepare(postgres, &credentials, client, job).await
         }
         "oauth_inventory_v1" => oauth::prepare(postgres, &credentials, client, job).await,
+        "saas_inventory_v1" => saas_paging::prepare(postgres, &credentials, client, job).await,
         "file_env_v1" => prepare_scheduled_file(postgres, &credentials, job).await,
         "nextdns_api_v1" => prepare_nextdns_api(postgres, &credentials, client, job).await,
         "cloud_api_v1" => prepare_scheduled_cloud(postgres, &credentials, client, job).await,

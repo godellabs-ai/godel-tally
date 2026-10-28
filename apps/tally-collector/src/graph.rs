@@ -38,3 +38,82 @@ pub(crate) async fn application_token(
     );
     Ok(token.to_owned())
 }
+
+pub(crate) async fn list_page(
+    client: &reqwest::Client,
+    origin: &str,
+    path: &str,
+    query: &[(&str, String)],
+    next: Option<&str>,
+    token: &str,
+    row_limit: usize,
+) -> Result<(Vec<Value>, Option<String>, String)> {
+    let mut url = page_url(origin, path, next)?;
+    if next.is_none() {
+        url.query_pairs_mut()
+            .extend_pairs(query.iter().map(|(k, v)| (*k, v)));
+    }
+    for attempt in 0..3 {
+        let response = client.get(url.clone()).bearer_auth(token).send().await?;
+        if (response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS
+            || response.status().is_server_error())
+            && attempt < 2
+        {
+            let delay = response
+                .headers()
+                .get("retry-after")
+                .and_then(|h| h.to_str().ok())
+                .and_then(|v| v.parse::<u64>().ok())
+                .unwrap_or(1 << attempt)
+                .clamp(1, 30);
+            tokio::time::sleep(std::time::Duration::from_secs(delay)).await;
+            continue;
+        }
+        let body = crate::pull_support::bounded_response(
+            response.error_for_status()?,
+            "Microsoft Graph inventory page",
+        )
+        .await?;
+        let value: Value = serde_json::from_slice(&body)?;
+        let rows = value["value"]
+            .as_array()
+            .context("Microsoft Graph page rows")?
+            .clone();
+        ensure!(rows.len() <= row_limit, "Microsoft Graph page row bound");
+        let next = value
+            .get("@odata.nextLink")
+            .filter(|v| !v.is_null())
+            .map(|v| {
+                page_url(
+                    origin,
+                    path,
+                    Some(v.as_str().context("Microsoft Graph page link")?),
+                )
+            })
+            .transpose()?;
+        ensure!(
+            next.as_ref() != Some(&url),
+            "Microsoft Graph pagination cycle"
+        );
+        return Ok((rows, next.map(String::from), url.into()));
+    }
+    anyhow::bail!("Microsoft Graph retry budget")
+}
+
+fn page_url(origin: &str, path: &str, next: Option<&str>) -> Result<reqwest::Url> {
+    let base = reqwest::Url::parse(origin)?;
+    let url = next
+        .map(reqwest::Url::parse)
+        .transpose()?
+        .unwrap_or(base.join(path)?);
+    ensure!(
+        url.origin() == base.origin()
+            && url.path() == path
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.fragment().is_none()
+            && url.as_str().len() <= 8192,
+        "Microsoft Graph pagination scope"
+    );
+    Ok(url)
+}

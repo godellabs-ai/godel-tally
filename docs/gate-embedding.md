@@ -208,3 +208,14 @@ buffer with real PostgreSQL. They do not certify SSO or vendor access. Standalon
 PostgreSQL/ClickHouse and public-browser acceptance are recorded in issue #6.
 The temporary host fixture was removed after validation; the reproducible source
 remains in Tally. No Gate product deployment or submodule pointer changed.
+
+### Native Teams inventory
+
+The isolated Gate consumer passes API/worker all-target compilation and the same
+three real PostgreSQL host integration tests with the Teams acquisition increment.
+The shared admission fixture now also imports a Teams personal installation through
+Gate's protected router, checks write permission denial and inventory-read access,
+and verifies current membership without usage or a request actor. Web lint (67
+existing warnings), type checking and production build passed with the Teams form.
+No Gate product deployment or published submodule pointer changed. Vendor access
+and full SSO remain outside these fixture-based checks.

@@ -7820,6 +7820,33 @@ fn safe_connector_refs(value: &serde_json::Value) -> bool {
         return safe_cloudflare_zero_trust_gateway_refs(object);
     }
     object.iter().all(|(key, value)| {
+        // These options are typed by their source contract. Do not broaden the generic
+        // reference allowlist to arbitrary booleans, numbers or credential-shaped data.
+        let kind = object.get("kind").and_then(serde_json::Value::as_str);
+        let provider = object.get("provider").and_then(serde_json::Value::as_str);
+        match (kind, provider, key.as_str()) {
+            (Some("saas_inventory_v1"), Some("teams"), "collect_user_apps")
+            | (Some("oauth_inventory_v1"), Some("entra"), "collect_sign_ins") => {
+                return value.is_boolean();
+            }
+            (Some("oauth_inventory_v1"), Some("entra"), "sign_in_window_seconds") => {
+                return value.as_u64().is_some_and(|v| (300..=604_800).contains(&v));
+            }
+            (
+                Some(
+                    "rapid7_edr_insightidr_api_v1"
+                    | "rapid7_process_start_api_v1"
+                    | "netskope_events_api_v1",
+                ),
+                _,
+                "initial_start",
+            ) => {
+                return value.as_i64().is_some_and(|v| {
+                    v > 0 && chrono::DateTime::from_timestamp_millis(v).is_some()
+                });
+            }
+            _ => {}
+        }
         safe_code(key)
             && value.as_str().is_some_and(|text| {
                 !text.is_empty()
@@ -9041,6 +9068,32 @@ mod tests {
         );
         assert!(valid_lower_sha256(&"ab".repeat(32)));
         assert!(!valid_lower_sha256(&"AB".repeat(32)));
+    }
+
+    #[test]
+    fn typed_schedule_options_are_scoped_and_bounded() {
+        for value in [
+            serde_json::json!({"kind":"saas_inventory_v1","provider":"teams","collect_user_apps":true}),
+            serde_json::json!({"kind":"oauth_inventory_v1","provider":"entra","collect_sign_ins":false,"sign_in_window_seconds":604_800}),
+            serde_json::json!({"kind":"rapid7_edr_insightidr_api_v1","initial_start":1_700_000_000_000_i64}),
+            serde_json::json!({"kind":"rapid7_process_start_api_v1","initial_start":1_700_000_000_000_i64}),
+            serde_json::json!({"kind":"netskope_events_api_v1","initial_start":1_700_000_000_000_i64}),
+        ] {
+            assert!(safe_connector_refs(&value));
+        }
+        for value in [
+            serde_json::json!({"kind":"saas_inventory_v1","provider":"teams","collect_user_apps":"true"}),
+            serde_json::json!({"kind":"saas_inventory_v1","provider":"generic","collect_user_apps":true}),
+            serde_json::json!({"kind":"oauth_inventory_v1","provider":"entra","collect_sign_ins":1}),
+            serde_json::json!({"kind":"oauth_inventory_v1","provider":"entra","sign_in_window_seconds":604_801}),
+            serde_json::json!({"kind":"oauth_inventory_v1","provider":"entra","sign_in_window_seconds":299}),
+            serde_json::json!({"kind":"oauth_inventory_v1","provider":"okta","collect_sign_ins":true}),
+            serde_json::json!({"kind":"rapid7_process_start_api_v1","initial_start":-1}),
+            serde_json::json!({"kind":"unrelated","initial_start":1_700_000_000_000_i64}),
+            serde_json::json!({"kind":"saas_inventory_v1","provider":"teams","client_secret":true}),
+        ] {
+            assert!(!safe_connector_refs(&value));
+        }
     }
 
     #[test]

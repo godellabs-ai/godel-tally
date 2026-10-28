@@ -53,7 +53,7 @@ decisions. Schedule configuration and pause/resume require an administrator;
 standalone MCP decisions also require an administrator.
 
 An actively leased job returns a conflict when paused; wait for its bounded step
-to finish. Pausing an OAuth or SaaS inventory schedule cancels unfinished paged acquisition and clears
+to finish. Pausing a native OAuth or SaaS inventory schedule cancels unfinished paged acquisition and clears
 its outbox/checkpoint. The last complete inventory remains. Resuming schedules a
 fresh run. This does not claim to interrupt a vendor request already in flight.
 Run history includes durable import receipts, failed collection attempts and empty

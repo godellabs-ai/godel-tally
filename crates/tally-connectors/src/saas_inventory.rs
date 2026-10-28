@@ -29,7 +29,7 @@ pub fn descriptor(provider: Provider) -> ConnectorDescriptor {
     let (name, permission) = match provider {
         Provider::Teams => (
             "Microsoft Teams app inventory",
-            "Team.ReadBasic.All and TeamsAppInstallation.ReadForTeam.All for tenant team/app inventory; user app inventory is a separate dataset and permission",
+            "Microsoft Graph global cloud: Team.ReadBasic.All and TeamsAppInstallation.ReadForTeam.All; optional personal apps require User.Read.All and TeamsAppInstallation.ReadForUser.All",
         ),
         Provider::GitHub => (
             "GitHub Apps and Copilot seats",

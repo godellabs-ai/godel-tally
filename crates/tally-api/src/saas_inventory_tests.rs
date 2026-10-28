@@ -195,3 +195,26 @@ async fn saas_durable_admission_associations_and_failed_append_do_not_invent_usa
         "unresolved"
     );
 }
+
+#[test]
+fn teams_schedule_keeps_application_credentials_sealed_and_opt_out_explicit() {
+    let mut input = json!({"source_kind":"teams_inventory","tenant_id":"33333333-3333-4333-8333-333333333333","client_id":"22222222-2222-4222-8222-222222222222","client_secret":"fixture-CANARY","collect_user_apps":true});
+    let source: ConnectorScheduleSourceInput = serde_json::from_value(input.clone()).unwrap();
+    let plan = connector_schedule_source_with_existing(&source, None).unwrap();
+    assert_eq!(plan.descriptor.connector_type, "teams_inventory_v1");
+    assert!(!plan.config_refs.to_string().contains("CANARY"));
+    let form = connector_form_configuration(&plan.config_refs, &plan.credentials);
+    assert_eq!(form["collect_user_apps"], "true");
+    assert!(!form.contains_key("client_secret"));
+    input["client_secret"] = json!("");
+    let edit = serde_json::from_value(input.clone()).unwrap();
+    assert_eq!(
+        connector_schedule_source_with_existing(&edit, Some(&plan.credentials))
+            .unwrap()
+            .credentials["client_secret"],
+        "fixture-CANARY"
+    );
+    input["tenant_id"] = json!("https://attacker.invalid");
+    let invalid = serde_json::from_value(input).unwrap();
+    assert!(connector_schedule_source_with_existing(&invalid, Some(&plan.credentials)).is_err());
+}

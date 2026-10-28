@@ -73,6 +73,10 @@ export type ConnectorSchema = ConnectorDefinition & {
 };
 
 export const CONNECTOR_SCHEMAS: Record<ConnectorSchemaId, ConnectorSchema> = {
+  teams_inventory: { ...getConnectorDefinitionBySchemaId("teams_inventory"), source_kind: "teams_inventory",
+    permissions: ["Microsoft Graph global cloud, application credentials with administrator consent: Team.ReadBasic.All and TeamsAppInstallation.ReadForTeam.All.", "Optional personal app inventory also requires User.Read.All and TeamsAppInstallation.ReadForUser.All. Each team/user has independent coverage. Tally reads installed-app metadata; it does not read messages or assume catalog availability means installation."],
+    fields: [{name:"tenant_id",label:"Directory tenant ID",type:"text"},{name:"client_id",label:"Application client ID",type:"text"},{name:"client_secret",label:"Client secret",type:"secret"},{name:"collect_user_apps",label:"Collect personal user app installations",type:"boolean",defaultValue:"false"}]
+  },
   cloudflare_mcp: { ...getConnectorDefinitionBySchemaId("cloudflare_mcp"), source_kind: "browser_upload", uploadAdapter: "cloudflare_mcp", permissions: ["Read an authorized MCP Portal Logpush JSON/NDJSON export. Continuous ingestion: tallyd collector receive --adapter cloudflare-mcp, with existing Logpush/SIEM delivery. Portal Logpush availability depends on your Cloudflare plan."], fields: [] },
   kong_mcp: { ...getConnectorDefinitionBySchemaId("kong_mcp"), source_kind: "browser_upload", uploadAdapter: "kong_mcp", permissions: ["Read Kong File/HTTP Log exports with ai.mcp statistics and audit metadata enabled. Continuous ingestion: tallyd collector receive --adapter kong-mcp. Payload logging is not required."], fields: [] },
   mcpx: { ...getConnectorDefinitionBySchemaId("mcpx"), source_kind: "browser_upload", uploadAdapter: "mcpx", permissions: ["Read authorized MCPX audit JSONL exports. Continuous ingestion: tallyd collector receive --adapter mcpx through your existing log forwarder. Arguments are discarded."], fields: [] },

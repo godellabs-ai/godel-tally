@@ -1,6 +1,6 @@
 use super::{
     AppPhase, Context, Dataset, Duration, JobCredentials, LeasedConnectorJob, OAuthScopeRole,
-    Result, Session, SourceCursor, Status, ensure, oauth, scoped_url,
+    Result, Session, SourceCursor, Status, ensure, oauth,
 };
 use serde_json::Value;
 use tally_connectors::oauth::SourceRecord;
@@ -47,49 +47,18 @@ async fn fetch(
     next: Option<&str>,
     token: &str,
 ) -> Result<(Vec<Value>, Option<String>, String)> {
-    let mut url = scoped_url(origin, path, next)?;
-    if next.is_none() {
-        url.query_pairs_mut()
-            .extend_pairs(query.iter().map(|(k, v)| (*k, v)));
-        url.query_pairs_mut().append_pair("$top", "20");
-    }
-    for attempt in 0..3 {
-        let response = client.get(url.clone()).bearer_auth(token).send().await?;
-        if (response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS
-            || response.status().is_server_error())
-            && attempt < 2
-        {
-            let delay = response
-                .headers()
-                .get("retry-after")
-                .and_then(|h| h.to_str().ok())
-                .and_then(|v| v.parse::<u64>().ok())
-                .unwrap_or(1 << attempt)
-                .clamp(1, 30);
-            tokio::time::sleep(std::time::Duration::from_secs(delay)).await;
-            continue;
-        }
-        let body =
-            crate::pull_support::bounded_response(response.error_for_status()?, "Entra OAuth page")
-                .await?;
-        let value: Value = serde_json::from_slice(&body)?;
-        let rows = value["value"]
-            .as_array()
-            .context("Entra page rows")?
-            .clone();
-        ensure!(
-            rows.len() <= tally_core::SNAPSHOT_PAGE_SIZE,
-            "Entra page row bound"
-        );
-        let next = value
-            .get("@odata.nextLink")
-            .filter(|v| !v.is_null())
-            .map(|v| scoped_url(origin, path, Some(v.as_str().context("Entra page link")?)))
-            .transpose()?;
-        ensure!(next.as_ref() != Some(&url), "Entra pagination cycle");
-        return Ok((rows, next.map(String::from), url.into()));
-    }
-    anyhow::bail!("Entra retry budget")
+    let mut query = query.to_vec();
+    query.push(("$top", "20".into()));
+    crate::graph::list_page(
+        client,
+        origin,
+        path,
+        &query,
+        next,
+        token,
+        tally_core::SNAPSHOT_PAGE_SIZE,
+    )
+    .await
 }
 #[allow(clippy::too_many_lines)]
 pub(super) async fn step_with_token(

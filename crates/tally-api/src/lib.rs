@@ -4011,6 +4011,36 @@ fn connector_schedule_source_with_existing(
                 identity_suffix: Some(credential_identity(&["google_workspace", customer_id])),
             })
         }
+        ConnectorScheduleSourceInput::TeamsInventory {
+            tenant_id,
+            client_id,
+            client_secret,
+            collect_user_apps,
+        } => {
+            let tenant_id = uuid::Uuid::parse_str(tenant_id).map_err(|_| schedule_invalid())?;
+            let client_id = uuid::Uuid::parse_str(client_id).map_err(|_| schedule_invalid())?;
+            if tenant_id.is_nil() || client_id.is_nil() {
+                return Err(schedule_invalid());
+            }
+            let tenant_id = tenant_id.to_string();
+            let client_id = client_id.to_string();
+            let mut credentials = credential_bundle([
+                ("tenant_id", tenant_id.as_str()),
+                ("client_id", client_id.as_str()),
+            ]);
+            credentials.insert(
+                "client_secret".into(),
+                retained_credential(client_secret, existing_credentials, "client_secret")?,
+            );
+            Ok(ConnectorSchedulePlan {
+                descriptor: tally_connectors::saas_inventory::descriptor(
+                    tally_core::SaasInventoryProvider::Teams,
+                ),
+                config_refs: serde_json::json!({"kind":"saas_inventory_v1","provider":"teams","collect_user_apps":collect_user_apps}),
+                credentials,
+                identity_suffix: Some(credential_identity(&["teams", &tenant_id])),
+            })
+        }
         ConnectorScheduleSourceInput::EntraOAuth {
             tenant_id,
             client_id,
@@ -5756,6 +5786,13 @@ fn connector_form_configuration(
         return fields;
     };
     match kind {
+        "saas_inventory_v1" => {
+            add_reference_fields(&mut fields, config_refs, &["provider"]);
+            if let Some(value) = config_refs.get("collect_user_apps") {
+                fields.insert("collect_user_apps".into(), value.to_string());
+            }
+            add_credential_fields(&mut fields, credentials, &["tenant_id", "client_id"]);
+        }
         "oauth_inventory_v1" => {
             add_reference_fields(&mut fields, config_refs, &["provider"]);
             for name in ["collect_sign_ins", "sign_in_window_seconds"] {
@@ -7016,6 +7053,7 @@ pub enum ImportAdapterInput {
     CloudflareGateway,
     Zscaler,
     PaloAlto,
+    TeamsInventory,
     GenericSaasInventory,
     Route53Resolver,
     GenericDns,
@@ -7092,6 +7130,9 @@ impl ImportAdapterInput {
             Self::CloudflareGateway => cloudflare_gateway_descriptor(),
             Self::Zscaler => zscaler_descriptor(),
             Self::PaloAlto => palo_alto_descriptor(),
+            Self::TeamsInventory => tally_connectors::saas_inventory::descriptor(
+                tally_core::SaasInventoryProvider::Teams,
+            ),
             Self::GenericSaasInventory => tally_connectors::saas_inventory::descriptor(
                 tally_core::SaasInventoryProvider::Generic,
             ),
@@ -7259,6 +7300,11 @@ impl ImportAdapterInput {
             Self::CloudflareGateway => import_cloudflare_gateway_ndjson(input, config),
             Self::Zscaler => import_zscaler_ndjson(input, config),
             Self::PaloAlto => import_palo_alto_ndjson(input, config),
+            Self::TeamsInventory => tally_connectors::saas_inventory::import_json(
+                input,
+                tally_core::SaasInventoryProvider::Teams,
+                config,
+            ),
             Self::GenericSaasInventory => tally_connectors::saas_inventory::import_json(
                 input,
                 tally_core::SaasInventoryProvider::Generic,
@@ -9013,6 +9059,14 @@ pub struct ConnectorScheduleRequest {
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 #[serde(tag = "source_kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ConnectorScheduleSourceInput {
+    TeamsInventory {
+        tenant_id: String,
+        client_id: String,
+        #[serde(default)]
+        client_secret: String,
+        #[serde(default)]
+        collect_user_apps: bool,
+    },
     #[serde(rename = "okta_oauth")]
     OktaOAuth {
         base_url: String,

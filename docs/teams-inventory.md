@@ -1,0 +1,26 @@
+# Microsoft Teams app inventory
+
+Use **Connectors → AI agents & platforms → Microsoft Teams app inventory**. Supply a directory tenant UUID, application client UUID and client secret. Credentials use the existing encrypted connector store. Editing a source with the secret left blank retains the stored secret. The current connector targets the Microsoft Graph **global cloud**; national-cloud endpoints are not configured by this connector.
+
+Application permissions need administrator consent:
+
+- `Team.ReadBasic.All` enumerates teams, and `TeamsAppInstallation.ReadForTeam.All` reads each team's installations. Resource-specific consent for selected teams does not establish tenant-wide coverage for this crawler.
+- Optional **Collect personal user app installations** adds `User.Read.All` for enumeration and `TeamsAppInstallation.ReadForUser.All` for personal installations. Disabled is reported as not collected, preserving earlier user inventory.
+
+These are metadata reads. The connector does not read messages, documents, conversations, prompts or bot sessions. Other app-definition fields, including permissions and descriptions, are discarded. Directory traversal requests IDs only. Matching user IDs link through the existing tenant-scoped Entra directory namespace; they remain associated subjects, never request actors. Group associations do not imply group membership or a specific employee.
+
+The Rust collector uses `/v1.0/teams`, `/teams/{id}/installedApps`, optional `/v1.0/users` and `/users/{id}/teamwork/installedApps`. It expands `teamsApp` and `teamsAppDefinition`, retains the distinct installation and catalog-app IDs, name and reported version, and classifies with Tally's versioned application signatures. Catalog availability and publication approval do not count as installation. Only matching AI candidates enter the inventory pipeline; app-name matches do not authenticate a publisher or prove usage.
+
+Collection uses existing leased jobs, authenticated admission, receipts and PostgreSQL paging. Root pages contain at most 20 source IDs. Installed-app responses are bounded to 10,000 records and split into 500-record admission chunks; if the response changes while being split, that scope is incomplete. HTTP bodies and checkpoints retain the existing byte limits. Run expiry is 72 hours, with a one-million-step ceiling. Limits and failures preserve the last complete inventory and remain visible as coverage gaps. HTTP 429/5xx responses have a bounded retry budget; continuation URLs must remain on the same origin and exact resource path.
+
+Each team/user scope publishes independently when complete. Only a complete root traversal can retire scopes missing from the new enumeration. A denied, interrupted, malformed or changing scope preserves prior membership. A future complete empty scope marks prior installations **no longer reported**, not an independently proven uninstall. TUI source details, map and evidence drawers use the same server lifecycle and association results. No endpoint agent is installed and no active network scanning is performed.
+
+API schedule kind: `teams_inventory`, fields `tenant_id`, `client_id`, `client_secret`, `collect_user_apps`. The import adapter `teams_inventory` and CLI `teams-inventory` accept the typed paged projection in [the SaaS inventory contract](saas-inventory.md), with provider `teams`; they do not parse arbitrary Graph response dumps. The GUI schedules native acquisition. Use the generic metadata card for manually prepared generic exports.
+
+Primary API contracts checked 28 October 2026: [list teams](https://learn.microsoft.com/en-us/graph/api/teams-list?view=graph-rest-1.0), [team installations](https://learn.microsoft.com/en-us/graph/api/team-list-installedapps?view=graph-rest-1.0), [list users](https://learn.microsoft.com/en-us/graph/api/user-list?view=graph-rest-1.0), [personal installations](https://learn.microsoft.com/en-us/graph/api/userteamwork-list-installedapps?view=graph-rest-1.0), [catalog application](https://learn.microsoft.com/en-us/graph/api/resources/teamsapp?view=graph-rest-1.0), [application version](https://learn.microsoft.com/en-us/graph/api/resources/teamsappdefinition?view=graph-rest-1.0). Local HTTP contract fixtures and real database/admission tests do not certify a live tenant's permissions or licensing.
+
+## Validation
+
+The release was checked with 591 passing workspace Rust tests (85 environment-dependent tests skipped in that run), strict Clippy, schema/registry checks, 67 UI tests, lint/types and a production UI/native build. Two HTTP/PostgreSQL acquisition tests cover large responses, restart/replay and incomplete scopes; four existing Entra HTTP/PostgreSQL tests cover the shared Graph fetcher. Native HTTPS admission and a fresh PostgreSQL/ClickHouse sample lifecycle each passed. Two browser tests verify evidence plus actual paused setup/save/readback/deletion, including regression checks for Entra, Rapid7 and Netskope typed schedule options. Three Gate/PostgreSQL embedding regressions passed.
+
+The setup test found and fixed job-store validation that rejected typed collection flags and initial timestamps. Test records and credentials are synthetic; all setup checks create paused jobs and remove them. No live Microsoft tenant, full Gate SSO or deployment image build was verified.

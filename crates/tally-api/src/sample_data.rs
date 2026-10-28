@@ -79,6 +79,7 @@ fn sample_descriptors() -> Vec<ConnectorDescriptor> {
         ImportAdapterInput::Route53Resolver,
         ImportAdapterInput::GenericDns,
         ImportAdapterInput::GenericProxy,
+        ImportAdapterInput::TeamsInventory,
         ImportAdapterInput::GenericSaasInventory,
         ImportAdapterInput::AwsManagedAi,
         ImportAdapterInput::AwsManagedAiApi,
@@ -384,7 +385,10 @@ fn saas_sample_observations(
     connector: Uuid,
 ) -> Option<Vec<Observation>> {
     use tally_connectors::{Cursor, PseudonymizationKey, VendorImportConfig};
-    if descriptor.connector_type != "generic_saas_inventory_v1" {
+    if !matches!(
+        descriptor.connector_type.as_str(),
+        "generic_saas_inventory_v1" | "teams_inventory_v1"
+    ) {
         return None;
     }
     let ns = format!("sample.{}", plan.dataset_id.simple());
@@ -414,11 +418,21 @@ fn saas_sample_observations(
         ),
     ];
     let pages:Vec<_>=records.into_iter().map(|(dataset,record)|serde_json::json!({"dataset":dataset,"scope_kind":"tenant","scope_id":"tenant","page_number":0,"previous_digest":null,"source_page_key":"a".repeat(64),"final_page":true,"status":"complete","examined":1,"records":[record]})).collect();
-    let input = serde_json::json!({"provider":"generic","tenant_id":ns,"observed_at":plan.created_at,"run_id":plan.id("saas-inventory-run"),"sequence":0,"previous_digest":null,"status":"complete","completed_traversals":[],"pages":pages});
+    let provider = if descriptor.connector_type == "teams_inventory_v1" {
+        tally_core::SaasInventoryProvider::Teams
+    } else {
+        tally_core::SaasInventoryProvider::Generic
+    };
+    let input = if provider == tally_core::SaasInventoryProvider::Teams {
+        let user = plan.id("saas-teams-user");
+        serde_json::json!({"provider":"teams","tenant_id":plan.id("saas-teams-tenant"),"observed_at":plan.created_at,"run_id":plan.id("saas-teams-run"),"sequence":0,"previous_digest":null,"status":"complete","completed_traversals":[],"pages":[{"dataset":"applications","scope_kind":"user","scope_id":user,"page_number":0,"previous_digest":null,"source_page_key":"a".repeat(64),"final_page":true,"status":"complete","examined":1,"records":[{"type":"application_installation","id":"installation-one","app":{"id":"copilot","name":"Microsoft Copilot","version":"1.0"},"subject":{"kind":"user","id":user},"status":"installed"}]}]})
+    } else {
+        serde_json::json!({"provider":provider,"tenant_id":ns,"observed_at":plan.created_at,"run_id":plan.id("saas-inventory-run"),"sequence":0,"previous_digest":null,"status":"complete","completed_traversals":[],"pages":pages})
+    };
     Some(
         tally_connectors::saas_inventory::import_json(
             &serde_json::to_vec(&input).expect("sample JSON"),
-            tally_core::SaasInventoryProvider::Generic,
+            provider,
             &config,
         )
         .expect("checked SaaS sample")
@@ -1405,6 +1419,13 @@ mod tests {
         let installation = Uuid::new_v4();
         let plan = build_plan(installation, Utc::now());
         let other = build_plan(installation, Utc::now());
+        assert!(plan.observations.iter().any(|o| {
+            o.connector.connector_type == "teams_inventory_v1"
+                && o.saas_inventory
+                    .as_ref()
+                    .is_some_and(|p| p.entity_key.is_some())
+        }));
+
         let ids = plan.estate_ids().into_iter().collect::<BTreeSet<_>>();
         assert!(other.estate_ids().iter().all(|id| !ids.contains(id)));
         for (table, column) in [
@@ -1481,11 +1502,18 @@ mod tests {
                 assert!(o.actor.is_empty());
                 assert!(o.agent.is_empty());
                 assert!(o.service.is_empty());
-                assert!(
-                    inventory
-                        .tenant_id
-                        .contains(&plan.dataset_id.simple().to_string())
-                );
+                if inventory.provider == tally_core::SaasInventoryProvider::Teams {
+                    assert_eq!(
+                        inventory.tenant_id,
+                        plan.id("saas-teams-tenant").to_string()
+                    );
+                } else {
+                    assert!(
+                        inventory
+                            .tenant_id
+                            .contains(&plan.dataset_id.simple().to_string())
+                    );
+                }
                 continue;
             }
             if let Some(oauth) = &o.oauth {
