@@ -1264,6 +1264,44 @@
         }
       ],
       "compatibility": "Docker uses a documented Tally configuration projection; other adapters accept native JSON/NDJSON metadata. Continuous collection uses the existing authenticated receiver and log forwarding."
+    },
+    {
+      "catalog_id": "entra_oauth",
+      "name": "Microsoft Entra OAuth discovery",
+      "connector_types": [
+        "entra_oauth_v1"
+      ],
+      "evidence_family": "oauth",
+      "boundary": "Application metadata, consent and authentication are distinct. None establish AI inference, Tally authorization or MCP invocation. Grant subjects are associations, never request actors.",
+      "source_contract": "https://learn.microsoft.com/en-us/graph/api/oauth2permissiongrant-list?view=graph-rest-1.0",
+      "live_verification": "pending_customer_environment",
+      "transports_require_separate_verification": true,
+      "implementation": {
+        "collector": "apps/tally-collector/src/oauth.rs",
+        "normalizer": "crates/tally-connectors/src/oauth.rs",
+        "collection_tests": "apps/tally-collector/src/oauth.rs#tests",
+        "projection_tests": "crates/tally-connectors/tests/oauth.rs",
+        "storage_tests": "crates/tally-api/src/oauth_tests.rs"
+      },
+      "fields": {
+        "user": "Authoritative grant subject or supported sign-in principal, explicitly distinguished",
+        "device": "unavailable",
+        "process": "unavailable",
+        "agent": "unavailable: Agent ID/Agent 365 not claimed",
+        "model": "unavailable: configuration and authentication only",
+        "application": "scoped client/service-principal IDs and source-reported candidate metadata",
+        "grants": "delegated user/tenant consent and app-only role assignments; independent completeness",
+        "sign_in": "optional bounded v1.0 user sign-in metadata; service-principal sign-ins unsupported"
+      },
+      "client_hint": "unavailable",
+      "transports": [
+        {
+          "connector_type": "entra_oauth_v1",
+          "status": "implemented; local HTTP, durable store and native UI acceptance; live tenant verification pending"
+        }
+      ],
+      "live_smoke_prerequisite": "Read-only tenant application credentials, admin consent, eligible sign-in licensing and representative source data",
+      "compatibility": "Microsoft global Graph v1.0; independent dataset coverage; no raw credentials/tokens/configuration retained; consent and authentication never become AI usage."
     }
   ],
   "additional_surfaces": [

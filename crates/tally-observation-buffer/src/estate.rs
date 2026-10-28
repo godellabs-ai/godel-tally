@@ -14,6 +14,8 @@ pub struct EstateRecord {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct EstateDetail {
+    #[serde(default)]
+    pub oauth: Option<tally_core::OAuthObservation>,
     pub kind: String,
     pub name: String,
     pub source: Option<Uuid>,
@@ -70,6 +72,48 @@ pub fn project(observation: &Observation) -> Vec<EstateRecord> {
         observation,
         records: Vec::new(),
     };
+    // Snapshot health stays in coverage/events; authentication stays in events. Neither is a runtime.
+    if let Some(oauth) = &observation.oauth {
+        if let (Some(app), Some(key)) = (&oauth.application, &oauth.application_key) {
+            match &oauth.evidence {
+                tally_core::OAuthEvidence::Application => {
+                    graph.node(
+                        "oauth_application",
+                        &format!(
+                            "{}:{}",
+                            observation.connector.instance_id,
+                            oauth.entity_key.as_deref().unwrap_or(key)
+                        ),
+                        &app.name,
+                        None,
+                    );
+                }
+                tally_core::OAuthEvidence::Grant(grant) => {
+                    // Separate source entities prevent grant snapshots overwriting app lifecycle.
+                    graph.node(
+                        "oauth_grant",
+                        &format!(
+                            "{}:{}",
+                            observation.connector.instance_id,
+                            oauth.entity_key.as_deref().unwrap_or(key)
+                        ),
+                        &format!(
+                            "{} · {} consent",
+                            app.name,
+                            if grant.principal.kind == tally_core::OAuthPrincipalKind::Tenant {
+                                "tenant"
+                            } else {
+                                "principal"
+                            }
+                        ),
+                        None,
+                    );
+                }
+                tally_core::OAuthEvidence::SignIn(_) | tally_core::OAuthEvidence::Snapshot(_) => (),
+            }
+        }
+        return graph.records;
+    }
     let agent = &observation.agent;
     let actor = &observation.actor;
     let person = actor.identity.as_ref().map(|identity| {
@@ -389,6 +433,7 @@ impl Projection<'_> {
             mcp_tool_name: o.mcp.as_ref().and_then(|mcp| mcp.tool_name.clone()),
             mcp_evidence: o.mcp.as_ref().map(|mcp| mcp.evidence),
             software: o.software.clone(),
+            oauth: o.oauth.clone(),
             software_device_key: o.software.as_ref().and(o.actor.device_key.clone()),
             software_source_scope: o
                 .software

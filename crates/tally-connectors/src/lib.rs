@@ -1,6 +1,7 @@
 //! Connector SDK, deterministic admission batches, and privacy-safe file import foundations.
 
 mod mdm;
+pub mod oauth;
 mod software;
 pub use mdm::{
     DeviceSnapshot, InventoryUser, MdmProvider, MdmSnapshot, import_mdm_json, valid_mdm_origin,
@@ -185,6 +186,18 @@ impl ObservationBatch {
         let implementation_version = first.connector.implementation_version.clone();
 
         for observation in &observations {
+            if observation
+                .oauth
+                .as_ref()
+                .is_some_and(|oauth| !oauth.valid_for(observation))
+                || (matches!(
+                    observation.kind,
+                    tally_core::ObservationKind::OAuthInventory
+                        | tally_core::ObservationKind::OAuthSignIn
+                ) && observation.oauth.is_none())
+            {
+                return Err(AdmissionError::InvalidOAuthMetadata);
+            }
             if observation.mcp.as_ref().is_some_and(|mcp| !mcp.is_valid()) {
                 return Err(AdmissionError::InvalidMcpMetadata);
             }
@@ -533,6 +546,8 @@ fn validate_token(value: Option<&str>, row: usize) -> Result<(), DnsImportError>
 pub enum AdmissionError {
     #[error("observation contains invalid MCP metadata")]
     InvalidMcpMetadata,
+    #[error("invalid OAuth metadata or evidence semantics")]
+    InvalidOAuthMetadata,
     #[error("observation batch is empty")]
     EmptyBatch,
     #[error("observation batch contains {0} records; maximum is {MAX_BATCH_OBSERVATIONS}")]

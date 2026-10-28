@@ -1,0 +1,518 @@
+//! Real storage acceptance for OAuth evidence, including lifecycle and correlation semantics.
+use super::*;
+use serde_json::json;
+use tally_core::{OAuthEvidence, OAuthProvider};
+const TENANT: &str = "33333333-3333-4333-8333-333333333333";
+const SP: &str = "11111111-1111-4111-8111-111111111111";
+fn request(
+    source: uuid::Uuid,
+    at: DateTime<Utc>,
+    app_present: bool,
+    grant_status: &str,
+    grant_present: bool,
+) -> ImportPreviewRequest {
+    let app = json!({"id":SP,"client_id":"22222222-2222-4222-8222-222222222222","name":"ChatGPT","publisher":"OpenAI","enabled":true,"domains":["openai.com"]});
+    let application = if app_present {
+        json!([{"type":"application","app":app}])
+    } else {
+        json!([])
+    };
+    let grants = if grant_present {
+        json!([{"type":"grant","app":app,"grant":{"id":"grant-one","principal":{"kind":"user","id":"44444444-4444-4444-8444-444444444444","email":"person@example.test"},"resource_id":"55555555-5555-4555-8555-555555555555","permissions":["User.Read"],"revoked_at":null}}])
+    } else {
+        json!([])
+    };
+    serde_json::from_value(json!({"adapter":"entra_oauth","connector_instance_id":source,"checkpoint":format!("oauth:{}",at.timestamp_millis()),"data":json!({"provider":"entra","tenant_id":source.to_string(),"observed_at":at,"datasets":[{"dataset":"service_principals","scope_id":"tenant","status":"complete","examined":application.as_array().unwrap().len(),"records":application,"window_start":null,"window_end":null},{"dataset":"delegated_grants","scope_id":SP,"status":grant_status,"examined":grants.as_array().unwrap().len(),"records":grants,"window_start":null,"window_end":null}]}).to_string()})).unwrap()
+}
+async fn admit(state: &AppState, request: ImportPreviewRequest) -> Vec<Observation> {
+    let identity = state
+        .postgres
+        .get_or_create_installation_identity()
+        .await
+        .unwrap();
+    let (_, normalized) = normalize_import(&request, &identity).unwrap();
+    let Json(preview) = preview_import(axum::extract::State(state.clone()), Json(request.clone()))
+        .await
+        .unwrap();
+    let Json(receipt) = commit_import(
+        axum::extract::State(state.clone()),
+        Json(ImportCommitRequest {
+            preview: request,
+            confirm_canonical_digest: preview.canonical_digest,
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(receipt.findings_updated, 0);
+    assert!(!receipt.content_retained);
+    normalized.batch.observations
+}
+#[tokio::test]
+#[ignore = "requires disposable TALLY_OAUTH_TEST_POSTGRES_URL ending in tally_oauth_test and TALLY_TEST_CLICKHOUSE_URL"]
+#[allow(clippy::too_many_lines)]
+async fn oauth_durable_lifecycle_correlation_replay_and_zero_usage() {
+    let url = std::env::var("TALLY_OAUTH_TEST_POSTGRES_URL").unwrap();
+    assert!(url.ends_with("/tally_oauth_test"));
+    let store = Arc::new(PostgresStore::connect(&url).await.unwrap());
+    store.migrate().await.unwrap();
+    let identity = store.get_or_create_installation_identity().await.unwrap();
+    let installation = identity.installation_id;
+    let state = state_from_store(
+        store.clone(),
+        SecretCipher::from_hex(&"11".repeat(32)).unwrap(),
+    )
+    .await
+    .unwrap();
+    let state = estate::with_clickhouse(
+        state,
+        &std::env::var("TALLY_TEST_CLICKHOUSE_URL").unwrap(),
+        "tally_oauth_test",
+        90,
+        true,
+    )
+    .await
+    .unwrap();
+    let source = uuid::Uuid::new_v4();
+    let at = DateTime::from_timestamp_millis(Utc::now().timestamp_millis()).unwrap()
+        - chrono::Duration::hours(2);
+    let initial = request(source, at, true, "complete", true);
+    let rows = admit(&state, initial.clone()).await;
+    let grant = rows
+        .iter()
+        .find(|o| matches!(o.oauth.as_ref().unwrap().evidence, OAuthEvidence::Grant(_)))
+        .unwrap();
+    let payload = grant.oauth.as_ref().unwrap();
+    let context = store
+        .oauth_context(installation, source, payload, Utc::now())
+        .await
+        .unwrap();
+    assert_eq!(context.state, "reported_present");
+    assert_eq!(context.collection_status, "complete");
+    let before = state.observations.observation_count().await.unwrap();
+    admit(&state, initial).await;
+    assert_eq!(
+        state.observations.observation_count().await.unwrap(),
+        before
+    );
+    let activity = state
+        .observations
+        .activity(installation, None, 0, Utc::now().timestamp_millis())
+        .await
+        .unwrap();
+    assert_eq!(activity.requests, 0);
+    // Correlation uses exact tenant/client configuration at event time, without making an actor.
+    let mut attribution = tally_core::ActivityAttribution::from(grant);
+    attribution.observed_at = at + chrono::Duration::minutes(1);
+    let identity_context = store
+        .activity_identity_context(installation, &attribution)
+        .await
+        .unwrap();
+    assert_eq!(identity_context["resource"]["status"], "correlated");
+    assert_eq!(
+        identity_context["resource"]["request_actor_inferred"],
+        false
+    );
+    assert!(grant.actor.identity.is_none());
+    assert_eq!(
+        identity_context["resource"]["candidates"][0]["relationship"],
+        "oauth_grant_subject"
+    );
+    let mut other = attribution.clone();
+    other.saas.tenant_key = Some("other-tenant".into());
+    assert_eq!(
+        store
+            .activity_identity_context(installation, &other)
+            .await
+            .unwrap()["resource"]["status"],
+        "unresolved"
+    );
+    admit(
+        &state,
+        request(
+            source,
+            at + chrono::Duration::minutes(10),
+            true,
+            "access_denied",
+            false,
+        ),
+    )
+    .await;
+    let context = store
+        .oauth_context(installation, source, payload, Utc::now())
+        .await
+        .unwrap();
+    assert_eq!(context.state, "reported_present");
+    assert_eq!(context.collection_status, "access_denied");
+    assert_eq!(context.last_complete, Some(at));
+    attribution.observed_at = at + chrono::Duration::minutes(11);
+    assert_eq!(
+        store
+            .activity_identity_context(installation, &attribution)
+            .await
+            .unwrap()["resource"]["status"],
+        "correlated"
+    );
+    let coverage = store.oauth_coverage(installation).await.unwrap();
+    assert_eq!(
+        coverage
+            .iter()
+            .find(|c| c.connector_instance_id == source && c.dataset == "delegated_grants")
+            .unwrap()
+            .access_denied,
+        1
+    );
+    // Failed durable append cannot retire either app or grant membership.
+    let mut unavailable = state.clone();
+    unavailable.observations = Arc::new(
+        ObservationBuffer::persistent("http://127.0.0.1:9", "tally_oauth_test", installation, 90)
+            .unwrap(),
+    );
+    let (_, normalized) = normalize_import(
+        &request(
+            source,
+            at + chrono::Duration::minutes(15),
+            false,
+            "complete",
+            false,
+        ),
+        &identity,
+    )
+    .unwrap();
+    assert!(
+        estate::append_ai(
+            &unavailable,
+            &normalized.batch.observations,
+            &normalized.batch.receipt.canonical_digest
+        )
+        .await
+        .is_err()
+    );
+    assert_eq!(
+        store
+            .oauth_context(installation, source, payload, Utc::now())
+            .await
+            .unwrap()
+            .state,
+        "reported_present"
+    );
+    assert_eq!(
+        store
+            .oauth_context(
+                installation,
+                source,
+                payload,
+                Utc::now() + chrono::Duration::days(8)
+            )
+            .await
+            .unwrap()
+            .state,
+        "stale"
+    );
+    let mut schedule = tally_store_postgres::ConnectorJobSpec {
+        job_id: uuid::Uuid::new_v4(),
+        connector_instance_id: source,
+        mode: tally_store_postgres::ConnectorJobMode::Scheduled,
+        status: tally_store_postgres::ConnectorJobStatus::Paused,
+        schedule_seconds: Some(3600),
+        next_run_at: None,
+        config_refs: json!({"kind":"oauth_inventory_v1","provider":"entra"}),
+        credentials: None,
+        updated_at: Utc::now(),
+    };
+    store.put_connector_job(&schedule).await.unwrap();
+    assert_eq!(
+        store
+            .oauth_context(installation, source, payload, Utc::now())
+            .await
+            .unwrap()
+            .state,
+        "source_disabled"
+    );
+    schedule.status = tally_store_postgres::ConnectorJobStatus::Enabled;
+    schedule.next_run_at = Some(Utc::now() + chrono::Duration::days(1));
+    store.put_connector_job(&schedule).await.unwrap();
+    // Later complete-empty is absence, never invented revocation.
+    admit(
+        &state,
+        request(
+            source,
+            at + chrono::Duration::minutes(20),
+            true,
+            "complete",
+            false,
+        ),
+    )
+    .await;
+    assert_eq!(
+        store
+            .oauth_context(installation, source, payload, Utc::now())
+            .await
+            .unwrap()
+            .state,
+        "no_longer_reported"
+    );
+    attribution.observed_at = at + chrono::Duration::minutes(21);
+    assert_eq!(
+        store
+            .activity_identity_context(installation, &attribution)
+            .await
+            .unwrap()["resource"]["status"],
+        "unresolved"
+    );
+    // A previously present grant cannot survive a complete parent app removal.
+    admit(
+        &state,
+        request(
+            source,
+            at + chrono::Duration::minutes(30),
+            true,
+            "complete",
+            true,
+        ),
+    )
+    .await;
+    admit(
+        &state,
+        request(
+            source,
+            at + chrono::Duration::minutes(40),
+            false,
+            "not_collected",
+            false,
+        ),
+    )
+    .await;
+    assert_eq!(
+        store
+            .oauth_context(installation, source, payload, Utc::now())
+            .await
+            .unwrap()
+            .state,
+        "application_no_longer_reported"
+    );
+    attribution.observed_at = at + chrono::Duration::minutes(41);
+    assert_eq!(
+        store
+            .activity_identity_context(installation, &attribution)
+            .await
+            .unwrap()["resource"]["status"],
+        "unresolved"
+    );
+    // Durable estate retains typed evidence after immutable log expiry; no fake models/agents.
+    let records = state.observations.estate(2000, None).await.unwrap();
+    let own: Vec<_> = records
+        .iter()
+        .filter(|r| r.detail.connector_id == source)
+        .collect();
+    assert_eq!(own.len(), 2);
+    assert!(own.iter().all(|r| matches!(
+        r.detail.kind.as_str(),
+        "oauth_application" | "oauth_grant"
+    ) && r.detail.oauth.is_some()));
+    let Json(estate) = crate::estate::inventory(
+        axum::extract::State(state.clone()),
+        axum::extract::Query(serde_json::from_value(json!({"limit":2000})).unwrap()),
+    )
+    .await
+    .unwrap();
+    assert!(
+        estate["records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["detail"]["connector_id"] == source.to_string())
+            .all(|r| r["sanctioned"].is_null() && r["oauth_context"]["state"].is_string())
+    );
+    let mut revoked = payload.clone();
+    if let OAuthEvidence::Grant(grant) = &mut revoked.evidence {
+        grant.revoked_at = Some(at);
+    }
+    assert_eq!(
+        store
+            .oauth_context(installation, source, &revoked, Utc::now())
+            .await
+            .unwrap()
+            .state,
+        "explicitly_revoked"
+    );
+    // Retention must preserve a stale last complete membership behind a later failed read.
+    let stale_source = uuid::Uuid::new_v4();
+    let old = at - chrono::Duration::days(12);
+    let stale_events = admit(&state, request(stale_source, old, true, "complete", true)).await;
+    admit(
+        &state,
+        request(
+            stale_source,
+            old + chrono::Duration::days(1),
+            true,
+            "complete",
+            true,
+        ),
+    )
+    .await;
+    admit(
+        &state,
+        request(
+            stale_source,
+            old + chrono::Duration::days(2),
+            true,
+            "access_denied",
+            false,
+        ),
+    )
+    .await;
+    store
+        .maintain_identity_history(installation, 1, 1)
+        .await
+        .unwrap();
+    let stale_grant = stale_events
+        .iter()
+        .find_map(|event| {
+            event
+                .oauth
+                .as_ref()
+                .filter(|payload| matches!(payload.evidence, OAuthEvidence::Grant(_)))
+        })
+        .unwrap();
+    let lifecycle = store
+        .oauth_context(installation, stale_source, stale_grant, Utc::now())
+        .await
+        .unwrap();
+    assert_eq!(lifecycle.state, "stale");
+    assert_eq!(lifecycle.collection_status, "access_denied");
+    assert_eq!(
+        lifecycle.last_complete,
+        Some(old + chrono::Duration::days(1))
+    );
+    let remaining: i64 = sqlx::query_scalar("SELECT count(*) FROM oauth_inventory_snapshots WHERE installation_id=$1 AND connector_instance_id=$2 AND dataset='delegated_grants'").bind(installation).bind(stale_source).fetch_one(store.pool()).await.unwrap();
+    assert_eq!(
+        remaining, 2,
+        "latest complete and latest failed attempt survive; older membership expires"
+    );
+    sqlx::query("DELETE FROM connector_states WHERE connector_instance_id=$1")
+        .bind(stale_source)
+        .execute(store.pool())
+        .await
+        .unwrap();
+    // Source deletion does not allow historical evidence to look active.
+    sqlx::query("DELETE FROM connector_states WHERE connector_instance_id=$1")
+        .bind(source)
+        .execute(store.pool())
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .oauth_context(installation, source, payload, Utc::now())
+            .await
+            .unwrap()
+            .state,
+        "source_deleted"
+    );
+}
+#[test]
+fn oauth_schedule_seals_credentials_and_does_not_expose_them_in_configuration() {
+    let source:ConnectorScheduleSourceInput=serde_json::from_value(json!({"source_kind":"entra_oauth","tenant_id":TENANT,"client_id":"22222222-2222-4222-8222-222222222222","client_secret":"fixture-secret"})).unwrap();
+    let plan = connector_schedule_source(&source).unwrap();
+    assert!(!plan.config_refs.to_string().contains("fixture-secret"));
+    let cipher = SecretCipher::from_hex(&"11".repeat(32)).unwrap();
+    let sealed = seal_connector_credentials(&cipher, &plan.credentials).unwrap();
+    let opened = unseal_connector_credentials(&cipher, sealed.as_ref()).unwrap();
+    assert_eq!(opened["client_secret"], "fixture-secret");
+    let form = connector_form_configuration(&plan.config_refs, &opened);
+    assert!(!form.contains_key("client_secret"));
+    assert_eq!(form["collect_sign_ins"], "false");
+    assert_eq!(form["sign_in_window_seconds"], "86400");
+    // Verify exact public contract and no implicit sign-in access.
+    assert!(matches!(
+        source,
+        ConnectorScheduleSourceInput::EntraOAuth {
+            collect_sign_ins: false,
+            sign_in_window_seconds: 86400,
+            ..
+        }
+    ));
+    assert_eq!(
+        tally_connectors::oauth::descriptor(OAuthProvider::Entra).connector_type,
+        "entra_oauth_v1"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires fresh disposable TALLY_OAUTH_UPGRADE_TEST_POSTGRES_URL ending in tally_oauth_upgrade"]
+async fn oauth_migration_preserves_legacy_resource_identity_and_alpha5_events() {
+    let url = std::env::var("TALLY_OAUTH_UPGRADE_TEST_POSTGRES_URL").unwrap();
+    assert!(url.ends_with("/tally_oauth_upgrade"));
+    let store = PostgresStore::connect(&url).await.unwrap();
+    let mut previous = sqlx::migrate!("../../migrations/postgres");
+    previous.migrations.to_mut().retain(|m| m.version <= 20);
+    previous.run(store.pool()).await.unwrap();
+    let identity = store.get_or_create_installation_identity().await.unwrap();
+    let source = uuid::Uuid::new_v4();
+    let mut descriptor = tally_connectors::oauth::descriptor(OAuthProvider::Entra);
+    descriptor.connector_type = "legacy_saas_fixture".into();
+    store
+        .register_connector_named(identity.installation_id, source, &descriptor, None)
+        .await
+        .unwrap();
+    let mut event = Observation::new(
+        identity.installation_id,
+        Utc::now() - chrono::Duration::hours(1),
+        tally_core::ConnectorRef {
+            instance_id: source,
+            connector_type: descriptor.connector_type,
+            implementation_version: "previous".into(),
+            source_lineage_id: None,
+        },
+        ObservationKind::SaasCapability,
+        tally_core::EvidenceReceipt::RecordDigest {
+            algorithm: tally_core::DigestAlgorithm::Sha256,
+            digest: "0".repeat(64),
+        },
+    );
+    event.schema_version = "1.0.0-alpha.5".into();
+    event.saas.tenant_key = Some("legacy-tenant".into());
+    event.saas.application_key = Some("legacy-app".into());
+    event.actor.identity=Some(serde_json::from_value(json!({"subject_key":"legacy-user","email":"legacy@example.test","source_subject":"native-user","authority":"source_native"})).unwrap());
+    event.inventory.user_role = Some(tally_core::IdentityRole::AssociatedUser);
+    store
+        .record_identity_observations(&[event.clone()])
+        .await
+        .unwrap();
+    sqlx::query("UPDATE resource_identity_facts SET context=context-'oauth'-'relationship' WHERE connector_instance_id=$1").bind(source).execute(store.pool()).await.unwrap();
+    let before: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM resource_identity_facts WHERE connector_instance_id=$1",
+    )
+    .bind(source)
+    .fetch_one(store.pool())
+    .await
+    .unwrap();
+    assert_eq!(before, 1);
+    let old_json = serde_json::to_string(&event).unwrap();
+    assert!(!old_json.contains("oauth"));
+    let restored: Observation = serde_json::from_str(&old_json).unwrap();
+    assert!(restored.oauth.is_none());
+    store.migrate().await.unwrap();
+    let mut activity = tally_core::ActivityAttribution::from(&restored);
+    activity.observed_at = Utc::now();
+    let context = store
+        .activity_identity_context(identity.installation_id, &activity)
+        .await
+        .unwrap();
+    assert_eq!(context["resource"]["status"], "correlated");
+    assert_eq!(
+        context["resource"]["candidates"][0]["identity"]["source_subject"],
+        "native-user"
+    );
+    let head: i64 = sqlx::query_scalar("SELECT max(version) FROM _sqlx_migrations")
+        .fetch_one(store.pool())
+        .await
+        .unwrap();
+    assert_eq!(head, 21);
+    assert!(
+        store
+            .oauth_coverage(identity.installation_id)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}

@@ -5,6 +5,7 @@ export type ConnectorCategoryId =
   | "infrastructure";
 
 export type ConnectorSchemaId =
+  | "entra_oauth"
   | "cloudflare_mcp" | "kong_mcp" | "mcpx" | "docker_mcp"
   | "iru_inventory" | "addigy_inventory" | "intune_inventory" | "jamf_inventory"
   | "servicenow_agents"
@@ -75,6 +76,7 @@ export const CONNECTOR_CATALOG: readonly ConnectorDefinition[] = [
   { schemaId: "docker_mcp", title: "Docker MCP inventory", vendorIdentifier: "docker", description: "Import a metadata-only projection of existing Docker MCP server configuration. Configuration does not prove a tool was invoked.", category: "ai-gateways", connectorTypes: ["docker_mcp_inventory_v1"] },
   { schemaId: "iru_inventory", title: "Iru device inventory", vendorIdentifier: "iru", description: "Device and user identities plus AI-capable installed applications from the existing Iru API, with coverage and freshness.", category: "infrastructure", connectorTypes: ["iru_inventory_v1"] },
   { schemaId: "addigy_inventory", title: "Addigy device inventory", vendorIdentifier: "addigy", description: "Device and user identities plus AI-capable installed applications, with software collection coverage. Installation does not establish AI usage.", category: "infrastructure", connectorTypes: ["addigy_inventory_v1"] },
+  { schemaId: "entra_oauth", title: "Microsoft Entra OAuth discovery", vendorIdentifier: "azure", description: "AI-capable application candidates, delegated and app-only grants, and optional user sign-ins. Consent and sign-ins do not establish AI usage.", category: "infrastructure", connectorTypes: ["entra_oauth_v1"] },
   { schemaId: "intune_inventory", title: "Microsoft Intune inventory", vendorIdentifier: "intune", description: "Device and user identities plus AI-capable installed applications, with collection coverage and freshness. Installation does not establish AI usage.", category: "infrastructure", connectorTypes: ["intune_inventory_v1"] },
   { schemaId: "jamf_inventory", title: "Jamf Platform inventory", vendorIdentifier: "jamf", description: "Device and user identities plus AI-capable installed applications, with software collection coverage. Installation does not establish AI usage.", category: "infrastructure", connectorTypes: ["jamf_inventory_v1"] },
 

@@ -2955,10 +2955,16 @@ async fn connectors(
         .software_coverage(installation.installation_id)
         .await
         .map_err(ApiError::dependency)?;
+    let oauth_coverage = state
+        .postgres
+        .oauth_coverage(installation.installation_id)
+        .await
+        .map_err(ApiError::dependency)?;
     Ok(Json(ConnectorStatesResponse {
         items,
         jobs,
         software_coverage,
+        oauth_coverage,
     }))
 }
 
@@ -3913,6 +3919,41 @@ fn connector_schedule_source_with_existing(
         ));
     }
     match source {
+        ConnectorScheduleSourceInput::EntraOAuth {
+            tenant_id,
+            client_id,
+            client_secret,
+            collect_sign_ins,
+            sign_in_window_seconds,
+        } => {
+            if [tenant_id, client_id]
+                .iter()
+                .any(|value| uuid::Uuid::parse_str(value).map_or(true, |id| id.is_nil()))
+                || !(300..=604_800).contains(sign_in_window_seconds)
+            {
+                return Err(schedule_invalid());
+            }
+            let tenant_id = uuid::Uuid::parse_str(tenant_id)
+                .map_err(|_| schedule_invalid())?
+                .to_string();
+            let client_id = uuid::Uuid::parse_str(client_id)
+                .map_err(|_| schedule_invalid())?
+                .to_string();
+            let mut credentials = credential_bundle([
+                ("tenant_id", tenant_id.as_str()),
+                ("client_id", client_id.as_str()),
+            ]);
+            credentials.insert(
+                "client_secret".into(),
+                retained_credential(client_secret, existing_credentials, "client_secret")?,
+            );
+            Ok(ConnectorSchedulePlan {
+                descriptor: tally_connectors::oauth::descriptor(tally_core::OAuthProvider::Entra),
+                config_refs: serde_json::json!({"kind":"oauth_inventory_v1","provider":"entra","collect_sign_ins":collect_sign_ins,"sign_in_window_seconds":sign_in_window_seconds}),
+                credentials,
+                identity_suffix: Some(credential_identity(&["entra", &tenant_id])),
+            })
+        }
         ConnectorScheduleSourceInput::MdmInventory {
             provider,
             base_url,
@@ -5588,6 +5629,15 @@ fn connector_form_configuration(
         return fields;
     };
     match kind {
+        "oauth_inventory_v1" => {
+            add_reference_fields(&mut fields, config_refs, &["provider"]);
+            for name in ["collect_sign_ins", "sign_in_window_seconds"] {
+                if let Some(value) = config_refs.get(name) {
+                    fields.insert(name.into(), value.to_string());
+                }
+            }
+            add_credential_fields(&mut fields, credentials, &["tenant_id", "client_id"]);
+        }
         "mdm_inventory_v1" => {
             add_reference_fields(&mut fields, config_refs, &["provider"]);
             add_credential_fields(
@@ -6132,6 +6182,9 @@ fn usage_from_observation(
     // Preserve what the evidence actually proves. Generic inventory, capability, mapping, and
     // health records remain ineligible. An explicitly registry-matched Kubernetes runtime is an
     // actionable resource discovery, not a model invocation.
+    if observation.oauth.is_some() {
+        return Ok(None);
+    }
     let evidence_kind = match observation.kind {
         ObservationKind::DnsQuery | ObservationKind::NetworkFlow => {
             FindingEvidenceKind::NetworkActivity
@@ -6796,6 +6849,8 @@ pub enum ImportAdapterInput {
     AddigyInventory,
     IntuneInventory,
     JamfInventory,
+    #[serde(rename = "entra_oauth")]
+    EntraOAuth,
     DefenderStream,
     ServicenowAgents,
     N8nAgents,
@@ -6857,6 +6912,9 @@ impl ImportAdapterInput {
             Self::AddigyInventory => tally_connectors::MdmProvider::Addigy.descriptor(),
             Self::IntuneInventory => tally_connectors::MdmProvider::Intune.descriptor(),
             Self::JamfInventory => tally_connectors::MdmProvider::Jamf.descriptor(),
+            Self::EntraOAuth => {
+                tally_connectors::oauth::descriptor(tally_core::OAuthProvider::Entra)
+            }
             Self::DefenderStream => tally_connectors::defender_stream_descriptor(),
             Self::ServicenowAgents => tally_connectors::managed_agents_descriptor("servicenow"),
             Self::N8nAgents => tally_connectors::managed_agents_descriptor("n8n"),
@@ -7008,6 +7066,11 @@ impl ImportAdapterInput {
             Self::JamfInventory => tally_connectors::import_mdm_json(
                 input,
                 tally_connectors::MdmProvider::Jamf,
+                config,
+            ),
+            Self::EntraOAuth => tally_connectors::oauth::import_json(
+                input,
+                tally_core::OAuthProvider::Entra,
                 config,
             ),
             Self::Nextdns => import_nextdns_csv(input, config),
@@ -8711,6 +8774,7 @@ pub struct ConnectorStatesResponse {
     pub items: Vec<ConnectorStateResponse>,
     pub jobs: Vec<ConnectorJobResponse>,
     pub software_coverage: Vec<tally_store_postgres::software::SoftwareCoverage>,
+    pub oauth_coverage: Vec<tally_store_postgres::oauth::OAuthCoverage>,
 }
 
 #[derive(Debug, Clone, Deserialize, ToSchema)]
@@ -8739,6 +8803,17 @@ pub struct ConnectorScheduleRequest {
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 #[serde(tag = "source_kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ConnectorScheduleSourceInput {
+    #[serde(rename = "entra_oauth")]
+    EntraOAuth {
+        tenant_id: String,
+        client_id: String,
+        #[serde(default)]
+        client_secret: String,
+        #[serde(default)]
+        collect_sign_ins: bool,
+        #[serde(default = "default_oauth_window")]
+        sign_in_window_seconds: u32,
+    },
     MdmInventory {
         provider: tally_connectors::MdmProvider,
         base_url: String,
@@ -12626,3 +12701,10 @@ mod tests {
 }
 #[cfg(test)]
 mod software_tests;
+
+const fn default_oauth_window() -> u32 {
+    86400
+}
+
+#[cfg(test)]
+mod oauth_tests;

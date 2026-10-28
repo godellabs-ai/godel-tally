@@ -60,10 +60,19 @@ impl PostgresStore {
         tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
         o: &Observation,
     ) -> Result<bool, PostgresStoreError> {
-        if !matches!(
-            o.kind,
-            ObservationKind::CloudResource | ObservationKind::SaasCapability
-        ) {
+        let grant = o.oauth.as_ref().and_then(|payload| {
+            if let tally_core::OAuthEvidence::Grant(grant) = &payload.evidence {
+                Some(grant)
+            } else {
+                None
+            }
+        });
+        if grant.is_none()
+            && !matches!(
+                o.kind,
+                ObservationKind::CloudResource | ObservationKind::SaasCapability
+            )
+        {
             return Ok(false);
         }
         let Some(reference) = resource_ref(&o.cloud, &o.saas, &o.agent) else {
@@ -82,19 +91,29 @@ impl PostgresStore {
         ))
         .then_some(o.actor.identity.as_ref())
         .flatten();
+        let (role, identity) = grant.map_or((role, identity), |grant| {
+            (
+                if grant.principal.kind == tally_core::OAuthPrincipalKind::ServicePrincipal {
+                    IdentityRole::ServicePrincipal
+                } else {
+                    IdentityRole::AssociatedUser
+                },
+                grant.principal.identity.as_ref(),
+            )
+        });
         let expiry = o
             .inventory
             .valid_until
             .unwrap_or(o.observed_at + Duration::days(7))
             .min(o.observed_at + Duration::days(7));
-        let retired = o.inventory.retired
+        let retired = grant.is_some_and(|grant| grant.revoked_at.is_some())
+            || o.inventory.retired
             || matches!(
                 o.cloud.lifecycle_state,
                 Some(CloudLifecycleState::Deleting | CloudLifecycleState::Deleted)
             )
             || matches!(o.agent.state.as_deref(), Some("deleted" | "retired"));
-        let context =
-            json!({"identity":identity,"role":role,"connector":o.connector,"source":o.source});
+        let context = json!({"identity":identity,"role":role,"connector":o.connector,"source":o.source,"oauth":o.oauth,"relationship":grant.map(|_|"oauth_grant_subject")});
         Ok(sqlx::query("INSERT INTO resource_identity_facts(installation_id,connector_instance_id,observation_id,resource_ref,observed_at,valid_until,retired,context) VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING")
             .bind(o.installation_id).bind(o.connector.instance_id).bind(o.observation_id)
             .bind(reference).bind(o.observed_at).bind(expiry).bind(retired).bind(context)
@@ -111,9 +130,12 @@ impl PostgresStore {
         };
         // Rank before testing expiry/retirement so a newer empty/retired snapshot never
         // resurrects an older identity. Tied snapshots are all retained to expose conflicts.
-        let rows: Vec<ResourceFact> = sqlx::query_as(
-            "WITH snapshots AS (SELECT f.*,dense_rank() OVER(PARTITION BY f.connector_instance_id ORDER BY f.observed_at DESC) AS rank FROM resource_identity_facts f JOIN identity_evidence_sources s ON s.installation_id=f.installation_id AND s.connector_instance_id=f.connector_instance_id LEFT JOIN connector_jobs j ON j.connector_instance_id=f.connector_instance_id WHERE f.installation_id=$1 AND f.resource_ref=$2 AND f.observed_at<=$3 AND COALESCE(j.status='enabled',true)) SELECT connector_instance_id,observation_id,observed_at,valid_until,retired,context FROM snapshots WHERE rank=1 ORDER BY connector_instance_id,observation_id LIMIT 101")
-            .bind(installation).bind(reference).bind(activity.observed_at).fetch_all(&self.pool).await?;
+        let mut rows: Vec<ResourceFact> = sqlx::query_as(
+            "WITH snapshots AS (SELECT f.*,dense_rank() OVER(PARTITION BY f.connector_instance_id ORDER BY f.observed_at DESC) AS rank FROM resource_identity_facts f JOIN identity_evidence_sources s ON s.installation_id=f.installation_id AND s.connector_instance_id=f.connector_instance_id LEFT JOIN connector_jobs j ON j.connector_instance_id=f.connector_instance_id WHERE f.installation_id=$1 AND f.resource_ref=$2 AND f.observed_at<=$3 AND (f.context->'oauth' IS NULL OR f.context->'oauth'='null'::jsonb) AND COALESCE(j.status='enabled',true)) SELECT connector_instance_id,observation_id,observed_at,valid_until,retired,context FROM snapshots WHERE rank=1 ORDER BY connector_instance_id,observation_id LIMIT 101")
+            .bind(installation).bind(&reference).bind(activity.observed_at).fetch_all(&self.pool).await?;
+        let oauth_rows: Vec<ResourceFact> = sqlx::query_as("SELECT f.connector_instance_id,f.observation_id,f.observed_at,f.valid_until,f.retired,f.context FROM resource_identity_facts f JOIN identity_evidence_sources s ON s.installation_id=f.installation_id AND s.connector_instance_id=f.connector_instance_id LEFT JOIN connector_jobs j ON j.connector_instance_id=f.connector_instance_id JOIN LATERAL(SELECT * FROM oauth_inventory_snapshots snap WHERE snap.installation_id=f.installation_id AND snap.connector_instance_id=f.connector_instance_id AND snap.scope_key=f.context#>>'{oauth,scope_key}' AND snap.observed_at<=$3 AND snap.status='complete' ORDER BY snap.observed_at DESC LIMIT 1) current ON current.observed_at=f.observed_at AND (f.context#>>'{oauth,entity_key}')=ANY(current.entity_keys) LEFT JOIN LATERAL(SELECT * FROM oauth_inventory_snapshots p WHERE p.installation_id=f.installation_id AND p.connector_instance_id=f.connector_instance_id AND p.scope_key=current.parent_scope_key AND p.observed_at<=$3 AND p.status='complete' ORDER BY p.observed_at DESC LIMIT 1) parent ON true WHERE f.installation_id=$1 AND f.resource_ref=$2 AND COALESCE(j.status='enabled',true) AND (current.parent_scope_key IS NULL OR (current.parent_entity_key=ANY(parent.entity_keys) AND parent.observed_at>$3-interval '7 days')) ORDER BY f.connector_instance_id,f.observation_id LIMIT 101")
+            .bind(installation).bind(&reference).bind(activity.observed_at).fetch_all(&self.pool).await?;
+        rows.extend(oauth_rows);
         let truncated = rows.len() > 100;
         let mut candidates = Vec::new();
         let mut subjects = std::collections::BTreeSet::new();
@@ -157,7 +179,7 @@ impl PostgresStore {
             candidates.push(json!({"identity":identity,"role":context["role"],
                 "connector":context["connector"],"connector_instance_id":row.connector_instance_id,
                 "observation_id":row.observation_id,"observed_at":row.observed_at,"valid_until":row.valid_until,
-                "source":context["source"],"directory":directory}));
+                "source":context["source"],"relationship":context["relationship"],"directory":directory}));
         }
         let status = if truncated
             || subjects.len() > 1

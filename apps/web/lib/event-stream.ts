@@ -4,6 +4,7 @@ export interface EventWorkload {
   namespace_name?: string; workload_name?: string; workload_kind?: string; runtime_image?: string;
 }
 export interface EventObservation {
+  oauth?: OAuthObservation;
   observation_id: string;
   observed_at: string;
   received_at: string;
@@ -35,7 +36,7 @@ export const authorizationFilters = [
   { value: "sanctioned", label: "Sanctioned" },
 ] as const;
 export type EventAuthorizationStatus = typeof authorizationFilters[number]["value"];
-export type EventStatus = Exclude<EventAuthorizationStatus, "all"> | "installation";
+export type EventStatus = Exclude<EventAuthorizationStatus, "all"> | "installation" | "oauth_configuration" | "authentication";
 export interface EventRegistryEntity { id: string; name: string; key: string; sanctioned: boolean | null }
 export interface EventFindingContext {
   observation_id: string; finding_id: string; evidence_kind: string; status: EventStatus;
@@ -53,6 +54,7 @@ export interface EventStreamResponse {
   identities?: Record<string, EventIdentityContext>;
   mcp_decisions?: Record<string, McpDecision>;
   software_states?: Record<string, SoftwareContext>;
+  oauth_states?: Record<string, OAuthContext>;
 }
 export interface DirectoryContext {
   status: "matched" | "ambiguous"; basis: string; scope: "current_directory_profile"; request_actor_inferred: false;
@@ -78,9 +80,10 @@ export interface ResourceIdentityContext {
   }>;
 }
 export interface SoftwareContext { state: string; collection_status: string; last_attempt: string | null; last_complete: string | null; as_of: string }
-export interface EventRow { software?: SoftwareContext; event: EventObservation; findings: EventFindingContext[]; connector: string; mcp?: McpDecision }
-export const eventKinds = ["software_inventory", "agent_activity", "dns_query", "http_metadata", "network_flow", "network_mapping", "scan_fingerprint", "cloud_resource", "cloud_usage", "saas_capability", "kubernetes_resource", "registry_pull", "connector_health"];
+export interface EventRow { oauth?: OAuthContext; software?: SoftwareContext; event: EventObservation; findings: EventFindingContext[]; connector: string; mcp?: McpDecision }
+export const eventKinds = ["oauth_inventory", "oauth_sign_in","software_inventory", "agent_activity", "dns_query", "http_metadata", "network_flow", "network_mapping", "scan_fingerprint", "cloud_resource", "cloud_usage", "saas_capability", "kubernetes_resource", "registry_pull", "connector_health"];
 const labels: Record<string, string> = {
+  installation: "Installation evidence", oauth_configuration: "OAuth configuration", authentication: "Authentication", reported_present: "Reported present", explicitly_revoked: "Explicitly revoked", application_no_longer_reported: "Application no longer reported", sign_in_succeeded: "Sign-in succeeded", sign_in_failed: "Sign-in failed", collection_status: "Collection status", oauth_application: "OAuth application", oauth_grant: "OAuth grant",
   identification_changed: "Identification rules changed", software_inventory: "Software installation reported", reported_installed: "Reported installed", no_longer_reported: "No longer reported", device_no_longer_reported: "Device no longer reported", stale: "Stale inventory", source_deleted: "Source deleted", source_disabled: "Source disabled",
   authorization_queue: "Authorization Queue",
   cloud_iam: "Cloud IAM",
@@ -95,14 +98,15 @@ const labels: Record<string, string> = {
 };
 export const eventLabel = (value: string) => labels[value] ?? value.replaceAll("_", " ").replace(/^./, char => char.toUpperCase());
 export const unique = (values: (string | undefined | null)[]) => [...new Set(values.filter((value): value is string => Boolean(value)))];
-export const eventStatus = (row: EventRow): EventStatus => row.event.software ? "installation" : row.event.mcp ? row.mcp?.sanctioned == null ? "authorization_queue" : row.mcp.sanctioned ? "sanctioned" : "unsanctioned" : row.findings.some(f => f.status === "unsanctioned") ? "unsanctioned" : !row.findings.length || row.findings.some(f => f.status === "authorization_queue") ? "authorization_queue" : "sanctioned";
+export const eventStatus = (row: EventRow): EventStatus => row.event.oauth ? row.event.oauth.evidence.type === "sign_in" ? "authentication" : "oauth_configuration" : row.event.software ? "installation" : row.event.mcp ? row.mcp?.sanctioned == null ? "authorization_queue" : row.mcp.sanctioned ? "sanctioned" : "unsanctioned" : row.findings.some(f => f.status === "unsanctioned") ? "unsanctioned" : !row.findings.length || row.findings.some(f => f.status === "authorization_queue") ? "authorization_queue" : "sanctioned";
 export const eventPerson = (event: EventObservation) => event.actor?.identity?.email ?? event.actor?.identity?.source_subject ?? event.actor?.identity?.display_label;
 export const sourceAddresses = (event: EventObservation) => unique([event.actor?.source_ip, ...(event.actor?.additional_source_ips ?? [])]);
 export const eventDestination = (event: EventObservation) => event.destination?.host ?? event.service?.tls_server_name ?? event.destination?.ip;
-export const eventProviders = (row: EventRow) => row.event.software ? [row.event.software.name] : row.event.mcp ? [row.event.mcp.server_name] : unique(row.findings.map(f => f.provider.name));
-export const eventModels = (row: EventRow) => row.event.software || row.event.mcp || row.event.kind === "network_flow" && !row.event.service?.declared_model_id ? [] : unique([...row.findings.map(f => f.model?.name), ...(!row.findings.some(f => f.model) ? [row.event.service?.declared_model_id] : [])]);
+export const eventProviders = (row: EventRow) => row.event.oauth ? [row.event.oauth.application?.name ?? eventLabel(row.event.oauth.dataset)] : row.event.software ? [row.event.software.name] : row.event.mcp ? [row.event.mcp.server_name] : unique(row.findings.map(f => f.provider.name));
+export const eventModels = (row: EventRow) => row.event.oauth || row.event.software || row.event.mcp || row.event.kind === "network_flow" && !row.event.service?.declared_model_id ? [] : unique([...row.findings.map(f => f.model?.name), ...(!row.findings.some(f => f.model) ? [row.event.service?.declared_model_id] : [])]);
 export function eventActivity(row: EventRow) {
   const event = row.event;
+  if (event.oauth) return event.oauth.evidence.type === "sign_in" ? event.oauth.evidence.succeeded ? "Sign-in succeeded" : "Sign-in failed" : event.oauth.evidence.type === "grant" ? "OAuth consent reported" : event.oauth.evidence.type === "snapshot" ? "OAuth collection status" : "OAuth application reported";
   if (event.software) return "Software installation reported";
   if (event.mcp) return ({ tool_call: "MCP tool call", tool_denied: "MCP tool request denied", tool_listed: "MCP tool advertised", configuration: "MCP configuration", process_signature: "MCP process observed", catalog_contact: "MCP catalog contact", path_heuristic: "Possible MCP contact", protocol: "MCP protocol activity" }[event.mcp.evidence] ?? "MCP evidence");
   if (["cloud_resource", "kubernetes_resource", "scan_fingerprint", "saas_capability", "network_mapping", "registry_pull", "connector_health"].includes(event.kind)) return eventLabel(event.kind);
@@ -110,6 +114,7 @@ export function eventActivity(row: EventRow) {
   return eventLabel(event.kind);
 }
 export function authorizationReason(row: EventRow) {
+  if (row.event.oauth) return "OAuth configuration and authentication do not establish AI requests, enabled AI features, or Tally authorization. Application names and domains are source-reported identification evidence, not publisher verification.";
   if (row.event.software) return "Installation identifies an AI-capable application. It does not establish enabled AI features, execution, or a sanctioned provider.";
   if (row.event.mcp) return `MCP authorization ${row.mcp?.decision_source === "tool_override" ? "uses a tool override" : "inherits the server decision"} in AI Registry → MCP. ${eventStatus(row) === "authorization_queue" ? "An admin decision is required." : "Tally records this decision; the external gateway enforces access."}`;
   const rejected = unique(row.findings.flatMap(f => [f.provider.sanctioned === false ? f.provider.name : null, f.model?.sanctioned === false ? f.model.name : null]));
@@ -120,7 +125,16 @@ export function authorizationReason(row: EventRow) {
 }
 export function eventHandoff(row: EventRow) {
   const e = row.event;
-  return ["AI activity investigation", `Authorization: ${authorizationFilters.find(f => f.value === eventStatus(row))!.label}`, authorizationReason(row),
+  if (e.oauth) {
+    const oauth = e.oauth, evidence = oauth.evidence;
+    const principal = evidence.type === "grant" || evidence.type === "sign_in" ? evidence.principal : undefined;
+    return ["OAuth evidence investigation",`Evidence: ${eventActivity(row)}`,authorizationReason(row),`Observed: ${formatDateTime(e.observed_at)} (${e.observed_at})`,`Provider: ${eventLabel(oauth.provider)}`,`Tenant: ${oauth.tenant_id}`,`Dataset: ${eventLabel(oauth.dataset)}`,
+      ...(oauth.application ? [`Application: ${oauth.application.name}`,`Client ID: ${oauth.application.client_id}`,`Identification: ${oauth.application.signature_id} · ${oauth.application.signature_version} · ${eventLabel(oauth.application.match_basis)}`] : []),
+      ...(principal ? [`${evidence.type === "grant" ? "Consent subject (not request actor)" : "Sign-in principal"}: ${eventLabel(principal.kind)} · ${principal.identity?.email ?? principal.source_id}`] : []),
+      ...(evidence.type === "grant" ? [`Permissions: ${evidence.permissions.join(", ") || "None reported"}`] : []),
+      `Collection: ${eventLabel(row.oauth?.collection_status ?? "not_collected")}`,`State: ${eventLabel(row.oauth?.state ?? "unknown")}`,`Connector: ${row.connector}`,`Event ID: ${e.observation_id}`].join("\n");
+  }
+  return ["AI activity investigation", `Authorization: ${authorizationFilters.find(f => f.value === eventStatus(row))?.label ?? eventLabel(eventStatus(row))}`, authorizationReason(row),
     `Observed: ${formatDateTime(e.observed_at)} (${e.observed_at})`, `Person: ${eventPerson(e) ?? "Not identified by source"}`,
     `Hostname: ${e.actor?.hostname ?? "Not reported"}`, `Source IP: ${sourceAddresses(e).join(", ") || "Not reported"}`,
     `AI provider: ${eventProviders(row).join(", ") || "Not identified"}`, `Model: ${eventModels(row).join(", ") || "Not reported"}`,
@@ -132,3 +146,12 @@ export function eventHandoff(row: EventRow) {
     "Review with the device, network, or application owner. Enforcement is performed in the external system.",
   ].join("\n");
 }
+
+export interface OAuthPrincipal { kind: "user" | "service_principal" | "tenant"; source_id: string; identity: NonNullable<EventObservation["actor"]>["identity"] | null }
+export interface OAuthObservation {
+  provider: string; tenant_id: string; dataset: string; scope_key: string; entity_key: string | null; application_key: string | null;
+  parent_application: { scope_key: string; entity_key: string } | null;
+  application: { source_id: string; client_id: string; name: string; publisher: string | null; enabled: boolean | null; signature_id: string; signature_version: string; match_basis: string } | null;
+  evidence: { type: "application" } | { type: "grant"; source_id: string; principal: OAuthPrincipal; resource_id: string; permissions: string[]; revoked_at: string | null } | { type: "sign_in"; source_id: string; principal: OAuthPrincipal; resource_id: string | null; succeeded: boolean; error_code: number | null } | { type: "snapshot"; status: string; entity_keys: string[]; examined: number; signature_version: string; window_start: string | null; window_end: string | null };
+}
+export interface OAuthContext extends SoftwareContext { parent_state: string | null; window_start: string | null; window_end: string | null }

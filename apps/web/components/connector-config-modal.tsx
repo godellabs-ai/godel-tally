@@ -44,7 +44,7 @@ import { formatDateTime } from "../lib/datetime";
 export type ConnectorSchemaField = {
   name: string;
   label: string;
-  type: "text" | "number" | "secret" | "file";
+  type: "text" | "number" | "secret" | "file" | "boolean";
   defaultValue?: string | number;
   min?: number;
   max?: number;
@@ -78,6 +78,10 @@ export const CONNECTOR_SCHEMAS: Record<ConnectorSchemaId, ConnectorSchema> = {
   docker_mcp: { ...getConnectorDefinitionBySchemaId("docker_mcp"), source_kind: "browser_upload", uploadAdapter: "docker_mcp", permissions: ["Read existing Docker MCP configuration and project selected metadata into docker_mcp_inventory_v1. See docs/mcp-discovery.md. Continuous metadata ingestion: tallyd collector receive --adapter docker-mcp. No local agent or scanner is installed."], fields: [] },
   iru_inventory: { ...getConnectorDefinitionBySchemaId("iru_inventory"), source_kind: "mdm_inventory", permissions: ["Device list/detail, device apps and assignment read permission. Software collection covers the API-reported inventory; Kandji API origins remain supported by Iru."], fields: [{"name": "provider", "label": "Provider", "type": "text", "defaultValue": "iru", "hidden": true}, {"name": "base_url", "label": "API origin", "type": "text", "defaultValue": "https://tenant.api.kandji.io", "hidden": false}, {"name": "tenant_id", "label": "Organization / tenant ID", "type": "text", "help": "Used to scope inventory identifiers. Use the source organization ID."}, {"name": "api_token", "label": "Read-only API token", "type": "secret"}] },
   addigy_inventory: { ...getConnectorDefinitionBySchemaId("addigy_inventory"), source_kind: "mdm_inventory", permissions: ["View Devices and installed-application inventory read access for the selected organization. Both agent and MDM inventory queries must complete; collection does not issue device commands."], fields: [{"name": "provider", "label": "Provider", "type": "text", "defaultValue": "addigy", "hidden": true}, {"name": "base_url", "label": "API origin", "type": "text", "defaultValue": "https://api.addigy.com", "hidden": true}, {"name": "tenant_id", "label": "Organization / tenant ID", "type": "text", "help": "Used to scope inventory identifiers. Use the source organization ID."}, {"name": "api_token", "label": "Read-only API token", "type": "secret"}] },
+  entra_oauth: { ...getConnectorDefinitionBySchemaId("entra_oauth"), source_kind: "entra_oauth",
+    permissions: ["Microsoft Graph application permissions with admin consent: Application.Read.All for applications, service principals and app roles; Directory.Read.All for delegated grants.", "Optional user sign-ins require AuditLog.Read.All and an eligible Entra license. Each dataset reports its own collection status. Service-principal sign-ins are not collected."],
+    fields: [{name:"tenant_id",label:"Directory tenant ID",type:"text"},{name:"client_id",label:"Application client ID",type:"text"},{name:"client_secret",label:"Client secret",type:"secret"},{name:"collect_sign_ins",label:"Collect user sign-ins",type:"boolean",defaultValue:"false"},{name:"sign_in_window_seconds",label:"Sign-in window (seconds)",type:"number",defaultValue:86400,min:300,max:604800}]
+  },
   intune_inventory: { ...getConnectorDefinitionBySchemaId("intune_inventory"), source_kind: "mdm_inventory", permissions: ["DeviceManagementManagedDevices.Read.All application permission with administrator consent and an active Intune license. Software uses detectedApps and per-device associations. Unmanaged app visibility is limited to corporate-owned devices; IP addresses are not provided."], fields: [{"name": "provider", "label": "Provider", "type": "text", "defaultValue": "intune", "hidden": true}, {"name": "base_url", "label": "API origin", "type": "text", "defaultValue": "https://graph.microsoft.com", "hidden": true}, {"name": "tenant_id", "label": "Directory tenant ID", "type": "text", "help": "Used to scope inventory identifiers. Use the source organization ID."}, {"name": "client_id", "label": "Application client ID", "type": "text"}, {"name": "client_secret", "label": "Application client secret", "type": "secret"}] },
   jamf_inventory: { ...getConnectorDefinitionBySchemaId("jamf_inventory"), source_kind: "mdm_inventory", permissions: ["Jamf Platform API devices:read for v4 computers-inventory, including the APPLICATIONS section. Classic/on-prem Jamf Pro APIs are not supported by this connector."], fields: [{"name": "provider", "label": "Provider", "type": "text", "defaultValue": "jamf", "hidden": true}, {"name": "base_url", "label": "API origin", "type": "text", "defaultValue": "https://us.api.jamfcloud.com", "hidden": false}, {"name": "tenant_id", "label": "Organization / tenant ID", "type": "text", "help": "Used to scope inventory identifiers. Use the source organization ID."}, {"name": "api_token", "label": "Read-only API token", "type": "secret"}] },
   gemini_agents: {
@@ -724,7 +728,7 @@ export function ConnectorConfigModal({
     schema.fields.forEach((field) => {
       const value = formData[field.name];
       if (value === undefined || value === "") return;
-      payload[field.name] = value;
+      payload[field.name] = field.type === "boolean" ? value === "true" : value;
     });
 
     if (existingConnectorId || savedConnectorIdRef.current) {
@@ -1088,7 +1092,7 @@ export function ConnectorConfigModal({
                         )}
                       </label>
                       <div className="relative">
-                        {isCredentialFile ? (
+                        {field.type === "boolean" ? <input id={`connector-field-${field.name}`} type="checkbox" checked={formData[field.name] === "true"} disabled={formDisabled} onChange={event => handleFieldChange(field.name, String(event.target.checked), "text")}/> : isCredentialFile ? (
                           <Input
                             id={`connector-field-${field.name}`}
                             type="file"

@@ -1,4 +1,5 @@
 "use client";
+import { OAuthDetails } from "./oauth-details";
 
 import { FindingActivity } from "./finding-activity";
 import Link from "next/link";
@@ -14,6 +15,8 @@ import { mcpEvidenceLabel, saveMcpDecision } from "../lib/mcp";
 import { useCurrentUser } from "../lib/current-user";
 
 const statusStyle = {
+  oauth_configuration: { label: "OAuth configuration", icon: Plug, className: "border-border bg-muted text-muted-foreground" },
+  authentication: { label: "Authentication", icon: UserRound, className: "border-border bg-muted text-muted-foreground" },
   installation: { label: "Installation evidence", icon: Laptop, className: "border-border bg-muted text-muted-foreground" },
   unsanctioned: { label: "Unsanctioned", icon: ShieldX, className: "border-red-500/25 bg-red-500/10 text-red-700 dark:text-red-400" },
   authorization_queue: { label: "Authorization Queue", icon: ShieldQuestion, className: "border-amber-500/25 bg-amber-500/10 text-amber-800 dark:text-amber-400" },
@@ -34,6 +37,7 @@ export function EventDetails({ row, onClose, onInvestigate, onReviewed }: { row:
 function EventDetailsBody({ row, onInvestigate, onReviewed }: { row: EventRow; onInvestigate: (query: string) => void; onReviewed?: (complete: boolean) => void }) {
   const e = row.event, person = eventPerson(e), ips = sourceAddresses(e), destination = eventDestination(e);
   const providers = eventProviders(row), models = eventModels(row), status = eventStatus(row);
+  const oauthPrincipal = e.oauth && (e.oauth.evidence.type === "grant" || e.oauth.evidence.type === "sign_in") ? e.oauth.evidence.principal : undefined;
   const workload = e.workload?.workload_name ? e.workload : e.actor?.workload;
   const [copyState, setCopyState] = useState("");
   async function copy(value: string, label: string) {
@@ -51,34 +55,35 @@ function EventDetailsBody({ row, onInvestigate, onReviewed }: { row: EventRow; o
     </div>
     <div className="custom-scrollbar min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-5">
       <section data-drawer-section="Overview" className="grid gap-3 sm:grid-cols-2" aria-label="Activity overview">
-        <Summary icon={UserRound} label={e.inventory?.user_role ? eventLabel(e.inventory.user_role) : "Source identity"} value={person ?? "Not identified"} secondary={e.actor?.identity?.source_subject_kind === "source_user_id" && !e.actor.identity.email ? "Source user ID" : undefined}/>
-        <Summary icon={Laptop} label="Endpoint" value={e.actor?.hostname ?? ips[0] ?? "Not reported"} secondary={e.actor?.hostname ? ips.join(" · ") : undefined}/>
-        <Summary icon={Bot} label={e.software ? "Installed application" : e.mcp ? "MCP server / tool" : "AI provider / model"} value={providers.join(", ") || "Provider not identified"} secondary={e.software ? e.software.version ?? "Version not reported" : e.mcp ? e.mcp.tool_name ?? "Tool not reported" : models.join(", ") || "Model not reported"}/>
+        <Summary icon={UserRound} label={e.oauth ? e.oauth.evidence.type === "grant" ? "Consent subject" : e.oauth.evidence.type === "sign_in" ? "Sign-in principal" : "Evidence" : e.inventory?.user_role ? eventLabel(e.inventory.user_role) : "Source identity"} value={e.oauth ? oauthPrincipal ? `${eventLabel(oauthPrincipal.kind)} · ${oauthPrincipal.identity?.email ?? oauthPrincipal.source_id}` : eventActivity(row) : person ?? "Not identified"} secondary={e.oauth?.evidence.type === "grant" ? "Not a request actor" : e.actor?.identity?.source_subject_kind === "source_user_id" && !e.actor.identity.email ? "Source user ID" : undefined}/>
+        {e.oauth ? <Summary icon={Plug} label="Dataset" value={eventLabel(e.oauth.dataset)} secondary={eventLabel(row.oauth?.collection_status ?? "not_collected")}/> : <Summary icon={Laptop} label="Endpoint" value={e.actor?.hostname ?? ips[0] ?? "Not reported"} secondary={e.actor?.hostname ? ips.join(" · ") : undefined}/>}
+        <Summary icon={Bot} label={e.oauth ? "OAuth application" : e.software ? "Installed application" : e.mcp ? "MCP server / tool" : "AI provider / model"} value={providers.join(", ") || "Provider not identified"} secondary={e.oauth ? "Source-reported candidate" : e.software ? e.software.version ?? "Version not reported" : e.mcp ? e.mcp.tool_name ?? "Tool not reported" : models.join(", ") || "Model not reported"}/>
         <Summary icon={Plug} label="Connector" value={row.connector} secondary={connectorTypeLabel(e.connector.connector_type)}/>
       </section>
-      {!e.software ? <Section title="Authorization">
+      {!e.software && !e.oauth ? <Section title="Authorization">
         <p className={`text-sm font-semibold leading-relaxed ${status === "unsanctioned" ? "text-red-700 dark:text-red-400" : "text-foreground"}`}>{authorizationReason(row)}</p>
         <p className="mt-2 text-xs leading-relaxed text-muted-foreground">Current registry decisions. The source-reported action below describes what happened at the time of this event.</p>
         {row.findings.length && !e.mcp ? <div className="mt-3 divide-y divide-border/50">{row.findings.map(f => <div key={f.finding_id} className="py-2.5 text-xs"><div className="flex items-center justify-between gap-3"><span className="font-semibold">{f.provider.name}{f.model ? ` / ${f.model.name}` : ""}</span><EventStatusBadge status={f.status}/></div><p className="mt-1.5 text-muted-foreground">Provider: {decision(f.provider.sanctioned)}{f.model ? ` · Model: ${decision(f.model.sanctioned)}` : ""}{f.model_version ? ` · Version: ${f.model_version}` : ""}</p></div>)}</div> : null}
         {e.mcp ? <McpEventReview row={row} onReviewed={onReviewed}/> : status === "authorization_queue" ? <ReviewDecisions row={row} onReviewed={onReviewed}/> : null}
       </Section> : null}
-      <Section title="Person & endpoint">
+      {!e.oauth ? <Section title="Person & endpoint">
         {!person ? <p className="mb-2 text-xs leading-relaxed text-muted-foreground">This source did not identify a person. Use the hostname, source IP, or workload to investigate ownership.</p> : null}
         <dl>{field("Person", person, false, true)}{field("Source user ID", e.actor?.identity?.source_subject !== person ? e.actor?.identity?.source_subject : undefined)}{field("Identity source", e.actor?.identity?.authority ? eventLabel(e.actor.identity.authority) : undefined)}{field("Hostname", e.actor?.hostname, true, true)}{field("Source IP", ips.join(", ") || undefined, true, true)}{field("Device reference", e.actor?.device_key, true)}</dl>
         <div className="mt-3 flex flex-wrap gap-2">{person ? <Pivot label="Person activity" value={person} onInvestigate={onInvestigate}/> : null}{e.actor?.hostname || ips[0] ? <Pivot label="Endpoint activity" value={e.actor?.hostname ?? ips[0]} onInvestigate={onInvestigate}/> : null}</div>
-      </Section>
+      </Section> : null}
+      {e.oauth ? <OAuthDetails evidence={e.oauth} context={row.oauth}/> : null}
       {e.software ? <Section title="Installed software">
         <p className="mb-3 text-xs text-muted-foreground">The MDM reports an AI-capable application installed on this device. This does not establish execution, enabled AI features, model use, or an AI request.</p>
         <dl>{field("Application", e.software.name)}{field("Version", e.software.version ?? "Not reported")}{field("Publisher", e.software.publisher ?? "Not reported")}{field("Bundle identifier", e.software.bundle_id ?? undefined, true)}{field("Source application ID", e.software.source_id, true)}{field("Current source state", eventLabel(row.software?.state ?? "unknown"))}{field("Latest collection", eventLabel(row.software?.collection_status ?? "not_collected"))}{field("Last complete collection", row.software?.last_complete ? formatDateTime(row.software.last_complete) : "Not available")}{field("Software reported at", e.software.reported_at ? formatDateTime(e.software.reported_at) : "Not supplied by source")}{field("Identification", `${e.software.signature_id} · ${e.software.signature_version} · ${eventLabel(e.software.match_basis)}`)}</dl>
         <p className="mt-2 text-xs text-muted-foreground">“No longer reported” describes absence from a complete source snapshot, not confirmed uninstallation. Failed collections preserve the last complete evidence; inventory older than seven days is marked stale.</p>
       </Section> : null}
-      {!e.software ? <Section title="Process & attribution">
+      {!e.software && !e.oauth ? <Section title="Process & attribution">
         <dl>{field("Executable",e.process?.executable,true,true)}{field("Process ID",e.process?.pid,true)}{field("Native process ID",e.process?.unique_id,true)}{field("Process started",e.process?.started_at ? formatDateTime(e.process.started_at) : undefined)}{field("Parent executable",e.process?.parent_executable,true)}{field("Parent process ID",e.process?.parent_pid,true)}{field("Parent native ID",e.process?.parent_unique_id,true)}{field("User role",e.inventory?.user_role ? eventLabel(e.inventory.user_role) : "Source-reported association")}</dl>
         <p className="mt-2 text-xs text-muted-foreground">Client hints and assigned owners do not establish the initiating executable or request actor.</p>
       </Section> : null}
       {row.findings[0] && !e.mcp && <section data-drawer-section="Linked attribution"><FindingActivity findingId={row.findings[0].finding_id} observationId={e.observation_id}/></section>}
       {e.mcp ? <Section title="MCP server & tool"><dl>{field("MCP server", e.mcp.server_name)}{field("MCP tool", e.mcp.tool_name ?? "Not reported")}{field("Method", e.mcp.method)}{field("MCP evidence", mcpEvidenceLabel(e.mcp.evidence))}{field("Decision source", row.mcp?.decision_source ? eventLabel(row.mcp.decision_source) : "Authorization Queue")}</dl><p className="mt-2 text-xs text-muted-foreground">Only identifiers are retained. Arguments, results and tool schemas are discarded.</p></Section> : null}
-      {!e.software ? <Section title="AI service & destination">
+      {!e.software && !e.oauth ? <Section title="AI service & destination">
         <dl>{field("Provider", providers.join(", ") || undefined, false, true)}{field("Model", models.join(", ") || undefined, false, true)}{field("Reported model ID", e.service?.declared_model_id, true)}{field("Destination hostname", e.destination?.host ?? e.service?.tls_server_name, true, true)}{field("Destination IP", e.destination?.ip, true)}{field("Destination port", e.destination?.port ?? e.network?.destination_port)}{field("Service path", e.destination?.path_prefix, true)}{field("Application", e.service?.vendor_application_id)}</dl>
         {destination ? <div className="mt-3"><Pivot label="Destination activity" value={destination} onInvestigate={onInvestigate}/></div> : null}
       </Section> : null}

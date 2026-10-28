@@ -58,11 +58,13 @@ mod cloudflare;
 mod crowdstrike;
 mod defender;
 mod gcp;
+mod graph;
 mod kubernetes;
 mod litellm;
 mod managed_agents;
 mod mdm;
 mod nextdns;
+mod oauth;
 mod provider;
 mod pull_support;
 mod s3_logpush;
@@ -541,6 +543,8 @@ enum VendorAdapter {
     AddigyInventory,
     IntuneInventory,
     JamfInventory,
+    #[value(name = "entra-oauth")]
+    EntraOAuth,
     DefenderStream,
     ServicenowAgents,
     N8nAgents,
@@ -636,6 +640,7 @@ impl VendorAdapter {
             Self::AddigyInventory => "addigy_inventory",
             Self::IntuneInventory => "intune_inventory",
             Self::JamfInventory => "jamf_inventory",
+            Self::EntraOAuth => "entra_oauth",
             Self::DefenderStream => "defender_stream",
             Self::ServicenowAgents => "servicenow_agents",
             Self::N8nAgents => "n8n_agents",
@@ -698,6 +703,7 @@ impl VendorAdapter {
             "addigy_inventory" => Some(Self::AddigyInventory),
             "intune_inventory" => Some(Self::IntuneInventory),
             "jamf_inventory" => Some(Self::JamfInventory),
+            "entra_oauth" => Some(Self::EntraOAuth),
             "defender_stream" => Some(Self::DefenderStream),
             "servicenow_agents" => Some(Self::ServicenowAgents),
             "n8n_agents" => Some(Self::N8nAgents),
@@ -761,6 +767,9 @@ impl VendorAdapter {
             Self::AddigyInventory => tally_connectors::MdmProvider::Addigy.descriptor(),
             Self::IntuneInventory => tally_connectors::MdmProvider::Intune.descriptor(),
             Self::JamfInventory => tally_connectors::MdmProvider::Jamf.descriptor(),
+            Self::EntraOAuth => {
+                tally_connectors::oauth::descriptor(tally_core::OAuthProvider::Entra)
+            }
             Self::DefenderStream => tally_connectors::defender_stream_descriptor(),
             Self::ServicenowAgents => tally_connectors::managed_agents_descriptor("servicenow"),
             Self::N8nAgents => tally_connectors::managed_agents_descriptor("n8n"),
@@ -872,6 +881,12 @@ impl VendorAdapter {
             Self::JamfInventory => tally_connectors::import_mdm_json(
                 input,
                 tally_connectors::MdmProvider::Jamf,
+                config,
+            )
+            .map_err(Into::into),
+            Self::EntraOAuth => tally_connectors::oauth::import_json(
+                input,
+                tally_core::OAuthProvider::Entra,
                 config,
             )
             .map_err(Into::into),
@@ -3023,6 +3038,7 @@ async fn prepare_scheduled_job(
     let credentials = JobCredentials::open(cipher, job)?;
     match kind {
         "mdm_inventory_v1" => mdm::prepare(postgres, &credentials, client, job).await,
+        "oauth_inventory_v1" => oauth::prepare(postgres, &credentials, client, job).await,
         "file_env_v1" => prepare_scheduled_file(postgres, &credentials, job).await,
         "nextdns_api_v1" => prepare_nextdns_api(postgres, &credentials, client, job).await,
         "cloud_api_v1" => prepare_scheduled_cloud(postgres, &credentials, client, job).await,

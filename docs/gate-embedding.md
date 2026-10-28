@@ -131,3 +131,15 @@ Against that Gate revision with the Tally compatibility changes in this branch:
 No live MDM tenant, full SSO login, deployment image or live Gate cutover was tested.
 The existing P0-A PostgreSQL/ClickHouse and collector-to-browser acceptance is
 recorded separately in issue #6.
+
+### Entra OAuth increment
+
+The same isolated Gate revision was checked with the typed OAuth implementation
+and migration 21. API/worker all-target compilation, the three PostgreSQL host
+integration tests, web type checking and production build passed. The new
+`tests/embedding/gate-oauth.spec.ts` browser fixture passed against Gate's production
+UI: grant subjects, permissions, collection failure, current/removed lifecycle,
+no sanction controls and no invented runtime flow. Run it using the same copy/start
+procedure as the software fixture. It uses API fixtures, not a live Entra tenant.
+
+No Gate product files, deployment or published submodule pointer were changed.

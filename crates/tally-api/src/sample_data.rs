@@ -59,6 +59,7 @@ fn sample_descriptors() -> Vec<ConnectorDescriptor> {
         ImportAdapterInput::AddigyInventory,
         ImportAdapterInput::IntuneInventory,
         ImportAdapterInput::JamfInventory,
+        ImportAdapterInput::EntraOAuth,
         ImportAdapterInput::DefenderStream,
         ImportAdapterInput::ServicenowAgents,
         ImportAdapterInput::N8nAgents,
@@ -118,7 +119,7 @@ fn sample_descriptors() -> Vec<ConnectorDescriptor> {
     descriptors
 }
 
-const KINDS: [ObservationKind; 12] = [
+const KINDS: [ObservationKind; 14] = [
     ObservationKind::AgentActivity,
     ObservationKind::DnsQuery,
     ObservationKind::HttpMetadata,
@@ -131,6 +132,8 @@ const KINDS: [ObservationKind; 12] = [
     ObservationKind::RegistryPull,
     ObservationKind::ConnectorHealth,
     ObservationKind::SoftwareInventory,
+    ObservationKind::OAuthInventory,
+    ObservationKind::OAuthSignIn,
 ];
 const CATEGORIES: [&str; 4] = [
     "AI platforms",
@@ -317,6 +320,44 @@ fn mdm_sample_observations(
     )
 }
 
+fn oauth_sample_observations(
+    plan: &SamplePlan,
+    installation: Uuid,
+    descriptor: &ConnectorDescriptor,
+    connector: Uuid,
+) -> Option<Vec<Observation>> {
+    if descriptor.connector_type != "entra_oauth_v1" {
+        return None;
+    }
+    let ns = format!("sample.{}", plan.dataset_id.simple());
+    let at = plan.created_at;
+    let config = tally_connectors::VendorImportConfig {
+        installation_id: installation,
+        connector_instance_id: connector,
+        implementation_version: descriptor.implementation_version.clone(),
+        source_lineage_id: Some(ns.clone()),
+        received_at: at,
+        checkpoint: tally_connectors::Cursor("evaluation".into()),
+        pseudonymization_key: tally_connectors::PseudonymizationKey::new(&Sha256::digest(
+            plan.dataset_id.as_bytes(),
+        ))
+        .expect("digest key"),
+    };
+    let app = serde_json::json!({"id":plan.id("oauth-sp"),"client_id":plan.id("oauth-client"),"name":"ChatGPT","publisher":"OpenAI","enabled":true,"domains":["openai.com"]});
+    let principal = serde_json::json!({"kind":"user","id":plan.id("oauth-user"),"email":format!("alex@{ns}.example")});
+    let input=serde_json::to_vec(&serde_json::json!({"provider":"entra","tenant_id":plan.dataset_id,"observed_at":at,"datasets":[
+        {"dataset":"service_principals","scope_id":"tenant","status":"complete","examined":1,"records":[{"type":"application","app":app}]},
+        {"dataset":"delegated_grants","scope_id":app["id"],"status":"complete","examined":1,"records":[{"type":"grant","app":app,"grant":{"id":plan.id("oauth-grant"),"principal":principal,"resource_id":plan.id("oauth-resource"),"permissions":["User.Read"],"revoked_at":null}}]},
+        {"dataset":"user_sign_ins","scope_id":app["client_id"],"status":"complete","examined":1,"window_start":at-chrono::Duration::hours(1),"window_end":at,"records":[{"type":"sign_in","app":app,"sign_in":{"id":plan.id("oauth-sign-in"),"principal":principal,"resource_id":null,"at":at-chrono::Duration::minutes(2),"succeeded":true,"error_code":0}}]}
+    ]})).expect("sample OAuth metadata serializes");
+    Some(
+        tally_connectors::oauth::import_json(&input, tally_core::OAuthProvider::Entra, &config)
+            .expect("checked OAuth fixture")
+            .batch
+            .observations,
+    )
+}
+
 #[allow(clippy::too_many_lines)] // Keep the coherent evaluation dataset and its owned rows together.
 fn build_plan(installation: Uuid, created_at: DateTime<Utc>) -> SamplePlan {
     let mut plan = SamplePlan {
@@ -354,23 +395,24 @@ fn build_plan(installation: Uuid, created_at: DateTime<Utc>) -> SamplePlan {
         let connector = plan.id(&format!("connector:{}", descriptor.connector_type));
         let batch = plan.id(&format!("batch:{index}"));
         let digest = hex::encode(Sha256::digest(format!("sample:{batch}")));
+        let inventory = mcp_sample_observations(&plan, installation, &descriptor, connector)
+            .or_else(|| mdm_sample_observations(&plan, installation, &descriptor, connector))
+            .or_else(|| oauth_sample_observations(&plan, installation, &descriptor, connector));
+        let observation_count = inventory.as_ref().map_or(3, Vec::len);
         plan.connector_types.push(descriptor.connector_type.clone());
         plan.push("connector_states", serde_json::json!({"connector_instance_id": connector, "installation_id": installation,
             "connector_type": descriptor.connector_type, "implementation_version": descriptor.implementation_version,
             "display_name": descriptor.display_name, "friendly_name": format!("{} · Production",descriptor.display_name),
             "transport": descriptor.transport, "descriptor": descriptor, "health": "paused", "last_batch_id": batch,
             "last_success_at": timestamp, "last_poll_at": timestamp, "last_source_at": timestamp,
-            "records_read_total": 3, "accepted_total": 3, "redaction_digest": digest, "updated_at": timestamp}));
+            "records_read_total": observation_count, "accepted_total": observation_count, "redaction_digest": digest, "updated_at": timestamp}));
         plan.push("connector_runs", serde_json::json!({"run_id":plan.id(&format!("run:{index}")),"connector_instance_id":connector,
             "installation_id":installation,"connector_type":descriptor.connector_type,"status":"completed","started_at":timestamp,
             "completed_at":timestamp,"cursor_before":format!("{}",timestamp.timestamp()-3600),"cursor_after":timestamp.timestamp().to_string(),"first_source_at":timestamp,"last_source_at":timestamp,
-            "records_read":3,"accepted":3,"ignored":0,"rejected":0,"deduplicated":0,"batch_id":batch,"redaction_digest":digest}));
+            "records_read":observation_count,"accepted":observation_count,"ignored":0,"rejected":0,"deduplicated":0,"batch_id":batch,"redaction_digest":digest}));
         plan.push("ingestion_batches", serde_json::json!({"batch_id":batch,"connector_instance_id":connector,"installation_id":installation,
-            "batch_digest":digest,"observation_count":3,"checkpoint":timestamp.timestamp().to_string(),"status":"completed","accepted_at":timestamp,"completed_at":timestamp}));
-        if let Some(observations) =
-            mcp_sample_observations(&plan, installation, &descriptor, connector)
-                .or_else(|| mdm_sample_observations(&plan, installation, &descriptor, connector))
-        {
+            "batch_digest":digest,"observation_count":observation_count,"checkpoint":timestamp.timestamp().to_string(),"status":"completed","accepted_at":timestamp,"completed_at":timestamp}));
+        if let Some(observations) = inventory {
             plan.observations.extend(observations);
             continue;
         }
@@ -1189,6 +1231,13 @@ mod tests {
         );
         assert!(plan.rows["findings"].len() < plan.observations.len());
         for o in &plan.observations {
+            if let Some(oauth) = &o.oauth {
+                assert!(oauth.valid_for(o));
+                assert!(o.agent.name.is_none());
+                assert!(!o.service.ai_request);
+                assert!(o.service.declared_model_id.is_none());
+                continue;
+            }
             if o.connector.connector_type.ends_with("_inventory_v1")
                 && matches!(
                     o.kind,

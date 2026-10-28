@@ -187,6 +187,7 @@ impl PostgresStore {
         let activity = Utc::now() - chrono::Duration::days(i64::from(activity_days.max(1)));
         let mut tx = self.pool.begin().await?;
         // Keep the latest attempt and the latest successful membership even when old history expires.
+        sqlx::query("DELETE FROM oauth_inventory_snapshots WHERE ctid IN (SELECT old.ctid FROM oauth_inventory_snapshots old WHERE old.installation_id=$1 AND old.observed_at<$2 AND EXISTS(SELECT 1 FROM oauth_inventory_snapshots newer WHERE newer.installation_id=old.installation_id AND newer.connector_instance_id=old.connector_instance_id AND newer.scope_key=old.scope_key AND newer.observed_at>old.observed_at AND (old.status<>'complete' OR newer.status='complete')) ORDER BY old.observed_at LIMIT 1000)").bind(installation).bind(history).execute(&mut *tx).await?;
         sqlx::query("DELETE FROM software_inventory_snapshots WHERE ctid IN (SELECT old.ctid FROM software_inventory_snapshots old WHERE old.installation_id=$1 AND old.observed_at<$2 AND EXISTS(SELECT 1 FROM software_inventory_snapshots newer WHERE newer.installation_id=old.installation_id AND newer.connector_instance_id=old.connector_instance_id AND newer.source_scope=old.source_scope AND newer.device_key=old.device_key AND newer.observed_at>old.observed_at AND (old.status<>'complete' OR newer.status='complete')) ORDER BY old.observed_at LIMIT 1000)").bind(installation).bind(history).execute(&mut *tx).await?;
         sqlx::query("DELETE FROM identity_facts WHERE fact_id IN (SELECT f.fact_id FROM identity_facts f WHERE f.installation_id=$1 AND f.last_seen<$2 AND EXISTS(SELECT 1 FROM identity_facts newer WHERE newer.installation_id=f.installation_id AND newer.entity_id=f.entity_id AND newer.connector_instance_id=f.connector_instance_id AND newer.observed_at>f.observed_at) ORDER BY f.observed_at LIMIT 1000)")
             .bind(installation).bind(history).execute(&mut *tx).await?;
@@ -402,7 +403,8 @@ impl PostgresStore {
         observations: &[Observation],
     ) -> Result<(), PostgresStoreError> {
         Self::record_identity_observations_in_transaction(tx, observations).await?;
-        Self::record_software_snapshots(tx, observations).await
+        Self::record_software_snapshots(tx, observations).await?;
+        Self::record_oauth_snapshots(tx, observations).await
     }
 
     /// Atomically replace an embedding application's complete, bounded identity snapshot.

@@ -2466,6 +2466,39 @@
           {
             "type": "object",
             "required": [
+              "tenant_id",
+              "client_id",
+              "source_kind"
+            ],
+            "properties": {
+              "client_id": {
+                "type": "string"
+              },
+              "client_secret": {
+                "type": "string"
+              },
+              "collect_sign_ins": {
+                "type": "boolean"
+              },
+              "sign_in_window_seconds": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "source_kind": {
+                "type": "string",
+                "enum": [
+                  "entra_oauth"
+                ]
+              },
+              "tenant_id": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
               "provider",
               "base_url",
               "tenant_id",
@@ -3197,7 +3230,8 @@
         "required": [
           "items",
           "jobs",
-          "software_coverage"
+          "software_coverage",
+          "oauth_coverage"
         ],
         "properties": {
           "items": {
@@ -3210,6 +3244,12 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/ConnectorJobResponse"
+            }
+          },
+          "oauth_coverage": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OAuthCoverage"
             }
           },
           "software_coverage": {
@@ -4194,6 +4234,7 @@
           "addigy_inventory",
           "intune_inventory",
           "jamf_inventory",
+          "entra_oauth",
           "defender_stream",
           "servicenow_agents",
           "n8n_agents",
@@ -5012,6 +5053,517 @@
           }
         }
       },
+      "OAuthApplication": {
+        "type": "object",
+        "required": [
+          "source_id",
+          "client_id",
+          "name",
+          "signature_id",
+          "signature_version",
+          "match_basis"
+        ],
+        "properties": {
+          "client_id": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "match_basis": {
+            "type": "string",
+            "description": "Identification from source metadata, not verification of application ownership."
+          },
+          "name": {
+            "type": "string"
+          },
+          "publisher": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "signature_id": {
+            "type": "string"
+          },
+          "signature_version": {
+            "type": "string"
+          },
+          "source_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "OAuthCollectionStatus": {
+        "type": "string",
+        "enum": [
+          "complete",
+          "not_collected",
+          "unsupported",
+          "access_denied",
+          "incomplete"
+        ]
+      },
+      "OAuthContext": {
+        "type": "object",
+        "required": [
+          "state",
+          "collection_status",
+          "as_of"
+        ],
+        "properties": {
+          "as_of": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "collection_status": {
+            "type": "string"
+          },
+          "last_attempt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "last_complete": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "parent_state": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "type": "string"
+          },
+          "window_end": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "window_start": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
+      "OAuthCoverage": {
+        "type": "object",
+        "required": [
+          "connector_instance_id",
+          "dataset",
+          "scopes",
+          "complete",
+          "access_denied",
+          "incomplete",
+          "not_collected",
+          "unsupported",
+          "stale",
+          "examined",
+          "matched",
+          "last_attempt"
+        ],
+        "properties": {
+          "access_denied": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "complete": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "connector_instance_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "dataset": {
+            "type": "string"
+          },
+          "examined": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "incomplete": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "last_attempt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "last_complete": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "matched": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "not_collected": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "scopes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "stale": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "unsupported": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "OAuthDataset": {
+        "type": "string",
+        "enum": [
+          "application_registrations",
+          "service_principals",
+          "delegated_grants",
+          "app_role_assignments",
+          "user_grants",
+          "application_grants",
+          "user_sign_ins",
+          "service_principal_sign_ins"
+        ]
+      },
+      "OAuthEvidence": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "application"
+                ]
+              }
+            }
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/OAuthGrant"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "type"
+                ],
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "grant"
+                    ]
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/OAuthSignIn"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "type"
+                ],
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "sign_in"
+                    ]
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/OAuthSnapshot"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "type"
+                ],
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "snapshot"
+                    ]
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "OAuthGrant": {
+        "type": "object",
+        "required": [
+          "source_id",
+          "principal",
+          "resource_id",
+          "permissions"
+        ],
+        "properties": {
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "principal": {
+            "$ref": "#/components/schemas/OAuthPrincipal"
+          },
+          "resource_id": {
+            "type": "string"
+          },
+          "revoked_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Present only when the source explicitly reports revocation; absence is not revocation."
+          },
+          "source_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "OAuthMembershipRef": {
+        "type": "object",
+        "required": [
+          "scope_key",
+          "entity_key"
+        ],
+        "properties": {
+          "entity_key": {
+            "type": "string"
+          },
+          "scope_key": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "OAuthObservation": {
+        "type": "object",
+        "required": [
+          "provider",
+          "tenant_id",
+          "dataset",
+          "scope_key",
+          "evidence"
+        ],
+        "properties": {
+          "application": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/OAuthApplication"
+              }
+            ]
+          },
+          "application_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Installation-HMAC provider/tenant/client ID. Never derived from a name or domain."
+          },
+          "dataset": {
+            "$ref": "#/components/schemas/OAuthDataset"
+          },
+          "entity_key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "evidence": {
+            "$ref": "#/components/schemas/OAuthEvidence"
+          },
+          "parent_application": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/OAuthMembershipRef",
+                "description": "Parent application membership for scoped grant collections, including empty results."
+              }
+            ]
+          },
+          "provider": {
+            "$ref": "#/components/schemas/OAuthProvider"
+          },
+          "scope_key": {
+            "type": "string",
+            "description": "Installation-HMAC provider/tenant/dataset collection scope."
+          },
+          "tenant_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "OAuthPrincipal": {
+        "type": "object",
+        "required": [
+          "kind",
+          "source_id"
+        ],
+        "properties": {
+          "identity": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/IdentityObservation",
+                "description": "Tenant-wide consent has no human identity. Grant subjects never become request actors."
+              }
+            ]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/OAuthPrincipalKind"
+          },
+          "source_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "OAuthPrincipalKind": {
+        "type": "string",
+        "enum": [
+          "user",
+          "service_principal",
+          "tenant"
+        ]
+      },
+      "OAuthProvider": {
+        "type": "string",
+        "enum": [
+          "entra",
+          "google_workspace",
+          "okta"
+        ]
+      },
+      "OAuthSignIn": {
+        "type": "object",
+        "required": [
+          "source_id",
+          "principal",
+          "succeeded"
+        ],
+        "properties": {
+          "error_code": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "principal": {
+            "$ref": "#/components/schemas/OAuthPrincipal"
+          },
+          "resource_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source_id": {
+            "type": "string"
+          },
+          "succeeded": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "OAuthSnapshot": {
+        "type": "object",
+        "required": [
+          "status",
+          "entity_keys",
+          "examined",
+          "signature_version"
+        ],
+        "properties": {
+          "entity_keys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "examined": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "signature_version": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/OAuthCollectionStatus"
+          },
+          "window_end": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "window_start": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Sign-in completeness is bounded by this source-time interval, not an inventory claim."
+          }
+        },
+        "additionalProperties": false
+      },
       "Observation": {
         "type": "object",
         "required": [
@@ -5062,6 +5614,16 @@
           },
           "network": {
             "$ref": "#/components/schemas/NetworkObservation"
+          },
+          "oauth": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/OAuthObservation"
+              }
+            ]
           },
           "observation_id": {
             "type": "string",
@@ -5117,6 +5679,8 @@
           "network_flow",
           "network_mapping",
           "software_inventory",
+          "oauth_inventory",
+          "oauth_sign_in",
           "scan_fingerprint",
           "cloud_resource",
           "cloud_usage",
@@ -5836,6 +6400,7 @@
           "sources",
           "findings",
           "mcp_decisions",
+          "oauth_states",
           "software_states"
         ],
         "properties": {
@@ -5867,6 +6432,16 @@
             "type": "object",
             "additionalProperties": {
               "$ref": "#/components/schemas/McpDecision"
+            },
+            "propertyNames": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "oauth_states": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/OAuthContext"
             },
             "propertyNames": {
               "type": "string",

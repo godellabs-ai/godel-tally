@@ -44,6 +44,8 @@ pub struct Observation {
     pub mcp: Option<crate::McpObservation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub software: Option<crate::SoftwareObservation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oauth: Option<crate::OAuthObservation>,
     pub source: EvidenceReceipt,
 }
 
@@ -76,6 +78,7 @@ impl Observation {
             inventory: InventoryObservation::default(),
             mcp: None,
             software: None,
+            oauth: None,
             source,
         }
     }
@@ -101,6 +104,12 @@ pub enum ObservationKind {
     NetworkMapping,
     /// Source-reported installed software; never an inference or process event.
     SoftwareInventory,
+    /// Application/grant configuration, separate from authorization decisions and usage.
+    #[serde(rename = "oauth_inventory")]
+    OAuthInventory,
+    /// Source-reported authentication attempt, never an AI request or MCP invocation.
+    #[serde(rename = "oauth_sign_in")]
+    OAuthSignIn,
     ScanFingerprint,
     CloudResource,
     CloudUsage,

@@ -156,7 +156,7 @@ export interface ConnectorJob {
 }
 
 export interface SoftwareCoverage { connector_instance_id: string; devices: number; complete: number; access_denied: number; incomplete: number; not_collected: number; unsupported: number; stale: number; last_device_snapshot: string }
-export interface ConnectorStatesResponse { items: ConnectorState[]; jobs: ConnectorJob[]; software_coverage?: SoftwareCoverage[] }
+export interface ConnectorStatesResponse { items: ConnectorState[]; jobs: ConnectorJob[]; software_coverage?: SoftwareCoverage[]; oauth_coverage?: OAuthCoverage[] }
 export interface ConnectorConfigurationResponse { fields: Record<string, string>; credential_reentry_required: boolean }
 export interface ConnectorSyncResponse { requested_at: string; job: ConnectorJob; content_retained: false }
 export interface ConnectorSyncSweepResponse { requested_at: string; triggered: number; skipped_leased: number; skipped_paused: number; jobs: ConnectorJob[]; content_retained: false }
@@ -282,3 +282,5 @@ export function getSampleData() { return getTallyJson<SampleDataStatus>("/data/s
 export function addSampleData() { return mutateTallyJson<SampleDataStatus>("/data/sample", {}); }
 export function removeSampleData() { return mutateTallyJson<SampleDataStatus>("/data/sample/delete", { confirmation: "delete evaluation data" }); }
 export function previewTallyData(request: { scopes: string[]; before: string | null }) { return mutateTallyJson<DataInventory>("/data/preview", request); }
+
+export interface OAuthCoverage { connector_instance_id: string; dataset: string; scopes: number; complete: number; access_denied: number; incomplete: number; not_collected: number; unsupported: number; stale: number; examined: number; matched: number; last_attempt: string; last_complete: string | null }

@@ -14,7 +14,13 @@ mod claim;
 mod entity;
 mod integration;
 mod mcp;
+mod oauth;
 mod observation;
+pub use oauth::{
+    OAuthApplication, OAuthCollectionStatus, OAuthDataset, OAuthEvidence, OAuthGrant,
+    OAuthMembershipRef, OAuthObservation, OAuthPrincipal, OAuthPrincipalKind, OAuthProvider,
+    OAuthSignIn, OAuthSnapshot,
+};
 mod software;
 pub use mcp::{McpEvidence, McpMethod, McpObservation, valid_mcp_identifier};
 pub use software::{SoftwareCollectionStatus, SoftwareObservation, SoftwareSnapshot};
@@ -53,4 +59,4 @@ pub use observation::{
 };
 
 /// Current wire schema for canonical observations.
-pub const OBSERVATION_SCHEMA_VERSION: &str = "1.0.0-alpha.5";
+pub const OBSERVATION_SCHEMA_VERSION: &str = "1.0.0-alpha.6";

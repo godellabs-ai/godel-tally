@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { ChevronDown, Clock3, RefreshCw } from "lucide-react";
 import { browserTimeZone, formatDateTime } from "../../lib/datetime";
 import { syncAllConnectors, tallyFetch, type ConnectorStatesResponse } from "../../lib/tally";
-import type { EventStreamResponse } from "../../lib/event-stream";
+import { eventLabel, type EventStreamResponse } from "../../lib/event-stream";
 import { Button } from "../ui/button";
 
 export function OverviewDataStatus({ data, loading, revision, onReload }: {
@@ -70,6 +70,7 @@ export function OverviewDataStatus({ data, loading, revision, onReload }: {
           <p className="mt-1">Complete for {coverage.complete} of {coverage.devices} reported devices.{coverage.access_denied ? ` Access denied: ${coverage.access_denied}.` : ""}{coverage.incomplete ? ` Incomplete: ${coverage.incomplete}.` : ""}{coverage.not_collected ? ` Not collected: ${coverage.not_collected}.` : ""}{coverage.unsupported ? ` Unsupported: ${coverage.unsupported}.` : ""}{coverage.stale ? ` Stale: ${coverage.stale}.` : ""}</p>
           <p className="mt-1 text-muted-foreground">Coverage reflects the MDM dataset. Devices may have additional software the MDM does not report.</p>
         </div>)}
+        {connectors?.oauth_coverage?.map(coverage => <div key={`${coverage.connector_instance_id}:${coverage.dataset}`} className="rounded-lg border border-border p-2"><p className="font-semibold">OAuth · {eventLabel(coverage.dataset)}</p><p>Complete scopes: {coverage.complete}/{coverage.scopes}. Denied: {coverage.access_denied}. Incomplete: {coverage.incomplete}. Not collected: {coverage.not_collected}. Unsupported: {coverage.unsupported}. Stale: {coverage.stale}.</p><p className="text-muted-foreground">{coverage.examined} examined; {coverage.matched} matching records. Consent and authentication are not AI usage.</p></div>)}
         <p className="leading-relaxed text-muted-foreground">Reload view checks saved results. Refresh data asks scheduled sources to collect new data.</p>
         <Link href="/connectors" className="inline-block font-medium text-primary hover:underline">{attention ? `${attention} ${attention === 1 ? "source needs" : "sources need"} attention · ` : ""}Manage sources</Link>
       </div>

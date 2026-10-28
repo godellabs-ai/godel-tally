@@ -1,0 +1,23 @@
+{
+  "version": "2026-10-28.1",
+  "provenance": {
+    "matcher": "Adapted from godellabs-ai/Godels-Gate shared/ggate-core/src/services.rs classify_domain at 94703230605055c5cef29dc95ed709c052752a9e",
+    "notes": "AI-capable application candidates from exact source names or domain boundaries. These rules do not verify publisher ownership, enabled AI features, OAuth legitimacy or usage. Broad shared Microsoft, Google and GitHub domains are excluded."
+  },
+  "rules": [
+    {"id":"openai","names":["OpenAI","ChatGPT"],"domains":["openai.com","chatgpt.com"]},
+    {"id":"anthropic","names":["Anthropic","Claude"],"domains":["anthropic.com","claude.ai","claude.com"]},
+    {"id":"cursor","names":["Cursor"],"domains":["cursor.com","cursor.sh"]},
+    {"id":"perplexity","names":["Perplexity"],"domains":["perplexity.ai"]},
+    {"id":"huggingface","names":["Hugging Face"],"domains":["huggingface.co","hf.co"]},
+    {"id":"replicate","names":["Replicate"],"domains":["replicate.com"]},
+    {"id":"langchain","names":["LangChain"],"domains":["langchain.com"]},
+    {"id":"langsmith","names":["LangSmith"],"domains":["smith.langchain.com"]},
+    {"id":"llamaindex","names":["LlamaIndex"],"domains":["llamaindex.ai"]},
+    {"id":"replit","names":["Replit"],"domains":["replit.com"]},
+    {"id":"notion","names":["Notion"],"domains":["notion.so","notion.com"]},
+    {"id":"gemini","names":["Gemini","Google Gemini"],"domains":["gemini.google.com"]},
+    {"id":"github_copilot","names":["GitHub Copilot"],"domains":["copilot.github.com"]},
+    {"id":"microsoft_copilot","names":["Microsoft Copilot","Microsoft Copilot Studio"],"domains":["copilot.microsoft.com"]}
+  ]
+}

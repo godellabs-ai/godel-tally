@@ -135,36 +135,17 @@ async fn prepare_inner(
         "invalid tenant"
     );
     let token = if provider == MdmProvider::Intune {
-        uuid::Uuid::parse_str(tenant)?;
-        let response = client
-            .post(format!(
-                "https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token"
-            ))
-            .form(&[
-                ("grant_type", "client_credentials"),
-                ("scope", "https://graph.microsoft.com/.default"),
-                (
-                    "client_id",
-                    credentials
-                        .require("client_id")
-                        .map_err(|_| anyhow::anyhow!("client ID missing"))?,
-                ),
-                (
-                    "client_secret",
-                    credentials
-                        .require("client_secret")
-                        .map_err(|_| anyhow::anyhow!("client secret missing"))?,
-                ),
-            ])
-            .send()
-            .await?
-            .error_for_status()?;
-        let bytes = crate::pull_support::bounded_response(response, "Intune token").await?;
-        let value: Value = serde_json::from_slice(&bytes)?;
-        value["access_token"]
-            .as_str()
-            .context("access token missing")?
-            .to_owned()
+        crate::graph::application_token(
+            client,
+            tenant,
+            credentials
+                .require("client_id")
+                .map_err(|_| anyhow::anyhow!("client ID missing"))?,
+            credentials
+                .require("client_secret")
+                .map_err(|_| anyhow::anyhow!("client secret missing"))?,
+        )
+        .await?
     } else {
         credentials
             .require("api_token")

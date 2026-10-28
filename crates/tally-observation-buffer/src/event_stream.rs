@@ -8,6 +8,10 @@ use uuid::Uuid;
 pub(crate) const SEARCH_PATHS: &[&[&str]] = &[
     &["kind"],
     &["software", "name"],
+    &["oauth", "application", "name"],
+    &["oauth", "application", "client_id"],
+    &["oauth", "evidence", "principal", "source_id"],
+    &["oauth", "evidence", "principal", "identity", "email"],
     &["software", "version"],
     &["software", "publisher"],
     &["software", "bundle_id"],
@@ -129,7 +133,7 @@ fn matches(item: &Observation, filter: &EventStreamFilter) -> bool {
             .is_some_and(|id| item.connector.instance_id != id)
         || filter.authorization.as_ref().is_some_and(|authorization| {
             // Installation evidence has no provider/model or MCP authorization decision.
-            if item.software.is_some() {
+            if item.software.is_some() || item.oauth.is_some() {
                 return true;
             }
             if let Some(mcp) = &item.mcp {

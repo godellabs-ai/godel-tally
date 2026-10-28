@@ -27,4 +27,5 @@ test('resource discovery and passive traffic do not become requests merely becau
 test('software installation has a neutral evidence status rather than an unsupported authorization review', () => {
   const row = { ...base, event: { ...base.event, kind: 'software_inventory', software: { name: 'Cursor', version: '1.0' } } };
   assert.equal(eventStatus(row), 'installation');
+  assert.match(eventHandoff(row), /Installation evidence/);
 });

@@ -1,7 +1,7 @@
 import { eventDestination, eventLabel, eventPerson, eventStatus, unique, type EventIdentityContext, type EventObservation, type EventRow, type EventStreamResponse } from "./event-stream";
 import { mcpEvidenceLabel } from "./mcp";
 
-export type AgentNodeKind = "organisation" | "surface" | "person" | "identity" | "device" | "workload" | "agent" | "software" | "client" | "process" | "unknown" | "mcp" | "tool" | "destination";
+export type AgentNodeKind = "organisation" | "surface" | "person" | "identity" | "device" | "workload" | "agent" | "software" | "oauth_application" | "oauth_grant" | "client" | "process" | "unknown" | "mcp" | "tool" | "destination";
 export interface AgentPath {
   id: string; row: EventRow; identity?: EventIdentityContext;
   nodes: Array<{ key: string; kind: AgentNodeKind; label: string; hint: string; associated?: boolean }>;
@@ -13,7 +13,7 @@ export interface AgentNode {
 }
 const key = (...values: (string | undefined)[]) => JSON.stringify(values);
 const discoveryKinds = new Set(["cloud_resource", "saas_capability", "kubernetes_resource", "scan_fingerprint", "registry_pull", "network_mapping"]);
-const configuredEvent = (event: EventObservation) => Boolean(event.software) || discoveryKinds.has(event.kind) || event.mcp?.evidence === "configuration" || event.agent?.state === "declared" || event.agent?.kind === "mcp_config";
+const configuredEvent = (event: EventObservation) => Boolean(event.software) || event.oauth?.evidence.type === "application" || event.oauth?.evidence.type === "grant" || discoveryKinds.has(event.kind) || event.mcp?.evidence === "configuration" || event.agent?.state === "declared" || event.agent?.kind === "mcp_config";
 export const isConfiguration = (path: AgentPath) => configuredEvent(path.row.event);
 export const identityLabel = (identity: NonNullable<AgentPath["row"]["event"]["actor"]>["identity"] | null) => identity?.email ?? identity?.display_label ?? identity?.source_subject;
 
@@ -29,20 +29,30 @@ export function agentIdentityEvidence(event: EventObservation) {
 }
 
 /** Each path comes from ONE observation. Finding summaries are never multiplied into relationships. */
-export function agentPaths(data: Pick<EventStreamResponse, "items" | "findings" | "sources" | "identities" | "mcp_decisions" | "software_states">): AgentPath[] {
+export function agentPaths(data: Pick<EventStreamResponse, "items" | "findings" | "sources" | "identities" | "mcp_decisions" | "software_states" | "oauth_states">): AgentPath[] {
   const findings = new Map<string, EventRow["findings"]>();
   for (const finding of data.findings) findings.set(finding.observation_id, [...(findings.get(finding.observation_id) ?? []), finding]);
   const sources = new Map(data.sources.map(source => [source.connector_id, source.label]));
-  return [...new Map(data.items.map(event => [event.observation_id, event])).values()].filter(event => event.kind !== "connector_health" && event.kind !== "device_inventory").map(event => {
+  return [...new Map(data.items.map(event => [event.observation_id, event])).values()].filter(event => event.kind !== "connector_health" && event.kind !== "device_inventory" && event.oauth?.evidence.type !== "snapshot").map(event => {
     const source = event.connector.instance_id;
     const scope = key(source, event.saas?.tenant_key, event.cloud?.account_key);
     const identity = data.identities?.[event.observation_id];
-    const row: EventRow = { event, software: data.software_states?.[event.observation_id], findings: findings.get(event.observation_id) ?? [], connector: sources.get(source) ?? eventLabel(event.connector.connector_type), mcp: data.mcp_decisions?.[event.observation_id] };
+    const row: EventRow = { event, oauth: data.oauth_states?.[event.observation_id], software: data.software_states?.[event.observation_id], findings: findings.get(event.observation_id) ?? [], connector: sources.get(source) ?? eventLabel(event.connector.connector_type), mcp: data.mcp_decisions?.[event.observation_id] };
     const nodes: AgentPath["nodes"] = [{ key: "organisation", kind: "organisation", label: "AI estate", hint: "Connected evidence" }];
     const cloud = Boolean(event.cloud?.provider) || event.kind === "kubernetes_resource";
     const saas = !cloud && (event.kind === "saas_capability" || Boolean(event.saas?.application_key));
     const surface = cloud ? "Cloud" : saas ? "SaaS" : "Corp IT";
     nodes.push({ key: surface, kind: "surface", label: surface, hint: cloud ? "Cloud resources & workloads" : saas ? "Business applications" : "People & endpoints" });
+    if (event.oauth) {
+      const oauth = event.oauth, evidence = oauth.evidence;
+      nodes.push({key:key(scope,oauth.application_key ?? undefined),kind:"oauth_application",label:oauth.application?.name ?? "OAuth application",hint:`${eventLabel(oauth.provider)} · ${eventLabel(row.oauth?.state ?? "unknown")} · candidate identification`});
+      if (evidence.type === "grant") {
+        nodes.push({key:key(scope,oauth.entity_key ?? undefined),kind:"oauth_grant",label:`${eventLabel(evidence.principal.kind)} consent`,hint:`${evidence.principal.identity?.email ?? evidence.principal.source_id} · ${evidence.permissions.join(", ")} · not request actor`,associated:true});
+      } else if (evidence.type === "sign_in") {
+        nodes.push({key:key(scope,evidence.principal.source_id),kind:"identity",label:evidence.principal.identity?.email ?? evidence.principal.source_id,hint:`${evidence.succeeded ? "Sign-in succeeded" : "Sign-in failed"} · authentication only`});
+      }
+      return {id:event.observation_id,row,identity,nodes};
+    }
     // Canonical IDs are resolved by the backend's time-bounded identity rules. IPs and hostnames
     // alone are display evidence, never keys for joining devices across connectors.
     const resolved = identity?.device.device_id && ["observed", "correlated"].includes(identity.device.status) ? identity.device.device_id : undefined;
@@ -136,7 +146,7 @@ export function searchAgentPaths(paths: AgentPath[], query: string) {
 export function flattenAgentTree(root: AgentNode): AgentNode[] { return [root, ...root.children.flatMap(flattenAgentTree)]; }
 export interface PositionedAgentNode { node: AgentNode; x: number; y: number; hidden: number }
 export function agentColumns(nodes: PositionedAgentNode[]) {
-  const labels: Record<AgentNodeKind, string> = { organisation: "ORGANISATION", surface: "PLATFORM", person: "PERSON", identity: "IDENTITY", device: "DEVICE", workload: "WORKLOAD", agent: "AGENT", software: "SOFTWARE", client: "CLIENT", process: "PROCESS", unknown: "AGENT", mcp: "MCP SERVER", tool: "MCP TOOL", destination: "DESTINATION" };
+  const labels: Record<AgentNodeKind, string> = { oauth_application: "OAUTH APPLICATION", oauth_grant: "OAUTH CONSENT", organisation: "ORGANISATION", surface: "PLATFORM", person: "PERSON", identity: "IDENTITY", device: "DEVICE", workload: "WORKLOAD", agent: "AGENT", software: "SOFTWARE", client: "CLIENT", process: "PROCESS", unknown: "AGENT", mcp: "MCP SERVER", tool: "MCP TOOL", destination: "DESTINATION" };
   const columns = new Map<number, Set<string>>();
   for (const { node, x } of nodes) {
     const column = columns.get(x) ?? new Set<string>();

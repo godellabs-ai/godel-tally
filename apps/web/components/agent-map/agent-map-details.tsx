@@ -1,4 +1,5 @@
 "use client";
+import { OAuthDetails } from "../oauth-details";
 import { useState } from "react";
 import Image from "next/image";
 import { ArrowUpRight, Bot, Laptop, Users } from "lucide-react";
@@ -33,7 +34,7 @@ function Body({ node, onEvent, onInvestigate }: { node: AgentNode; onEvent: (row
         return <article key={path.id} className="space-y-3 rounded-xl border border-border bg-card p-4">
           <div className="flex flex-wrap items-start justify-between gap-2"><div><p className="text-xs font-semibold">{row.connector}</p><p className="mt-1 text-[11px] text-muted-foreground">{eventActivity(row)} · {formatDateTime(e.observed_at)}</p></div><EventStatusBadge status={eventStatus(row)}/></div>
           {isConfiguration(path) ? <p className="rounded-md bg-muted/60 p-2 text-xs text-muted-foreground">Configuration or discovery evidence. This event does not prove a person used the agent.</p> : null}
-          <dl className="grid grid-cols-[105px_minmax(0,1fr)] gap-x-3 gap-y-2 text-xs">
+          {!e.oauth ? <dl className="grid grid-cols-[105px_minmax(0,1fr)] gap-x-3 gap-y-2 text-xs">
             <Field label={sourceIdentity?.role ?? "Source identity"} value={sourceIdentity?.label ?? "Not reported"}/>
             <Field label="Source principal" value={e.actor?.identity?.source_subject !== sourceIdentity?.label ? e.actor?.identity?.source_subject : undefined}/>
             <Field label="Identity authority" value={e.actor?.identity?.authority ? eventLabel(e.actor.identity.authority) : undefined}/>
@@ -44,14 +45,15 @@ function Body({ node, onEvent, onInvestigate }: { node: AgentNode; onEvent: (row
             <Field label="Process" value={process ?? "Not reported"}/><Field label="Process evidence" value={e.process?.executable ? "Observed by source" : process ? "Correlated by native process identity" : undefined}/><Field label="Client hint" value={e.actor?.request_client?.name}/>
             <Field label="MCP server" value={e.mcp?.server_name}/><Field label="MCP tool" value={e.mcp?.tool_name}/><Field label="MCP evidence" value={e.mcp ? mcpEvidenceLabel(e.mcp.evidence) : undefined}/>
             <Field label="Destination" value={eventDestination(e) ?? "Not reported"}/><Field label={isConfiguration(path) ? "Configured model" : "Reported model"} value={e.service?.declared_model_id ?? "Not reported"}/>
-          </dl>
+          </dl> : null}
+          {e.oauth ? <OAuthDetails evidence={e.oauth} context={row.oauth}/> : null}
           <DirectoryEvidence directory={identity?.directory}/>
           <ResourceIdentityEvidence resource={identity?.resource}/>
-          {identity ? <div className="space-y-2 rounded-lg border border-border/70 p-3 text-xs"><p className="font-semibold">Device correlation · {eventLabel(identity.device.status)}</p><p className="leading-relaxed text-muted-foreground">{identity.device.reason}</p>
+          {identity && !e.oauth ? <div className="space-y-2 rounded-lg border border-border/70 p-3 text-xs"><p className="font-semibold">Device correlation · {eventLabel(identity.device.status)}</p><p className="leading-relaxed text-muted-foreground">{identity.device.reason}</p>
             {identity.related_users.length ? <div><p className="mb-2 font-semibold">Related users from device evidence</p>{identity.related_users.map(user => <div key={`${user.connector_instance_id}:${user.user_id}:${user.role}`} className="mb-2 border-l-2 border-primary/30 pl-2"><p className="break-words">{identityLabel(user.identity) ?? "User identity not reported"}</p><p className="text-muted-foreground">{eventLabel(user.role)} · candidate association</p><p className="mt-1 text-[10px] text-muted-foreground">Valid from {formatDateTime(user.valid_from)}{user.valid_until ? ` until ${formatDateTime(user.valid_until)}` : ""}</p><DirectoryEvidence directory={user.directory}/><details className="mt-1 text-muted-foreground"><summary className="cursor-pointer text-[10px]">Source reference</summary><p className="mt-1 break-all text-[10px]">Connector {user.connector_instance_id}<br/>Observation {user.observation_id}</p></details></div>)}</div> : null}
             <details><summary className="cursor-pointer text-[10px] text-muted-foreground">Correlation references</summary><p className="mt-1 break-all text-[10px] text-muted-foreground">Rule: {identity.device.rule}<br/>Device: {identity.device.device_id ?? "Unresolved"}<br/>{identity.device.evidence.join(", ") || "No matching identity evidence"}</p></details>
           </div> : null}
-          <div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={() => onEvent(row)}>Event details<ArrowUpRight className="size-3"/></Button><Button size="sm" variant="ghost" onClick={() => onInvestigate(e.observation_id)}>Show in findings</Button></div>
+          <div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={() => onEvent(row)}>Event details<ArrowUpRight className="size-3"/></Button>{!e.oauth ? <Button size="sm" variant="ghost" onClick={() => onInvestigate(e.observation_id)}>Show in findings</Button> : null}</div>
           <p className="break-all font-mono text-[10px] text-muted-foreground">Event {e.observation_id}</p>
         </article>;
       })}

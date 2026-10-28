@@ -48,6 +48,16 @@ fn retained_ai(
 ) -> Result<Vec<Observation>, ApiError> {
     let mut retained = Vec::new();
     for observation in observations {
+        if observation
+            .oauth
+            .as_ref()
+            .is_some_and(|oauth| !oauth.valid_for(observation))
+        {
+            return Err(ApiError::new(
+                StatusCode::BAD_REQUEST,
+                "invalid_oauth_evidence",
+            ));
+        }
         let mut enriched = observation.clone();
         tally_connectors::mcp::enrich(&mut enriched);
         let observation = &enriched;
@@ -56,6 +66,7 @@ fn retained_ai(
             && observation.agent.key.is_none()
             && observation.mcp.is_none()
             && observation.software.is_none()
+            && observation.oauth.is_none()
         {
             continue;
         }
@@ -95,6 +106,7 @@ fn retained_ai(
             && !observation.service.ai_request
             && observation.mcp.is_none()
             && observation.software.is_none()
+            && observation.oauth.is_none()
         {
             continue;
         }
@@ -281,6 +293,7 @@ pub(super) async fn inventory(
     let review_rows = estate_reviews(&state, &records).await?;
     let mcp_rules = crate::mcp::rules(&state).await?;
     let software_contexts = software_inventory_contexts(&state, &records).await?;
+    let oauth_contexts = oauth_inventory_contexts(&state, &records).await?;
     let records = records
         .into_iter()
         .map(|mut record| {
@@ -363,7 +376,13 @@ pub(super) async fn inventory(
             if let Some(context) = software_context {
                 record.detail.state = Some(context.state.clone());
             }
+            let oauth_context = oauth_contexts.get(&record.id);
+            if let Some(context) = oauth_context {
+                record.detail.state = Some(context.state.clone());
+                sanctioned = None;
+            }
             let mut value = serde_json::to_value(record).map_err(ApiError::dependency)?;
+            value["oauth_context"] = serde_json::json!(oauth_context);
             value["software_context"] = serde_json::json!(software_context);
             value["sanctioned"] = serde_json::json!(sanctioned);
             value["flagged"] = serde_json::json!(review.is_some_and(|r| r.1));
@@ -648,6 +667,51 @@ pub(super) async fn activity_records(
     Ok(Json(
         serde_json::json!({"days":query.days,"since":since,"until":until,"summary":summary,"scope":"Retained AI records mentioning these loaded entities or relationships. Each observation is counted once even when it mentions several selected records. Configured inventory is not execution. Bytes require source measurements; independent sources may observe the same traffic."}),
     ))
+}
+
+async fn oauth_inventory_contexts(
+    state: &AppState,
+    records: &[tally_observation_buffer::estate::EstateRecord],
+) -> Result<
+    std::collections::BTreeMap<uuid::Uuid, tally_store_postgres::oauth::OAuthContext>,
+    ApiError,
+> {
+    let mut contexts = std::collections::BTreeMap::new();
+    let as_of = Utc::now();
+    let installation = state
+        .postgres
+        .get_or_create_installation_identity()
+        .await
+        .map_err(ApiError::dependency)?
+        .installation_id;
+    for chunk in records.chunks(8) {
+        let mut tasks = tokio::task::JoinSet::new();
+        for record in chunk
+            .iter()
+            .filter(|r| r.record_type == "node" && r.detail.oauth.is_some())
+        {
+            let store = state.postgres.clone();
+            let record = record.clone();
+            tasks.spawn(async move {
+                let context = store
+                    .oauth_context(
+                        installation,
+                        record.detail.connector_id,
+                        record.detail.oauth.as_ref().expect("filtered OAuth record"),
+                        as_of,
+                    )
+                    .await?;
+                Ok::<_, tally_store_postgres::PostgresStoreError>((record.id, context))
+            });
+        }
+        while let Some(result) = tasks.join_next().await {
+            let (id, context) = result
+                .map_err(ApiError::dependency)?
+                .map_err(ApiError::dependency)?;
+            contexts.insert(id, context);
+        }
+    }
+    Ok(contexts)
 }
 
 #[cfg(test)]
