@@ -4396,6 +4396,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.0",
+ "sqlx",
  "subtle",
  "tally-api",
  "tally-config",
@@ -4445,6 +4446,7 @@ name = "tally-core"
 version = "0.1.6"
 dependencies = [
  "chrono",
+ "hex",
  "schemars",
  "serde",
  "serde_json",

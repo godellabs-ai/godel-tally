@@ -2960,11 +2960,17 @@ async fn connectors(
         .oauth_coverage(installation.installation_id)
         .await
         .map_err(ApiError::dependency)?;
+    let oauth_runs = state
+        .postgres
+        .oauth_runs(installation.installation_id)
+        .await
+        .map_err(ApiError::dependency)?;
     Ok(Json(ConnectorStatesResponse {
         items,
         jobs,
         software_coverage,
         oauth_coverage,
+        oauth_runs,
     }))
 }
 
@@ -8905,6 +8911,7 @@ pub struct ConnectorStatesResponse {
     pub jobs: Vec<ConnectorJobResponse>,
     pub software_coverage: Vec<tally_store_postgres::software::SoftwareCoverage>,
     pub oauth_coverage: Vec<tally_store_postgres::oauth::OAuthCoverage>,
+    pub oauth_runs: Vec<tally_store_postgres::oauth::OAuthRunView>,
 }
 
 #[derive(Debug, Clone, Deserialize, ToSchema)]

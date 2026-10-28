@@ -33,7 +33,7 @@ export function agentPaths(data: Pick<EventStreamResponse, "items" | "findings" 
   const findings = new Map<string, EventRow["findings"]>();
   for (const finding of data.findings) findings.set(finding.observation_id, [...(findings.get(finding.observation_id) ?? []), finding]);
   const sources = new Map(data.sources.map(source => [source.connector_id, source.label]));
-  return [...new Map(data.items.map(event => [event.observation_id, event])).values()].filter(event => event.kind !== "connector_health" && event.kind !== "device_inventory" && event.oauth?.evidence.type !== "snapshot").map(event => {
+  return [...new Map(data.items.map(event => [event.observation_id, event])).values()].filter(event => event.kind !== "connector_health" && event.kind !== "device_inventory" && !["snapshot", "snapshot_page", "collection_progress"].includes(event.oauth?.evidence.type ?? "")).map(event => {
     const source = event.connector.instance_id;
     const scope = key(source, event.saas?.tenant_key, event.cloud?.account_key);
     const identity = data.identities?.[event.observation_id];

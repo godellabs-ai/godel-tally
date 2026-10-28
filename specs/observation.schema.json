@@ -1115,6 +1115,8 @@
     "OAuthDataset": {
       "type": "string",
       "enum": [
+        "collection_progress",
+        "principal_traversal",
         "application_registrations",
         "service_principals",
         "client_applications",
@@ -1332,6 +1334,115 @@
             "examined",
             "signature_version"
           ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "digest": {
+              "type": "string"
+            },
+            "final_page": {
+              "type": "boolean"
+            },
+            "page_number": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "previous_digest": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "run_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "scope_role": {
+              "$ref": "#/$defs/OAuthScopeRole"
+            },
+            "snapshot": {
+              "$ref": "#/$defs/OAuthSnapshot"
+            },
+            "source_page_key": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "snapshot_page"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "run_id",
+            "scope_role",
+            "page_number",
+            "source_page_key",
+            "digest",
+            "final_page",
+            "snapshot"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "completed_traversals": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/OAuthScopeTraversal"
+              }
+            },
+            "digest": {
+              "type": "string"
+            },
+            "placeholder_scopes": {
+              "description": "HMAC scope keys of provider-defined coverage placeholders, never principal IDs.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "previous_digest": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "run_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "scope_pages": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "sequence": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "status": {
+              "$ref": "#/$defs/OAuthRunStatus"
+            },
+            "type": {
+              "type": "string",
+              "const": "collection_progress"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "run_id",
+            "sequence",
+            "digest",
+            "status",
+            "scope_pages",
+            "placeholder_scopes",
+            "completed_traversals"
+          ]
         }
       ]
     },
@@ -1370,6 +1481,14 @@
             "string",
             "null"
           ]
+        },
+        "collection_run_id": {
+          "description": "Absent only in retained observations produced before paged collection.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
         },
         "dataset": {
           "$ref": "#/$defs/OAuthDataset"
@@ -1462,6 +1581,85 @@
       "enum": [
         "active",
         "revoked"
+      ]
+    },
+    "OAuthRunStatus": {
+      "type": "string",
+      "enum": [
+        "running",
+        "complete",
+        "incomplete",
+        "cancelled"
+      ]
+    },
+    "OAuthScopeRole": {
+      "type": "string",
+      "enum": [
+        "tenant",
+        "application",
+        "principal",
+        "placeholder"
+      ]
+    },
+    "OAuthScopeTraversal": {
+      "description": "A completed source traversal may retire only the specified class of absent scopes.\nThis is not inferred from a successful child/grant page.",
+      "type": "object",
+      "properties": {
+        "dataset": {
+          "$ref": "#/$defs/OAuthDataset"
+        },
+        "scope_role": {
+          "$ref": "#/$defs/OAuthScopeRole"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "dataset",
+        "scope_role"
+      ]
+    },
+    "OAuthSnapshot": {
+      "type": "object",
+      "properties": {
+        "entity_keys": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "examined": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "signature_version": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/OAuthCollectionStatus"
+        },
+        "window_end": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "window_start": {
+          "description": "Sign-in completeness is bounded by this source-time interval, not an inventory claim.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "entity_keys",
+        "examined",
+        "signature_version"
       ]
     },
     "ObservationKind": {

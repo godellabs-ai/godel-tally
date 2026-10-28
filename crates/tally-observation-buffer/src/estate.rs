@@ -125,7 +125,10 @@ pub fn project(observation: &Observation) -> Vec<EstateRecord> {
                         None,
                     );
                 }
-                tally_core::OAuthEvidence::SignIn(_) | tally_core::OAuthEvidence::Snapshot(_) => (),
+                tally_core::OAuthEvidence::SignIn(_)
+                | tally_core::OAuthEvidence::Snapshot(_)
+                | tally_core::OAuthEvidence::SnapshotPage(_)
+                | tally_core::OAuthEvidence::CollectionProgress(_) => (),
             }
         }
         return graph.records;

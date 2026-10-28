@@ -6,8 +6,8 @@ and map. It installs nothing on employee devices. Gate remains an embedding cons
 
 ## Evidence contract
 
-Schema `1.0.0-alpha.6` adds optional `oauth` evidence. Application inventory, grants,
-sign-ins, and dataset snapshots are distinct typed variants. A grant identifies its
+Schema `1.0.0-alpha.10` carries optional `oauth` evidence. Application inventory, grants,
+sign-ins, snapshot pages, and collection progress are distinct typed variants. A grant identifies its
 subject (user, service principal, or tenant-wide consent); that subject is never
 copied into a request actor. A sign-in has its own source principal and outcome, but
 neither a successful nor failed sign-in proves AI inference. These records do not
@@ -29,8 +29,8 @@ configuration, token values and credentials are discarded before admission.
 
 ## Completeness and lifecycle
 
-Migration 21 stores snapshots independently by installation, connector, provider/
-tenant/dataset scope and source time. Each dataset reports `complete`, `access_denied`,
+Migrations 21–22 store snapshots independently by installation, connector, provider/
+tenant/dataset scope and source time. Each scope reports `collecting`, `complete`, `access_denied`,
 `incomplete`, `not_collected`, or `unsupported`. Complete empty collections establish
 absence. Failed reads preserve the last complete membership and do not refresh it.
 Evidence older than seven days is stale. Absence is “no longer reported”; only an
@@ -38,7 +38,7 @@ explicit revocation field establishes revocation.
 
 Application-scoped grants also depend on the parent's complete membership. Removed
 applications cannot leave old grants active. Disabled/deleted sources are explicit.
-Same-time conflicting snapshots fail; deterministic IDs and receipts support replay.
+Conflicting page/run manifests and same-time snapshots fail; deterministic IDs and receipts support replay.
 Membership is published after observation admission. Failed log writes
 cannot retire existing grants. Retention preserves the latest attempt and latest
 complete membership. Typed estate metadata survives log TTL; source/data deletion
@@ -48,6 +48,60 @@ including complete-empty collections.
 Sign-in snapshots describe a bounded source-time window, not current inventory.
 Historical sign-in outcomes remain historical facts even after they leave a later
 query window. Source state and collection coverage accompany them separately.
+
+## Paged collection and recovery
+
+The only connector import contract is `PagedCollection`. It contains provider,
+tenant, run UUID, fixed collection-start time, step sequence, previous step digest,
+run status, explicit completed traversals, and up to 32 `ScopePage` values. Each
+scope page contains its role (tenant/application/principal/placeholder), contiguous
+page number, hashed source-page identity, previous scope digest, final-page marker,
+and a bounded typed dataset. A small export can use `PagedCollection::single` to
+construct this same contract. The old unpaged JSON import shape is rejected.
+Retained older observations remain readable; their source meaning is preserved.
+
+The shared normalizer hashes exact record revisions and membership into a page
+manifest and binds those page digests into the step manifest. PostgreSQL checks
+sequence, provider/tenant/source isolation, repeated pages, immutable scope metadata,
+conflicting duplicate entities, membership and finalization in the existing identity
+transaction. The native API validates before writing immutable events and commits
+membership only after observation append succeeds. Staged records remain visible
+as collection evidence; incomplete scopes do not become current inventory.
+
+Indexed membership replaces growing arrays. A final complete page publishes the
+whole scope; an incomplete/denied page preserves the previous complete membership.
+A complete root traversal can mark absent application/principal scopes as no longer
+reported. It cannot claim revocation. Superseded `unqueried` placeholders disappear
+from current coverage, while real denied scopes remain visible. Removed empty
+scopes do not leave stale coverage warnings. Historical snapshots without recoverable
+provider/tenant provenance remain historical evidence; no hash is guessed.
+
+The existing leased job commits one step through the authenticated preview/import
+API, then schedules prompt continuation, including after an exact replay. One-shot
+OAuth jobs continue through the final page before pausing. One projected AI page is persisted in an
+outbox before submission, allowing exact replay after acquisition, HTTP failure or
+restart. Checkpoints are limited to 64 KiB and contain only a bounded AI app queue,
+source position and opaque pagination handles. Outbox pages are at most 16 MiB;
+credential/bearer-token values, raw responses and unrelated directory data are absent.
+Provider responses are limited to 16 MiB; pages contain at most 500 records, and the
+shared 10,000-observation admission limit still applies. Scope and run ceilings are
+100,000 pages and one million steps. Reaching a ceiling ends collection incompletely.
+
+Runs expire after 72 hours; acquisition older than 71 hours restarts. Pausing the
+existing connector schedule cancels its unfinished collection and clears pending
+acquisition; resuming starts a fresh run. A currently leased step must finish before
+the existing schedule API permits editing/pausing. Complete inventory survives.
+Retention removes expired staging payloads while preserving the latest attempt and
+last complete membership; source deletion and inventory reset include the new tables.
+A missing/deleted run checkpoint starts fresh acquisition instead of resuming
+a deleted manifest. New paged configuration can correlate only with activity at or after scope completion,
+so later-acquired metadata is not backdated to the collection's start. Sign-ins keep
+their own historical source timestamps.
+
+The current map's **Data freshness** panel reports run state, page/scope counts,
+examined/matching records, last attempt and last complete time. Evidence drawers
+show partial collection separately from presence. Collection-control records do not
+create map applications, actors, AI requests, models, sanctions or MCP invocations.
 
 ## Microsoft Entra
 
@@ -64,8 +118,7 @@ the default lookback is one day, configurable from five minutes to seven days.
 | App-only roles | `/servicePrincipals/{id}/appRoleAssignments` | `Application.Read.All` |
 | Optional user sign-ins | `/auditLogs/signIns`, bounded by time and client ID | `AuditLog.Read.All` and eligible tenant licensing |
 
-Each dataset has independent coverage. Role IDs resolve to source-provided role
-names when available; otherwise the authoritative role ID remains. Tenant consent
+Each dataset has independent coverage. App-role permissions retain the source-reported role ID; no tenant-wide role catalog is collected. Tenant consent
 has no invented human subject. Sign-in queries use supported filters; they do not
 request an unsupported `$select`. Service-principal sign-ins are explicitly
 unsupported by this connector. Agent ID/Agent 365 and national Graph clouds are
@@ -74,14 +127,13 @@ not claimed as supported.
 Acquisition permits only the fixed Microsoft login/Graph origins. Pagination must
 remain on the original origin and dataset path; loops and request/byte/row limits
 fail the dataset without publishing partial membership. Transient failures have
-bounded retries. Collection currently has a 1,000-request budget, 64 MiB per-dataset
-byte bound, 100,000 examined-row bound, 2,000-scope import bound, and the shared
-10,000-observation batch limit. Exceeding a bound is explicit incomplete/error
-coverage, never a successful partial scan.
+bounded retries. Each collection step reads a bounded vendor page and uses the shared
+paged admission contract above. Exceeding a bound produces incomplete coverage,
+never a successful partial scan.
 
 The scheduled source contract is `source_kind: entra_oauth`. Metadata import uses
 `adapter: entra_oauth`; the collector CLI spelling is `--adapter entra-oauth`.
-The normalized import format is defined by `tally_connectors::oauth::Collection`.
+The normalized import format is defined by `tally_connectors::oauth::PagedCollection`.
 It accepts bounded typed metadata, not arbitrary Graph response exports.
 
 Primary source contracts:
@@ -105,8 +157,8 @@ native deployment fed by the HTTP collector fixture. These are not live Microsof
 tenant tests; customer-tenant permission and license validation remains necessary.
 
 Google Workspace and Okta are described below. Active network scanning is deferred
-by user decision until the other work is complete. Passive telemetry and the TUI
-remain later increments in issue #6; code scanning remains after launch.
+by user decision until the other work is complete. P0 security telemetry is implemented; the TUI
+remains P1 in issue #6; code scanning remains after launch.
 
 Entra checkpoint validation on 28 October 2026: 548 Rust tests passed (32 ignored),
 strict workspace Clippy and formatting passed, generated schemas and registry
@@ -152,18 +204,21 @@ old evidence remains stale rather than inventing a removal. Directory failures d
 not publish empty user membership; they preserve prior grants. Grant absence is
 not proof of explicit revocation.
 
-This implementation supports at most 1,900 current plus previously known grant
-subjects per collection, 6,000 HTTP attempts including retries, 64 MiB per dataset,
-and the shared 10,000-observation batch limit. Larger tenants need a future paged
-job/checkpoint extension; exceeding these limits is explicit incomplete/error
-coverage, never a claim of a successful whole-tenant scan. Pagination cycles,
-malformed responses, wrong-user grants and foreign-customer users fail closed.
+The collector traverses up to one million users in bounded steps, with at most 500
+users transiently loaded and 25 users processed per step. The checkpoint contains
+an opaque page token, position and consistency digest, not a directory census.
+Google token listing has no pagination parameters: a bounded 16 MiB response is
+projected transiently and admitted in chunks of at most 500 AI grants. A changed
+response during continuation makes that scope incomplete. Client aggregation uses
+indexed PostgreSQL membership with keyset pages, not an in-memory tenant catalog.
+Pagination cycles, malformed responses, wrong-user grants and foreign-customer
+users fail closed. Vendor page tokens expire after three days; Tally restarts
+unfinished acquisition before that limit without retiring prior inventory.
 
 Source kind/import adapter: `google_workspace_oauth`; CLI adapter:
 `google-workspace-oauth`. Schema `1.0.0-alpha.7` adds the client aggregation dataset
 and allows an absent resource ID when the source does not report one. Existing
-Entra resource IDs remain required; old alpha.6 evidence remains readable. No
-additional PostgreSQL migration or host-directory change is required.
+Entra resource IDs remain required; old alpha.6 evidence remains readable. Paged collection uses migration 22; no host-directory change is required.
 
 Primary contracts: [users.list](https://developers.google.com/workspace/admin/directory/reference/rest/v1/users/list),
 [tokens.list](https://developers.google.com/workspace/admin/directory/reference/rest/v1/tokens/list),
@@ -224,10 +279,13 @@ Pagination follows only the original origin and exact dataset path, detects cycl
 and bounds bytes, rows, requests and retries. Each failed dataset discards its partial
 records and reports denied/incomplete coverage while preserving prior membership.
 Complete-empty results retire membership; removing an app retires its child evidence.
-The current atomic import supports up to 500 matched apps and 8,000 total retained
-grant/token metadata records, within the shared 2,000-scope/10,000-observation limits.
-Overflow is incomplete coverage, never a truncated complete snapshot. Larger snapshots
-need the previously tracked batching/checkpoint design before these bounds can increase.
+Applications are acquired 20 at a time; grants and tokens are then collected for
+that bounded app queue. The previous total limits of 500 AI apps and 8,000 metadata
+records are removed. App-grant listing has no documented pagination parameters;
+Tally splits a bounded response into 500-record admission pages and checks its
+digest when resuming. Application/token pagination follows same-origin, same-path
+Link headers. An omitted next link ends the vendor traversal; Tally cannot detect
+records the vendor itself fails to report. Raw responses never enter the outbox.
 
 Source kind/import adapter: `okta_oauth`; CLI adapter: `okta-oauth`.
 The existing map, events, coverage, source configuration and shared Gate inventory
@@ -238,6 +296,9 @@ Primary contracts: [Okta service app OAuth](https://developer.okta.com/docs/guid
 [Applications](https://developer.okta.com/docs/api/openapi/okta-management/management/tags/application/),
 [Application grants](https://developer.okta.com/docs/api/openapi/okta-management/management/tags/applicationgrants/),
 [Application tokens](https://developer.okta.com/docs/api/openapi/okta-management/management/tags/applicationtokens/).
+The official SDK's [application-grant listing](https://github.com/okta/okta-sdk-python/blob/master/okta/api/application_grants_api.py)
+has no `after` or `limit` parameters; its [application-token listing](https://github.com/okta/okta-sdk-python/blob/master/okta/api/application_tokens_api.py)
+does. The collector and scale fixtures preserve that distinction.
 Automated fixtures do not validate a live customer's Okta scopes or resource roles.
 
 Okta validation on 28 October 2026: `make check` passed with 566 Rust tests
@@ -253,3 +314,49 @@ absent client IDs and distinct token subjects. The final preview redeployment wa
 allowlist is restricted to the exact deliberately public RSA test key. See
 `gate-embedding.md` for independent consumer checks. Live customer permissions,
 licenses and Okta resource roles remain unverified without authorized tenants.
+
+## P0-E acceptance, 28 October 2026
+
+The final workspace run passed 572 Rust tests with 73 explicitly ignored tests;
+integration tests requiring databases, HTTP fixtures or a deployed API were run
+separately as listed below. `make check` passed formatting, strict all-feature
+Clippy, schema/registry validation, 65 UI tests, lint, types and the production
+build. A final workspace test/Clippy run and schema/type checks also passed after
+the one-shot scheduling and deleted-run recovery changes. Lint retained the two
+existing image warnings. History and working-tree secret scans passed.
+
+- Twelve collector HTTP/PostgreSQL tests passed. Scale cases include 2,001 Google
+  users, 8,101 grants for one Google user, 8,101 Google client aggregates, 501 Okta
+  AI apps and 8,101 Okta grants returned in one non-paginated response. Each admitted
+  step is replayed against PostgreSQL, with serialized checkpoints between steps.
+- Three paged-store integration tests passed, including 1,001 applications across
+  pages, conflicting/repeated manifests, incomplete-scope preservation, disappeared
+  scopes, placeholder retirement, expiry, cancellation, retention, deleted-run
+  recovery and one-shot continuation after exact replay.
+- Five OAuth API/PostgreSQL/ClickHouse tests passed: all three provider lifecycles,
+  populated migration 20 → 21 → 22, and paged admission/finalization. Invalid pages
+  cannot enter the immutable event log, failed appends do not publish membership,
+  and later acquisition cannot backdate configuration correlation.
+- The shared identity and process PostgreSQL tests passed, covering NAT/shared IP,
+  reused DHCP addresses, overlapping networks, host aliases, multiple users,
+  source/time isolation, replay and deletion. The sample-workspace round trip also
+  passed on fresh PostgreSQL and ClickHouse databases.
+- Four native HTTPS intake tests passed for Entra, Google, Okta and multi-step
+  outbox recovery. Five public-browser tests passed across actual native imports
+  and explicit API fixtures, including collection progress and partial evidence.
+  The fixture tests authenticate against the native preview before intercepting
+  their dataset responses; a fake browser cookie alone is not accepted.
+
+Reproduction entry points are `cargo test --workspace --all-features`,
+`cargo test -p tally-collector --lib -- --ignored --test-threads=1 oauth`,
+`cargo test -p tally-store-postgres --test oauth_pages -- --ignored --test-threads=1`
+and the OAuth API tests in `crates/tally-api/src/oauth_tests.rs`. Set the documented
+test environment variables in those files to disposable databases and an authorized
+native API. Browser specs in `apps/web/tests/e2e` are `oauth.spec.ts`,
+`oauth-live.spec.ts`, `google-oauth-live.spec.ts` and `okta-oauth-live.spec.ts`. Here, “live” means
+the running native Tally service fed by HTTP fixtures, not a vendor-live tenant.
+
+Gate embedding checks are recorded in `gate-embedding.md`. No live vendor tenant,
+full Gate SSO, deployment image or active network scanner was tested. P0-A/B/C/E
+are implemented; active network P0-D remains deferred, TUI/additional connectors
+remain P1, and code scanning remains after launch.

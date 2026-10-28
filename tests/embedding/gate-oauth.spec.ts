@@ -21,7 +21,7 @@ test("Gate displays Tally OAuth consent without sanctions or invented runtime us
   await page.route("**/api/v1/**", route => {
     const path = new URL(route.request().url()).pathname;
     const json = path === "/api/v1/registration" ? { registered: true }
-      : path === "/api/v1/tally/estate-map" ? { records: [consent,native,metadata].map(record=>({...record,oauth_context:{state:record.id === "token" ? "token_expired" : state,collection_status:"access_denied",last_attempt:at,last_complete:at,as_of:at}})), next_cursor: null, coverage: { scope: "OAuth inventory", limits: [] } }
+      : path === "/api/v1/tally/estate-map" ? { records: [consent,native,metadata].map(record=>({...record,oauth_context:{state:record.id === "token" ? "token_expired" : state,collection_status:"access_denied",last_attempt:at,last_complete:at,as_of:at,pages:2,examined:1000,matched:830}})), next_cursor: null, coverage: { scope: "OAuth inventory", limits: [] } }
       : path === "/api/v1/events/flow" ? { paths: [], events: 0, verdicts: [], truncated: false }
       : path === "/api/v1/inventory" ? { agents: [], mcp_servers: [], repos: [], providers: [] }
       : path === "/api/v1/agent-registry" || path === "/api/v1/tally/registry/providers" ? []
@@ -48,6 +48,8 @@ test("Gate displays Tally OAuth consent without sanctions or invented runtime us
   await expect(drawer).toContainText("owner@example.test");
   await expect(drawer).toContainText("2026-10-28.1");
   await expect(drawer).toContainText("Files.Read");
+  await expect(drawer).toContainText("Pages collected");
+  await expect(drawer).toContainText("1000");
   await expect(drawer).toContainText("Not reported");
   await expect(drawer.getByRole("button", { name: /^(Sanction|Unsanction|Use source policy)$/ })).toHaveCount(0);
   await page.keyboard.press("Escape");

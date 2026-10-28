@@ -48,3 +48,4 @@ tower.workspace = true
 workspace = true
 
 [dev-dependencies]
+sqlx.workspace = true

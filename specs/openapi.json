@@ -3335,7 +3335,8 @@
           "items",
           "jobs",
           "software_coverage",
-          "oauth_coverage"
+          "oauth_coverage",
+          "oauth_runs"
         ],
         "properties": {
           "items": {
@@ -3354,6 +3355,12 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/OAuthCoverage"
+            }
+          },
+          "oauth_runs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OAuthRunView"
             }
           },
           "software_coverage": {
@@ -5217,6 +5224,60 @@
         },
         "additionalProperties": false
       },
+      "OAuthCollectionProgress": {
+        "type": "object",
+        "required": [
+          "run_id",
+          "sequence",
+          "digest",
+          "status",
+          "scope_pages",
+          "placeholder_scopes",
+          "completed_traversals"
+        ],
+        "properties": {
+          "completed_traversals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OAuthScopeTraversal"
+            }
+          },
+          "digest": {
+            "type": "string"
+          },
+          "placeholder_scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "HMAC scope keys of provider-defined coverage placeholders, never principal IDs."
+          },
+          "previous_digest": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "run_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "scope_pages": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "sequence": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "status": {
+            "$ref": "#/components/schemas/OAuthRunStatus"
+          }
+        },
+        "additionalProperties": false
+      },
       "OAuthCollectionStatus": {
         "type": "string",
         "enum": [
@@ -5232,6 +5293,9 @@
         "required": [
           "state",
           "collection_status",
+          "pages",
+          "examined",
+          "matched",
           "as_of"
         ],
         "properties": {
@@ -5241,6 +5305,10 @@
           },
           "collection_status": {
             "type": "string"
+          },
+          "examined": {
+            "type": "integer",
+            "format": "int64"
           },
           "last_attempt": {
             "type": [
@@ -5256,7 +5324,28 @@
             ],
             "format": "date-time"
           },
+          "matched": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "pages": {
+            "type": "integer",
+            "format": "int64"
+          },
           "parent_state": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "run_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "scope_role": {
             "type": [
               "string",
               "null"
@@ -5288,6 +5377,8 @@
           "dataset",
           "scopes",
           "complete",
+          "collecting",
+          "pages",
           "access_denied",
           "incomplete",
           "not_collected",
@@ -5299,6 +5390,10 @@
         ],
         "properties": {
           "access_denied": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "collecting": {
             "type": "integer",
             "format": "int64"
           },
@@ -5340,6 +5435,10 @@
             "type": "integer",
             "format": "int64"
           },
+          "pages": {
+            "type": "integer",
+            "format": "int64"
+          },
           "scopes": {
             "type": "integer",
             "format": "int64"
@@ -5357,6 +5456,8 @@
       "OAuthDataset": {
         "type": "string",
         "enum": [
+          "collection_progress",
+          "principal_traversal",
           "application_registrations",
           "service_principals",
           "client_applications",
@@ -5468,6 +5569,48 @@
                 }
               }
             ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/OAuthSnapshotPage"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "type"
+                ],
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "snapshot_page"
+                    ]
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/OAuthCollectionProgress"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "type"
+                ],
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "collection_progress"
+                    ]
+                  }
+                }
+              }
+            ]
           }
         ]
       },
@@ -5561,6 +5704,14 @@
             ],
             "description": "Installation-HMAC provider/tenant/client ID, or separately namespaced native app ID.\nNever derived from a name or domain."
           },
+          "collection_run_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Absent only in retained observations produced before paged collection."
+          },
           "dataset": {
             "$ref": "#/components/schemas/OAuthDataset"
           },
@@ -5647,6 +5798,106 @@
           "revoked"
         ]
       },
+      "OAuthRunStatus": {
+        "type": "string",
+        "enum": [
+          "running",
+          "complete",
+          "incomplete",
+          "cancelled"
+        ]
+      },
+      "OAuthRunView": {
+        "type": "object",
+        "required": [
+          "connector_instance_id",
+          "run_id",
+          "provider",
+          "status",
+          "started_at",
+          "updated_at",
+          "pages",
+          "scopes",
+          "complete_scopes",
+          "failed_scopes",
+          "examined",
+          "matched"
+        ],
+        "properties": {
+          "complete_scopes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "connector_instance_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "examined": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "failed_scopes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "matched": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "pages": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "run_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "scopes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "status": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "OAuthScopeRole": {
+        "type": "string",
+        "enum": [
+          "tenant",
+          "application",
+          "principal",
+          "placeholder"
+        ]
+      },
+      "OAuthScopeTraversal": {
+        "type": "object",
+        "description": "A completed source traversal may retire only the specified class of absent scopes.\nThis is not inferred from a successful child/grant page.",
+        "required": [
+          "dataset",
+          "scope_role"
+        ],
+        "properties": {
+          "dataset": {
+            "$ref": "#/components/schemas/OAuthDataset"
+          },
+          "scope_role": {
+            "$ref": "#/components/schemas/OAuthScopeRole"
+          }
+        },
+        "additionalProperties": false
+      },
       "OAuthSignIn": {
         "type": "object",
         "required": [
@@ -5721,6 +5972,51 @@
             ],
             "format": "date-time",
             "description": "Sign-in completeness is bounded by this source-time interval, not an inventory claim."
+          }
+        },
+        "additionalProperties": false
+      },
+      "OAuthSnapshotPage": {
+        "type": "object",
+        "required": [
+          "run_id",
+          "scope_role",
+          "page_number",
+          "source_page_key",
+          "digest",
+          "final_page",
+          "snapshot"
+        ],
+        "properties": {
+          "digest": {
+            "type": "string"
+          },
+          "final_page": {
+            "type": "boolean"
+          },
+          "page_number": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "previous_digest": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "run_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "scope_role": {
+            "$ref": "#/components/schemas/OAuthScopeRole"
+          },
+          "snapshot": {
+            "$ref": "#/components/schemas/OAuthSnapshot"
+          },
+          "source_page_key": {
+            "type": "string"
           }
         },
         "additionalProperties": false

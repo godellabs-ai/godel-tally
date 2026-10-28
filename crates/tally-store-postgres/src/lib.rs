@@ -164,7 +164,7 @@ const GOVERNANCE_FINDINGS_SQL: &str = r"
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations/postgres");
 
 /// Latest `PostgreSQL` schema version understood by this Tally binary.
-pub const POSTGRES_MIGRATION_HEAD: i64 = 21;
+pub const POSTGRES_MIGRATION_HEAD: i64 = 22;
 
 const RELATIONSHIP_JSON_SELECT: &str = r"
     SELECT jsonb_build_object(
@@ -1950,6 +1950,8 @@ impl PostgresStore {
             "DELETE FROM inventory_sync_status WHERE installation_id=$1",
             "DELETE FROM software_inventory_snapshots WHERE installation_id=$1",
             "DELETE FROM oauth_inventory_snapshots WHERE installation_id=$1",
+            "DELETE FROM oauth_collection_runs WHERE installation_id=$1",
+            "DELETE FROM oauth_collection_outbox WHERE installation_id=$1",
             "DELETE FROM identity_source_snapshots WHERE installation_id=$1",
             "DELETE FROM inventory_presence_events WHERE installation_id=$1",
             "DELETE FROM identity_links WHERE installation_id=$1",
@@ -2216,6 +2218,26 @@ impl PostgresStore {
         .await?;
         sqlx::query("INSERT INTO identity_replay_jobs(installation_id) SELECT installation_id FROM connector_states WHERE connector_instance_id=$1 ON CONFLICT(installation_id) DO UPDATE SET requested_generation=identity_replay_jobs.requested_generation+1,updated_at=now()")
             .bind(job.connector_instance_id).execute(&mut *transaction).await?;
+        if job.status == ConnectorJobStatus::Paused
+            && job
+                .config_refs
+                .get("kind")
+                .and_then(serde_json::Value::as_str)
+                == Some("oauth_inventory_v1")
+        {
+            sqlx::query("UPDATE oauth_collection_runs SET status='cancelled',updated_at=$2 WHERE connector_instance_id=$1 AND status='running'")
+                .bind(job.connector_instance_id).bind(job.updated_at).execute(&mut *transaction).await?;
+            sqlx::query("DELETE FROM oauth_collection_outbox WHERE connector_instance_id=$1")
+                .bind(job.connector_instance_id)
+                .execute(&mut *transaction)
+                .await?;
+            sqlx::query(
+                "UPDATE connector_states SET cursor_value='' WHERE connector_instance_id=$1",
+            )
+            .bind(job.connector_instance_id)
+            .execute(&mut *transaction)
+            .await?;
+        }
         transaction.commit().await?;
         Ok(job_id)
     }
@@ -2361,9 +2383,9 @@ impl PostgresStore {
             return Err(PostgresStoreError::UnsafeConnectorJob);
         }
         let mut transaction = self.pool.begin().await?;
-        let current = sqlx::query_as::<_, (String, Option<i64>, i64)>(
+        let current = sqlx::query_as::<_, (String, Option<i64>, i64, Option<String>)>(
             r"
-            SELECT mode, schedule_seconds, consecutive_failures
+            SELECT mode, schedule_seconds, consecutive_failures, config_refs->>'kind'
             FROM connector_jobs
             WHERE job_id = $1 AND lease_owner = $2
             FOR UPDATE
@@ -2374,7 +2396,7 @@ impl PostgresStore {
         .fetch_optional(&mut *transaction)
         .await?
         .ok_or(PostgresStoreError::ConnectorJobLeaseLost)?;
-        let (status, mut next_run_at, consecutive_failures) = connector_job_next_state(
+        let (mut status, mut next_run_at, consecutive_failures) = connector_job_next_state(
             &current.0,
             current.1,
             current.2,
@@ -2382,10 +2404,19 @@ impl PostgresStore {
             completion.finished_at,
         )?;
         if completion.catch_up
-            && completion.outcome == ConnectorRunStatus::Completed
-            && let Some(next) = next_run_at.as_mut()
+            && matches!(
+                completion.outcome,
+                ConnectorRunStatus::Completed | ConnectorRunStatus::Duplicate
+            )
         {
-            *next = (*next).min(completion.finished_at + chrono::Duration::seconds(15));
+            let continuation = completion.finished_at + chrono::Duration::seconds(15);
+            if current.0 == "one_shot" && current.3.as_deref() == Some("oauth_inventory_v1") {
+                // One OAuth run spans pages; its job pauses only after the final step.
+                status = "enabled";
+                next_run_at = Some(continuation);
+            } else if let Some(next) = next_run_at.as_mut() {
+                *next = (*next).min(continuation);
+            }
         }
         let outcome = enum_string(completion.outcome, "failed")?;
         let value = sqlx::query_scalar::<_, serde_json::Value>(
@@ -6544,6 +6575,11 @@ impl PostgresStore {
             sqlx::query("DELETE FROM inventory_sync_status WHERE installation_id=$1 AND ($2::boolean OR completed_at<$3)").bind(installation).bind(before.is_none()).bind(cutoff).execute(&mut *transaction).await?;
             sqlx::query("DELETE FROM software_inventory_snapshots WHERE installation_id=$1 AND ($2::boolean OR observed_at<$3)").bind(installation).bind(before.is_none()).bind(cutoff).execute(&mut *transaction).await?;
             sqlx::query("DELETE FROM oauth_inventory_snapshots WHERE installation_id=$1 AND ($2::boolean OR observed_at<$3)").bind(installation).bind(before.is_none()).bind(cutoff).execute(&mut *transaction).await?;
+            sqlx::query("DELETE FROM oauth_collection_runs WHERE installation_id=$1 AND ($2::boolean OR observed_at<$3)").bind(installation).bind(before.is_none()).bind(cutoff).execute(&mut *transaction).await?;
+            sqlx::query("DELETE FROM oauth_collection_outbox WHERE installation_id=$1")
+                .bind(installation)
+                .execute(&mut *transaction)
+                .await?;
             sqlx::query("DELETE FROM identity_enrichments WHERE installation_id=$1")
                 .bind(installation)
                 .execute(&mut *transaction)
@@ -8215,7 +8251,7 @@ pub struct ConnectorJobCompletion {
     pub outcome: ConnectorRunStatus,
     pub error_code: Option<String>,
     pub finished_at: DateTime<Utc>,
-    /// A bounded source window was committed but the source cursor still trails the settled end.
+    /// A committed/replayed page or time window has durable continuation work.
     pub catch_up: bool,
 }
 

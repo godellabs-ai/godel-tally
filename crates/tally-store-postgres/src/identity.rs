@@ -186,6 +186,22 @@ impl PostgresStore {
         let history = Utc::now() - chrono::Duration::days(i64::from(history_days.max(1)));
         let activity = Utc::now() - chrono::Duration::days(i64::from(activity_days.max(1)));
         let mut tx = self.pool.begin().await?;
+        // Expired attempts remain visible until superseded; their page/outbox data is bounded by retention.
+        sqlx::query(
+            "DELETE FROM oauth_collection_outbox WHERE installation_id=$1 AND expires_at<now()",
+        )
+        .bind(installation)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query("DELETE FROM oauth_collection_runs r WHERE r.installation_id=$1 AND r.expires_at<$2 AND NOT EXISTS(SELECT 1 FROM oauth_snapshot_scopes s WHERE s.installation_id=r.installation_id AND s.connector_instance_id=r.connector_instance_id AND s.run_id=r.run_id AND s.status='collecting' AND NOT EXISTS(SELECT 1 FROM oauth_scope_attempts newer WHERE newer.installation_id=s.installation_id AND newer.connector_instance_id=s.connector_instance_id AND newer.scope_key=s.scope_key AND newer.observed_at>r.observed_at))")
+            .bind(installation).bind(history).execute(&mut *tx).await?;
+        // Preserve coverage for the latest abandoned attempt, but discard its expired page payloads.
+        sqlx::query("DELETE FROM oauth_snapshot_members p WHERE p.ctid IN(SELECT old.ctid FROM oauth_snapshot_members old JOIN oauth_collection_runs r USING(installation_id,connector_instance_id,run_id) WHERE r.installation_id=$1 AND r.expires_at<$2 LIMIT 5000)")
+            .bind(installation).bind(history).execute(&mut *tx).await?;
+        sqlx::query("DELETE FROM oauth_snapshot_pages p WHERE p.ctid IN(SELECT old.ctid FROM oauth_snapshot_pages old JOIN oauth_collection_runs r USING(installation_id,connector_instance_id,run_id) WHERE r.installation_id=$1 AND r.expires_at<$2 LIMIT 5000)")
+            .bind(installation).bind(history).execute(&mut *tx).await?;
+        sqlx::query("DELETE FROM oauth_collection_steps p WHERE p.ctid IN(SELECT old.ctid FROM oauth_collection_steps old JOIN oauth_collection_runs r USING(installation_id,connector_instance_id,run_id) WHERE r.installation_id=$1 AND r.expires_at<$2 LIMIT 5000)")
+            .bind(installation).bind(history).execute(&mut *tx).await?;
         // Keep the latest attempt and the latest successful membership even when old history expires.
         sqlx::query("DELETE FROM oauth_inventory_snapshots WHERE ctid IN (SELECT old.ctid FROM oauth_inventory_snapshots old WHERE old.installation_id=$1 AND old.observed_at<$2 AND EXISTS(SELECT 1 FROM oauth_inventory_snapshots newer WHERE newer.installation_id=old.installation_id AND newer.connector_instance_id=old.connector_instance_id AND newer.scope_key=old.scope_key AND newer.observed_at>old.observed_at AND (old.status<>'complete' OR newer.status='complete')) ORDER BY old.observed_at LIMIT 1000)").bind(installation).bind(history).execute(&mut *tx).await?;
         sqlx::query("DELETE FROM software_inventory_snapshots WHERE ctid IN (SELECT old.ctid FROM software_inventory_snapshots old WHERE old.installation_id=$1 AND old.observed_at<$2 AND EXISTS(SELECT 1 FROM software_inventory_snapshots newer WHERE newer.installation_id=old.installation_id AND newer.connector_instance_id=old.connector_instance_id AND newer.source_scope=old.source_scope AND newer.device_key=old.device_key AND newer.observed_at>old.observed_at AND (old.status<>'complete' OR newer.status='complete')) ORDER BY old.observed_at LIMIT 1000)").bind(installation).bind(history).execute(&mut *tx).await?;

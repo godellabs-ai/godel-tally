@@ -1,4 +1,5 @@
 //! Source/tenant/dataset-scoped OAuth membership. Consent and authentication are not AI usage.
+mod paging;
 use crate::{PostgresStore, PostgresStoreError};
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
@@ -14,6 +15,11 @@ pub struct OAuthContext {
     pub window_start: Option<DateTime<Utc>>,
     pub window_end: Option<DateTime<Utc>>,
     pub parent_state: Option<String>,
+    pub run_id: Option<Uuid>,
+    pub scope_role: Option<String>,
+    pub pages: i64,
+    pub examined: i64,
+    pub matched: i64,
     pub as_of: DateTime<Utc>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow, utoipa::ToSchema)]
@@ -22,6 +28,8 @@ pub struct OAuthCoverage {
     pub dataset: String,
     pub scopes: i64,
     pub complete: i64,
+    pub collecting: i64,
+    pub pages: i64,
     pub access_denied: i64,
     pub incomplete: i64,
     pub not_collected: i64,
@@ -32,29 +40,60 @@ pub struct OAuthCoverage {
     pub last_attempt: DateTime<Utc>,
     pub last_complete: Option<DateTime<Utc>>,
 }
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow, utoipa::ToSchema)]
+pub struct OAuthRunView {
+    pub connector_instance_id: Uuid,
+    pub run_id: Uuid,
+    pub provider: String,
+    pub status: String,
+    pub started_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub pages: i64,
+    pub scopes: i64,
+    pub complete_scopes: i64,
+    pub failed_scopes: i64,
+    pub examined: i64,
+    pub matched: i64,
+}
 #[derive(sqlx::FromRow)]
 struct Snapshot {
     observed_at: DateTime<Utc>,
     status: String,
-    entity_keys: Vec<String>,
+    contains_entity: bool,
+    run_id: Option<Uuid>,
+    scope_role: String,
+    pages: i64,
+    examined: i64,
+    matched: i64,
     signature_version: String,
     window_start: Option<DateTime<Utc>>,
     window_end: Option<DateTime<Utc>>,
 }
 impl PostgresStore {
+    /// Latest collection per source, including expiration and interruption between pages.
+    /// # Errors
+    /// Returns a database error.
+    pub async fn oauth_runs(
+        &self,
+        installation: Uuid,
+    ) -> Result<Vec<OAuthRunView>, PostgresStoreError> {
+        Ok(sqlx::query_as("SELECT r.connector_instance_id,r.run_id,r.provider,CASE WHEN r.status='running' AND r.expires_at<=now() THEN 'expired' WHEN r.status='running' AND j.status='paused' THEN 'paused' ELSE r.status END AS status,r.observed_at AS started_at,r.updated_at,COALESCE(s.pages,0)::bigint AS pages,COALESCE(s.scopes,0)::bigint AS scopes,COALESCE(s.complete_scopes,0)::bigint AS complete_scopes,COALESCE(s.failed_scopes,0)::bigint AS failed_scopes,COALESCE(s.examined,0)::bigint AS examined,COALESCE(s.matched,0)::bigint AS matched FROM (SELECT DISTINCT ON(connector_instance_id) * FROM oauth_collection_runs WHERE installation_id=$1 ORDER BY connector_instance_id,observed_at DESC) r LEFT JOIN connector_jobs j USING(connector_instance_id) LEFT JOIN LATERAL(SELECT sum(next_page)::bigint AS pages,count(*) AS scopes,count(*) FILTER(WHERE status='complete') AS complete_scopes,count(*) FILTER(WHERE status IN ('incomplete','access_denied')) AS failed_scopes,sum(examined)::bigint AS examined,sum(matched)::bigint AS matched FROM oauth_snapshot_scopes s WHERE s.installation_id=r.installation_id AND s.connector_instance_id=r.connector_instance_id AND s.run_id=r.run_id) s ON true ORDER BY r.connector_instance_id")
+            .bind(installation).fetch_all(self.pool()).await?)
+    }
     /// Previously reported AI grant subjects allow complete directory scans to retire absent users.
     /// The query remains installation/source/provider/tenant scoped and retains no directory census.
     /// Expired history is not reconstructed: evidence with no surviving subject remains stale.
     /// # Errors
-    /// Returns a database error. Callers must fail incomplete if the bounded result is too large.
+    /// Returns a database error. Each page is limited to 500 source IDs; resume after the last ID.
     pub async fn oauth_known_grant_subjects(
         &self,
         installation: Uuid,
         connector: Uuid,
         provider: &str,
         tenant: &str,
+        after: Option<&str>,
     ) -> Result<Vec<String>, PostgresStoreError> {
-        Ok(sqlx::query_scalar("SELECT DISTINCT context#>>'{oauth,evidence,principal,source_id}' FROM resource_identity_facts f JOIN LATERAL(SELECT observed_at,entity_keys FROM oauth_inventory_snapshots s WHERE s.installation_id=f.installation_id AND s.connector_instance_id=f.connector_instance_id AND s.scope_key=f.context#>>'{oauth,scope_key}' AND s.status='complete' ORDER BY s.observed_at DESC LIMIT 1) current ON current.observed_at=f.observed_at AND (f.context#>>'{oauth,entity_key}')=ANY(current.entity_keys) WHERE f.installation_id=$1 AND f.connector_instance_id=$2 AND context#>>'{oauth,provider}'=$3 AND context#>>'{oauth,tenant_id}'=$4 AND context#>>'{oauth,dataset}'='user_grants' AND context#>>'{oauth,evidence,type}'='grant' AND context#>>'{oauth,evidence,principal,kind}'='user' ORDER BY 1 LIMIT 1901").bind(installation).bind(connector).bind(provider).bind(tenant).fetch_all(self.pool()).await?)
+        Ok(sqlx::query_scalar("SELECT DISTINCT context#>>'{oauth,evidence,principal,source_id}' FROM resource_identity_facts f JOIN LATERAL(SELECT observed_at FROM oauth_inventory_snapshots s WHERE s.installation_id=f.installation_id AND s.connector_instance_id=f.connector_instance_id AND s.scope_key=f.context#>>'{oauth,scope_key}' AND s.status='complete' ORDER BY s.observed_at DESC LIMIT 1) current ON current.observed_at=f.observed_at AND EXISTS(SELECT 1 FROM oauth_inventory_members m WHERE m.installation_id=f.installation_id AND m.connector_instance_id=f.connector_instance_id AND m.scope_key=f.context#>>'{oauth,scope_key}' AND m.observed_at=current.observed_at AND m.entity_key=f.context#>>'{oauth,entity_key}') WHERE f.installation_id=$1 AND f.connector_instance_id=$2 AND context#>>'{oauth,provider}'=$3 AND context#>>'{oauth,tenant_id}'=$4 AND context#>>'{oauth,dataset}'='user_grants' AND context#>>'{oauth,evidence,type}'='grant' AND context#>>'{oauth,evidence,principal,kind}'='user' AND ($5::text IS NULL OR context#>>'{oauth,evidence,principal,source_id}'>$5) ORDER BY 1 LIMIT 500").bind(installation).bind(connector).bind(provider).bind(tenant).bind(after).fetch_all(self.pool()).await?)
     }
     /// Persist only validated snapshots after observation admission succeeds.
     /// # Errors
@@ -63,29 +102,27 @@ impl PostgresStore {
         tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
         observations: &[Observation],
     ) -> Result<(), PostgresStoreError> {
-        for o in observations {
-            let Some(payload) = &o.oauth else {
-                continue;
-            };
-            let OAuthEvidence::Snapshot(snapshot) = &payload.evidence else {
-                continue;
-            };
-            let status = serde_json::to_value(snapshot.status)?
-                .as_str()
-                .unwrap_or("incomplete")
-                .to_owned();
-            let dataset = serde_json::to_value(payload.dataset)?
-                .as_str()
-                .unwrap_or_default()
-                .to_owned();
-            let inserted=sqlx::query_scalar::<_,bool>("INSERT INTO oauth_inventory_snapshots(installation_id,connector_instance_id,scope_key,dataset,observed_at,received_at,status,entity_keys,examined,signature_version,window_start,window_end,parent_scope_key,parent_entity_key) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) ON CONFLICT(installation_id,connector_instance_id,scope_key,observed_at) DO UPDATE SET received_at=LEAST(oauth_inventory_snapshots.received_at,EXCLUDED.received_at) WHERE (oauth_inventory_snapshots.dataset,oauth_inventory_snapshots.status,oauth_inventory_snapshots.entity_keys,oauth_inventory_snapshots.examined,oauth_inventory_snapshots.signature_version,oauth_inventory_snapshots.window_start,oauth_inventory_snapshots.window_end,oauth_inventory_snapshots.parent_scope_key,oauth_inventory_snapshots.parent_entity_key) IS NOT DISTINCT FROM (EXCLUDED.dataset,EXCLUDED.status,EXCLUDED.entity_keys,EXCLUDED.examined,EXCLUDED.signature_version,EXCLUDED.window_start,EXCLUDED.window_end,EXCLUDED.parent_scope_key,EXCLUDED.parent_entity_key) RETURNING xmax=0")
-                .bind(o.installation_id).bind(o.connector.instance_id).bind(&payload.scope_key).bind(dataset).bind(o.observed_at).bind(o.received_at).bind(status).bind(&snapshot.entity_keys).bind(i64::from(snapshot.examined)).bind(&snapshot.signature_version).bind(snapshot.window_start).bind(snapshot.window_end).bind(payload.parent_application.as_ref().map(|p|&p.scope_key)).bind(payload.parent_application.as_ref().map(|p|&p.entity_key)).fetch_optional(&mut **tx).await?;
-            if inserted.is_none() {
-                return Err(PostgresStoreError::InvalidEntityResolution);
+        if observations.iter().any(|o| {
+            o.oauth
+                .as_ref()
+                .is_some_and(|p| p.collection_run_id.is_none())
+        }) {
+            return Err(PostgresStoreError::InvalidEntityResolution);
+        }
+        let mut runs = std::collections::BTreeMap::new();
+        for observation in observations {
+            if let Some(run) = observation.oauth.as_ref().and_then(|p| p.collection_run_id) {
+                runs.entry((
+                    observation.installation_id,
+                    observation.connector.instance_id,
+                    run,
+                ))
+                .or_insert_with(Vec::new)
+                .push(observation);
             }
-            if inserted == Some(true) {
-                sqlx::query("INSERT INTO identity_replay_jobs(installation_id) VALUES($1) ON CONFLICT(installation_id) DO UPDATE SET requested_generation=identity_replay_jobs.requested_generation+1,updated_at=now()").bind(o.installation_id).execute(&mut **tx).await?;
-            }
+        }
+        for observations in runs.into_values() {
+            Self::record_oauth_pages(tx, &observations).await?;
         }
         Ok(())
     }
@@ -96,8 +133,9 @@ impl PostgresStore {
         scope: &str,
         as_of: DateTime<Utc>,
         complete: bool,
+        entity: Option<&str>,
     ) -> Result<Option<Snapshot>, PostgresStoreError> {
-        Ok(sqlx::query_as("SELECT observed_at,status,entity_keys,signature_version,window_start,window_end FROM oauth_inventory_snapshots WHERE installation_id=$1 AND connector_instance_id=$2 AND scope_key=$3 AND observed_at<=$4 AND received_at<=$4 AND (NOT $5 OR status='complete') ORDER BY observed_at DESC LIMIT 1").bind(installation).bind(connector).bind(scope).bind(as_of).bind(complete).fetch_optional(self.pool()).await?)
+        Ok(sqlx::query_as("SELECT s.observed_at,s.status,s.signature_version,s.window_start,s.window_end,s.run_id,s.scope_role,s.pages,s.examined,s.matched,EXISTS(SELECT 1 FROM oauth_inventory_members m WHERE m.installation_id=s.installation_id AND m.connector_instance_id=s.connector_instance_id AND m.scope_key=s.scope_key AND m.observed_at=s.observed_at AND m.entity_key=$6) AS contains_entity FROM oauth_scope_attempts s WHERE s.installation_id=$1 AND s.connector_instance_id=$2 AND s.scope_key=$3 AND s.observed_at<=$4 AND s.received_at<=$4 AND (NOT $5 OR s.status='complete') ORDER BY s.observed_at DESC LIMIT 1").bind(installation).bind(connector).bind(scope).bind(as_of).bind(complete).bind(entity).fetch_optional(self.pool()).await?)
     }
     /// Resolve durable estate or event evidence without relying on log retention.
     /// # Errors
@@ -118,24 +156,48 @@ impl PostgresStore {
             window_start: None,
             window_end: None,
             parent_state: None,
+            run_id: None,
+            scope_role: None,
+            pages: 0,
+            examined: 0,
+            matched: 0,
             as_of,
         };
         if let Some(snapshot) = self
-            .oauth_snapshot(installation, connector, &payload.scope_key, as_of, false)
+            .oauth_snapshot(
+                installation,
+                connector,
+                &payload.scope_key,
+                as_of,
+                false,
+                payload.entity_key.as_deref(),
+            )
             .await?
         {
+            context.run_id = snapshot.run_id;
+            context.scope_role = Some(snapshot.scope_role);
+            context.pages = snapshot.pages;
+            context.examined = snapshot.examined;
+            context.matched = snapshot.matched;
             context.last_attempt = Some(snapshot.observed_at);
             context.collection_status = snapshot.status;
             context.window_start = snapshot.window_start;
             context.window_end = snapshot.window_end;
         }
         if let Some(snapshot) = self
-            .oauth_snapshot(installation, connector, &payload.scope_key, as_of, true)
+            .oauth_snapshot(
+                installation,
+                connector,
+                &payload.scope_key,
+                as_of,
+                true,
+                payload.entity_key.as_deref(),
+            )
             .await?
         {
             context.last_complete = Some(snapshot.observed_at);
-            context.state = if let Some(entity) = &payload.entity_key {
-                if !snapshot.entity_keys.contains(entity) {
+            context.state = if payload.entity_key.is_some() {
+                if !snapshot.contains_entity {
                     if payload
                         .application
                         .as_ref()
@@ -157,10 +219,17 @@ impl PostgresStore {
         }
         if let Some(parent) = &payload.parent_application {
             let parent_state = self
-                .oauth_snapshot(installation, connector, &parent.scope_key, as_of, true)
+                .oauth_snapshot(
+                    installation,
+                    connector,
+                    &parent.scope_key,
+                    as_of,
+                    true,
+                    Some(&parent.entity_key),
+                )
                 .await?
                 .map_or("unknown", |snapshot| {
-                    if !snapshot.entity_keys.contains(&parent.entity_key) {
+                    if !snapshot.contains_entity {
                         "application_no_longer_reported"
                     } else if as_of - snapshot.observed_at > Duration::days(7) {
                         "stale"
@@ -201,8 +270,23 @@ impl PostgresStore {
                 }
                 .into();
             }
-            OAuthEvidence::Snapshot(_) => context.state = "collection_status".into(),
+            OAuthEvidence::Snapshot(_)
+            | OAuthEvidence::SnapshotPage(_)
+            | OAuthEvidence::CollectionProgress(_) => context.state = "collection_status".into(),
             _ => (),
+        }
+        if payload.entity_key.is_some()
+            && payload.collection_run_id.is_some()
+            && context.run_id == payload.collection_run_id
+            && context.collection_status != "complete"
+            && context.last_complete != context.last_attempt
+        {
+            context.state = if context.collection_status == "collecting" {
+                "collection_in_progress"
+            } else {
+                "collection_incomplete"
+            }
+            .into();
         }
         let active=sqlx::query_scalar::<_,bool>("SELECT COALESCE(j.status='enabled',true) FROM connector_states s LEFT JOIN connector_jobs j USING(connector_instance_id) WHERE s.installation_id=$1 AND s.connector_instance_id=$2").bind(installation).bind(connector).fetch_optional(self.pool()).await?;
         match active {
@@ -236,6 +320,9 @@ impl PostgresStore {
         &self,
         installation: Uuid,
     ) -> Result<Vec<OAuthCoverage>, PostgresStoreError> {
-        Ok(sqlx::query_as("WITH latest AS (SELECT DISTINCT ON(connector_instance_id,scope_key) *, max(observed_at) FILTER(WHERE status='complete') OVER(PARTITION BY connector_instance_id,scope_key) AS last_complete FROM oauth_inventory_snapshots WHERE installation_id=$1 ORDER BY connector_instance_id,scope_key,observed_at DESC), active AS (SELECT l.* FROM latest l LEFT JOIN LATERAL(SELECT entity_keys FROM oauth_inventory_snapshots p WHERE p.installation_id=$1 AND p.connector_instance_id=l.connector_instance_id AND p.scope_key=l.parent_scope_key AND p.status='complete' ORDER BY p.observed_at DESC LIMIT 1) parent ON true WHERE l.parent_scope_key IS NULL OR parent.entity_keys IS NULL OR l.parent_entity_key=ANY(parent.entity_keys)) SELECT connector_instance_id,dataset,count(*) AS scopes,count(*) FILTER(WHERE status='complete') AS complete,count(*) FILTER(WHERE status='access_denied') AS access_denied,count(*) FILTER(WHERE status='incomplete') AS incomplete,count(*) FILTER(WHERE status='not_collected') AS not_collected,count(*) FILTER(WHERE status='unsupported') AS unsupported,count(*) FILTER(WHERE COALESCE(last_complete,observed_at)<now()-interval '7 days') AS stale,sum(examined)::bigint AS examined,sum(cardinality(entity_keys))::bigint AS matched,max(observed_at) AS last_attempt,max(last_complete) AS last_complete FROM active GROUP BY connector_instance_id,dataset ORDER BY connector_instance_id,dataset").bind(installation).fetch_all(self.pool()).await?)
+        Ok(sqlx::query_as(include_str!("oauth/coverage.sql"))
+            .bind(installation)
+            .fetch_all(self.pool())
+            .await?)
     }
 }

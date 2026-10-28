@@ -19,6 +19,8 @@ pub enum OAuthProvider {
 )]
 #[serde(rename_all = "snake_case")]
 pub enum OAuthDataset {
+    CollectionProgress,
+    PrincipalTraversal,
     ApplicationRegistrations,
     ServicePrincipals,
     ClientApplications,
@@ -161,11 +163,16 @@ pub enum OAuthEvidence {
     TokenMetadata(OAuthTokenMetadata),
     SignIn(OAuthSignIn),
     Snapshot(OAuthSnapshot),
+    SnapshotPage(crate::OAuthSnapshotPage),
+    CollectionProgress(crate::OAuthCollectionProgress),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct OAuthObservation {
+    /// Absent only in retained observations produced before paged collection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collection_run_id: Option<uuid::Uuid>,
     /// Parent application membership for scoped grant collections, including empty results.
     pub parent_application: Option<OAuthMembershipRef>,
     pub provider: OAuthProvider,
@@ -302,7 +309,26 @@ impl OAuthObservation {
                     && sign_in.principal.kind != OAuthPrincipalKind::Tenant
                     && sign_in.resource_id.as_ref().is_none_or(|id| text(id, 512))
             }
-            OAuthEvidence::Snapshot(snapshot) => {
+            OAuthEvidence::CollectionProgress(progress) => {
+                self.dataset == OAuthDataset::CollectionProgress
+                    && self.collection_run_id == Some(progress.run_id)
+                    && self.application.is_none()
+                    && self.application_key.is_none()
+                    && self.entity_key.is_none()
+                    && self.parent_application.is_none()
+                    && progress.is_valid()
+            }
+            OAuthEvidence::Snapshot(_) | OAuthEvidence::SnapshotPage(_) => {
+                let snapshot = match &self.evidence {
+                    OAuthEvidence::Snapshot(snapshot) => snapshot,
+                    OAuthEvidence::SnapshotPage(page) => {
+                        if self.collection_run_id != Some(page.run_id) || !page.is_valid() {
+                            return false;
+                        }
+                        &page.snapshot
+                    }
+                    _ => unreachable!(),
+                };
                 self.application.is_none()
                     && self.application_key.is_none()
                     && self.entity_key.is_none()

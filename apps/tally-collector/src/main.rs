@@ -69,6 +69,7 @@ mod managed_agents;
 mod mdm;
 mod nextdns;
 mod oauth;
+mod oauth_paging;
 mod okta_oauth;
 mod provider;
 mod pull_support;
@@ -2997,7 +2998,10 @@ async fn run_due_window(
                 Ok(outcome) => (outcome, None),
                 Err(code) => (ConnectorRunStatus::Failed, Some(code.to_owned())),
             };
-            let catch_up = if outcome == ConnectorRunStatus::Completed {
+            let catch_up = if matches!(
+                outcome,
+                ConnectorRunStatus::Completed | ConnectorRunStatus::Duplicate
+            ) {
                 pull_support::needs_catch_up(&postgres, &job, Utc::now()).await?
             } else {
                 false

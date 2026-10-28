@@ -156,7 +156,7 @@ export interface ConnectorJob {
 }
 
 export interface SoftwareCoverage { connector_instance_id: string; devices: number; complete: number; access_denied: number; incomplete: number; not_collected: number; unsupported: number; stale: number; last_device_snapshot: string }
-export interface ConnectorStatesResponse { items: ConnectorState[]; jobs: ConnectorJob[]; software_coverage?: SoftwareCoverage[]; oauth_coverage?: OAuthCoverage[] }
+export interface ConnectorStatesResponse { items: ConnectorState[]; jobs: ConnectorJob[]; software_coverage?: SoftwareCoverage[]; oauth_coverage?: OAuthCoverage[]; oauth_runs?: OAuthRun[] }
 export interface ConnectorConfigurationResponse { fields: Record<string, string>; credential_reentry_required: boolean }
 export interface ConnectorSyncResponse { requested_at: string; job: ConnectorJob; content_retained: false }
 export interface ConnectorSyncSweepResponse { requested_at: string; triggered: number; skipped_leased: number; skipped_paused: number; jobs: ConnectorJob[]; content_retained: false }
@@ -283,4 +283,5 @@ export function addSampleData() { return mutateTallyJson<SampleDataStatus>("/dat
 export function removeSampleData() { return mutateTallyJson<SampleDataStatus>("/data/sample/delete", { confirmation: "delete evaluation data" }); }
 export function previewTallyData(request: { scopes: string[]; before: string | null }) { return mutateTallyJson<DataInventory>("/data/preview", request); }
 
-export interface OAuthCoverage { connector_instance_id: string; dataset: string; scopes: number; complete: number; access_denied: number; incomplete: number; not_collected: number; unsupported: number; stale: number; examined: number; matched: number; last_attempt: string; last_complete: string | null }
+export interface OAuthRun { connector_instance_id: string; run_id: string; provider: string; status: string; started_at: string; updated_at: string; pages: number; scopes: number; complete_scopes: number; failed_scopes: number; examined: number; matched: number }
+export interface OAuthCoverage { collecting: number; pages: number; connector_instance_id: string; dataset: string; scopes: number; complete: number; access_denied: number; incomplete: number; not_collected: number; unsupported: number; stale: number; examined: number; matched: number; last_attempt: string; last_complete: string | null }

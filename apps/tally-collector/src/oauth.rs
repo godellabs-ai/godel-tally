@@ -1,16 +1,15 @@
 //! Read-only Entra acquisition, with independent, fail-closed dataset completeness.
-use crate::{JobCredentials, PreparedJob, VendorAdapter};
+use crate::{JobCredentials, PreparedJob};
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Duration, Utc};
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet};
-use tally_connectors::{
-    PseudonymizationKey, VendorImportConfig,
-    oauth::{
-        self, CollectedDataset, Collection, SourceApplication, SourceGrant, SourcePrincipal,
-        SourceRecord, SourceSignIn,
-    },
+use std::collections::BTreeMap;
+use tally_connectors::oauth::{
+    self, CollectedDataset, SourceApplication, SourceGrant, SourcePrincipal, SourceRecord,
+    SourceSignIn,
 };
+#[cfg(test)]
+use tally_connectors::{PseudonymizationKey, VendorImportConfig, oauth::Collection};
 use tally_core::{
     OAuthCollectionStatus as Status, OAuthDataset as Dataset, OAuthPrincipalKind as Principal,
     OAuthProvider,
@@ -40,62 +39,15 @@ async fn prepare_inner(
     let tenant = credentials
         .require("tenant_id")
         .map_err(|_| anyhow::anyhow!("OAuth tenant missing"))?;
-    let token = crate::graph::application_token(
+    crate::oauth_paging::prepare(
+        store,
+        credentials,
         client,
-        tenant,
-        credentials
-            .require("client_id")
-            .map_err(|_| anyhow::anyhow!("OAuth client missing"))?,
-        credentials
-            .require("client_secret")
-            .map_err(|_| anyhow::anyhow!("OAuth secret missing"))?,
-    )
-    .await?;
-    let now = Utc::now();
-    let sign_ins = job.config_refs["collect_sign_ins"]
-        .as_bool()
-        .unwrap_or(false);
-    let window = job.config_refs["sign_in_window_seconds"]
-        .as_u64()
-        .unwrap_or(86400);
-    ensure!((300..=604_800).contains(&window), "invalid sign-in window");
-    let collection = collect(
-        client,
-        "https://graph.microsoft.com",
-        &token,
-        tenant,
-        now,
-        sign_ins,
-        i64::try_from(window)?,
-    )
-    .await;
-    let input = serde_json::to_vec(&collection)?;
-    let identity = store.get_or_create_installation_identity().await?;
-    let checkpoint = format!("oauth-v1:{}", now.timestamp_millis());
-    let lineage = "oauth:entra".to_owned();
-    let normalized = oauth::import_json(
-        &input,
+        job,
         OAuthProvider::Entra,
-        &VendorImportConfig {
-            installation_id: identity.installation_id,
-            connector_instance_id: job.connector_instance_id,
-            implementation_version: env!("CARGO_PKG_VERSION").into(),
-            source_lineage_id: Some(lineage.clone()),
-            received_at: now,
-            checkpoint: tally_connectors::Cursor(checkpoint.clone()),
-            pseudonymization_key: PseudonymizationKey::new(identity.pseudonymization_key())?,
-        },
-    )?;
-    Ok(PreparedJob::Source {
-        descriptor: oauth::descriptor(OAuthProvider::Entra),
-        adapter: VendorAdapter::EntraOAuth,
-        input,
-        checkpoint,
-        source_lineage_id: lineage,
-        expected_canonical_digest: normalized.batch.receipt.canonical_digest,
-        cloud: None,
-        casb_account_id: None,
-    })
+        tenant,
+    )
+    .await
 }
 pub(super) fn failure(error: &anyhow::Error) -> Status {
     match error
@@ -130,81 +82,6 @@ pub(super) fn dataset(
         window_end: dataset.is_authentication().then_some(now),
     }
 }
-async fn pages(
-    client: &reqwest::Client,
-    origin: &str,
-    path: &str,
-    query: &[(&str, String)],
-    token: &str,
-    budget: &mut usize,
-) -> Result<Vec<Value>> {
-    let mut url = reqwest::Url::parse(origin)?.join(path)?;
-    url.query_pairs_mut()
-        .extend_pairs(query.iter().map(|(k, v)| (*k, v)));
-    let origin = url.origin();
-    let path = url.path().to_owned();
-    let mut visited = BTreeSet::new();
-    let mut rows = Vec::new();
-    let mut total_bytes = 0_usize;
-    loop {
-        ensure!(
-            *budget > 0 && visited.insert(url.as_str().to_owned()),
-            "OAuth pagination budget/cycle"
-        );
-        let mut value = None;
-        for attempt in 0..3 {
-            ensure!(*budget > 0, "OAuth request budget");
-            *budget -= 1;
-            let response = client.get(url.clone()).bearer_auth(token).send().await?;
-            if (response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS
-                || response.status().is_server_error())
-                && attempt < 2
-            {
-                let delay = response
-                    .headers()
-                    .get("retry-after")
-                    .and_then(|v| v.to_str().ok())
-                    .and_then(|v| v.parse::<u64>().ok())
-                    .unwrap_or(1 << attempt)
-                    .clamp(1, 30);
-                tokio::time::sleep(std::time::Duration::from_secs(delay)).await;
-                continue;
-            }
-            let bytes = crate::pull_support::bounded_response(
-                response.error_for_status()?,
-                "OAuth dataset",
-            )
-            .await?;
-            total_bytes += bytes.len();
-            ensure!(
-                total_bytes <= tally_connectors::MAX_IMPORT_BYTES,
-                "OAuth dataset byte budget"
-            );
-            value = Some(serde_json::from_slice::<Value>(&bytes)?);
-            break;
-        }
-        let value = value.context("OAuth retry budget")?;
-        let page = value["value"]
-            .as_array()
-            .context("OAuth collection value missing")?;
-        ensure!(rows.len() + page.len() <= 100_000, "OAuth dataset size");
-        rows.extend(page.iter().cloned());
-        let Some(next) = value.get("@odata.nextLink").filter(|v| !v.is_null()) else {
-            break;
-        };
-        let next = reqwest::Url::parse(next.as_str().context("OAuth pagination link")?)?;
-        ensure!(
-            next.origin() == origin
-                && next.path() == path
-                && next.username().is_empty()
-                && next.password().is_none()
-                && next.fragment().is_none(),
-            "OAuth unsafe pagination"
-        );
-        url = next;
-    }
-    Ok(rows)
-}
 pub(super) fn text(row: &Value, key: &str, max: usize) -> Result<String> {
     let value = row[key]
         .as_str()
@@ -227,7 +104,7 @@ fn uuid(row: &Value, key: &str) -> Result<String> {
     ensure!(!value.is_nil(), "OAuth empty UUID");
     Ok(value.to_string())
 }
-fn app(row: &Value) -> Result<SourceApplication> {
+pub(super) fn app(row: &Value) -> Result<SourceApplication> {
     let mut domains = Vec::new();
     for value in [
         row.get("publisherDomain"),
@@ -273,106 +150,14 @@ fn app(row: &Value) -> Result<SourceApplication> {
         domains,
     })
 }
-fn finish(
-    mut result: CollectedDataset,
-    records: Result<Vec<SourceRecord>>,
-    examined: usize,
-) -> CollectedDataset {
-    result.examined = u32::try_from(examined).unwrap_or(u32::MAX);
-    match records {
-        Ok(records) if records.len() <= 8000 => {
-            result.records = records;
-            result.status = Status::Complete;
-        }
-        Ok(_) => result.status = Status::Incomplete,
-        Err(error) => result.status = failure(&error),
-    }
-    result
-}
-async fn applications(
-    client: &reqwest::Client,
-    origin: &str,
-    token: &str,
-    kind: Dataset,
-    now: DateTime<Utc>,
-    budget: &mut usize,
-) -> (CollectedDataset, Vec<Value>) {
-    let mut result = dataset(kind, "tenant", Status::NotCollected, now, 86400);
-    let (path, fields) = if kind == Dataset::ApplicationRegistrations {
-        (
-            "/v1.0/applications",
-            "id,appId,displayName,publisherDomain,web",
-        )
-    } else {
-        (
-            "/v1.0/servicePrincipals",
-            "id,appId,displayName,publisherName,homepage,accountEnabled,appRoles",
-        )
-    };
-    let rows = match pages(
-        client,
-        origin,
-        path,
-        &[("$select", fields.into()), ("$top", "100".into())],
-        token,
-        budget,
-    )
-    .await
-    {
-        Ok(rows) => rows,
-        Err(error) => {
-            result.status = failure(&error);
-            return (result, vec![]);
-        }
-    };
-    let parsed = rows.iter().map(app).collect::<Result<Vec<_>>>();
-    let records = parsed.map(|apps| {
-        apps.into_iter()
-            .filter(|app| oauth::identify(app).is_some())
-            .map(|app| SourceRecord::Application { app })
-            .collect()
-    });
-    result = finish(result, records, rows.len());
-    if result.status == Status::Complete {
-        (result, rows)
-    } else {
-        (result, vec![])
-    }
-}
-#[allow(clippy::too_many_arguments)] // One bounded acquisition context plus the exact app scope.
-async fn grants(
-    client: &reqwest::Client,
-    origin: &str,
-    token: &str,
+pub(super) fn project_grants(
+    rows: &[Value],
     app: &SourceApplication,
     kind: Dataset,
     tenant: &str,
     roles: &BTreeMap<(String, String), String>,
-    now: DateTime<Utc>,
-    budget: &mut usize,
-) -> CollectedDataset {
-    let result = dataset(kind, &app.id, Status::NotCollected, now, 86400);
-    let (path, query) = if kind == Dataset::DelegatedGrants {
-        (
-            "/v1.0/oauth2PermissionGrants".to_owned(),
-            vec![("$filter", format!("clientId eq '{}'", app.id))],
-        )
-    } else {
-        (
-            format!("/v1.0/servicePrincipals/{}/appRoleAssignments", app.id),
-            vec![],
-        )
-    };
-    let rows = match pages(client, origin, &path, &query, token, budget).await {
-        Ok(rows) => rows,
-        Err(error) => {
-            let mut result = result;
-            result.status = failure(&error);
-            return result;
-        }
-    };
-    let parsed = rows
-        .iter()
+) -> Result<Vec<SourceRecord>> {
+    rows.iter()
         .map(|row| -> Result<_> {
             let resource = uuid(row, "resourceId")?;
             let (principal, permissions) = if kind == Dataset::DelegatedGrants {
@@ -438,52 +223,14 @@ async fn grants(
                 },
             })
         })
-        .collect::<Result<Vec<_>>>();
-    finish(result, parsed, rows.len())
+        .collect::<Result<Vec<_>>>()
 }
-async fn sign_ins(
-    client: &reqwest::Client,
-    origin: &str,
-    token: &str,
+pub(super) fn project_sign_ins(
+    rows: &[Value],
     app: &SourceApplication,
-    now: DateTime<Utc>,
-    window: i64,
-    budget: &mut usize,
-) -> CollectedDataset {
-    // Entra application parsing requires this authoritative client ID.
-    let client_id = app.client_id.as_deref().expect("validated Entra client ID");
-    let result = dataset(
-        Dataset::UserSignIns,
-        client_id,
-        Status::NotCollected,
-        now,
-        window,
-    );
-    let filter = format!(
-        "createdDateTime ge {} and createdDateTime le {} and appId eq '{}'",
-        (now - Duration::seconds(window)).to_rfc3339(),
-        now.to_rfc3339(),
-        client_id
-    );
-    let rows = match pages(
-        client,
-        origin,
-        "/v1.0/auditLogs/signIns",
-        &[("$filter", filter), ("$top", "1000".into())],
-        token,
-        budget,
-    )
-    .await
-    {
-        Ok(rows) => rows,
-        Err(error) => {
-            let mut result = result;
-            result.status = failure(&error);
-            return result;
-        }
-    };
-    let parsed = rows
-        .iter()
+) -> Result<Vec<SourceRecord>> {
+    let client_id = app.client_id.as_deref().context("Entra client ID")?;
+    rows.iter()
         .map(|row| -> Result<_> {
             ensure!(
                 uuid(row, "appId")? == client_id,
@@ -516,127 +263,31 @@ async fn sign_ins(
                 },
             })
         })
-        .collect::<Result<Vec<_>>>();
-    finish(result, parsed, rows.len())
+        .collect::<Result<Vec<_>>>()
 }
 
-#[allow(clippy::too_many_lines)] // Independent datasets share one bounded request budget.
-pub(crate) async fn collect(
+#[cfg(test)]
+async fn collect(
     client: &reqwest::Client,
     origin: &str,
     token: &str,
     tenant: &str,
     now: DateTime<Utc>,
-    include_sign_ins: bool,
+    sign_ins: bool,
     window: i64,
 ) -> Collection {
-    let mut budget = 1000;
-    let (registrations, _) = applications(
+    crate::oauth_paging::testing::collect(
         client,
         origin,
         token,
-        Dataset::ApplicationRegistrations,
+        OAuthProvider::Entra,
+        tenant,
         now,
-        &mut budget,
-    )
-    .await;
-    let (principals, raw) = applications(
-        client,
-        origin,
-        token,
-        Dataset::ServicePrincipals,
-        now,
-        &mut budget,
-    )
-    .await;
-    let mut roles = BTreeMap::new();
-    for row in &raw {
-        if let (Ok(resource), Some(items)) = (uuid(row, "id"), row["appRoles"].as_array()) {
-            for role in items {
-                if let (Ok(id), Ok(name)) = (uuid(role, "id"), text(role, "value", 256)) {
-                    roles.insert((resource.clone(), id), name);
-                }
-            }
-        }
-    }
-    let apps: Vec<_> = principals
-        .records
-        .iter()
-        .filter_map(|r| {
-            if let SourceRecord::Application { app } = r {
-                Some(app.clone())
-            } else {
-                None
-            }
-        })
-        .collect();
-    let parent_status = principals.status;
-    let mut datasets = vec![registrations, principals];
-    let mut signed_clients = BTreeSet::new();
-    for app in &apps {
-        for kind in [Dataset::DelegatedGrants, Dataset::AppRoleAssignments] {
-            datasets.push(
-                grants(
-                    client,
-                    origin,
-                    token,
-                    app,
-                    kind,
-                    tenant,
-                    &roles,
-                    now,
-                    &mut budget,
-                )
-                .await,
-            );
-        }
-        if signed_clients.insert(&app.client_id) {
-            datasets.push(if include_sign_ins {
-                sign_ins(client, origin, token, app, now, window, &mut budget).await
-            } else {
-                dataset(
-                    Dataset::UserSignIns,
-                    app.client_id.as_deref().expect("validated Entra client ID"),
-                    Status::NotCollected,
-                    now,
-                    window,
-                )
-            });
-        }
-    }
-    if apps.is_empty() {
-        for kind in [
-            Dataset::DelegatedGrants,
-            Dataset::AppRoleAssignments,
-            Dataset::UserSignIns,
-        ] {
-            // No app scopes were queried: never claim tenant-wide grant/sign-in completeness.
-            datasets.push(dataset(
-                kind,
-                "unqueried",
-                if parent_status == Status::Complete {
-                    Status::NotCollected
-                } else {
-                    parent_status
-                },
-                now,
-                window,
-            ));
-        }
-    }
-    datasets.push(dataset(
-        Dataset::ServicePrincipalSignIns,
-        "tenant",
-        Status::Unsupported,
-        now,
+        sign_ins,
         window,
-    ));
-    Collection {
-        provider: OAuthProvider::Entra,
-        tenant_id: tenant.into(),
-        observed_at: now,
-        datasets,
-    }
+        &[],
+    )
+    .await
 }
 
 #[cfg(test)]
@@ -681,7 +332,7 @@ mod tests {
     }
     fn normalize(collection: &Collection) -> tally_connectors::VendorImportOutcome {
         oauth::import_json(
-            &serde_json::to_vec(collection).unwrap(),
+            &serde_json::to_vec(&oauth::PagedCollection::single(collection.clone())).unwrap(),
             OAuthProvider::Entra,
             &VendorImportConfig {
                 installation_id: uuid::Uuid::from_u128(1),
@@ -696,6 +347,7 @@ mod tests {
         .unwrap()
     }
     #[tokio::test]
+    #[ignore = "requires disposable TALLY_OAUTH_PAGES_TEST_POSTGRES_URL"]
     async fn entra_http_collection_keeps_subjects_roles_signins_and_privacy_distinct() {
         let (origin, task) = serve(fixture(false, now())).await;
         let result = collect(
@@ -713,7 +365,7 @@ mod tests {
         let normalized = normalize(&result);
         let data = serde_json::to_string(&normalized.batch.observations).unwrap();
         assert!(!data.contains("CANARY"));
-        assert!(data.contains("Files.Read.All"));
+        assert!(data.contains("88888888-8888-4888-8888-888888888888"));
         let grants: Vec<_> = normalized
             .batch
             .observations
@@ -749,6 +401,7 @@ mod tests {
         );
     }
     #[tokio::test]
+    #[ignore = "requires disposable TALLY_OAUTH_PAGES_TEST_POSTGRES_URL"]
     async fn denied_grants_preserve_other_datasets_and_signin_opt_out_is_explicit() {
         let (origin, task) = serve(fixture(true, now())).await;
         let result = collect(
@@ -792,6 +445,7 @@ mod tests {
         );
     }
     #[tokio::test]
+    #[ignore = "requires disposable TALLY_OAUTH_PAGES_TEST_POSTGRES_URL"]
     async fn pagination_later_failure_does_not_publish_partial_app_membership() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let origin = format!("http://{}", listener.local_addr().unwrap());
@@ -815,48 +469,47 @@ mod tests {
         let task = tokio::spawn(async move {
             axum::serve(listener, router).await.unwrap();
         });
-        let (mut budget, client) = (10, reqwest::Client::new());
-        let (result, raw) = applications(
-            &client,
+        let result = collect(
+            &reqwest::Client::new(),
             &origin,
             "fixture",
-            Dataset::ServicePrincipals,
+            TENANT,
             now(),
-            &mut budget,
+            false,
+            86400,
         )
         .await;
         task.abort();
-        assert_eq!(result.status, Status::AccessDenied);
-        assert!(result.records.is_empty() && raw.is_empty());
-        assert_eq!(budget, 8);
+        let scope = result
+            .datasets
+            .iter()
+            .find(|d| d.dataset == Dataset::ServicePrincipals)
+            .unwrap();
+        assert_eq!(scope.status, Status::AccessDenied);
+        assert!(scope.records.is_empty());
     }
     #[tokio::test]
-    async fn unsafe_paging_and_exhausted_budget_are_incomplete() {
+    #[ignore = "requires disposable TALLY_OAUTH_PAGES_TEST_POSTGRES_URL"]
+    async fn unsafe_paging_is_incomplete() {
         let(origin,task)=serve(Router::new().route("/v1.0/servicePrincipals",get(||async{Json(json!({"value":[principal()],"@odata.nextLink":"https://attacker.invalid/v1.0/servicePrincipals"}))}))).await;
-        let (mut budget, client) = (10, reqwest::Client::new());
-        let (result, _) = applications(
-            &client,
+        let result = collect(
+            &reqwest::Client::new(),
             &origin,
             "fixture",
-            Dataset::ServicePrincipals,
+            TENANT,
             now(),
-            &mut budget,
+            false,
+            86400,
         )
         .await;
-        assert_eq!(result.status, Status::Incomplete);
-        assert!(result.records.is_empty());
-        budget = 0;
-        let (result, _) = applications(
-            &client,
-            &origin,
-            "fixture",
-            Dataset::ServicePrincipals,
-            now(),
-            &mut budget,
-        )
-        .await;
-        assert_eq!(result.status, Status::Incomplete);
         task.abort();
+        let scope = result
+            .datasets
+            .iter()
+            .find(|d| d.dataset == Dataset::ServicePrincipals)
+            .unwrap();
+        assert_eq!(scope.status, Status::Incomplete);
+        assert!(scope.records.is_empty());
     }
     #[tokio::test]
     #[ignore = "requires disposable native HTTPS TALLY_OAUTH_E2E_API_URL, TALLY_OAUTH_E2E_SOURCE and TALLY_SECRET_KEY"]
@@ -879,7 +532,8 @@ mod tests {
         let collection = collect(&client, &origin, "fixture", TENANT, at, true, 86400).await;
         task.abort();
         normalize(&collection);
-        let data = serde_json::to_string(&collection).unwrap();
+        let data =
+            serde_json::to_string(&oauth::PagedCollection::single(collection.clone())).unwrap();
         assert!(!data.contains("CANARY"));
         let request = json!({"adapter":"entra_oauth","connector_instance_id":source,"friendly_name":"Entra OAuth · synthetic preview","checkpoint":format!("oauth:{}",at.timestamp_millis()),"data":data});
         let preview: Value = client

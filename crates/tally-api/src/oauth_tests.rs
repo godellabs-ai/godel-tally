@@ -4,6 +4,13 @@ use serde_json::json;
 use tally_core::{OAuthEvidence, OAuthProvider};
 const TENANT: &str = "33333333-3333-4333-8333-333333333333";
 const SP: &str = "11111111-1111-4111-8111-111111111111";
+fn paged_data(value: serde_json::Value) -> String {
+    let collection: tally_connectors::oauth::Collection = serde_json::from_value(value).unwrap();
+    serde_json::to_string(&tally_connectors::oauth::PagedCollection::single(
+        collection,
+    ))
+    .unwrap()
+}
 fn request(
     source: uuid::Uuid,
     at: DateTime<Utc>,
@@ -22,7 +29,7 @@ fn request(
     } else {
         json!([])
     };
-    serde_json::from_value(json!({"adapter":"entra_oauth","connector_instance_id":source,"checkpoint":format!("oauth:{}",at.timestamp_millis()),"data":json!({"provider":"entra","tenant_id":source.to_string(),"observed_at":at,"datasets":[{"dataset":"service_principals","scope_id":"tenant","status":"complete","examined":application.as_array().unwrap().len(),"records":application,"window_start":null,"window_end":null},{"dataset":"delegated_grants","scope_id":SP,"status":grant_status,"examined":grants.as_array().unwrap().len(),"records":grants,"window_start":null,"window_end":null}]}).to_string()})).unwrap()
+    serde_json::from_value(json!({"adapter":"entra_oauth","connector_instance_id":source,"checkpoint":format!("oauth:{}",at.timestamp_millis()),"data":paged_data(json!({"provider":"entra","tenant_id":source.to_string(),"observed_at":at,"datasets":[{"dataset":"service_principals","scope_id":"tenant","status":"complete","examined":application.as_array().unwrap().len(),"records":application,"window_start":null,"window_end":null},{"dataset":"delegated_grants","scope_id":SP,"status":grant_status,"examined":grants.as_array().unwrap().len(),"records":grants,"window_start":null,"window_end":null}]}))})).unwrap()
 }
 async fn admit(state: &AppState, request: ImportPreviewRequest) -> Vec<Observation> {
     let identity = state
@@ -103,6 +110,15 @@ async fn oauth_durable_lifecycle_correlation_replay_and_zero_usage() {
     // Correlation uses exact tenant/client configuration at event time, without making an actor.
     let mut attribution = tally_core::ActivityAttribution::from(grant);
     attribution.observed_at = at + chrono::Duration::minutes(1);
+    assert_eq!(
+        store
+            .activity_identity_context(installation, &attribution)
+            .await
+            .unwrap()["resource"]["status"],
+        "unresolved",
+        "collection does not backdate newly acquired configuration to run start"
+    );
+    attribution.observed_at = Utc::now();
     let identity_context = store
         .activity_identity_context(installation, &attribution)
         .await
@@ -144,7 +160,7 @@ async fn oauth_durable_lifecycle_correlation_replay_and_zero_usage() {
     assert_eq!(context.state, "reported_present");
     assert_eq!(context.collection_status, "access_denied");
     assert_eq!(context.last_complete, Some(at));
-    attribution.observed_at = at + chrono::Duration::minutes(11);
+    attribution.observed_at = Utc::now();
     assert_eq!(
         store
             .activity_identity_context(installation, &attribution)
@@ -251,7 +267,7 @@ async fn oauth_durable_lifecycle_correlation_replay_and_zero_usage() {
             .state,
         "no_longer_reported"
     );
-    attribution.observed_at = at + chrono::Duration::minutes(21);
+    attribution.observed_at = Utc::now();
     assert_eq!(
         store
             .activity_identity_context(installation, &attribution)
@@ -290,7 +306,7 @@ async fn oauth_durable_lifecycle_correlation_replay_and_zero_usage() {
             .state,
         "application_no_longer_reported"
     );
-    attribution.observed_at = at + chrono::Duration::minutes(41);
+    attribution.observed_at = Utc::now();
     assert_eq!(
         store
             .activity_identity_context(installation, &attribution)
@@ -327,7 +343,7 @@ async fn oauth_durable_lifecycle_correlation_replay_and_zero_usage() {
     let revoked_source = uuid::Uuid::new_v4();
     let mut revocation = request(revoked_source, at, true, "complete", true);
     let mut evidence: serde_json::Value = serde_json::from_str(&revocation.data).unwrap();
-    evidence["datasets"][1]["records"][0]["grant"]["revoked_at"] = json!(at);
+    evidence["pages"][1]["collection"]["records"][0]["grant"]["revoked_at"] = json!(at);
     revocation.data = evidence.to_string();
     let revoked = admit(&state, revocation).await;
     let revoked_payload = revoked
@@ -502,6 +518,13 @@ async fn oauth_migration_preserves_legacy_resource_identity_and_alpha5_events() 
     assert!(!old_json.contains("oauth"));
     let restored: Observation = serde_json::from_str(&old_json).unwrap();
     assert!(restored.oauth.is_none());
+    let mut alpha8 = sqlx::migrate!("../../migrations/postgres");
+    alpha8.migrations.to_mut().retain(|m| m.version <= 21);
+    alpha8.run(store.pool()).await.unwrap();
+    let legacy_scope = "p1_".to_owned() + &"a".repeat(64);
+    let legacy_member = "p1_".to_owned() + &"b".repeat(64);
+    sqlx::query("INSERT INTO oauth_inventory_snapshots(installation_id,connector_instance_id,scope_key,dataset,observed_at,received_at,status,entity_keys,examined,signature_version) VALUES($1,$2,$3,'application_registrations',$4,$4,'complete',$5,1,'legacy-fixture')")
+        .bind(identity.installation_id).bind(source).bind(&legacy_scope).bind(event.observed_at).bind(vec![legacy_member.clone()]).execute(store.pool()).await.unwrap();
     store.migrate().await.unwrap();
     let mut activity = tally_core::ActivityAttribution::from(&restored);
     activity.observed_at = Utc::now();
@@ -518,14 +541,16 @@ async fn oauth_migration_preserves_legacy_resource_identity_and_alpha5_events() 
         .fetch_one(store.pool())
         .await
         .unwrap();
-    assert_eq!(head, 21);
-    assert!(
-        store
-            .oauth_coverage(identity.installation_id)
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    assert_eq!(head, tally_store_postgres::POSTGRES_MIGRATION_HEAD);
+    let membership:Vec<String>=sqlx::query_scalar("SELECT entity_key FROM oauth_inventory_members WHERE connector_instance_id=$1 AND scope_key=$2").bind(source).bind(legacy_scope).fetch_all(store.pool()).await.unwrap();
+    assert_eq!(membership, vec![legacy_member]);
+    let coverage = store
+        .oauth_coverage(identity.installation_id)
+        .await
+        .unwrap();
+    assert_eq!(coverage.len(), 1);
+    assert_eq!(coverage[0].matched, 1);
+    assert_eq!(coverage[0].complete, 1);
 }
 
 #[test]
@@ -584,7 +609,7 @@ async fn google_oauth_storage_preserves_independent_user_scopes_and_exact_correl
         } else {
             json!([])
         };
-        serde_json::from_value::<ImportPreviewRequest>(json!({"adapter":"google_workspace_oauth","connector_instance_id":source,"checkpoint":when.timestamp_millis().to_string(),"data":json!({"provider":"google_workspace","tenant_id":customer,"observed_at":when,"datasets":[{"dataset":"client_applications","scope_id":"tenant","status":"incomplete","examined":0,"records":[]},{"dataset":"user_grants","scope_id":"user1","status":status,"examined":records.as_array().unwrap().len(),"records":records}]}).to_string()})).unwrap()
+        serde_json::from_value::<ImportPreviewRequest>(json!({"adapter":"google_workspace_oauth","connector_instance_id":source,"checkpoint":when.timestamp_millis().to_string(),"data":paged_data(json!({"provider":"google_workspace","tenant_id":customer,"observed_at":when,"datasets":[{"dataset":"client_applications","scope_id":"tenant","status":"incomplete","examined":0,"records":[]},{"dataset":"user_grants","scope_id":"user1","status":status,"examined":records.as_array().unwrap().len(),"records":records}]}))})).unwrap()
     };
     let observations = admit(&state, input(at, "complete", true)).await;
     let grant = observations
@@ -592,7 +617,7 @@ async fn google_oauth_storage_preserves_independent_user_scopes_and_exact_correl
         .find(|o| matches!(o.oauth.as_ref().unwrap().evidence, OAuthEvidence::Grant(_)))
         .unwrap();
     let known = store
-        .oauth_known_grant_subjects(installation, source, "google_workspace", &customer)
+        .oauth_known_grant_subjects(installation, source, "google_workspace", &customer, None)
         .await
         .unwrap();
     assert_eq!(known, vec!["user1"]);
@@ -603,14 +628,14 @@ async fn google_oauth_storage_preserves_independent_user_scopes_and_exact_correl
     ] {
         assert_eq!(
             store
-                .oauth_known_grant_subjects(inst, conn, "google_workspace", tenant)
+                .oauth_known_grant_subjects(inst, conn, "google_workspace", tenant, None)
                 .await
                 .unwrap(),
             Vec::<String>::new()
         );
     }
     let mut activity = tally_core::ActivityAttribution::from(grant);
-    activity.observed_at = at + chrono::Duration::minutes(1);
+    activity.observed_at = Utc::now();
     let context = store
         .activity_identity_context(installation, &activity)
         .await
@@ -649,7 +674,7 @@ async fn google_oauth_storage_preserves_independent_user_scopes_and_exact_correl
         .await
         .unwrap();
     assert_eq!(context.state, "no_longer_reported");
-    activity.observed_at = at + chrono::Duration::minutes(4);
+    activity.observed_at = Utc::now();
     assert_eq!(
         store
             .activity_identity_context(installation, &activity)
@@ -664,7 +689,7 @@ async fn google_oauth_storage_preserves_independent_user_scopes_and_exact_correl
         .unwrap();
     assert_eq!(
         store
-            .oauth_known_grant_subjects(installation, source, "google_workspace", &customer)
+            .oauth_known_grant_subjects(installation, source, "google_workspace", &customer, None)
             .await
             .unwrap(),
         Vec::<String>::new()
@@ -742,11 +767,11 @@ async fn okta_storage_keeps_native_apps_consent_and_token_lifecycles_distinct() 
         } else {
             json!([{"type":"token_metadata","app":app,"token":{"id":"token1","principal":{"kind":"user","id":"user2","email":null},"issuer":"https://fixture.okta.com/oauth2/default","permissions":["openid"],"created_at":at-chrono::Duration::days(1),"expires_at":if mode=="expired" {at-chrono::Duration::minutes(1)}else{at+chrono::Duration::days(1)},"reported_status":if mode=="revoked"{"revoked"}else{"active"}}}])
         };
-        serde_json::from_value::<ImportPreviewRequest>(json!({"adapter":"okta_oauth","connector_instance_id":source,"checkpoint":when.timestamp_millis().to_string(),"data":json!({"provider":"okta","tenant_id":format!("https://{}.okta.com",source.simple()),"observed_at":when,"datasets":[
+        serde_json::from_value::<ImportPreviewRequest>(json!({"adapter":"okta_oauth","connector_instance_id":source,"checkpoint":when.timestamp_millis().to_string(),"data":paged_data(json!({"provider":"okta","tenant_id":format!("https://{}.okta.com",source.simple()),"observed_at":when,"datasets":[
             {"dataset":"application_registrations","scope_id":"tenant","status":"complete","examined":apps.as_array().unwrap().len(),"records":apps},
             {"dataset":"application_grants","scope_id":"app1","status":"complete","examined":grants.as_array().unwrap().len(),"records":grants},
             {"dataset":"refresh_tokens","scope_id":"app1","status":if mode=="denied"{"access_denied"}else{"complete"},"examined":tokens.as_array().unwrap().len(),"records":tokens}
-        ]}).to_string()})).unwrap()
+        ]}))})).unwrap()
     };
     let rows = admit(&state, input(at, "active")).await;
     let token = rows
@@ -788,7 +813,7 @@ async fn okta_storage_keeps_native_apps_consent_and_token_lifecycles_distinct() 
         "explicitly_revoked"
     );
     let mut activity = tally_core::ActivityAttribution::from(token);
-    activity.observed_at = at + chrono::Duration::minutes(1);
+    activity.observed_at = Utc::now();
     let context = store
         .activity_identity_context(installation, &activity)
         .await
@@ -859,7 +884,7 @@ async fn okta_storage_keeps_native_apps_consent_and_token_lifecycles_distinct() 
             expected_state,
             "original event follows current {mode}"
         );
-        activity.observed_at = at + chrono::Duration::minutes(minute + 1);
+        activity.observed_at = Utc::now();
         assert_eq!(
             store
                 .activity_identity_context(installation, &activity)
@@ -879,6 +904,156 @@ async fn okta_storage_keeps_native_apps_consent_and_token_lifecycles_distinct() 
     assert!(
         rows.iter()
             .all(|o| o.actor.identity.is_none() && !o.service.ai_request && o.agent.key.is_none())
+    );
+    assert_eq!(
+        state
+            .observations
+            .activity(installation, None, 0, Utc::now().timestamp_millis())
+            .await
+            .unwrap()
+            .requests,
+        0
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires disposable TALLY_OAUTH_TEST_POSTGRES_URL and TALLY_TEST_CLICKHOUSE_URL"]
+#[allow(clippy::too_many_lines)] // Check the real preview/commit/log/identity boundary across page failures.
+async fn oauth_paged_admission_rejects_bad_chains_before_logging_and_activates_only_final_scopes() {
+    let url = std::env::var("TALLY_OAUTH_TEST_POSTGRES_URL").unwrap();
+    assert!(url.ends_with("/tally_oauth_test"));
+    let store = Arc::new(PostgresStore::connect(&url).await.unwrap());
+    store.migrate().await.unwrap();
+    let identity = store.get_or_create_installation_identity().await.unwrap();
+    let installation = identity.installation_id;
+    let state = state_from_store(
+        store.clone(),
+        SecretCipher::from_hex(&"11".repeat(32)).unwrap(),
+    )
+    .await
+    .unwrap();
+    let state = estate::with_clickhouse(
+        state,
+        &std::env::var("TALLY_TEST_CLICKHOUSE_URL").unwrap(),
+        "tally_oauth_test",
+        90,
+        true,
+    )
+    .await
+    .unwrap();
+    let source = uuid::Uuid::new_v4();
+    let at = Utc::now() - chrono::Duration::minutes(5);
+    let mut first = request(source, at, true, "complete", true);
+    let mut page: tally_connectors::oauth::PagedCollection =
+        serde_json::from_str(&first.data).unwrap();
+    page.status = tally_core::OAuthRunStatus::Running;
+    page.pages[1].final_page = false;
+    first.data = serde_json::to_string(&page).unwrap();
+    let rows = admit(&state, first.clone()).await;
+    let grant = rows
+        .iter()
+        .find(|o| matches!(o.oauth.as_ref().unwrap().evidence, OAuthEvidence::Grant(_)))
+        .unwrap();
+    let payload = grant.oauth.as_ref().unwrap();
+    assert_eq!(
+        store
+            .oauth_context(installation, source, payload, Utc::now())
+            .await
+            .unwrap()
+            .state,
+        "collection_in_progress"
+    );
+    let mut activity = tally_core::ActivityAttribution::from(grant);
+    activity.observed_at = Utc::now();
+    assert_eq!(
+        store
+            .activity_identity_context(installation, &activity)
+            .await
+            .unwrap()["resource"]["status"],
+        "unresolved"
+    );
+    let before = state.observations.observation_count().await.unwrap();
+    page.previous_digest = rows.iter().find_map(|o| match &o.oauth.as_ref()?.evidence {
+        OAuthEvidence::CollectionProgress(p) => Some(p.digest.clone()),
+        _ => None,
+    });
+    page.pages.remove(0);
+    page.pages[0].previous_digest = rows.iter().find_map(|o| match &o.oauth.as_ref()?.evidence {
+        OAuthEvidence::SnapshotPage(p)
+            if o.oauth.as_ref()?.dataset == tally_core::OAuthDataset::DelegatedGrants =>
+        {
+            Some(p.digest.clone())
+        }
+        _ => None,
+    });
+    page.pages[0].page_number = 1;
+    page.pages[0].final_page = true;
+    page.pages[0].source_page_key = tally_core::oauth_digest(&"native-second-page").unwrap();
+    page.pages[0].collection.records.clear();
+    page.pages[0].collection.examined = 0;
+    page.sequence = 2;
+    page.status = tally_core::OAuthRunStatus::Complete;
+    let mut next = first.clone();
+    next.checkpoint = "paged-second".into();
+    next.data = serde_json::to_string(&page).unwrap();
+    let Json(preview) = preview_import(axum::extract::State(state.clone()), Json(next.clone()))
+        .await
+        .unwrap();
+    assert!(
+        commit_import(
+            axum::extract::State(state.clone()),
+            Json(ImportCommitRequest {
+                preview: next.clone(),
+                confirm_canonical_digest: preview.canonical_digest
+            })
+        )
+        .await
+        .is_err()
+    );
+    assert_eq!(
+        state.observations.observation_count().await.unwrap(),
+        before,
+        "rejected page must not create event/estate records"
+    );
+    page.sequence = 1;
+    next.data = serde_json::to_string(&page).unwrap();
+    admit(&state, next.clone()).await;
+    let before_replay = state.observations.observation_count().await.unwrap();
+    admit(&state, first).await;
+    admit(&state, next).await;
+    assert_eq!(
+        state.observations.observation_count().await.unwrap(),
+        before_replay
+    );
+    let current = store
+        .oauth_context(installation, source, payload, Utc::now())
+        .await
+        .unwrap();
+    assert_eq!(current.state, "reported_present");
+    assert_eq!(current.pages, 2);
+    assert_eq!(current.matched, 1);
+    // Activity before finalization stays unresolved after later admission/replay.
+    assert_eq!(
+        store
+            .activity_identity_context(installation, &activity)
+            .await
+            .unwrap()["resource"]["status"],
+        "unresolved"
+    );
+    activity.observed_at = Utc::now();
+    let joined = store
+        .activity_identity_context(installation, &activity)
+        .await
+        .unwrap();
+    assert_eq!(joined["resource"]["status"], "correlated");
+    assert_eq!(joined["resource"]["request_actor_inferred"], false);
+    let runs = store.oauth_runs(installation).await.unwrap();
+    assert_eq!(
+        runs.iter()
+            .find(|r| r.connector_instance_id == source)
+            .unwrap()
+            .status,
+        "complete"
     );
     assert_eq!(
         state

@@ -21,20 +21,29 @@ fn input() -> Value {
         {"dataset":"delegated_grants","scope_id":app()["id"],"status":"complete","examined":1,"records":[{"type":"grant","app":app(),"grant":{"id":"grant-1","principal":{"kind":"user","id":"44444444-4444-4444-8444-444444444444","email":"person@example.test"},"resource_id":"55555555-5555-4555-8555-555555555555","permissions":["User.Read","Files.Read"],"revoked_at":null}}],"window_start":null,"window_end":null}
     ]})
 }
+fn import_provider(
+    input: &Value,
+    provider: OAuthProvider,
+    config: &VendorImportConfig,
+) -> Result<tally_connectors::VendorImportOutcome, tally_connectors::VendorImportError> {
+    let collection: oauth::Collection = serde_json::from_value(input.clone())
+        .map_err(|_| tally_connectors::VendorImportError::MalformedRecord { row: 1 })?;
+    oauth::import_json(
+        &serde_json::to_vec(&oauth::PagedCollection::single(collection)).unwrap(),
+        provider,
+        config,
+    )
+}
 fn import(
     input: &Value,
 ) -> Result<tally_connectors::VendorImportOutcome, tally_connectors::VendorImportError> {
-    oauth::import_json(
-        &serde_json::to_vec(input).unwrap(),
-        OAuthProvider::Entra,
-        &config(),
-    )
+    import_provider(input, OAuthProvider::Entra, &config())
 }
 #[test]
 fn scoped_typed_grants_never_become_usage_or_request_actors() {
     let source = input();
     let result = import(&source).unwrap();
-    assert_eq!(result.batch.observations.len(), 4);
+    assert_eq!(result.batch.observations.len(), 5);
     let grant = result
         .batch
         .observations
@@ -101,7 +110,7 @@ fn failed_or_mismatched_scopes_and_raw_secrets_cannot_publish_membership() {
     source["datasets"][1]["records"] = json!([]);
     source["datasets"][1]["status"] = json!("access_denied");
     let result = import(&source).unwrap();
-    assert_eq!(result.batch.observations.len(), 3);
+    assert_eq!(result.batch.observations.len(), 4);
 }
 #[test]
 fn domain_identification_is_specific_and_never_shared_vendor_or_lookalike() {
@@ -197,12 +206,7 @@ fn google_per_user_grants_require_the_native_scope_and_do_not_invent_resource_id
     source["datasets"][1]["scope_id"] =
         source["datasets"][1]["records"][0]["grant"]["principal"]["id"].clone();
     source["datasets"][1]["records"][0]["grant"]["resource_id"] = Value::Null;
-    let result = oauth::import_json(
-        &serde_json::to_vec(&source).unwrap(),
-        OAuthProvider::GoogleWorkspace,
-        &config(),
-    )
-    .unwrap();
+    let result = import_provider(&source, OAuthProvider::GoogleWorkspace, &config()).unwrap();
     let grant = result
         .batch
         .observations
@@ -221,14 +225,7 @@ fn google_per_user_grants_require_the_native_scope_and_do_not_invent_resource_id
             .all(|o| o.actor.identity.is_none() && !o.service.ai_request)
     );
     source["datasets"][1]["scope_id"] = json!("someone-else");
-    assert!(
-        oauth::import_json(
-            &serde_json::to_vec(&source).unwrap(),
-            OAuthProvider::GoogleWorkspace,
-            &config()
-        )
-        .is_err()
-    );
+    assert!(import_provider(&source, OAuthProvider::GoogleWorkspace, &config()).is_err());
 }
 
 #[test]
@@ -237,13 +234,7 @@ fn okta_native_app_ids_never_alias_clients_and_non_oauth_cannot_claim_grants() {
         json!({"id":"same-id","client_id":null,"protocol":"saml2","name":"ChatGPT","enabled":true});
     let client = json!({"id":"oidc-app","client_id":"same-id","protocol":"open_id_connect","name":"ChatGPT","enabled":true});
     let source = json!({"provider":"okta","tenant_id":"https://fixture.okta.com","observed_at":config().received_at,"datasets":[{"dataset":"application_registrations","scope_id":"tenant","status":"complete","examined":2,"records":[{"type":"application","app":native},{"type":"application","app":client}]}]});
-    let import_okta = |value: &Value| {
-        oauth::import_json(
-            &serde_json::to_vec(value).unwrap(),
-            OAuthProvider::Okta,
-            &config(),
-        )
-    };
+    let import_okta = |value: &Value| import_provider(value, OAuthProvider::Okta, &config());
     let result = import_okta(&source).unwrap();
     assert_ne!(
         result.batch.observations[0].saas.application_key,
@@ -285,5 +276,62 @@ fn okta_origin_validation_excludes_custom_and_lookalike_destinations() {
     assert_eq!(
         serde_json::to_value(tally_core::ApplicationProtocol::OAuth2).unwrap(),
         json!("oauth2")
+    );
+}
+
+#[test]
+fn paged_contract_rejects_invalid_chains_roles_and_oversized_pages() {
+    let source: oauth::Collection = serde_json::from_value(input()).unwrap();
+    let page = serde_json::to_value(oauth::PagedCollection::single(source)).unwrap();
+    for (path, value) in [
+        (vec!["sequence"], json!(1)),
+        (vec!["previous_digest"], json!("a".repeat(64))),
+        (vec!["run_id"], json!(uuid::Uuid::nil())),
+        (vec!["pages", "0", "page_number"], json!(1)),
+        (vec!["pages", "0", "scope_role"], json!("principal")),
+        (
+            vec!["pages", "0", "source_page_key"],
+            json!("raw-provider-cursor"),
+        ),
+    ] {
+        let mut invalid = page.clone();
+        let mut slot = &mut invalid;
+        for part in path {
+            slot = if let Ok(index) = part.parse::<usize>() {
+                &mut slot[index]
+            } else {
+                &mut slot[part]
+            };
+        }
+        *slot = value;
+        assert!(
+            oauth::import_json(
+                &serde_json::to_vec(&invalid).unwrap(),
+                OAuthProvider::Entra,
+                &config()
+            )
+            .is_err()
+        );
+    }
+    let mut oversized = page.clone();
+    let row = oversized["pages"][0]["collection"]["records"][0].clone();
+    oversized["pages"][0]["collection"]["records"] = json!(vec![row; 501]);
+    oversized["pages"][0]["collection"]["examined"] = json!(501);
+    assert!(
+        oauth::import_json(
+            &serde_json::to_vec(&oversized).unwrap(),
+            OAuthProvider::Entra,
+            &config()
+        )
+        .is_err()
+    );
+    // Only the paged wire contract is accepted. Retained older evidence remains readable separately.
+    assert!(
+        oauth::import_json(
+            &serde_json::to_vec(&input()).unwrap(),
+            OAuthProvider::Entra,
+            &config()
+        )
+        .is_err()
     );
 }

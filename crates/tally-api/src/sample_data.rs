@@ -363,6 +363,15 @@ fn mdm_sample_observations(
     )
 }
 
+fn oauth_sample_input(value: serde_json::Value) -> Vec<u8> {
+    let collection: tally_connectors::oauth::Collection =
+        serde_json::from_value(value).expect("typed OAuth sample");
+    serde_json::to_vec(&tally_connectors::oauth::PagedCollection::single(
+        collection,
+    ))
+    .expect("paged OAuth sample")
+}
+
 fn oauth_sample_observations(
     plan: &SamplePlan,
     installation: Uuid,
@@ -395,11 +404,13 @@ fn oauth_sample_observations(
         let mut oidc = app.clone();
         oidc["protocol"] = serde_json::json!("open_id_connect");
         let saml = serde_json::json!({"id":plan.id("okta-saml"),"client_id":null,"protocol":"saml2","name":"Claude","enabled":true});
-        let input=serde_json::to_vec(&serde_json::json!({"provider":"okta","tenant_id":format!("https://{}.okta.com",plan.dataset_id.simple()),"observed_at":at,"datasets":[
-            {"dataset":"application_registrations","scope_id":"tenant","status":"complete","examined":2,"records":[{"type":"application","app":oidc},{"type":"application","app":saml}]},
-            {"dataset":"application_grants","scope_id":oidc["id"],"status":"complete","examined":1,"records":[{"type":"grant","app":oidc,"grant":{"id":plan.id("okta-grant"),"principal":principal,"resource_id":"https://sample.okta.com","permissions":["openid"],"reported_status":"active"}}]},
-            {"dataset":"refresh_tokens","scope_id":oidc["id"],"status":"complete","examined":1,"records":[{"type":"token_metadata","app":oidc,"token":{"id":plan.id("okta-token"),"principal":principal,"issuer":"https://sample.okta.com/oauth2/default","permissions":["openid"],"created_at":at-chrono::Duration::hours(1),"expires_at":at+chrono::Duration::days(1),"reported_status":"active"}}]}
-        ]})).expect("Okta sample metadata serializes");
+        let input = oauth_sample_input(
+            serde_json::json!({"provider":"okta","tenant_id":format!("https://{}.okta.com",plan.dataset_id.simple()),"observed_at":at,"datasets":[
+                {"dataset":"application_registrations","scope_id":"tenant","status":"complete","examined":2,"records":[{"type":"application","app":oidc},{"type":"application","app":saml}]},
+                {"dataset":"application_grants","scope_id":oidc["id"],"status":"complete","examined":1,"records":[{"type":"grant","app":oidc,"grant":{"id":plan.id("okta-grant"),"principal":principal,"resource_id":"https://sample.okta.com","permissions":["openid"],"reported_status":"active"}}]},
+                {"dataset":"refresh_tokens","scope_id":oidc["id"],"status":"complete","examined":1,"records":[{"type":"token_metadata","app":oidc,"token":{"id":plan.id("okta-token"),"principal":principal,"issuer":"https://sample.okta.com/oauth2/default","permissions":["openid"],"created_at":at-chrono::Duration::hours(1),"expires_at":at+chrono::Duration::days(1),"reported_status":"active"}}]}
+            ]}),
+        );
         return Some(
             tally_connectors::oauth::import_json(&input, tally_core::OAuthProvider::Okta, &config)
                 .expect("checked Okta fixture")
@@ -409,10 +420,12 @@ fn oauth_sample_observations(
     }
     if descriptor.connector_type == "google_workspace_oauth_v1" {
         let customer = format!("C{}", plan.dataset_id.simple());
-        let input = serde_json::to_vec(&serde_json::json!({"provider":"google_workspace","tenant_id":customer,"observed_at":at,"datasets":[
-            {"dataset":"client_applications","scope_id":"tenant","status":"complete","examined":1,"records":[{"type":"application","app":app}]},
-            {"dataset":"user_grants","scope_id":principal["id"],"status":"complete","examined":1,"records":[{"type":"grant","app":app,"grant":{"id":app["client_id"],"principal":principal,"resource_id":null,"permissions":["https://www.googleapis.com/auth/drive.readonly"],"revoked_at":null}}]}
-        ]})).expect("Google sample metadata serializes");
+        let input = oauth_sample_input(
+            serde_json::json!({"provider":"google_workspace","tenant_id":customer,"observed_at":at,"datasets":[
+                {"dataset":"client_applications","scope_id":"tenant","status":"complete","examined":1,"records":[{"type":"application","app":app}]},
+                {"dataset":"user_grants","scope_id":principal["id"],"status":"complete","examined":1,"records":[{"type":"grant","app":app,"grant":{"id":app["client_id"],"principal":principal,"resource_id":null,"permissions":["https://www.googleapis.com/auth/drive.readonly"],"revoked_at":null}}]}
+            ]}),
+        );
         return Some(
             tally_connectors::oauth::import_json(
                 &input,
@@ -424,11 +437,13 @@ fn oauth_sample_observations(
             .observations,
         );
     }
-    let input=serde_json::to_vec(&serde_json::json!({"provider":"entra","tenant_id":plan.dataset_id,"observed_at":at,"datasets":[
-        {"dataset":"service_principals","scope_id":"tenant","status":"complete","examined":1,"records":[{"type":"application","app":app}]},
-        {"dataset":"delegated_grants","scope_id":app["id"],"status":"complete","examined":1,"records":[{"type":"grant","app":app,"grant":{"id":plan.id("oauth-grant"),"principal":principal,"resource_id":plan.id("oauth-resource"),"permissions":["User.Read"],"revoked_at":null}}]},
-        {"dataset":"user_sign_ins","scope_id":app["client_id"],"status":"complete","examined":1,"window_start":at-chrono::Duration::hours(1),"window_end":at,"records":[{"type":"sign_in","app":app,"sign_in":{"id":plan.id("oauth-sign-in"),"principal":principal,"resource_id":null,"at":at-chrono::Duration::minutes(2),"succeeded":true,"error_code":0}}]}
-    ]})).expect("sample OAuth metadata serializes");
+    let input = oauth_sample_input(
+        serde_json::json!({"provider":"entra","tenant_id":plan.dataset_id,"observed_at":at,"datasets":[
+            {"dataset":"service_principals","scope_id":"tenant","status":"complete","examined":1,"records":[{"type":"application","app":app}]},
+            {"dataset":"delegated_grants","scope_id":app["id"],"status":"complete","examined":1,"records":[{"type":"grant","app":app,"grant":{"id":plan.id("oauth-grant"),"principal":principal,"resource_id":plan.id("oauth-resource"),"permissions":["User.Read"],"revoked_at":null}}]},
+            {"dataset":"user_sign_ins","scope_id":app["client_id"],"status":"complete","examined":1,"window_start":at-chrono::Duration::hours(1),"window_end":at,"records":[{"type":"sign_in","app":app,"sign_in":{"id":plan.id("oauth-sign-in"),"principal":principal,"resource_id":null,"at":at-chrono::Duration::minutes(2),"succeeded":true,"error_code":0}}]}
+        ]}),
+    );
     Some(
         tally_connectors::oauth::import_json(&input, tally_core::OAuthProvider::Entra, &config)
             .expect("checked OAuth fixture")

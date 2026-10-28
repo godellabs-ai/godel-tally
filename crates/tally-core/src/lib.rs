@@ -15,6 +15,12 @@ mod entity;
 mod integration;
 mod mcp;
 mod oauth;
+mod oauth_paging;
+pub use oauth_paging::{
+    OAUTH_MAX_RUN_STEPS, OAUTH_MAX_SCOPE_PAGES, OAUTH_PAGE_SIZE, OAuthCollectionProgress,
+    OAuthRunStatus, OAuthScopeRole, OAuthScopeTraversal, OAuthSnapshotPage, oauth_digest,
+    valid_oauth_digest,
+};
 mod observation;
 pub use oauth::{
     ApplicationProtocol, OAuthApplication, OAuthCollectionStatus, OAuthDataset, OAuthEvidence,
@@ -59,4 +65,4 @@ pub use observation::{
 };
 
 /// Current wire schema for canonical observations.
-pub const OBSERVATION_SCHEMA_VERSION: &str = "1.0.0-alpha.9";
+pub const OBSERVATION_SCHEMA_VERSION: &str = "1.0.0-alpha.10";

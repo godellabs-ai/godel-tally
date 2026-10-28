@@ -154,6 +154,22 @@ pub(super) async fn append_ai(
     observations: &[Observation],
     digest: &str,
 ) -> Result<(), ApiError> {
+    // Validate chained OAuth admission under the existing inventory transaction before
+    // writing immutable logs. Publish membership only after every append succeeds.
+    let mut oauth_admission = if observations.iter().any(|o| o.oauth.is_some()) {
+        let mut tx = state
+            .postgres
+            .pool()
+            .begin()
+            .await
+            .map_err(ApiError::dependency)?;
+        tally_store_postgres::PostgresStore::record_inventory_in_transaction(&mut tx, observations)
+            .await
+            .map_err(ApiError::dependency)?;
+        Some(tx)
+    } else {
+        None
+    };
     state
         .observations
         .record_coverage(observations)
@@ -210,11 +226,15 @@ pub(super) async fn append_ai(
         )
         .await
         .map_err(ApiError::dependency)?;
-    state
-        .postgres
-        .record_identity_observations(observations)
-        .await
-        .map_err(ApiError::dependency)
+    if let Some(tx) = oauth_admission.take() {
+        tx.commit().await.map_err(ApiError::dependency)
+    } else {
+        state
+            .postgres
+            .record_identity_observations(observations)
+            .await
+            .map_err(ApiError::dependency)
+    }
 }
 
 pub(super) async fn correlation_candidates(

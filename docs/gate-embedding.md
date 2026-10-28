@@ -154,3 +154,26 @@ metadata as well as consent. It verifies protocol labels, absent client IDs,
 expiry, token subjects and absent sanction controls in Gate's actual shared UI.
 These are API fixtures, not a live Okta tenant. No Gate product deployment or
 published submodule pointer changed.
+
+### Paged OAuth and combined P0 acceptance
+
+The same isolated Gate revision was checked with migration 22 and the final paged
+OAuth implementation. API/worker all-target compilation passed. The three real
+PostgreSQL host integration tests passed: directory profiles, populated identity
+upgrade, and the expanded software/OAuth admission fixture. That fixture admits
+pages through Gate's protected router and verifies permission denial, replay,
+partial/complete membership, authoritative directory ownership and Gate's MCP
+registry routes. It injects the authenticated host boundary; it is not a full SSO
+test. The host observation buffer is in memory, while persistence uses PostgreSQL.
+
+Gate web lint (67 existing warnings), separate type checking and production build
+passed. The expanded OAuth browser fixture passed against the freshly started
+production UI, including collecting status, page counts, scope metadata and token
+subjects. It uses explicit API fixtures. An earlier browser attempt reached an old
+local server; the documented pass used the current build on a fresh port.
+
+The test fixtures remain tracked in Tally for reproducibility; temporary copies
+are removed from the disposable Gate host after validation. No Gate product
+deployment or published submodule pointer changed. The standalone public Tally
+preview, native PostgreSQL/ClickHouse intake and browser checks are separate from
+these embedding checks.

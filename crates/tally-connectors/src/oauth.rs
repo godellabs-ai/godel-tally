@@ -1,9 +1,11 @@
 //! Bounded OAuth evidence projection. Raw provider responses, tokens and secrets are not imports.
+mod paging;
 use crate::{
     ConnectorDescriptor, ConnectorTransport, ObservationBatch, RedactionProof, ReplayCapability,
     VendorImportConfig, VendorImportError, VendorImportOutcome, VendorImportStats,
 };
 use chrono::{DateTime, Duration, Utc};
+pub use paging::{PagedCollection, ScopePage, import_json, scope_key, scope_role};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeSet, sync::OnceLock};
@@ -33,8 +35,8 @@ pub fn descriptor(provider: OAuthProvider) -> ConnectorDescriptor {
     ConnectorDescriptor { connector_type:connector_type(provider).into(), display_name:format!("{} OAuth discovery",provider_name(provider)), implementation_version:env!("CARGO_PKG_VERSION").into(), source_vendor:provider_name(provider).into(), source_product:"OAuth application, grant and sign-in metadata".into(), record_variants:vec!["oauth_inventory_v1".into()], transport:ConnectorTransport::Pull,
         required_permissions:vec![match provider { OAuthProvider::Entra=>"Application.Read.All for applications/service principals/app roles; Directory.Read.All for delegated grants; AuditLog.Read.All and eligible Entra license for optional user sign-ins",OAuthProvider::GoogleWorkspace=>"admin.directory.user.readonly and admin.directory.user.security",OAuthProvider::Okta=>"okta.apps.read and okta.appGrants.read with service-app admin resource roles; private_key_jwt authentication"}.into()],
         requested_fields:vec!["scoped application/client IDs, source-reported name and publisher, enabled state".into(),"grant IDs, resource IDs, bounded permissions and explicit grant subjects".into(),"supported sign-in IDs, principal, source time and outcome; dataset coverage".into()],
-        prohibited_fields:vec!["access/refresh tokens, client secrets, certificate keys, raw configurations, prompts, responses, unrelated application/user history".into()], cursor_semantics:"Independent complete snapshots per dataset/scope; failed reads cannot retire prior membership; sign-ins use bounded time windows".into(), replay_capability:ReplayCapability::OverlapWindow,
-        health_capabilities:vec!["per-dataset complete/denied/unsupported/incomplete/not-collected status".into()], coverage_capabilities:vec!["AI-capable application candidates, grants, supported authentication metadata; none establish AI usage or Tally sanctions".into()], privacy_contract:"Only typed, bounded metadata for matching applications survives; identification does not verify publisher ownership. Grant subjects are not request actors.".into() }
+        prohibited_fields:vec!["access/refresh tokens, client secrets, certificate keys, raw configurations, prompts, responses, unrelated application/user history".into()], cursor_semantics:"Durable chained page checkpoints; scope finalization publishes membership; incomplete runs preserve prior inventory; sign-ins use bounded time windows".into(), replay_capability:ReplayCapability::OverlapWindow,
+        health_capabilities:vec!["per-scope collecting/complete/denied/unsupported/incomplete/not-collected status; run progress and examined/matched counts".into()], coverage_capabilities:vec!["AI-capable application candidates, grants, supported authentication metadata; none establish AI usage or Tally sanctions".into()], privacy_contract:"Only typed, bounded metadata for matching applications survives; identification does not verify publisher ownership. Grant subjects are not request actors.".into() }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -413,16 +415,11 @@ fn canonical_entra_ids(collection: &mut Collection) -> Result<(), VendorImportEr
 /// # Errors
 /// Returns invalid projection or batch errors. Incomplete datasets must contain no records.
 #[allow(clippy::too_many_lines)]
-pub fn import_json(
-    input: &[u8],
+fn project_scopes(
+    mut collection: Collection,
     provider: OAuthProvider,
     config: &VendorImportConfig,
 ) -> Result<VendorImportOutcome, VendorImportError> {
-    if input.len() > crate::MAX_IMPORT_BYTES {
-        return Err(VendorImportError::ImportTooLarge(input.len()));
-    }
-    let mut collection: Collection =
-        serde_json::from_slice(input).map_err(|_| VendorImportError::MalformedRecord { row: 1 })?;
     canonical_entra_ids(&mut collection)?;
     if provider == OAuthProvider::Okta {
         collection.tenant_id = okta_origin(&collection.tenant_id).ok_or_else(invalid)?;
@@ -580,9 +577,7 @@ pub fn import_json(
                         || grant.permissions.iter().any(|permission| {
                             !bounded(permission, 256) || permission.chars().any(char::is_whitespace)
                         })
-                        || grant
-                            .revoked_at
-                            .is_some_and(|at| at > collection.observed_at)
+                        || grant.revoked_at.is_some_and(|at| at > config.received_at)
                     {
                         return Err(invalid());
                     }
@@ -628,9 +623,7 @@ pub fn import_json(
                             .permissions
                             .iter()
                             .any(|p| !bounded(p, 256) || p.chars().any(char::is_whitespace))
-                        || token
-                            .created_at
-                            .is_some_and(|at| at > collection.observed_at)
+                        || token.created_at.is_some_and(|at| at > config.received_at)
                     {
                         return Err(invalid());
                     }
@@ -686,6 +679,7 @@ pub fn import_json(
                 &collection,
                 dataset,
                 OAuthObservation {
+                    collection_run_id: None,
                     parent_application: parent_application.clone(),
                     provider,
                     tenant_id: collection.tenant_id.clone(),
@@ -715,6 +709,7 @@ pub fn import_json(
             &collection,
             dataset,
             OAuthObservation {
+                collection_run_id: None,
                 parent_application,
                 provider,
                 tenant_id: collection.tenant_id.clone(),

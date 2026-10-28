@@ -53,6 +53,7 @@ export function OverviewDataStatus({ data, loading, revision, onReload }: {
     if (triggered || skipped_leased) timers.current = [3_000, 8_000, 15_000, 30_000, 60_000].map(delay => setTimeout(onReload, delay));
   }
 
+  const sourceName = (id: string) => { const source = connectors?.items.find(item => item.connector_instance_id === id); return source?.friendly_name || source?.display_name || "OAuth"; };
   const latestActivity = data?.items.reduce<string | null>((latest, event) => !latest || Date.parse(event.observed_at) > Date.parse(latest) ? event.observed_at : latest, null);
   const latestSync = connectors?.items.reduce<string | null>((latest, source) => source.last_success_at && (!latest || Date.parse(source.last_success_at) > Date.parse(latest)) ? source.last_success_at : latest, null);
   const attention = connectors?.items.filter(source => source.health === "error" || source.health === "delayed").length ?? 0;
@@ -70,7 +71,14 @@ export function OverviewDataStatus({ data, loading, revision, onReload }: {
           <p className="mt-1">Complete for {coverage.complete} of {coverage.devices} reported devices.{coverage.access_denied ? ` Access denied: ${coverage.access_denied}.` : ""}{coverage.incomplete ? ` Incomplete: ${coverage.incomplete}.` : ""}{coverage.not_collected ? ` Not collected: ${coverage.not_collected}.` : ""}{coverage.unsupported ? ` Unsupported: ${coverage.unsupported}.` : ""}{coverage.stale ? ` Stale: ${coverage.stale}.` : ""}</p>
           <p className="mt-1 text-muted-foreground">Coverage reflects the MDM dataset. Devices may have additional software the MDM does not report.</p>
         </div>)}
-        {connectors?.oauth_coverage?.map(coverage => <div key={`${coverage.connector_instance_id}:${coverage.dataset}`} className="rounded-lg border border-border p-2"><p className="font-semibold">OAuth · {eventLabel(coverage.dataset)}</p><p>Complete scopes: {coverage.complete}/{coverage.scopes}. Denied: {coverage.access_denied}. Incomplete: {coverage.incomplete}. Not collected: {coverage.not_collected}. Unsupported: {coverage.unsupported}. Stale: {coverage.stale}.</p><p className="text-muted-foreground">{coverage.examined} examined; {coverage.matched} matching records. Consent and authentication are not AI usage.</p></div>)}
+        {connectors?.oauth_runs?.map(run => <div key={run.run_id} className="rounded-lg border border-border p-2" aria-label="Application collection progress">
+          <p className="font-semibold">{sourceName(run.connector_instance_id)} · {eventLabel(run.status)}</p>
+          <p>{run.pages} pages collected · {run.complete_scopes}/{run.scopes} scopes complete{run.failed_scopes ? ` · ${run.failed_scopes} need attention` : ""}.</p>
+          <p>{run.examined} records examined; {run.matched} matching records.</p>
+          <p className="text-muted-foreground">Started <Timestamp value={run.started_at}/> · Updated <Timestamp value={run.updated_at}/></p>
+          <p className="text-muted-foreground">Each scope becomes current after its final page. Interrupted scopes keep the previous complete inventory.</p>
+        </div>)}
+        {connectors?.oauth_coverage?.map(coverage => <div key={`${coverage.connector_instance_id}:${coverage.dataset}`} className="rounded-lg border border-border p-2"><p className="font-semibold">{sourceName(coverage.connector_instance_id)} · {eventLabel(coverage.dataset)}</p><p>Complete scopes: {coverage.complete}/{coverage.scopes}. Collecting: {coverage.collecting ?? 0}. Denied: {coverage.access_denied}. Incomplete: {coverage.incomplete}. Not collected: {coverage.not_collected}. Unsupported: {coverage.unsupported}. Stale: {coverage.stale}.</p><p className="text-muted-foreground">{coverage.pages ?? 0} pages; {coverage.examined} examined; {coverage.matched} matching records. Consent and authentication are not AI usage.</p><p className="text-muted-foreground">Last complete: {coverage.last_complete ? <Timestamp value={coverage.last_complete}/> : "Not recorded"}. Last attempt: <Timestamp value={coverage.last_attempt}/>.</p></div>)}
         <p className="leading-relaxed text-muted-foreground">Reload view checks saved results. Refresh data asks scheduled sources to collect new data.</p>
         <Link href="/connectors" className="inline-block font-medium text-primary hover:underline">{attention ? `${attention} ${attention === 1 ? "source needs" : "sources need"} attention · ` : ""}Manage sources</Link>
       </div>

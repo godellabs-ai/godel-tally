@@ -29,3 +29,14 @@ test('SAML inventory and refresh-token metadata keep their protocol and evidence
  const tokenRow={event:token,connector:'Okta',findings:[]};assert.equal(eventStatus(tokenRow),'token_metadata');assert.deepEqual(eventModels(tokenRow),[]);assert.match(eventHandoff(tokenRow),/Token subject \(not request actor\)/);assert.match(eventHandoff(tokenRow),/Reported token status: Revoked/);assert.equal(eventPerson(token),undefined);
  const nodes=agentPaths({items:[token],findings:[],sources:[]})[0].nodes;assert.equal(nodes.at(-1).kind,'oauth_token');assert.equal(nodes.at(-1).associated,true);
 });
+
+test('paged inventory control evidence stays off the map and partial records remain explicit',()=>{
+ const page={...event,oauth:{...oauth,application:null,evidence:{type:'snapshot_page',snapshot:{status:'complete'},page_number:1,final_page:false}}};
+ const progress={...event,observation_id:'progress',oauth:{...oauth,application:null,evidence:{type:'collection_progress',status:'running',scope_pages:1}}};
+ assert.deepEqual(agentPaths({items:[page,progress],findings:[],sources:[]}),[]);
+ assert.equal(eventActivity({event:page,findings:[]}),'Application collection status');
+ assert.equal(eventActivity({event:progress,findings:[]}),'Application collection status');
+ const row={event,connector:'Entra',findings:[],oauth:{state:'collection_in_progress',collection_status:'collecting',pages:2,examined:1000,matched:830,last_complete:null}};
+ assert.match(eventHandoff(row),/Pages collected: 2/);assert.match(eventHandoff(row),/Last complete: Not recorded/);assert.match(eventHandoff(row),/Collection in progress/);
+ assert.deepEqual(eventModels(row),[]);assert.equal(eventPerson(event),undefined);
+});

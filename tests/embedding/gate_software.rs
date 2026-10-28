@@ -1,13 +1,13 @@
 //! Compiled in Gate's worker test crate; see docs/gate-embedding.md.
 //! Exercises Gate's real router, RBAC, directory adapter and ordered migrations.
 use axum::{
-    body::{to_bytes, Body},
-    http::Request,
     Router,
+    body::{Body, to_bytes},
+    http::Request,
 };
 use chrono::{Duration, Utc};
 use ggate_api::iam::auth::middleware::{AuthMethod, AuthUser, JwtAuth};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use std::{str::FromStr, sync::Arc};
 use uuid::Uuid;
@@ -283,6 +283,94 @@ async fn gate_software_import_preserves_host_permissions_directory_and_lifecycle
                 .state,
             "no_longer_reported"
         );
+        // Paged OAuth uses this same Gate-owned router, RBAC and PostgreSQL pool.
+        let oauth_source = Uuid::new_v4();
+        let run = Uuid::new_v4();
+        let mut page = json!({"provider":"okta","tenant_id":"https://fixture.okta.com","observed_at":at,"run_id":run,"sequence":0,"previous_digest":null,"status":"running","completed_traversals":[],"pages":[{"scope_role":"tenant","page_number":0,"source_page_key":tally_core::oauth_digest(&"gate-page-0").unwrap(),"previous_digest":null,"final_page":false,"collection":{"dataset":"application_registrations","scope_id":"tenant","status":"complete","examined":1,"records":[{"type":"application","app":{"id":"app1","client_id":"client1","protocol":"open_id_connect","name":"ChatGPT","publisher":null,"enabled":true,"domains":[]}}],"window_start":null,"window_end":null}}]});
+        let input = |page: &Value, step| json!({"adapter":"okta_oauth","connector_instance_id":oauth_source,"checkpoint":format!("gate-page-{step}"),"data":page.to_string()});
+        request(
+            &app,
+            "POST",
+            "/api/v1/tally/imports/preview",
+            input(&page, 0),
+            Some(&["connectors:read"]),
+            403,
+        )
+        .await;
+        admit(&app, input(&page, 0)).await;
+        let path = format!("/api/v1/tally/event-stream?connector_id={oauth_source}");
+        let pending = request(
+            &app,
+            "GET",
+            &path,
+            Value::Null,
+            Some(&["inventory:read"]),
+            200,
+        )
+        .await;
+        let records = pending["items"].as_array().unwrap();
+        let application = records
+            .iter()
+            .find(|o| o["oauth"]["evidence"]["type"] == "application")
+            .unwrap();
+        let application_id = application["observation_id"].as_str().unwrap().to_owned();
+        assert_eq!(
+            pending["oauth_states"][&application_id]["state"],
+            "collection_in_progress"
+        );
+        assert!(application["actor"]["identity"].is_null());
+        page["previous_digest"] = records
+            .iter()
+            .find(|o| o["oauth"]["evidence"]["type"] == "collection_progress")
+            .unwrap()["oauth"]["evidence"]["digest"]
+            .clone();
+        page["pages"][0]["previous_digest"] = records
+            .iter()
+            .find(|o| o["oauth"]["evidence"]["type"] == "snapshot_page")
+            .unwrap()["oauth"]["evidence"]["digest"]
+            .clone();
+        page["sequence"] = json!(1);
+        page["status"] = json!("complete");
+        page["pages"][0]["page_number"] = json!(1);
+        page["pages"][0]["source_page_key"] =
+            json!(tally_core::oauth_digest(&"gate-page-1").unwrap());
+        page["pages"][0]["final_page"] = json!(true);
+        page["pages"][0]["collection"]["examined"] = json!(0);
+        page["pages"][0]["collection"]["records"] = json!([]);
+        admit(&app, input(&page, 1)).await;
+        admit(&app, input(&page, 1)).await;
+        let current = request(
+            &app,
+            "GET",
+            &path,
+            Value::Null,
+            Some(&["inventory:read"]),
+            200,
+        )
+        .await;
+        assert_eq!(
+            current["oauth_states"][&application_id]["state"],
+            "reported_present"
+        );
+        assert_eq!(current["oauth_states"][&application_id]["pages"], 2);
+        assert_eq!(current["findings"], json!([]));
+        let coverage = request(
+            &app,
+            "GET",
+            "/api/v1/tally/connectors",
+            Value::Null,
+            Some(&["connectors:read"]),
+            200,
+        )
+        .await;
+        let runs = coverage["oauth_runs"].as_array().unwrap();
+        let run = runs
+            .iter()
+            .find(|r| r["connector_instance_id"] == oauth_source.to_string())
+            .unwrap();
+        assert_eq!(run["status"], "complete");
+        assert_eq!(run["pages"], 2);
+
         // Gate's own directory and login tables survive both software admission and retirement.
         assert_eq!(
             sqlx::query_scalar::<_, i64>("SELECT count(*) FROM users")
@@ -308,11 +396,13 @@ async fn gate_software_import_preserves_host_permissions_directory_and_lifecycle
                 .unwrap(),
             0
         );
-        assert!(store
-            .software_coverage(Uuid::new_v4())
-            .await
-            .unwrap()
-            .is_empty());
+        assert!(
+            store
+                .software_coverage(Uuid::new_v4())
+                .await
+                .unwrap()
+                .is_empty()
+        );
         assert_eq!(
             store.software_coverage(installation).await.unwrap().len(),
             1

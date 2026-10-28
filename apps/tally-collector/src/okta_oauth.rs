@@ -1,27 +1,27 @@
 //! Agentless Okta application inventory, consent and refresh-token metadata.
-use crate::{JobCredentials, PreparedJob, VendorAdapter};
+#[cfg(test)]
+use crate::VendorAdapter;
+use crate::{JobCredentials, PreparedJob};
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
-use tally_connectors::{
-    PseudonymizationKey, VendorImportConfig,
-    oauth::{
-        self, CollectedDataset, Collection, SourceApplication, SourceGrant, SourcePrincipal,
-        SourceRecord, SourceTokenMetadata,
-    },
+#[cfg(test)]
+use tally_connectors::oauth::CollectedDataset;
+use tally_connectors::oauth::{
+    self, SourceApplication, SourceGrant, SourcePrincipal, SourceRecord, SourceTokenMetadata,
 };
+#[cfg(test)]
+use tally_connectors::{PseudonymizationKey, VendorImportConfig, oauth::Collection};
+#[cfg(test)]
+use tally_core::OAuthCollectionStatus as Status;
 use tally_core::{
-    ApplicationProtocol as Protocol, OAuthCollectionStatus as Status, OAuthDataset as Dataset,
-    OAuthPrincipalKind as Principal, OAuthProvider, OAuthReportedStatus,
+    ApplicationProtocol as Protocol, OAuthDataset as Dataset, OAuthPrincipalKind as Principal,
+    OAuthProvider, OAuthReportedStatus,
 };
 use tally_store_postgres::{LeasedConnectorJob, PostgresStore};
 
 const SCOPES: &str = "okta.apps.read okta.appGrants.read";
-// Fits the existing atomic import limits: <=1003 scopes and <=9503 observations.
-const MAX_APPS: usize = 500;
-const MAX_METADATA: usize = 8000;
 
 pub(crate) async fn prepare(
     store: &PostgresStore,
@@ -59,38 +59,7 @@ async fn prepare_inner(
         "Invalid Okta configuration"
     );
     let origin = oauth::okta_origin(origin).context("Okta org origin")?;
-    let token = access_token(client, &origin, client_id, key_id, key, Utc::now()).await?;
-    let now = Utc::now();
-    let mut collection = collect(client, &origin, &token, now).await;
-    let now = Utc::now();
-    collection.observed_at = now;
-    let identity = store.get_or_create_installation_identity().await?;
-    let input = serde_json::to_vec(&collection)?;
-    let checkpoint = format!("oauth-v1:{}", now.timestamp_millis());
-    let lineage = "oauth:okta".to_owned();
-    let normalized = oauth::import_json(
-        &input,
-        provider,
-        &VendorImportConfig {
-            installation_id: identity.installation_id,
-            connector_instance_id: job.connector_instance_id,
-            implementation_version: env!("CARGO_PKG_VERSION").into(),
-            source_lineage_id: Some(lineage.clone()),
-            received_at: now,
-            checkpoint: tally_connectors::Cursor(checkpoint.clone()),
-            pseudonymization_key: PseudonymizationKey::new(identity.pseudonymization_key())?,
-        },
-    )?;
-    Ok(PreparedJob::Source {
-        descriptor: oauth::descriptor(provider),
-        adapter: VendorAdapter::OktaOAuth,
-        input,
-        checkpoint,
-        source_lineage_id: lineage,
-        expected_canonical_digest: normalized.batch.receipt.canonical_digest,
-        cloud: None,
-        casb_account_id: None,
-    })
+    crate::oauth_paging::prepare(store, credentials, client, job, provider, &origin).await
 }
 
 fn assertion(
@@ -122,7 +91,7 @@ fn assertion(
     .map_err(|_| anyhow::anyhow!("Okta assertion signing failed"))?;
     Ok(format!("{message}.{}", URL_SAFE_NO_PAD.encode(signature)))
 }
-async fn access_token(
+pub(super) async fn access_token(
     client: &reqwest::Client,
     origin: &str,
     client_id: &str,
@@ -155,7 +124,7 @@ async fn access_token(
     crate::oauth::text(&value, "access_token", 16384)
 }
 
-fn next_page(
+pub(super) fn next_page(
     headers: &reqwest::header::HeaderMap,
     origin: &reqwest::Url,
     path: &str,
@@ -194,7 +163,7 @@ fn next_page(
     }
     Ok(next)
 }
-async fn page(
+pub(super) async fn page(
     client: &reqwest::Client,
     url: &reqwest::Url,
     token: &str,
@@ -222,47 +191,6 @@ async fn page(
     }
     anyhow::bail!("Okta retry budget")
 }
-async fn pages(
-    client: &reqwest::Client,
-    origin: &str,
-    path: &str,
-    token: &str,
-    budget: &mut usize,
-    limit: bool,
-) -> Result<Vec<Value>> {
-    let origin = reqwest::Url::parse(origin)?;
-    let mut url = origin.join(path)?;
-    if limit {
-        url.query_pairs_mut().append_pair("limit", "200");
-    }
-    if path == "/api/v1/apps" {
-        url.query_pairs_mut()
-            .append_pair("includeNonDeleted", "true");
-    }
-    let mut visited = BTreeSet::new();
-    let mut rows = Vec::new();
-    let mut bytes = 0;
-    loop {
-        ensure!(visited.insert(url.to_string()), "Okta pagination cycle");
-        let response = page(client, &url, token, budget).await?;
-        let next = next_page(response.headers(), &origin, path)?;
-        let body = crate::pull_support::bounded_response(response, "Okta dataset").await?;
-        bytes += body.len();
-        ensure!(
-            bytes <= tally_connectors::MAX_IMPORT_BYTES,
-            "Okta byte budget"
-        );
-        let part: Vec<Value> = serde_json::from_slice(&body)?;
-        rows.extend(part);
-        ensure!(rows.len() <= 100_000, "Okta row budget");
-        if let Some(next) = next {
-            url = next;
-        } else {
-            break;
-        }
-    }
-    Ok(rows)
-}
 fn native_id(row: &Value, field: &str) -> Result<String> {
     let id = crate::oauth::text(row, field, 256)?;
     ensure!(
@@ -272,7 +200,7 @@ fn native_id(row: &Value, field: &str) -> Result<String> {
     );
     Ok(id)
 }
-fn application(row: &Value) -> Result<SourceApplication> {
+pub(super) fn application(row: &Value) -> Result<SourceApplication> {
     let protocol = match row["signOnMode"].as_str() {
         Some("OPENID_CONNECT") => Protocol::OpenIdConnect,
         Some("SAML_1_1") => Protocol::Saml11,
@@ -352,7 +280,11 @@ fn timestamp(row: &Value, field: &str) -> Result<Option<DateTime<Utc>>> {
         })
         .transpose()
 }
-fn metadata(row: &Value, app: &SourceApplication, dataset: Dataset) -> Result<SourceRecord> {
+pub(super) fn metadata(
+    row: &Value,
+    app: &SourceApplication,
+    dataset: Dataset,
+) -> Result<SourceRecord> {
     ensure!(
         Some(native_id(row, "clientId")?.as_str()) == app.client_id.as_deref(),
         "Okta client mismatch"
@@ -427,170 +359,33 @@ fn metadata(row: &Value, app: &SourceApplication, dataset: Dataset) -> Result<So
         })
     }
 }
+#[cfg(test)]
 fn dataset(kind: Dataset, scope: &str, status: Status, now: DateTime<Utc>) -> CollectedDataset {
     crate::oauth::dataset(kind, scope, status, now, 86400)
 }
-async fn applications(
-    client: &reqwest::Client,
-    origin: &str,
-    token: &str,
-    now: DateTime<Utc>,
-    budget: &mut usize,
-) -> CollectedDataset {
-    let mut result = dataset(
-        Dataset::ApplicationRegistrations,
-        "tenant",
-        Status::Incomplete,
-        now,
-    );
-    let rows = match pages(client, origin, "/api/v1/apps", token, budget, true).await {
-        Ok(rows) => rows,
-        Err(e) => {
-            result.status = crate::oauth::failure(&e);
-            return result;
-        }
-    };
-    result.examined = u32::try_from(rows.len()).unwrap_or(u32::MAX);
-    let parsed = (|| -> Result<Vec<SourceRecord>> {
-        let mut ids = BTreeSet::new();
-        let mut records = Vec::new();
-        for row in &rows {
-            let app = application(row)?;
-            ensure!(ids.insert(app.id.clone()), "Okta duplicate application");
-            if oauth::identify(&app).is_some() {
-                records.push(SourceRecord::Application { app });
-            }
-            ensure!(records.len() <= MAX_APPS, "Okta matched application budget");
-        }
-        Ok(records)
-    })();
-    if let Ok(records) = parsed {
-        result.status = Status::Complete;
-        result.records = records;
-    }
-    result
-}
-async fn scoped_metadata(
-    client: &reqwest::Client,
-    origin: &str,
-    token: &str,
-    app: &SourceApplication,
-    kind: Dataset,
-    now: DateTime<Utc>,
-    budget: &mut usize,
-) -> CollectedDataset {
-    let mut result = dataset(kind, &app.id, Status::Unsupported, now);
-    if app.client_id.is_none() {
-        return result;
-    }
-    let path = format!(
-        "/api/v1/apps/{}/{}",
-        app.id,
-        if kind == Dataset::ApplicationGrants {
-            "grants"
-        } else {
-            "tokens"
-        }
-    );
-    let rows = match pages(
-        client,
-        origin,
-        &path,
-        token,
-        budget,
-        kind == Dataset::RefreshTokens,
-    )
-    .await
-    {
-        Ok(rows) => rows,
-        Err(e) => {
-            result.status = crate::oauth::failure(&e);
-            return result;
-        }
-    };
-    result.examined = u32::try_from(rows.len()).unwrap_or(u32::MAX);
-    let parsed = rows
-        .iter()
-        .map(|row| metadata(row, app, kind))
-        .collect::<Result<Vec<_>>>();
-    result.status = Status::Incomplete;
-    if let Ok(records) = parsed {
-        let mut ids = BTreeSet::new();
-        if records.iter().all(|r| {
-            ids.insert(match r {
-                SourceRecord::Grant { grant, .. } => &grant.id,
-                SourceRecord::TokenMetadata { token, .. } => &token.id,
-                _ => unreachable!(),
-            })
-        }) {
-            result.status = Status::Complete;
-            result.records = records;
-        }
-    }
-    result
-}
-pub(crate) async fn collect(
+#[cfg(test)]
+async fn collect(
     client: &reqwest::Client,
     origin: &str,
     token: &str,
     now: DateTime<Utc>,
 ) -> Collection {
-    let mut budget = 4000;
-    let apps = applications(client, origin, token, now, &mut budget).await;
-    let mut datasets = Vec::new();
-    let mut metadata_count = 0;
-    for record in &apps.records {
-        let SourceRecord::Application { app } = record else {
-            continue;
-        };
-        for kind in [Dataset::ApplicationGrants, Dataset::RefreshTokens] {
-            let mut scoped =
-                scoped_metadata(client, origin, token, app, kind, now, &mut budget).await;
-            if metadata_count + scoped.records.len() > MAX_METADATA {
-                scoped.status = Status::Incomplete;
-                scoped.records.clear();
-            }
-            metadata_count += scoped.records.len();
-            datasets.push(scoped);
-        }
-    }
-    if apps.records.is_empty() {
-        for kind in [Dataset::ApplicationGrants, Dataset::RefreshTokens] {
-            datasets.push(dataset(
-                kind,
-                "unqueried",
-                if apps.status == Status::Complete {
-                    Status::NotCollected
-                } else {
-                    apps.status
-                },
-                now,
-            ));
-        }
-    }
-    datasets.push(apps);
-    datasets.push(dataset(
-        Dataset::UserSignIns,
-        "tenant",
-        Status::Unsupported,
+    crate::oauth_paging::testing::collect(
+        client,
+        origin,
+        token,
+        OAuthProvider::Okta,
+        "https://fixture.okta.com",
         now,
-    ));
-    datasets.push(dataset(
-        Dataset::ServicePrincipalSignIns,
-        "tenant",
-        Status::Unsupported,
-        now,
-    ));
-    Collection {
-        provider: OAuthProvider::Okta,
-        tenant_id: origin.to_owned(),
-        observed_at: now,
-        datasets,
-    }
+        false,
+        86400,
+        &[],
+    )
+    .await
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use axum::{
         Json, Router,
@@ -604,7 +399,7 @@ mod tests {
     const KEY: &str = include_str!("../tests/fixtures/okta-test-only.pem");
 
     #[allow(clippy::too_many_lines)] // One local server exercises the source HTTP contract.
-    async fn fixture(mode: &'static str) -> (String, tokio::task::JoinHandle<()>) {
+    pub(crate) async fn fixture(mode: &'static str) -> (String, tokio::task::JoinHandle<()>) {
         #[allow(clippy::too_many_lines)]
         async fn handle(
             State((origin, mode)): State<(String, &'static str)>,
@@ -665,7 +460,7 @@ mod tests {
             assert_eq!(request.method(), Method::GET);
             assert_eq!(request.headers()["authorization"], "Bearer fixture-token");
             if path == "/api/v1/apps" {
-                assert!(query.contains("limit=200") && query.contains("includeNonDeleted=true"));
+                assert!(query.contains("limit=20") && query.contains("includeNonDeleted=true"));
                 if mode == "apps-denied" {
                     return StatusCode::FORBIDDEN.into_response();
                 }
@@ -687,7 +482,7 @@ mod tests {
                     } else if mode == "wrong-path" {
                         format!("{origin}/api/v1/users?after=page2")
                     } else {
-                        format!("{origin}/api/v1/apps?limit=200&includeNonDeleted=true&after=page2")
+                        format!("{origin}/api/v1/apps?limit=20&includeNonDeleted=true&after=page2")
                     };
                     response.headers_mut().insert(
                         "link",
@@ -711,7 +506,7 @@ mod tests {
                 ])).into_response();
             }
             if path == "/api/v1/apps/app1/tokens" {
-                assert!(query.contains("limit=200"));
+                assert!(query.contains("limit=20"));
                 if mode == "rate-limit" {
                     return (StatusCode::TOO_MANY_REQUESTS, [("retry-after", "1")]).into_response();
                 }
@@ -741,7 +536,7 @@ mod tests {
         let mut collection = collection.clone();
         collection.tenant_id = "https://fixture.okta.com".into();
         oauth::import_json(
-            &serde_json::to_vec(&collection).unwrap(),
+            &serde_json::to_vec(&oauth::PagedCollection::single(collection.clone())).unwrap(),
             OAuthProvider::Okta,
             &VendorImportConfig {
                 installation_id: uuid::Uuid::from_u128(1),
@@ -785,7 +580,7 @@ mod tests {
             observed_at: now,
             datasets: vec![scope],
         });
-        assert_eq!(result.batch.observations.len(), 2);
+        assert_eq!(result.batch.observations.len(), 3);
         assert!(
             !serde_json::to_string(&result.batch)
                 .unwrap()
@@ -799,6 +594,7 @@ mod tests {
         );
     }
     #[tokio::test]
+    #[ignore = "requires disposable TALLY_OAUTH_PAGES_TEST_POSTGRES_URL"]
     async fn okta_private_key_jwt_and_application_metadata_end_to_end() {
         let (origin, task) = fixture("normal").await;
         let client = reqwest::Client::builder()
@@ -890,6 +686,7 @@ mod tests {
         }
     }
     #[tokio::test]
+    #[ignore = "requires disposable TALLY_OAUTH_PAGES_TEST_POSTGRES_URL"]
     async fn okta_partial_pagination_cannot_publish_membership() {
         for mode in ["apps-denied", "partial", "cycle", "foreign", "wrong-path"] {
             let collection = collection(mode).await;
@@ -911,6 +708,7 @@ mod tests {
         }
     }
     #[tokio::test]
+    #[ignore = "requires disposable TALLY_OAUTH_PAGES_TEST_POSTGRES_URL"]
     async fn okta_failed_scopes_are_independent_and_non_oauth_is_explicitly_unsupported() {
         for mode in [
             "grants-denied",
@@ -978,7 +776,8 @@ mod tests {
         collection.tenant_id = "https://tally-preview.okta.com".into();
         task.abort();
         normalize(&collection);
-        let data = serde_json::to_string(&collection).unwrap();
+        let data =
+            serde_json::to_string(&oauth::PagedCollection::single(collection.clone())).unwrap();
         assert!(!data.contains("CANARY"));
         let request = json!({"adapter":"okta_oauth","connector_instance_id":source,"friendly_name":"Okta applications · synthetic preview","checkpoint":format!("oauth:{}",at.timestamp_millis()),"data":data});
         let preview: Value = client
