@@ -1090,6 +1090,7 @@
       "enum": [
         "application_registrations",
         "service_principals",
+        "client_applications",
         "delegated_grants",
         "app_role_assignments",
         "user_grants",
@@ -1126,7 +1127,10 @@
               "$ref": "#/$defs/OAuthPrincipal"
             },
             "resource_id": {
-              "type": "string"
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "revoked_at": {
               "description": "Present only when the source explicitly reports revocation; absence is not revocation.",
@@ -1149,7 +1153,6 @@
             "type",
             "source_id",
             "principal",
-            "resource_id",
             "permissions"
           ]
         },

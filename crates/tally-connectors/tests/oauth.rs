@@ -165,3 +165,68 @@ fn native_uuid_case_does_not_split_tenant_or_principal_identity() {
         upper.batch.receipt.canonical_digest
     );
 }
+
+#[test]
+fn google_configuration_rejects_foreign_token_origins_and_ambiguous_customer_aliases() {
+    let mut credentials = json!({"type":"service_account","token_uri":"https://oauth2.googleapis.com/token","client_email":"collector@project.iam.gserviceaccount.com","private_key":"-----BEGIN PRIVATE KEY-----\nfixture","private_key_id":"key-1"});
+    assert!(oauth::valid_google_configuration(
+        "Ccustomer",
+        "admin@example.test",
+        &credentials.to_string()
+    ));
+    assert!(!oauth::valid_google_configuration(
+        "my_customer",
+        "admin@example.test",
+        &credentials.to_string()
+    ));
+    credentials["token_uri"] = json!("https://attacker.example/token");
+    assert!(!oauth::valid_google_configuration(
+        "Ccustomer",
+        "admin@example.test",
+        &credentials.to_string()
+    ));
+}
+
+#[test]
+fn google_per_user_grants_require_the_native_scope_and_do_not_invent_resource_ids() {
+    let mut source = input();
+    source["provider"] = json!("google_workspace");
+    source["tenant_id"] = json!("Ccustomer");
+    source["datasets"][0]["dataset"] = json!("client_applications");
+    source["datasets"][1]["dataset"] = json!("user_grants");
+    source["datasets"][1]["scope_id"] =
+        source["datasets"][1]["records"][0]["grant"]["principal"]["id"].clone();
+    source["datasets"][1]["records"][0]["grant"]["resource_id"] = Value::Null;
+    let result = oauth::import_json(
+        &serde_json::to_vec(&source).unwrap(),
+        OAuthProvider::GoogleWorkspace,
+        &config(),
+    )
+    .unwrap();
+    let grant = result
+        .batch
+        .observations
+        .iter()
+        .find_map(|o| match &o.oauth.as_ref().unwrap().evidence {
+            OAuthEvidence::Grant(g) => Some(g),
+            _ => None,
+        })
+        .unwrap();
+    assert!(grant.resource_id.is_none());
+    assert!(
+        result
+            .batch
+            .observations
+            .iter()
+            .all(|o| o.actor.identity.is_none() && !o.service.ai_request)
+    );
+    source["datasets"][1]["scope_id"] = json!("someone-else");
+    assert!(
+        oauth::import_json(
+            &serde_json::to_vec(&source).unwrap(),
+            OAuthProvider::GoogleWorkspace,
+            &config()
+        )
+        .is_err()
+    );
+}

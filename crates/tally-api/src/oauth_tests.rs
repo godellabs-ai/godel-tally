@@ -516,3 +516,146 @@ async fn oauth_migration_preserves_legacy_resource_identity_and_alpha5_events() 
             .is_empty()
     );
 }
+
+#[test]
+fn google_schedule_preserves_secret_on_edit_without_exposing_the_key() {
+    let key=json!({"type":"service_account","token_uri":"https://oauth2.googleapis.com/token","client_email":"collector@project.iam.gserviceaccount.com","private_key":"-----BEGIN PRIVATE KEY-----\nSECRET-CANARY","private_key_id":"key-1"}).to_string();
+    let mut input = json!({"source_kind":"google_workspace_oauth","customer_id":"Ccustomer","admin_email":"admin@example.test","service_account_json":key});
+    let source: ConnectorScheduleSourceInput = serde_json::from_value(input.clone()).unwrap();
+    let plan = connector_schedule_source_with_existing(&source, None).unwrap();
+    assert_eq!(plan.descriptor.connector_type, "google_workspace_oauth_v1");
+    assert!(!plan.config_refs.to_string().contains("CANARY"));
+    let form = connector_form_configuration(&plan.config_refs, &plan.credentials);
+    assert_eq!(form["customer_id"], "Ccustomer");
+    assert!(!form.contains_key("service_account_json"));
+    input["service_account_json"] = json!("");
+    let edit: ConnectorScheduleSourceInput = serde_json::from_value(input).unwrap();
+    assert_eq!(
+        connector_schedule_source_with_existing(&edit, Some(&plan.credentials))
+            .unwrap()
+            .credentials["service_account_json"],
+        key
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires disposable TALLY_OAUTH_TEST_POSTGRES_URL ending in tally_oauth_test and TALLY_TEST_CLICKHOUSE_URL"]
+#[allow(clippy::too_many_lines)] // Keep the real-store admission, correlation and retirement scenario together.
+async fn google_oauth_storage_preserves_independent_user_scopes_and_exact_correlation() {
+    let url = std::env::var("TALLY_OAUTH_TEST_POSTGRES_URL").unwrap();
+    assert!(url.ends_with("/tally_oauth_test"));
+    let store = Arc::new(PostgresStore::connect(&url).await.unwrap());
+    store.migrate().await.unwrap();
+    let identity = store.get_or_create_installation_identity().await.unwrap();
+    let installation = identity.installation_id;
+    let state = state_from_store(store.clone(), SecretCipher::from_bytes([9; 32]))
+        .await
+        .unwrap();
+    let state = estate::with_clickhouse(
+        state,
+        &std::env::var("TALLY_TEST_CLICKHOUSE_URL").unwrap(),
+        "tally_oauth_test",
+        90,
+        true,
+    )
+    .await
+    .unwrap();
+    let source = uuid::Uuid::new_v4();
+    let customer = format!("C{}", source.simple());
+    let at = DateTime::from_timestamp_millis(
+        (Utc::now() - chrono::Duration::hours(1)).timestamp_millis(),
+    )
+    .unwrap();
+    let app = json!({"id":"client.apps.googleusercontent.com","client_id":"client.apps.googleusercontent.com","name":"ChatGPT","publisher":null,"enabled":null,"domains":[]});
+    let input = |when: DateTime<Utc>, status: &str, present: bool| {
+        let records = if present {
+            json!([{"type":"grant","app":app,"grant":{"id":"client.apps.googleusercontent.com","principal":{"kind":"user","id":"user1","email":"person@example.test"},"resource_id":null,"permissions":["https://www.googleapis.com/auth/drive.readonly"],"revoked_at":null}}])
+        } else {
+            json!([])
+        };
+        serde_json::from_value::<ImportPreviewRequest>(json!({"adapter":"google_workspace_oauth","connector_instance_id":source,"checkpoint":when.timestamp_millis().to_string(),"data":json!({"provider":"google_workspace","tenant_id":customer,"observed_at":when,"datasets":[{"dataset":"client_applications","scope_id":"tenant","status":"incomplete","examined":0,"records":[]},{"dataset":"user_grants","scope_id":"user1","status":status,"examined":records.as_array().unwrap().len(),"records":records}]}).to_string()})).unwrap()
+    };
+    let observations = admit(&state, input(at, "complete", true)).await;
+    let grant = observations
+        .iter()
+        .find(|o| matches!(o.oauth.as_ref().unwrap().evidence, OAuthEvidence::Grant(_)))
+        .unwrap();
+    let known = store
+        .oauth_known_grant_subjects(installation, source, "google_workspace", &customer)
+        .await
+        .unwrap();
+    assert_eq!(known, vec!["user1"]);
+    for (inst, conn, tenant) in [
+        (uuid::Uuid::new_v4(), source, customer.as_str()),
+        (installation, uuid::Uuid::new_v4(), customer.as_str()),
+        (installation, source, "Cother"),
+    ] {
+        assert_eq!(
+            store
+                .oauth_known_grant_subjects(inst, conn, "google_workspace", tenant)
+                .await
+                .unwrap(),
+            Vec::<String>::new()
+        );
+    }
+    let mut activity = tally_core::ActivityAttribution::from(grant);
+    activity.observed_at = at + chrono::Duration::minutes(1);
+    let context = store
+        .activity_identity_context(installation, &activity)
+        .await
+        .unwrap();
+    assert_eq!(context["resource"]["status"], "correlated");
+    assert_eq!(context["resource"]["request_actor_inferred"], false);
+    assert!(grant.actor.identity.is_none());
+    admit(
+        &state,
+        input(at + chrono::Duration::minutes(2), "access_denied", false),
+    )
+    .await;
+    let context = store
+        .oauth_context(
+            installation,
+            source,
+            grant.oauth.as_ref().unwrap(),
+            Utc::now(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(context.state, "reported_present");
+    assert_eq!(context.collection_status, "access_denied");
+    admit(
+        &state,
+        input(at + chrono::Duration::minutes(3), "complete", false),
+    )
+    .await;
+    let context = store
+        .oauth_context(
+            installation,
+            source,
+            grant.oauth.as_ref().unwrap(),
+            Utc::now(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(context.state, "no_longer_reported");
+    activity.observed_at = at + chrono::Duration::minutes(4);
+    assert_eq!(
+        store
+            .activity_identity_context(installation, &activity)
+            .await
+            .unwrap()["resource"]["status"],
+        "unresolved"
+    );
+    sqlx::query("DELETE FROM connector_states WHERE connector_instance_id=$1")
+        .bind(source)
+        .execute(store.pool())
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .oauth_known_grant_subjects(installation, source, "google_workspace", &customer)
+            .await
+            .unwrap(),
+        Vec::<String>::new()
+    );
+}

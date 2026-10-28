@@ -2466,6 +2466,31 @@
           {
             "type": "object",
             "required": [
+              "customer_id",
+              "admin_email",
+              "source_kind"
+            ],
+            "properties": {
+              "admin_email": {
+                "type": "string"
+              },
+              "customer_id": {
+                "type": "string"
+              },
+              "service_account_json": {
+                "type": "string"
+              },
+              "source_kind": {
+                "type": "string",
+                "enum": [
+                  "google_workspace_oauth"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
               "tenant_id",
               "client_id",
               "source_kind"
@@ -4235,6 +4260,7 @@
           "intune_inventory",
           "jamf_inventory",
           "entra_oauth",
+          "google_workspace_oauth",
           "defender_stream",
           "servicenow_agents",
           "n8n_agents",
@@ -5240,6 +5266,7 @@
         "enum": [
           "application_registrations",
           "service_principals",
+          "client_applications",
           "delegated_grants",
           "app_role_assignments",
           "user_grants",
@@ -5334,7 +5361,6 @@
         "required": [
           "source_id",
           "principal",
-          "resource_id",
           "permissions"
         ],
         "properties": {
@@ -5348,7 +5374,10 @@
             "$ref": "#/components/schemas/OAuthPrincipal"
           },
           "resource_id": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "revoked_at": {
             "type": [

@@ -21,6 +21,7 @@ pub enum OAuthProvider {
 pub enum OAuthDataset {
     ApplicationRegistrations,
     ServicePrincipals,
+    ClientApplications,
     DelegatedGrants,
     AppRoleAssignments,
     UserGrants,
@@ -80,7 +81,7 @@ pub struct OAuthApplication {
 pub struct OAuthGrant {
     pub source_id: String,
     pub principal: OAuthPrincipal,
-    pub resource_id: String,
+    pub resource_id: Option<String>,
     pub permissions: Vec<String>,
     /// Present only when the source explicitly reports revocation; absence is not revocation.
     pub revoked_at: Option<DateTime<Utc>>,
@@ -191,7 +192,9 @@ impl OAuthObservation {
                 application_valid
                     && matches!(
                         self.dataset,
-                        OAuthDataset::ApplicationRegistrations | OAuthDataset::ServicePrincipals
+                        OAuthDataset::ApplicationRegistrations
+                            | OAuthDataset::ServicePrincipals
+                            | OAuthDataset::ClientApplications
                     )
             }
             OAuthEvidence::Grant(grant) => {
@@ -204,7 +207,8 @@ impl OAuthObservation {
                             | OAuthDataset::ApplicationGrants
                     )
                     && text(&grant.source_id, 512)
-                    && text(&grant.resource_id, 512)
+                    && grant.resource_id.as_ref().is_none_or(|id| text(id, 512))
+                    && (self.provider != OAuthProvider::Entra || grant.resource_id.is_some())
                     && principal(&grant.principal)
                     && grant.permissions.len() <= 512
                     && grant

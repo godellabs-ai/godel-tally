@@ -59,7 +59,7 @@ pub struct SourcePrincipal {
 pub struct SourceGrant {
     pub id: String,
     pub principal: SourcePrincipal,
-    pub resource_id: String,
+    pub resource_id: Option<String>,
     pub permissions: Vec<String>,
     pub revoked_at: Option<DateTime<Utc>>,
 }
@@ -167,6 +167,31 @@ pub fn identify(app: &SourceApplication) -> Option<(&'static str, &'static str)>
 }
 pub fn principal_email(value: &str) -> Option<String> {
     crate::crowdstrike::recognized_email(value)
+}
+/// Domain-wide delegation is limited to explicit customer identity and Google's fixed token origin.
+/// Credentials are validated here but are never part of normalized OAuth evidence.
+pub fn valid_google_configuration(customer: &str, admin: &str, credentials: &str) -> bool {
+    if customer.len() < 2
+        || customer.len() > 128
+        || !customer.starts_with('C')
+        || !customer.bytes().all(|b| b.is_ascii_alphanumeric())
+        || principal_email(admin).is_none()
+        || credentials.len() > 32768
+    {
+        return false;
+    }
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(credentials) else {
+        return false;
+    };
+    value["type"] == "service_account"
+        && value["token_uri"] == "https://oauth2.googleapis.com/token"
+        && value["client_email"].as_str().is_some_and(|email| {
+            principal_email(email).is_some() && email.ends_with(".iam.gserviceaccount.com")
+        })
+        && value["private_key"]
+            .as_str()
+            .is_some_and(|key| key.len() <= 16384 && key.starts_with("-----BEGIN PRIVATE KEY-----"))
+        && value["private_key_id"].as_str().is_some_and(identifier)
 }
 fn bounded(value: &str, max: usize) -> bool {
     !value.is_empty() && value.len() <= max && !value.chars().any(char::is_control)
@@ -345,7 +370,9 @@ fn canonical_entra_ids(collection: &mut Collection) -> Result<(), VendorImportEr
                 SourceRecord::Application { app } => app,
                 SourceRecord::Grant { app, grant } => {
                     canonical(&mut grant.principal.id)?;
-                    canonical(&mut grant.resource_id)?;
+                    if let Some(resource) = &mut grant.resource_id {
+                        canonical(resource)?;
+                    }
                     app
                 }
                 SourceRecord::SignIn { app, sign_in } => {
@@ -489,7 +516,9 @@ pub fn import_json(
                 SourceRecord::Application { .. }
                     if matches!(
                         dataset.dataset,
-                        OAuthDataset::ApplicationRegistrations | OAuthDataset::ServicePrincipals
+                        OAuthDataset::ApplicationRegistrations
+                            | OAuthDataset::ServicePrincipals
+                            | OAuthDataset::ClientApplications
                     ) =>
                 {
                     (OAuthEvidence::Application, collection.observed_at)
@@ -503,7 +532,8 @@ pub fn import_json(
                             | OAuthDataset::ApplicationGrants
                     ) =>
                 {
-                    if !identifier(&grant.resource_id)
+                    if grant.resource_id.as_ref().is_some_and(|id| !identifier(id))
+                        || (provider == OAuthProvider::Entra && grant.resource_id.is_none())
                         || grant.permissions.len() > 512
                         || grant.permissions.iter().any(|permission| {
                             !bounded(permission, 256) || permission.chars().any(char::is_whitespace)
@@ -522,6 +552,12 @@ pub fn import_json(
                     }
                     if dataset.dataset == OAuthDataset::DelegatedGrants
                         && grant.principal.kind == OAuthPrincipalKind::ServicePrincipal
+                    {
+                        return Err(invalid());
+                    }
+                    if dataset.dataset == OAuthDataset::UserGrants
+                        && (grant.principal.kind != OAuthPrincipalKind::User
+                            || grant.principal.id != dataset.scope_id)
                     {
                         return Err(invalid());
                     }

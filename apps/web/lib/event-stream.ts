@@ -152,6 +152,6 @@ export interface OAuthObservation {
   provider: string; tenant_id: string; dataset: string; scope_key: string; entity_key: string | null; application_key: string | null;
   parent_application: { scope_key: string; entity_key: string } | null;
   application: { source_id: string; client_id: string; name: string; publisher: string | null; enabled: boolean | null; signature_id: string; signature_version: string; match_basis: string } | null;
-  evidence: { type: "application" } | { type: "grant"; source_id: string; principal: OAuthPrincipal; resource_id: string; permissions: string[]; revoked_at: string | null } | { type: "sign_in"; source_id: string; principal: OAuthPrincipal; resource_id: string | null; succeeded: boolean; error_code: number | null } | { type: "snapshot"; status: string; entity_keys: string[]; examined: number; signature_version: string; window_start: string | null; window_end: string | null };
+  evidence: { type: "application" } | { type: "grant"; source_id: string; principal: OAuthPrincipal; resource_id: string | null; permissions: string[]; revoked_at: string | null } | { type: "sign_in"; source_id: string; principal: OAuthPrincipal; resource_id: string | null; succeeded: boolean; error_code: number | null } | { type: "snapshot"; status: string; entity_keys: string[]; examined: number; signature_version: string; window_start: string | null; window_end: string | null };
 }
 export interface OAuthContext extends SoftwareContext { parent_state: string | null; window_start: string | null; window_end: string | null }

@@ -104,9 +104,9 @@ Browser checks exercise the production UI with both API fixtures and an authenti
 native deployment fed by the HTTP collector fixture. These are not live Microsoft
 tenant tests; customer-tenant permission and license validation remains necessary.
 
-Google Workspace and Okta acquisition are the next P0-B increments; the shared
-provider types alone do not make those connectors available. Network scanning and
-TUI remain later phases in issue #6. Code scanning remains after launch.
+Google Workspace is the next increment described below; Okta acquisition remains
+pending. Network scanning and TUI remain later phases in issue #6. Code scanning
+remains after launch.
 
 Entra checkpoint validation on 28 October 2026: 548 Rust tests passed (32 ignored),
 strict workspace Clippy and formatting passed, generated schemas and registry
@@ -118,3 +118,67 @@ contained an older baseline event which its deliberate cutoff deletion removed;
 the unchanged assertions passed with isolated fresh PostgreSQL and ClickHouse.
 The UI's 61 unit tests, types and build passed; lint has two existing image warnings.
 See `gate-embedding.md` for the separate host compatibility checks.
+
+## Google Workspace
+
+Select **Google Workspace OAuth discovery**, enter the explicit customer ID (`C…`),
+the delegated administrator email, and a service-account key JSON document. Enable
+domain-wide delegation for that service account and authorize these scopes:
+
+- `https://www.googleapis.com/auth/admin.directory.user.readonly`
+- `https://www.googleapis.com/auth/admin.directory.user.security`
+
+The second scope has broader vendor capabilities, but this collector only issues
+GET requests. It does not revoke tokens, manage users or collect token values.
+Service-account credentials use the existing sealed job storage. The token endpoint
+must be Google's fixed `https://oauth2.googleapis.com/token`; external-account
+credential configurations and operator-supplied token origins are rejected.
+
+The collector pages through the customer's users and verifies each returned
+`customerId`. It then reads each user's token metadata by native user ID. Per-user
+`user_grants` snapshots are independent. `client_applications` aggregates matching
+clients across those grants only when all users were read successfully. Conflicting
+names for one client make the aggregate incomplete while preserving independent
+grant evidence. Applications are identified from exact source names; this API does
+not provide a verified publisher or application domain. The `nativeApp` flag does
+not establish installation on a specific device and is not converted to software
+inventory. Sign-ins remain explicitly unsupported.
+
+A complete directory census can establish that a previously reported AI grant's
+user is no longer returned. Previously known subjects are read from existing,
+tenant/source-scoped correlation facts with current membership; no separate user
+directory is retained. If those facts have already expired during a long outage,
+old evidence remains stale rather than inventing a removal. Directory failures do
+not publish empty user membership; they preserve prior grants. Grant absence is
+not proof of explicit revocation.
+
+This implementation supports at most 1,900 current plus previously known grant
+subjects per collection, 6,000 HTTP attempts including retries, 64 MiB per dataset,
+and the shared 10,000-observation batch limit. Larger tenants need a future paged
+job/checkpoint extension; exceeding these limits is explicit incomplete/error
+coverage, never a claim of a successful whole-tenant scan. Pagination cycles,
+malformed responses, wrong-user grants and foreign-customer users fail closed.
+
+Source kind/import adapter: `google_workspace_oauth`; CLI adapter:
+`google-workspace-oauth`. Schema `1.0.0-alpha.7` adds the client aggregation dataset
+and allows an absent resource ID when the source does not report one. Existing
+Entra resource IDs remain required; old alpha.6 evidence remains readable. No
+additional PostgreSQL migration or host-directory change is required.
+
+Primary contracts: [users.list](https://developers.google.com/workspace/admin/directory/reference/rest/v1/users/list),
+[tokens.list](https://developers.google.com/workspace/admin/directory/reference/rest/v1/tokens/list),
+and [token metadata](https://developers.google.com/workspace/admin/directory/reference/rest/v1/tokens).
+Local HTTP contract tests do not verify domain-wide delegation against a live
+Workspace tenant; that requires authorized customer credentials.
+
+Google checkpoint validation on 28 October 2026: 557 workspace Rust tests passed
+(35 ignored), followed by three focused HTTP tests including quota-versus-permission
+failure handling. Strict workspace Clippy and a focused collector recheck passed.
+Real PostgreSQL/ClickHouse acceptance verified native user-scope isolation, exact
+resource correlation, failed-read preservation and complete-empty retirement.
+The fresh sample-workspace lifecycle and capability-manifest test passed. UI unit
+tests (61), types, lint (two existing warnings) and production build passed.
+The HTTP collector fixture was admitted through the deployed native API; public
+HTTPS browser checks for both Workspace and Entra passed. Gate's API/worker compile,
+web type check and lint passed (67 existing host warnings). No live vendor tenant
+or Gate cutover is claimed.

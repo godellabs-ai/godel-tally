@@ -3919,6 +3919,37 @@ fn connector_schedule_source_with_existing(
         ));
     }
     match source {
+        ConnectorScheduleSourceInput::GoogleWorkspaceOAuth {
+            customer_id,
+            admin_email,
+            service_account_json,
+        } => {
+            let service_account_json = retained_credential(
+                service_account_json,
+                existing_credentials,
+                "service_account_json",
+            )?;
+            if !tally_connectors::oauth::valid_google_configuration(
+                customer_id,
+                admin_email,
+                &service_account_json,
+            ) {
+                return Err(schedule_invalid());
+            }
+            let mut credentials = credential_bundle([
+                ("customer_id", customer_id.as_str()),
+                ("admin_email", admin_email.as_str()),
+            ]);
+            credentials.insert("service_account_json".into(), service_account_json);
+            Ok(ConnectorSchedulePlan {
+                descriptor: tally_connectors::oauth::descriptor(
+                    tally_core::OAuthProvider::GoogleWorkspace,
+                ),
+                config_refs: serde_json::json!({"kind":"oauth_inventory_v1","provider":"google_workspace"}),
+                credentials,
+                identity_suffix: Some(credential_identity(&["google_workspace", customer_id])),
+            })
+        }
         ConnectorScheduleSourceInput::EntraOAuth {
             tenant_id,
             client_id,
@@ -5636,7 +5667,11 @@ fn connector_form_configuration(
                     fields.insert(name.into(), value.to_string());
                 }
             }
-            add_credential_fields(&mut fields, credentials, &["tenant_id", "client_id"]);
+            add_credential_fields(
+                &mut fields,
+                credentials,
+                &["tenant_id", "client_id", "customer_id", "admin_email"],
+            );
         }
         "mdm_inventory_v1" => {
             add_reference_fields(&mut fields, config_refs, &["provider"]);
@@ -6851,6 +6886,8 @@ pub enum ImportAdapterInput {
     JamfInventory,
     #[serde(rename = "entra_oauth")]
     EntraOAuth,
+    #[serde(rename = "google_workspace_oauth")]
+    GoogleWorkspaceOAuth,
     DefenderStream,
     ServicenowAgents,
     N8nAgents,
@@ -6914,6 +6951,9 @@ impl ImportAdapterInput {
             Self::JamfInventory => tally_connectors::MdmProvider::Jamf.descriptor(),
             Self::EntraOAuth => {
                 tally_connectors::oauth::descriptor(tally_core::OAuthProvider::Entra)
+            }
+            Self::GoogleWorkspaceOAuth => {
+                tally_connectors::oauth::descriptor(tally_core::OAuthProvider::GoogleWorkspace)
             }
             Self::DefenderStream => tally_connectors::defender_stream_descriptor(),
             Self::ServicenowAgents => tally_connectors::managed_agents_descriptor("servicenow"),
@@ -7071,6 +7111,11 @@ impl ImportAdapterInput {
             Self::EntraOAuth => tally_connectors::oauth::import_json(
                 input,
                 tally_core::OAuthProvider::Entra,
+                config,
+            ),
+            Self::GoogleWorkspaceOAuth => tally_connectors::oauth::import_json(
+                input,
+                tally_core::OAuthProvider::GoogleWorkspace,
                 config,
             ),
             Self::Nextdns => import_nextdns_csv(input, config),
@@ -8803,6 +8848,13 @@ pub struct ConnectorScheduleRequest {
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 #[serde(tag = "source_kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ConnectorScheduleSourceInput {
+    #[serde(rename = "google_workspace_oauth")]
+    GoogleWorkspaceOAuth {
+        customer_id: String,
+        admin_email: String,
+        #[serde(default)]
+        service_account_json: String,
+    },
     #[serde(rename = "entra_oauth")]
     EntraOAuth {
         tenant_id: String,

@@ -60,6 +60,7 @@ fn sample_descriptors() -> Vec<ConnectorDescriptor> {
         ImportAdapterInput::IntuneInventory,
         ImportAdapterInput::JamfInventory,
         ImportAdapterInput::EntraOAuth,
+        ImportAdapterInput::GoogleWorkspaceOAuth,
         ImportAdapterInput::DefenderStream,
         ImportAdapterInput::ServicenowAgents,
         ImportAdapterInput::N8nAgents,
@@ -326,7 +327,10 @@ fn oauth_sample_observations(
     descriptor: &ConnectorDescriptor,
     connector: Uuid,
 ) -> Option<Vec<Observation>> {
-    if descriptor.connector_type != "entra_oauth_v1" {
+    if !matches!(
+        descriptor.connector_type.as_str(),
+        "entra_oauth_v1" | "google_workspace_oauth_v1"
+    ) {
         return None;
     }
     let ns = format!("sample.{}", plan.dataset_id.simple());
@@ -345,6 +349,23 @@ fn oauth_sample_observations(
     };
     let app = serde_json::json!({"id":plan.id("oauth-sp"),"client_id":plan.id("oauth-client"),"name":"ChatGPT","publisher":"OpenAI","enabled":true,"domains":["openai.com"]});
     let principal = serde_json::json!({"kind":"user","id":plan.id("oauth-user"),"email":format!("alex@{ns}.example")});
+    if descriptor.connector_type == "google_workspace_oauth_v1" {
+        let customer = format!("C{}", plan.dataset_id.simple());
+        let input = serde_json::to_vec(&serde_json::json!({"provider":"google_workspace","tenant_id":customer,"observed_at":at,"datasets":[
+            {"dataset":"client_applications","scope_id":"tenant","status":"complete","examined":1,"records":[{"type":"application","app":app}]},
+            {"dataset":"user_grants","scope_id":principal["id"],"status":"complete","examined":1,"records":[{"type":"grant","app":app,"grant":{"id":app["client_id"],"principal":principal,"resource_id":null,"permissions":["https://www.googleapis.com/auth/drive.readonly"],"revoked_at":null}}]}
+        ]})).expect("Google sample metadata serializes");
+        return Some(
+            tally_connectors::oauth::import_json(
+                &input,
+                tally_core::OAuthProvider::GoogleWorkspace,
+                &config,
+            )
+            .expect("checked Google OAuth fixture")
+            .batch
+            .observations,
+        );
+    }
     let input=serde_json::to_vec(&serde_json::json!({"provider":"entra","tenant_id":plan.dataset_id,"observed_at":at,"datasets":[
         {"dataset":"service_principals","scope_id":"tenant","status":"complete","examined":1,"records":[{"type":"application","app":app}]},
         {"dataset":"delegated_grants","scope_id":app["id"],"status":"complete","examined":1,"records":[{"type":"grant","app":app,"grant":{"id":plan.id("oauth-grant"),"principal":principal,"resource_id":plan.id("oauth-resource"),"permissions":["User.Read"],"revoked_at":null}}]},

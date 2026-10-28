@@ -97,7 +97,7 @@ async fn prepare_inner(
         casb_account_id: None,
     })
 }
-fn failure(error: &anyhow::Error) -> Status {
+pub(super) fn failure(error: &anyhow::Error) -> Status {
     match error
         .downcast_ref::<reqwest::Error>()
         .and_then(reqwest::Error::status)
@@ -111,7 +111,7 @@ fn failure(error: &anyhow::Error) -> Status {
         _ => Status::Incomplete,
     }
 }
-fn dataset(
+pub(super) fn dataset(
     dataset: Dataset,
     scope_id: &str,
     status: Status,
@@ -205,7 +205,7 @@ async fn pages(
     }
     Ok(rows)
 }
-fn text(row: &Value, key: &str, max: usize) -> Result<String> {
+pub(super) fn text(row: &Value, key: &str, max: usize) -> Result<String> {
     let value = row[key]
         .as_str()
         .context("OAuth required metadata missing")?;
@@ -430,7 +430,7 @@ async fn grants(
                 grant: SourceGrant {
                     id: text(row, "id", 512)?,
                     principal,
-                    resource_id: resource,
+                    resource_id: Some(resource),
                     permissions,
                     revoked_at: None,
                 },

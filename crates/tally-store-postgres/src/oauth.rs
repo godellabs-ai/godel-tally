@@ -42,6 +42,20 @@ struct Snapshot {
     window_end: Option<DateTime<Utc>>,
 }
 impl PostgresStore {
+    /// Previously reported AI grant subjects allow complete directory scans to retire absent users.
+    /// The query remains installation/source/provider/tenant scoped and retains no directory census.
+    /// Expired history is not reconstructed: evidence with no surviving subject remains stale.
+    /// # Errors
+    /// Returns a database error. Callers must fail incomplete if the bounded result is too large.
+    pub async fn oauth_known_grant_subjects(
+        &self,
+        installation: Uuid,
+        connector: Uuid,
+        provider: &str,
+        tenant: &str,
+    ) -> Result<Vec<String>, PostgresStoreError> {
+        Ok(sqlx::query_scalar("SELECT DISTINCT context#>>'{oauth,evidence,principal,source_id}' FROM resource_identity_facts f JOIN LATERAL(SELECT observed_at,entity_keys FROM oauth_inventory_snapshots s WHERE s.installation_id=f.installation_id AND s.connector_instance_id=f.connector_instance_id AND s.scope_key=f.context#>>'{oauth,scope_key}' AND s.status='complete' ORDER BY s.observed_at DESC LIMIT 1) current ON current.observed_at=f.observed_at AND (f.context#>>'{oauth,entity_key}')=ANY(current.entity_keys) WHERE f.installation_id=$1 AND f.connector_instance_id=$2 AND context#>>'{oauth,provider}'=$3 AND context#>>'{oauth,tenant_id}'=$4 AND context#>>'{oauth,dataset}'='user_grants' AND context#>>'{oauth,evidence,type}'='grant' AND context#>>'{oauth,evidence,principal,kind}'='user' ORDER BY 1 LIMIT 1901").bind(installation).bind(connector).bind(provider).bind(tenant).fetch_all(self.pool()).await?)
+    }
     /// Persist only validated snapshots after observation admission succeeds.
     /// # Errors
     /// Returns a database error or a conflicting same-time snapshot error.

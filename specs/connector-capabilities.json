@@ -1302,6 +1302,44 @@
       ],
       "live_smoke_prerequisite": "Read-only tenant application credentials, admin consent, eligible sign-in licensing and representative source data",
       "compatibility": "Microsoft global Graph v1.0; independent dataset coverage; no raw credentials/tokens/configuration retained; consent and authentication never become AI usage."
+    },
+    {
+      "catalog_id": "google_workspace_oauth",
+      "name": "Google Workspace OAuth discovery",
+      "connector_types": [
+        "google_workspace_oauth_v1"
+      ],
+      "evidence_family": "oauth",
+      "boundary": "Application metadata, consent and authentication are distinct. None establish AI inference, Tally authorization or MCP invocation. Grant subjects are associations, never request actors.",
+      "source_contract": "https://developers.google.com/workspace/admin/directory/reference/rest/v1/tokens/list",
+      "live_verification": "pending_customer_environment",
+      "transports_require_separate_verification": true,
+      "implementation": {
+        "collector": "apps/tally-collector/src/google_oauth.rs",
+        "normalizer": "crates/tally-connectors/src/oauth.rs",
+        "collection_tests": "apps/tally-collector/src/google_oauth.rs#tests",
+        "projection_tests": "crates/tally-connectors/tests/oauth.rs",
+        "storage_tests": "crates/tally-api/src/oauth_tests.rs"
+      },
+      "fields": {
+        "user": "Native user ID with customer scope and source-reported primary email; consent subject only",
+        "device": "unavailable",
+        "process": "unavailable",
+        "agent": "unavailable",
+        "model": "unavailable: configuration and authentication only",
+        "application": "Client ID and exact source-name candidate; aggregate complete only when all users succeed",
+        "grants": "Independent per-user granted scopes; missing users/clients are no longer reported, not explicitly revoked",
+        "sign_in": "unsupported"
+      },
+      "client_hint": "unavailable",
+      "transports": [
+        {
+          "connector_type": "google_workspace_oauth_v1",
+          "status": "implemented; local HTTP and durable-store acceptance; live tenant verification pending"
+        }
+      ],
+      "live_smoke_prerequisite": "Explicit Workspace customer ID, a domain-wide-delegated service account, delegated admin, both Directory API scopes and representative consent metadata",
+      "compatibility": "Per-user grant snapshots and client aggregation are distinct; nativeApp is not device installation. Maximum 1900 subjects and shared batch limits; larger tenants report incomplete coverage. No token values or user census retained."
     }
   ],
   "additional_surfaces": [
