@@ -23,6 +23,8 @@ obs.json
 /data/
 secrets/
 *.pem
+# Deliberately public signing key for local HTTP tests; never an operational key.
+!apps/tally-collector/tests/fixtures/okta-test-only.pem
 *.key
 .idea/
 # Registry artifacts embedded by the default build are committed for clean-checkout builds.
