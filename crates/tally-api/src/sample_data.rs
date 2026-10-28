@@ -82,6 +82,7 @@ fn sample_descriptors() -> Vec<ConnectorDescriptor> {
         ImportAdapterInput::TeamsInventory,
         ImportAdapterInput::GithubInventory,
         ImportAdapterInput::AwsAgentcoreInventory,
+        ImportAdapterInput::VertexAgentInventory,
         ImportAdapterInput::GenericSaasInventory,
         ImportAdapterInput::AwsManagedAi,
         ImportAdapterInput::AwsManagedAiApi,
@@ -402,6 +403,7 @@ fn saas_sample_observations(
             | "teams_inventory_v1"
             | "github_inventory_v1"
             | "aws_agentcore_inventory_v1"
+            | "vertex_agent_inventory_v1"
     ) {
         return None;
     }
@@ -435,12 +437,16 @@ fn saas_sample_observations(
     let provider = match descriptor.connector_type.as_str() {
         "teams_inventory_v1" => tally_core::SaasInventoryProvider::Teams,
         "github_inventory_v1" => tally_core::SaasInventoryProvider::GitHub,
+        "vertex_agent_inventory_v1" => tally_core::SaasInventoryProvider::VertexAgentEngine,
         "aws_agentcore_inventory_v1" => tally_core::SaasInventoryProvider::AwsAgentCore,
         _ => tally_core::SaasInventoryProvider::Generic,
     };
     let input = if provider == tally_core::SaasInventoryProvider::Teams {
         let user = plan.id("saas-teams-user");
         serde_json::json!({"provider":"teams","tenant_id":plan.id("saas-teams-tenant"),"observed_at":plan.created_at,"run_id":plan.id("saas-teams-run"),"sequence":0,"previous_digest":null,"status":"complete","completed_traversals":[],"pages":[{"dataset":"applications","scope_kind":"user","scope_id":user,"page_number":0,"previous_digest":null,"source_page_key":"a".repeat(64),"final_page":true,"status":"complete","examined":1,"records":[{"type":"application_installation","id":"installation-one","app":{"id":"copilot","name":"Microsoft Copilot","version":"1.0"},"subject":{"kind":"user","id":user},"status":"installed"}]}]})
+    } else if provider == tally_core::SaasInventoryProvider::VertexAgentEngine {
+        let project = sample_github_tenant(plan);
+        serde_json::json!({"provider":provider,"tenant_id":project,"observed_at":plan.created_at,"run_id":plan.id("saas-vertex-run"),"sequence":0,"previous_digest":null,"status":"complete","completed_traversals":[],"pages":[{"dataset":"managed_agents","scope_kind":"tenant","scope_id":"reasoning-engines:us-central1","page_number":0,"previous_digest":null,"source_page_key":"a".repeat(64),"final_page":true,"status":"complete","examined":1,"records":[{"type":"managed_agent","id":format!("projects/{project}/locations/us-central1/reasoningEngines/123456789"),"name":"Support triage runtime","app":{"id":"google_vertex_agent_engine","name":"Google Vertex AI Agent Engine","domains":[]},"kind":"agent_runtime","status":"configured","updated_at":plan.created_at}]}]})
     } else if provider == tally_core::SaasInventoryProvider::AwsAgentCore {
         let account = format!(
             "{:012}",
@@ -1544,7 +1550,11 @@ mod tests {
                             "runtimes:us-east-1"
                         }
                     );
-                } else if inventory.provider == tally_core::SaasInventoryProvider::GitHub {
+                } else if matches!(
+                    inventory.provider,
+                    tally_core::SaasInventoryProvider::GitHub
+                        | tally_core::SaasInventoryProvider::VertexAgentEngine
+                ) {
                     assert_eq!(inventory.tenant_id, sample_github_tenant(&plan));
                 } else {
                     assert!(

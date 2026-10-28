@@ -254,3 +254,20 @@ buffer with real PostgreSQL. Standalone native HTTPS/PostgreSQL/ClickHouse and
 public-browser acceptance are recorded separately in issue #6. No live AWS access,
 full Gate SSO or deployment image verification is claimed. The temporary worker
 fixture was removed, and no Gate deployment or published submodule pointer changed.
+
+### Google Vertex Agent Engine runtime inventory
+
+The disposable Gate consumer was refreshed from a 614-file SHA-256 manifest of
+this Tally feature tree. The copied files matched the working tree before later
+documentation-only citation and verification updates. API/worker all-target
+compilation, web lint/types/build and all three PostgreSQL host tests passed. The
+shared admission fixture now covers Vertex runtime metadata, host write/read
+permissions and catalog RBAC, current membership and absence of inferred usage.
+Directory profiles and the populated identity migration lifecycle also passed.
+Gate retains 67 existing web lint warnings.
+
+The temporary worker fixture was removed. These tests use Gate's authenticated
+test boundary and real PostgreSQL; standalone HTTPS/ClickHouse/browser checks
+are recorded in issue #6. No live Google Cloud credentials, full Gate SSO or
+deployment-image verification is claimed. Gate's product deployment and published
+submodule pointer were not changed.

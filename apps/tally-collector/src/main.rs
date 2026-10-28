@@ -579,6 +579,7 @@ enum VendorAdapter {
     TeamsInventory,
     GithubInventory,
     AwsAgentcoreInventory,
+    VertexAgentInventory,
     GenericSaasInventory,
     Route53Resolver,
     GenericDns,
@@ -692,6 +693,7 @@ impl VendorAdapter {
             Self::TeamsInventory => "teams_inventory",
             Self::GithubInventory => "github_inventory",
             Self::AwsAgentcoreInventory => "aws_agentcore_inventory",
+            Self::VertexAgentInventory => "vertex_agent_inventory",
             Self::GenericSaasInventory => "generic_saas_inventory",
             Self::Route53Resolver => "route53_resolver",
             Self::GenericDns => "generic_dns",
@@ -741,6 +743,7 @@ impl VendorAdapter {
             "teams_inventory" => Some(Self::TeamsInventory),
             "github_inventory" => Some(Self::GithubInventory),
             "aws_agentcore_inventory" => Some(Self::AwsAgentcoreInventory),
+            "vertex_agent_inventory" => Some(Self::VertexAgentInventory),
             "generic_saas_inventory" => Some(Self::GenericSaasInventory),
             "cloudflare_mcp" => Some(Self::CloudflareMcp),
             "kong_mcp" => Some(Self::KongMcp),
@@ -818,6 +821,9 @@ impl VendorAdapter {
             ),
             Self::AwsAgentcoreInventory => tally_connectors::saas_inventory::descriptor(
                 tally_core::SaasInventoryProvider::AwsAgentCore,
+            ),
+            Self::VertexAgentInventory => tally_connectors::saas_inventory::descriptor(
+                tally_core::SaasInventoryProvider::VertexAgentEngine,
             ),
             Self::GithubInventory => tally_connectors::saas_inventory::descriptor(
                 tally_core::SaasInventoryProvider::GitHub,
@@ -995,6 +1001,12 @@ impl VendorAdapter {
             Self::AwsAgentcoreInventory => tally_connectors::saas_inventory::import_json(
                 input,
                 tally_core::SaasInventoryProvider::AwsAgentCore,
+                config,
+            )
+            .map_err(Into::into),
+            Self::VertexAgentInventory => tally_connectors::saas_inventory::import_json(
+                input,
+                tally_core::SaasInventoryProvider::VertexAgentEngine,
                 config,
             )
             .map_err(Into::into),

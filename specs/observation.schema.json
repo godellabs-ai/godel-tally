@@ -1993,6 +1993,7 @@
         "slack",
         "github",
         "aws_agent_core",
+        "vertex_agent_engine",
         "generic"
       ]
     },

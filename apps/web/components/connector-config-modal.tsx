@@ -73,6 +73,11 @@ export type ConnectorSchema = ConnectorDefinition & {
 };
 
 export const CONNECTOR_SCHEMAS: Record<ConnectorSchemaId, ConnectorSchema> = {
+  vertex_agent_inventory: { ...getConnectorDefinitionBySchemaId("vertex_agent_inventory"), source_kind: "vertex_agent_inventory",
+    permissions: ["aiplatform.reasoningEngines.list in the selected Google Cloud project and region; enable the Vertex AI API.", "Use the project's numeric project number, not its project ID or display name. The collector reads runtime names and update times only; no sessions, source code, prompts or runtime configuration secrets."],
+    authentication: { credentialFields: ["gcp_service_account_json"], credentialLabel: "Service-account key", collectorIdentityLabel: "Collector Google identity", collectorIdentityHelp: "Uses the collector's existing Google application default credentials, with access to the selected project." },
+    fields: [{name:"project_number",label:"Project number",type:"text",placeholder:"123456789012",help:"The immutable numeric project number from Google Cloud project settings."},{name:"region",label:"Google Cloud region",type:"text",defaultValue:"us-central1"},{name:"gcp_service_account_json",label:"Service-account JSON",type:"secret",help:"Encrypted at rest. Leave blank to retain the saved key. Switching to Collector Google identity removes it."}]
+  },
   aws_agentcore_inventory: { ...getConnectorDefinitionBySchemaId("aws_agentcore_inventory"), source_kind: "aws_agentcore_inventory",
     permissions: ["bedrock-agentcore:ListAgentRuntimes in the selected commercial AWS region. STS GetCallerIdentity verifies the account before every page.", "Use the collector's AWS credential chain or encrypted access keys. Temporary keys also require their session token. Tally only lists runtime metadata; it does not invoke agents, read images/configuration secrets or scan endpoints."],
     authentication: { credentialFields: ["aws_access_key_id", "aws_secret_access_key", "aws_session_token", "clear_session_token"], credentialLabel: "Access keys", collectorIdentityLabel: "Collector IAM identity", collectorIdentityHelp: "Uses the AWS credential chain of the Tally collector, including workload or instance roles." },
@@ -716,7 +721,7 @@ export function ConnectorConfigModal({
       const showCredentialFields = cloudAuthentication?.credentialFields.some(
         (fieldName) => existingConfiguration?.[fieldName] !== undefined
       );
-      setAuthenticationMode(showCredentialFields || schema?.schemaId === "aws_agentcore_inventory" && existingConfiguration?.credential_mode === "access_keys" || credentialReentryRequired ? "credentials" : "collector_identity");
+      setAuthenticationMode(showCredentialFields || (schema?.schemaId === "aws_agentcore_inventory" && existingConfiguration?.credential_mode === "access_keys" || schema?.schemaId === "vertex_agent_inventory" && existingConfiguration?.credential_mode === "service_account") || credentialReentryRequired ? "credentials" : "collector_identity");
     }
   }, [open, schema, existingFriendlyName, existingConfiguration, existingConfigurationUnavailable, cloudAuthentication, credentialReentryRequired]);
 
@@ -786,7 +791,7 @@ export function ConnectorConfigModal({
       payload.connector_instance_id = existingConnectorId || savedConnectorIdRef.current;
     }
 
-    if (schema.schemaId === "aws_agentcore_inventory") payload.use_collector_identity = authenticationMode === "collector_identity";
+    if (schema.schemaId === "aws_agentcore_inventory" || schema.schemaId === "vertex_agent_inventory") payload.use_collector_identity = authenticationMode === "collector_identity";
     const result = await scheduleConnector(payload);
     if (result.ok) {
       savedConnectorIdRef.current = result.data.connector_instance_id;

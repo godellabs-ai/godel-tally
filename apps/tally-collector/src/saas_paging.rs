@@ -10,6 +10,9 @@ mod native_tests;
 mod teams;
 #[cfg(test)]
 mod tests;
+mod vertex;
+#[cfg(test)]
+mod vertex_tests;
 use crate::{JobCredentials, PreparedJob, VendorAdapter};
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -46,12 +49,14 @@ enum SourceCursor {
     Teams(teams::TeamsCursor),
     GitHub(github::GitHubCursor),
     AgentCore(agentcore::AgentCoreCursor),
+    Vertex(vertex::VertexCursor),
 }
 impl SourceCursor {
     fn new(provider: Provider) -> Self {
         match provider {
             Provider::GitHub => Self::GitHub(github::GitHubCursor::default()),
             Provider::AwsAgentCore => Self::AgentCore(agentcore::AgentCoreCursor::default()),
+            Provider::VertexAgentEngine => Self::Vertex(vertex::VertexCursor::default()),
             _ => Self::Teams(teams::TeamsCursor::default()),
         }
     }
@@ -188,6 +193,7 @@ pub(crate) async fn prepare(
         Some("teams") => Provider::Teams,
         Some("github") => Provider::GitHub,
         Some("aws_agent_core") => Provider::AwsAgentCore,
+        Some("vertex_agent_engine") => Provider::VertexAgentEngine,
         _ => return Err("saas_configuration_invalid"),
     };
     prepare_inner(store, credentials, client, job, provider, tenant)
@@ -211,7 +217,10 @@ async fn prepare_inner(
     ensure!(
         matches!(
             provider,
-            Provider::Teams | Provider::GitHub | Provider::AwsAgentCore
+            Provider::Teams
+                | Provider::GitHub
+                | Provider::AwsAgentCore
+                | Provider::VertexAgentEngine
         ),
         "SaaS provider mismatch"
     );
@@ -313,6 +322,9 @@ async fn prepare_inner(
         match provider {
             Provider::Teams => teams::step(&mut session, credentials, client, job).await?,
             Provider::GitHub => github::step(&mut session, credentials, client, job).await?,
+            Provider::VertexAgentEngine => {
+                vertex::step(&mut session, credentials, client, job).await?;
+            }
             Provider::AwsAgentCore => {
                 agentcore::step(&mut session, credentials, client, job).await?;
             }
@@ -404,6 +416,7 @@ fn prepared(input: &[u8], provider: Provider, config: &VendorImportConfig) -> Re
             Provider::Teams => VendorAdapter::TeamsInventory,
             Provider::GitHub => VendorAdapter::GithubInventory,
             Provider::AwsAgentCore => VendorAdapter::AwsAgentcoreInventory,
+            Provider::VertexAgentEngine => VendorAdapter::VertexAgentInventory,
             _ => anyhow::bail!("SaaS acquisition provider"),
         },
         input: input.to_vec(),

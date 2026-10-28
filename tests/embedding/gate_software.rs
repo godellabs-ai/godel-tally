@@ -415,11 +415,11 @@ async fn gate_software_import_preserves_host_permissions_directory_and_lifecycle
 
         request(&app,"GET","/api/v1/tally/connectors/capabilities",Value::Null,Some(&["inventory:read"]),403).await;
         let capabilities=request(&app,"GET","/api/v1/tally/connectors/capabilities",Value::Null,Some(&["connectors:read"]),200).await;
-        for id in ["generic_saas_inventory","teams_inventory","github_inventory","aws_agentcore_inventory"] {
+        for id in ["generic_saas_inventory","teams_inventory","github_inventory","aws_agentcore_inventory","vertex_agent_inventory"] {
             assert!(capabilities["register"]["catalog"].as_array().unwrap().iter().any(|entry|entry["catalog_id"]==id));
         }
         // Typed SaaS assignments use Gate's protected admission and inventory routes too.
-        for provider in ["generic", "teams", "github", "aws_agent_core"] {
+        for provider in ["generic", "teams", "github", "aws_agent_core", "vertex_agent_engine"] {
         let source=Uuid::new_v4();
         let mut collection=json!({"provider":"generic","tenant_id":"gate-fixture","observed_at":at,"run_id":Uuid::new_v4(),"sequence":0,"previous_digest":null,"status":"complete","completed_traversals":[],"pages":[{"dataset":"seats","scope_kind":"tenant","scope_id":"tenant","page_number":0,"previous_digest":null,"source_page_key":"a".repeat(64),"final_page":true,"status":"complete","examined":1,"records":[{"type":"seat_assignment","id":"seat-1","app":{"id":"copilot","name":"GitHub Copilot","domains":[]},"subject":{"kind":"user","id":"user-1","email":"owner@example.test"},"status":"assigned"}]}]});
         if provider == "teams" {
@@ -435,7 +435,12 @@ async fn gate_software_import_preserves_host_permissions_directory_and_lifecycle
             collection["pages"][0]["dataset"]=json!("managed_agents");collection["pages"][0]["scope_id"]=json!("runtimes:us-east-1");
             collection["pages"][0]["records"]=json!([{"type":"managed_agent","id":"arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/Runtime_0-0123456789","name":"Runtime_0","app":{"id":"amazon_bedrock_agentcore","name":"Amazon Bedrock AgentCore","domains":[]},"kind":"agent_runtime","status":"configured"}]);
         }
-        let adapter=match provider {"aws_agent_core"=>"aws_agentcore_inventory","teams"=>"teams_inventory","github"=>"github_inventory",_=>"generic_saas_inventory"};
+        if provider == "vertex_agent_engine" {
+            collection["provider"]=json!(provider);collection["tenant_id"]=json!("123456789012");
+            collection["pages"][0]["dataset"]=json!("managed_agents");collection["pages"][0]["scope_id"]=json!("reasoning-engines:us-central1");
+            collection["pages"][0]["records"]=json!([{"type":"managed_agent","id":"projects/123456789012/locations/us-central1/reasoningEngines/123456789","name":"Vertex runtime 0","app":{"id":"google_vertex_agent_engine","name":"Google Vertex AI Agent Engine","domains":[]},"kind":"agent_runtime","status":"configured"}]);
+        }
+        let adapter=match provider {"vertex_agent_engine"=>"vertex_agent_inventory","aws_agent_core"=>"aws_agentcore_inventory","teams"=>"teams_inventory","github"=>"github_inventory",_=>"generic_saas_inventory"};
         let mut input=json!({"adapter":adapter,"connector_instance_id":source,"checkpoint":"gate-saas","data":collection.to_string()});
         request(&app,"POST","/api/v1/tally/imports/preview",input.clone(),Some(&["inventory:read"]),403).await;
         let preview=request(&app,"POST","/api/v1/tally/imports/preview",input.clone(),Some(&["connectors:write"]),200).await;

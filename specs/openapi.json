@@ -2616,6 +2616,35 @@
           {
             "type": "object",
             "required": [
+              "project_number",
+              "region",
+              "use_collector_identity",
+              "source_kind"
+            ],
+            "properties": {
+              "gcp_service_account_json": {
+                "type": "string"
+              },
+              "project_number": {
+                "type": "string"
+              },
+              "region": {
+                "type": "string"
+              },
+              "source_kind": {
+                "type": "string",
+                "enum": [
+                  "vertex_agent_inventory"
+                ]
+              },
+              "use_collector_identity": {
+                "type": "boolean"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
               "account_id",
               "region",
               "use_collector_identity",
@@ -4611,6 +4640,7 @@
           "teams_inventory",
           "github_inventory",
           "aws_agentcore_inventory",
+          "vertex_agent_inventory",
           "generic_saas_inventory",
           "route53_resolver",
           "generic_dns",
@@ -7169,6 +7199,7 @@
           "slack",
           "github",
           "aws_agent_core",
+          "vertex_agent_engine",
           "generic"
         ]
       },

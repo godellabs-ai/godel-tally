@@ -4011,6 +4011,53 @@ fn connector_schedule_source_with_existing(
                 identity_suffix: Some(credential_identity(&["google_workspace", customer_id])),
             })
         }
+        ConnectorScheduleSourceInput::VertexAgentInventory {
+            project_number,
+            region,
+            use_collector_identity,
+            gcp_service_account_json,
+        } => {
+            if !tally_connectors::saas_inventory::valid_vertex_project(project_number)
+                || !tally_connectors::saas_inventory::valid_vertex_region(region)
+                || existing_credentials
+                    .and_then(|c| c.get("tenant_id"))
+                    .is_some_and(|v| v != project_number)
+                || existing_credentials
+                    .and_then(|c| c.get("region"))
+                    .is_some_and(|v| v != region)
+            {
+                return Err(schedule_invalid());
+            }
+            let mut credentials = credential_bundle([
+                ("tenant_id", project_number.as_str()),
+                ("region", region.as_str()),
+            ]);
+            if !use_collector_identity {
+                let value = retained_credential(
+                    gcp_service_account_json,
+                    existing_credentials,
+                    "gcp_service_account_json",
+                )?;
+                if !tally_connectors::saas_inventory::valid_vertex_service_account(&value) {
+                    return Err(schedule_invalid());
+                }
+                credentials.insert("gcp_service_account_json".into(), value);
+            } else if !gcp_service_account_json.is_empty() {
+                return Err(schedule_invalid());
+            }
+            Ok(ConnectorSchedulePlan {
+                descriptor: tally_connectors::saas_inventory::descriptor(
+                    tally_core::SaasInventoryProvider::VertexAgentEngine,
+                ),
+                config_refs: serde_json::json!({"kind":"saas_inventory_v1","provider":"vertex_agent_engine","region":region,"credential_mode":if *use_collector_identity {"collector_identity"} else {"service_account"}}),
+                credentials,
+                identity_suffix: Some(credential_identity(&[
+                    "vertex_agent_engine",
+                    project_number,
+                    region,
+                ])),
+            })
+        }
         ConnectorScheduleSourceInput::AwsAgentcoreInventory {
             account_id,
             region,
@@ -5904,6 +5951,12 @@ fn connector_form_configuration(
     };
     match kind {
         "saas_inventory_v1" => {
+            if config_refs["provider"] == "vertex_agent_engine" {
+                add_reference_fields(&mut fields, config_refs, &["region", "credential_mode"]);
+                if let Some(project) = credentials.get("tenant_id") {
+                    fields.insert("project_number".into(), project.clone());
+                }
+            }
             if config_refs["provider"] == "aws_agent_core" {
                 add_reference_fields(&mut fields, config_refs, &["region", "credential_mode"]);
                 if let Some(account) = credentials.get("tenant_id") {
@@ -7185,6 +7238,7 @@ pub enum ImportAdapterInput {
     TeamsInventory,
     GithubInventory,
     AwsAgentcoreInventory,
+    VertexAgentInventory,
     GenericSaasInventory,
     Route53Resolver,
     GenericDns,
@@ -7266,6 +7320,9 @@ impl ImportAdapterInput {
             ),
             Self::AwsAgentcoreInventory => tally_connectors::saas_inventory::descriptor(
                 tally_core::SaasInventoryProvider::AwsAgentCore,
+            ),
+            Self::VertexAgentInventory => tally_connectors::saas_inventory::descriptor(
+                tally_core::SaasInventoryProvider::VertexAgentEngine,
             ),
             Self::GithubInventory => tally_connectors::saas_inventory::descriptor(
                 tally_core::SaasInventoryProvider::GitHub,
@@ -7445,6 +7502,11 @@ impl ImportAdapterInput {
             Self::AwsAgentcoreInventory => tally_connectors::saas_inventory::import_json(
                 input,
                 tally_core::SaasInventoryProvider::AwsAgentCore,
+                config,
+            ),
+            Self::VertexAgentInventory => tally_connectors::saas_inventory::import_json(
+                input,
+                tally_core::SaasInventoryProvider::VertexAgentEngine,
                 config,
             ),
             Self::GithubInventory => tally_connectors::saas_inventory::import_json(
@@ -9206,6 +9268,13 @@ pub struct ConnectorScheduleRequest {
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 #[serde(tag = "source_kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ConnectorScheduleSourceInput {
+    VertexAgentInventory {
+        project_number: String,
+        region: String,
+        use_collector_identity: bool,
+        #[serde(default)]
+        gcp_service_account_json: String,
+    },
     AwsAgentcoreInventory {
         account_id: String,
         region: String,

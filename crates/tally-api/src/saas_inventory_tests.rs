@@ -314,3 +314,67 @@ fn agentcore_schedule_fixes_scope_and_switches_credential_modes_without_exposing
         );
     }
 }
+
+#[test]
+fn vertex_schedule_keeps_project_identity_and_seals_keys_with_explicit_mode_switching() {
+    let key = json!({"type":"service_account","project_id":"fixture-project","client_email":"fixture@fixture-project.iam.gserviceaccount.com","token_uri":"https://oauth2.googleapis.com/token","private_key":format!("{}\nCANARY\n{}\n", "-----BEGIN PRIVATE KEY-----", "-----END PRIVATE KEY-----")}).to_string();
+    let mut input = json!({"source_kind":"vertex_agent_inventory","project_number":"123456789012","region":"us-central1","use_collector_identity":false,"gcp_service_account_json":key});
+    let plan = connector_schedule_source_with_existing(
+        &serde_json::from_value(input.clone()).unwrap(),
+        None,
+    )
+    .unwrap();
+    assert_eq!(plan.descriptor.connector_type, "vertex_agent_inventory_v1");
+    assert!(!plan.config_refs.to_string().contains("CANARY"));
+    let form = connector_form_configuration(&plan.config_refs, &plan.credentials);
+    assert_eq!(form["project_number"], "123456789012");
+    assert_eq!(form["credential_mode"], "service_account");
+    assert!(!form.contains_key("gcp_service_account_json"));
+    input["gcp_service_account_json"] = json!("");
+    let retained = connector_schedule_source_with_existing(
+        &serde_json::from_value(input.clone()).unwrap(),
+        Some(&plan.credentials),
+    )
+    .unwrap();
+    assert_eq!(retained.credentials["gcp_service_account_json"], key);
+    for (field, value) in [
+        ("project_number", "fixture-project"),
+        ("project_number", "012345"),
+        ("project_number", "999999999999"),
+        ("region", "europe-west1"),
+        ("region", "us-central1.attacker.invalid"),
+    ] {
+        let mut invalid = input.clone();
+        invalid[field] = json!(value);
+        assert!(
+            connector_schedule_source_with_existing(
+                &serde_json::from_value(invalid).unwrap(),
+                Some(&plan.credentials)
+            )
+            .is_err()
+        );
+    }
+    let mut invalid = input.clone();
+    invalid["gcp_service_account_json"] = json!(key.replace(
+        "https://oauth2.googleapis.com/token",
+        "https://attacker.invalid/token"
+    ));
+    assert!(
+        connector_schedule_source_with_existing(
+            &serde_json::from_value(invalid).unwrap(),
+            Some(&plan.credentials)
+        )
+        .is_err()
+    );
+    input["use_collector_identity"] = json!(true);
+    let identity = connector_schedule_source_with_existing(
+        &serde_json::from_value(input).unwrap(),
+        Some(&plan.credentials),
+    )
+    .unwrap();
+    assert_eq!(identity.credentials.len(), 2);
+    assert_eq!(
+        identity.config_refs["credential_mode"],
+        "collector_identity"
+    );
+}

@@ -64,3 +64,5 @@ An application installation scoped to a group/user requires that exact group/use
 The source inventory model is `1.0.0-alpha.11`; PostgreSQL migration 23 adds scoped membership and collection progress. It shares status, manifest and page-chain helpers with OAuth. Existing Gate embedding continues to use the same admission API and migrations; no Gate deployment or submodule pointer change is part of this feature.
 
 AWS AgentCore runtime collection uses this same approved managed-agent snapshot pipeline. See [AgentCore setup and evidence limits](agentcore-inventory.md); it does not collect runtime sessions or imply invocation.
+
+Google Vertex Agent Engine runtime collection also uses this pipeline. See [Vertex setup and evidence limits](vertex-agent-inventory.md); project/region identity and configured presence remain separate from usage.

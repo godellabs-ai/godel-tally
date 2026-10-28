@@ -32,6 +32,16 @@ async fn agentcore_http_outbox_native_admission_and_restart() {
     )
     .await;
 }
+#[tokio::test]
+#[ignore = "requires authorized HTTPS preview, TALLY_VERTEX_E2E_SOURCE, TALLY_POSTGRES_URL and TALLY_SECRET_KEY"]
+async fn vertex_http_outbox_native_admission_and_restart() {
+    native_admission(
+        Provider::VertexAgentEngine,
+        "TALLY_VERTEX_E2E_SOURCE",
+        "Vertex runtimes · synthetic preview",
+    )
+    .await;
+}
 #[allow(clippy::too_many_lines)] // Crash/replay the actual shared receipt boundary on every acquired page.
 async fn native_admission(provider: Provider, source_env: &str, label: &str) {
     let api = reqwest::Url::parse(&std::env::var("TALLY_RECEIVER_E2E_API_URL").unwrap()).unwrap();
@@ -70,6 +80,10 @@ async fn native_admission(provider: Provider, source_env: &str, label: &str) {
         Provider::GitHub => {
             let (origin, task) = super::github_tests::fixture("small").await;
             (origin, task, "12345", "github_inventory")
+        }
+        Provider::VertexAgentEngine => {
+            let (origin, task) = super::vertex_tests::fixture("small").await;
+            (origin, task, "123456789012", "vertex_agent_inventory")
         }
         Provider::AwsAgentCore => {
             let (origin, task) = super::agentcore_tests::fixture("small").await;
@@ -136,6 +150,15 @@ async fn native_admission(provider: Provider, source_env: &str, label: &str) {
                 "example-org",
                 "fixture-token",
                 true,
+            )
+            .await
+            .unwrap(),
+            Provider::VertexAgentEngine => vertex::step_with_token(
+                &mut session,
+                &client,
+                &origin,
+                "us-central1",
+                "FIXTURE_TOKEN_CANARY",
             )
             .await
             .unwrap(),
@@ -238,7 +261,10 @@ async fn native_admission(provider: Provider, source_env: &str, label: &str) {
     assert!(cursor.done);
     assert!(
         cursor.sequence
-            >= if provider == Provider::AwsAgentCore {
+            >= if matches!(
+                provider,
+                Provider::AwsAgentCore | Provider::VertexAgentEngine
+            ) {
                 2
             } else {
                 3
@@ -252,7 +278,10 @@ async fn native_admission(provider: Provider, source_env: &str, label: &str) {
     assert_eq!(run.status, "complete");
     assert!(
         run.pages
-            >= if provider == Provider::AwsAgentCore {
+            >= if matches!(
+                provider,
+                Provider::AwsAgentCore | Provider::VertexAgentEngine
+            ) {
                 1
             } else {
                 2

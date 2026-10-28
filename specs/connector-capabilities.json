@@ -1591,7 +1591,7 @@
         "aws_agentcore_inventory_v1"
       ],
       "evidence_family": "inventory",
-      "boundary": "Installed AI app candidates and billed Copilot seats; no repository scanning or usage inferred from assignment.",
+      "boundary": "Configured AgentCore runtime inventory in one account/region; presence is not execution, an owner, a model identity or MCP invocation.",
       "source_contract": "https://docs.aws.amazon.com/bedrock-agentcore-control/latest/APIReference/API_ListAgentRuntimes.html",
       "live_verification": "pending_customer_environment",
       "transports_require_separate_verification": true,
@@ -1616,6 +1616,39 @@
       ],
       "live_smoke_prerequisite": "Authorized source metadata/tenant credentials and representative sanitized data; unavailable in this development environment",
       "compatibility": "AWS commercial partition; one account/region per source. STS validates credential account on each acquired page. Signed POST ListAgentRuntimes with 100-record pages, bounded opaque continuation and durable admission. Incomplete runs preserve prior inventory; complete empty snapshots retire membership. Runtime readiness/version, endpoints, gateway targets, images and environment variables are not collected."
+    },
+    {
+      "catalog_id": "vertex_agent_inventory",
+      "name": "Google Vertex Agent Engine runtimes",
+      "connector_types": [
+        "vertex_agent_inventory_v1"
+      ],
+      "evidence_family": "inventory",
+      "boundary": "Configured reasoning engine inventory in one numeric project/region; presence is not execution, an owner, a model identity or MCP invocation.",
+      "source_contract": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/reference/rest/v1/projects.locations.reasoningEngines/list",
+      "live_verification": "pending_customer_environment",
+      "transports_require_separate_verification": true,
+      "implementation": {
+        "collector": "apps/tally-collector/src/saas_paging/vertex.rs",
+        "normalizer": "crates/tally-connectors/src/saas_inventory.rs",
+        "collection_tests": "apps/tally-collector/src/saas_paging/vertex_tests.rs"
+      },
+      "fields": {
+        "user": "not collected; service-account credentials are not a runtime owner or actor",
+        "device": "unavailable",
+        "process": "unavailable",
+        "agent": "configured reasoning engine resource name, display name and update time; execution not implied",
+        "model": "not collected; runtime does not identify an exact model"
+      },
+      "client_hint": "unavailable",
+      "transports": [
+        {
+          "connector_type": "vertex_agent_inventory_v1",
+          "status": "implemented; HTTP/PostgreSQL fixture verification; live customer verification unavailable"
+        }
+      ],
+      "live_smoke_prerequisite": "Authorized source metadata/tenant credentials and representative sanitized data; unavailable in this development environment",
+      "compatibility": "Regional v1 reasoningEngines list with 100-record pages, metadata field selection, bounded opaque continuation and durable admission. Numeric project identity and matching resource names required. Incomplete runs preserve prior inventory; complete empty snapshots retire membership. No resource specification, environment variables, prompts, code, sessions or MCP probing."
     }
   ],
   "additional_surfaces": [
