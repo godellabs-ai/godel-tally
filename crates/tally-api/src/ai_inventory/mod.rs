@@ -133,6 +133,18 @@ async fn build(state: &AppState) -> Result<Snapshot, ApiError> {
             names.insert(id, name.to_owned());
         }
     }
+    // Analysts search by the source names they configured, as well as by connector type.
+    let sources = connector_names(state).await?;
+    for row in &mut rows {
+        let mut names: Vec<String> = row
+            .evidence
+            .iter()
+            .filter_map(|e| sources.get(&e.connector_id).cloned())
+            .collect();
+        names.sort();
+        names.dedup();
+        row.search_terms.extend(names);
+    }
     // Registry providers carry catalog IDs in the projection; show their registry names.
     for row in rows.iter_mut().filter(|row| row.ai_kind == "provider") {
         if let Some(name) = names.get(&row.ai_ids[0]).filter(|name| **name != row.name) {
@@ -759,7 +771,11 @@ fn row_view(
         "sources": sources,
         "evidence_count": row.scoped(since).count(),
         "related_count": row.related_ids.len(),
-        "identity": {"summary": summary, "associations": identity.associations, "truncated": identity.truncated, "expired_evidence": identity.expired_evidence, "device": identity.device, "request_actor_inferred": false},
+        "identity": {"summary": summary, "associations": identity.associations.iter().map(|a| {
+            let mut value = json!(a);
+            value["role_label"] = json!(text::role_label(&a.role, Some(state)));
+            value
+        }).collect::<Vec<_>>(), "truncated": identity.truncated, "expired_evidence": identity.expired_evidence, "device": identity.device, "request_actor_inferred": false},
         "review": review,
         "first_seen": row.first_seen,
         "last_seen": row.last_seen,

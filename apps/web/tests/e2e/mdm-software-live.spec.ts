@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
+import { inventoryRows, openEvents } from "./live-evidence";
 
 // Opt-in: creates an account and inventory only in a fresh disposable HTTPS installation.
 test("MDM imports persist through the authenticated API and render lifecycle on the map", async ({ page, context, baseURL }) => {
@@ -34,11 +35,10 @@ test("MDM imports persist through the authenticated API and render lifecycle on 
     expect((await receipt.json()).findings_updated).toBe(0);
   }
   if (!process.env.TALLY_MDM_E2E_SOURCE) await collect(0, "complete", true);
-  await page.reload();
-  await page.getByRole("textbox", { name: "Search loaded agent map" }).fill("Cursor");
-  const map = page.getByRole("region", { name: "Agent estate map", exact: true });
-  await expect(map.getByRole("button", { name: /^Cursor / })).toHaveAccessibleName(/Reported installed/);
-  await expect(map.getByRole("button", { name: /^Unknown agent / })).toHaveCount(0);
+  const installed = await inventoryRows(page, "Cursor", "Cursor");
+  await expect(installed.first()).toContainText("Installed; execution unknown");
+  await expect(installed.first()).not.toContainText("No longer reported");
+  await expect(page.getByRole("region", { name: "AI inventory", exact: true }).getByRole("button", { name: "Unknown agent", exact: true })).toHaveCount(0);
   await collect(1_000, "access_denied", false);
   await page.reload();
   await page.getByLabel("Data freshness details").click();
@@ -52,13 +52,13 @@ test("MDM imports persist through the authenticated API and render lifecycle on 
   expect((await queue.json()).total).toBe(0);
   const id = data.items[0].observation_id;
   expect(data.software_states[id]).toMatchObject({ state: "reported_installed", collection_status: "access_denied" });
+  await openEvents(page);
   await page.getByRole("button", { name: `View event ${id}`, exact: true }).click();
   await expect(page.getByRole("dialog")).toContainText("Installed software");
   await expect(page.getByRole("dialog")).toContainText("Installation evidence");
   await expect(page.getByRole("dialog")).toContainText("Access denied");
   await expect(page.getByRole("dialog")).not.toContainText("AI service & destination");
   await collect(2_000, "complete", false);
-  await page.reload();
-  await page.getByRole("textbox", { name: "Search loaded agent map" }).fill("Cursor");
-  await expect(map.getByRole("button", { name: /^Cursor / })).toHaveAccessibleName(/No longer reported/);
+  const removed = await inventoryRows(page, "Cursor", "Cursor");
+  await expect(removed.first()).toContainText("No longer reported; last reported installed");
 });

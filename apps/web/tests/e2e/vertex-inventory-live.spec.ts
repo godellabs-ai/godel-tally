@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { loadRetainedEvent } from "./live-evidence";
+import { inventoryRows, loadRetainedEvent } from "./live-evidence";
 
 test("Vertex runtimes stay configuration evidence and setup keeps credentials sealed", async ({ page, context, baseURL }) => {
   test.skip(process.env.TALLY_E2E_VERTEX_LIVE !== "1", "Requires native HTTPS preview with Google control-plane HTTP fixtures");
@@ -25,10 +25,9 @@ test("Vertex runtimes stay configuration evidence and setup keeps credentials se
   expect(runtime.actor?.identity).toBeUndefined();
   expect(runtime.mcp).toBeUndefined();
   expect(data.saas_inventory_states[runtime.observation_id].state).toBe("reported_present");
+  const rows = await inventoryRows(page, "Vertex runtimes", "Vertex runtime 0");
+  await expect(rows.first()).toContainText("Configured; execution not established");
   const button = await loadRetainedEvent(page, runtime.observation_id, source);
-  await page.getByRole("textbox", { name: "Search loaded agent map" }).fill("Vertex runtimes");
-  const map = page.getByRole("region", { name: "Agent estate map", exact: true });
-  await expect(map.getByRole("button", { name: /^Vertex runtime 0 / }).first()).toHaveAccessibleDescription(/inventory only/);
   await button.click();
   const drawer = page.getByRole("dialog");
   await expect(drawer.getByLabel("SaaS inventory evidence")).toContainText("Google Vertex AI Agent Engine");

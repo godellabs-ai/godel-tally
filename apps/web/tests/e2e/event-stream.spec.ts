@@ -17,19 +17,18 @@ async function setup(page: Page) {
 const stream = (page: Page) => page.getByRole("region", { name: "Overview findings" });
 
 test("overview shows repeated events separately, jumps to a page, and opens the exact event", async ({ page }) => {
-  const requests = await setup(page); await page.goto("/");
+  const requests = await setup(page); await page.goto("/#findings");
   await expect(stream(page).getByRole("button", { name: "All", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("table").locator("tbody tr")).toHaveCount(100);
   await expect(page.getByRole("table").getByText("same-model", { exact: true })).toHaveCount(100);
-  await expect.poll(() => requests.at(-1)?.get("snapshot")).toBe(String(eventStreamFixture().snapshot));
-  const snapshot = requests.at(-1)?.get("snapshot");
   await expect(stream(page).getByLabel("Rows per page").locator("option")).toHaveText(["100", "250", "500"]);
   await expect(stream(page).getByLabel("Rows per page")).toHaveValue("100");
   await stream(page).getByRole("textbox", { name: "Go to page" }).fill("3");
   await stream(page).getByRole("textbox", { name: "Go to page" }).press("Enter");
   await expect(page.getByRole("table").locator("tbody tr")).toHaveCount(65);
   expect(requests.at(-1)?.get("page")).toBe("3");
-  expect(requests.at(-1)?.get("snapshot")).toBe(snapshot);
+  // Later pages stay pinned to the snapshot the server returned for the first page.
+  expect(requests.at(-1)?.get("snapshot")).toBe(requests[0].get("snapshot"));
   await page.getByRole("button", { name: "View event 00000000-0000-0000-0000-000000000001", exact: true }).click();
   await expect(page.getByRole("dialog")).toContainText("00000000-0000-0000-0000-000000000001");
   await expect(page.getByRole("dialog").locator("pre")).toHaveCount(0);
@@ -44,7 +43,7 @@ test("overview shows repeated events separately, jumps to a page, and opens the 
 });
 
 test("filters and order query the server and reset pagination", async ({ page }) => {
-  const requests = await setup(page); await page.goto("/");
+  const requests = await setup(page); await page.goto("/#findings");
   await expect(page.getByRole("table")).toBeVisible();
   await stream(page).getByRole("button", { name: "Page 3", exact: true }).click();
   await expect(page.getByRole("table").locator("tbody tr")).toHaveCount(65);
@@ -74,7 +73,7 @@ test("failed page loads preserve filters, retry, and keep mobile within the view
   await setup(page); await page.setViewportSize({ width: 390, height: 844 });
   let fail = true;
   await page.route("**/api/v1/tally/event-stream?**", route => fail ? route.fulfill({ status: 503, json: {} }) : route.fulfill({ json: eventStreamFixture(new URL(route.request().url()).searchParams) }));
-  await page.goto("/");
+  await page.goto("/#findings");
   await expect(stream(page).getByRole("alert")).toContainText("Events are unavailable");
   fail = false; await stream(page).getByRole("button", { name: "Retry" }).click();
   await expect(page.getByRole("table")).toBeVisible();
@@ -87,7 +86,7 @@ test("failed page loads preserve filters, retry, and keep mobile within the view
 
 
 test("authorization filters stay in the event table and apply before pagination", async ({ page }) => {
-  const requests = await setup(page); await page.goto("/");
+  const requests = await setup(page); await page.goto("/#findings");
   const filters = stream(page).getByRole("group", { name: "Authorization status" });
   await expect(filters.getByRole("button")).toHaveText(["All", "Unsanctioned", "Authorization Queue", "Sanctioned"]);
   await expect(stream(page).getByRole("button", { name: /Registry decisions|^Events$/ })).toHaveCount(0);
@@ -116,7 +115,7 @@ test("authorization filters stay in the event table and apply before pagination"
 test("investigation columns, row selection, structured evidence, copy, and pivots", async ({ page }) => {
   const requests = await setup(page);
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-  await page.goto("/");
+  await page.goto("/#findings");
   await expect(page.getByRole("table").getByRole("columnheader")).toHaveText(["Date", "Authorization", "Person", "Endpoint", "AI provider / Model", "Destination", "Connector", "Details"]);
   await stream(page).getByRole("button", { name: "Unsanctioned", exact: true }).click();
   const first = page.getByRole("table").locator("tbody tr").first();
@@ -153,7 +152,7 @@ test("unattributed discovery shows evidence limits and no invented person or pro
   event.workload = { workload_name: "inference", namespace_name: "ai-tools", workload_kind: "deployment", runtime_image: "ollama/ollama:0.6" };
   response.items = [event]; response.findings = []; response.total = 1; response.total_pages = 1;
   await page.route("**/api/v1/tally/event-stream?**", route => route.fulfill({ json: response }));
-  await page.goto("/");
+  await page.goto("/#findings");
   const first = page.getByRole("table").locator("tbody tr").first();
   await expect(first).toContainText("Not identified");
   await expect(first).toContainText("Provider not identified");

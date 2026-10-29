@@ -374,3 +374,133 @@ fn row_keys_are_stable_across_rebuilds() {
         .collect();
     assert_eq!(a, b);
 }
+
+fn oauth(evidence: &Value, application: bool) -> Observation {
+    let mut o = crate::tests::usage_observation(ObservationKind::OAuthInventory);
+    o.installation_id = INSTALLATION;
+    o.connector.instance_id = Uuid::from_u128(8);
+    o.connector.connector_type = "entra_oauth_v1".into();
+    o.service = tally_core::ServiceObservation::default();
+    o.destination = tally_core::DestinationObservation::default();
+    o.actor = tally_core::ActorObservation::default();
+    let entity = evidence["type"].as_str().unwrap_or("record");
+    o.oauth = Some(
+        serde_json::from_value(json!({
+            "provider": "entra", "tenant_id": "tenant", "dataset": "delegated_grants", "scope_key": "scope",
+            "entity_key": entity, "application_key": "client",
+            "application": application.then(|| json!({"source_id": "app-1", "name": "ChatGPT", "client_id": "client", "signature_id": "openai", "signature_version": "2026-10-28.1", "match_basis": "application_name"})),
+            "evidence": evidence,
+        }))
+        .unwrap(),
+    );
+    o
+}
+
+#[test]
+fn oauth_grants_and_tokens_are_associations_of_one_application_row() {
+    let principal = json!({"kind": "user", "source_id": "user", "identity": {"subject_key": "s", "email": "person@example.test"}});
+    let rows = model::group(&estate(vec![
+        oauth(&json!({"type": "application"}), true),
+        oauth(
+            &json!({"type": "grant", "source_id": "grant-1", "permissions": ["User.Read"], "principal": principal}),
+            true,
+        ),
+    ]));
+    assert_eq!(rows.len(), 1, "{rows:#?}");
+    let row = &rows[0];
+    assert_eq!(row.name, "ChatGPT");
+    assert_eq!(row.surface, Surface::OauthApp);
+    assert!(
+        row.evidence
+            .iter()
+            .any(|e| e.state == EvidenceState::AccessGranted)
+    );
+    assert_eq!(row.state(0), Some(EvidenceState::Configured));
+    assert_eq!(row.reported_identities.len(), 1);
+    assert_eq!(
+        row.reported_identities[0].role, "associated_user",
+        "a consent subject, never a request actor"
+    );
+    assert_eq!(
+        row.reported_identities[0].state,
+        EvidenceState::AccessGranted
+    );
+}
+
+#[test]
+fn collection_pages_and_progress_never_become_inventory() {
+    // An empty paged collection produces only snapshot page and progress control records.
+    let page = saas(
+        &json!([]),
+        "seats",
+        ("tenant", "tenant"),
+        Uuid::from_u128(6),
+    );
+    assert_ne!(page.len(), 0, "the empty collection still reports its pages");
+    assert!(model::group(&estate(page)).is_empty());
+}
+
+#[test]
+fn mcp_calls_and_configuration_keep_their_distinct_states() {
+    let mcp = |evidence: &str| {
+        let mut o = crate::tests::usage_observation(ObservationKind::AgentActivity);
+        o.installation_id = INSTALLATION;
+        o.connector.connector_type = "kong_mcp_audit_v1".into();
+        o.service = tally_core::ServiceObservation::default();
+        o.destination = tally_core::DestinationObservation::default();
+        o.mcp = Some(
+            serde_json::from_value(json!({"server_key": "mcp.context7", "server_name": "Context7", "evidence": evidence, "method": "tools/call", "tool_name": "query-docs"}))
+                .unwrap(),
+        );
+        o
+    };
+    let rows = model::group(&estate(vec![mcp("tool_call")]));
+    let server = rows
+        .iter()
+        .find(|r| r.surface == Surface::Mcp)
+        .expect("MCP row");
+    assert_eq!(server.state(0), Some(EvidenceState::RequestObserved));
+    assert!(
+        server.reported_identities.is_empty(),
+        "no person is invented"
+    );
+    assert!(
+        server.matches("query-docs"),
+        "tools are searchable on their server"
+    );
+    let rows = model::group(&estate(vec![mcp("configuration")]));
+    let config = rows.iter().find(|r| r.surface == Surface::Mcp).unwrap();
+    assert_eq!(config.state(0), Some(EvidenceState::Configured));
+    let rows = model::group(&estate(vec![mcp("tool_denied")]));
+    let denied = rows.iter().find(|r| r.surface == Surface::Mcp).unwrap();
+    assert!(
+        denied
+            .evidence
+            .iter()
+            .any(|e| e.outcome.as_deref() == Some("Denied"))
+    );
+}
+
+#[test]
+fn repeated_process_starts_on_one_device_are_one_row() {
+    let start = |pid: u32, connector: u128, connector_type: &str| {
+        let mut o = process(Uuid::from_u128(connector), "lap-7", "Claude Code");
+        o.connector.connector_type = connector_type.into();
+        o.agent.key = Some(format!("process-instance-{pid}"));
+        o
+    };
+    let rows = model::group(&estate(vec![
+        start(1, 4, "microsoft_defender"),
+        start(2, 4, "microsoft_defender"),
+        start(3, 10, "crowdstrike"),
+    ]));
+    assert_eq!(rows.len(), 1, "{rows:#?}");
+    assert_eq!(rows[0].ai_ids.len(), 3, "every instance stays inspectable");
+    assert_eq!(rows[0].evidence.len(), 3);
+    let other = model::group(&estate(vec![start(1, 4, "microsoft_defender"), {
+        let mut o = start(2, 4, "microsoft_defender");
+        o.actor.hostname = Some("lap-8".into());
+        o
+    }]));
+    assert_eq!(other.len(), 2, "different devices stay separate");
+}

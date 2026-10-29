@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
+import { inventoryRows, openEvents } from "./live-evidence";
 
 test("HTTP-collected OAuth evidence persists and renders through native authenticated Tally", async ({page,context,baseURL}) => {
   test.skip(process.env.TALLY_E2E_OAUTH_LIVE !== "1", "Requires a disposable native HTTPS instance and the HTTP collector fixture");
@@ -18,7 +19,7 @@ test("HTTP-collected OAuth evidence persists and renders through native authenti
   const grant=data.items.find((e:{oauth:{evidence:{type:string;principal?:{kind:string}}}})=>e.oauth?.evidence.type==="grant"&&e.oauth.evidence.principal?.kind==="user");expect(grant.actor?.identity).toBeUndefined();
   const queue=await context.request.get(`/api/v1/tally/event-stream?connector_id=${source}&status=authorization_queue`);expect((await queue.json()).total).toBe(0);
   const inventory=await context.request.get("/api/v1/tally/estate?limit=2000");const owned=(await inventory.json()).records.filter((r:{detail:{connector_id:string}})=>r.detail.connector_id===source);expect(owned.length).toBeGreaterThan(0);expect(owned.every((r:{detail:{kind:string},sanctioned:unknown})=>["oauth_application","oauth_grant"].includes(r.detail.kind)&&r.sanctioned===null)).toBe(true);
-  await page.getByRole("textbox",{name:"Search loaded agent map"}).fill("Entra OAuth");const map=page.getByRole("region",{name:"Agent estate map",exact:true});await expect(map.getByRole("button",{name:/^ChatGPT /})).toBeVisible();await expect(map.getByRole("button",{name:/^Unknown agent /})).toHaveCount(0);
+  const rows=await inventoryRows(page,"Entra OAuth","ChatGPT");await expect(rows.first()).toBeVisible();await expect(page.getByRole("region", { name: "AI inventory", exact: true }).getByRole("button", { name: "Unknown agent", exact: true })).toHaveCount(0);await openEvents(page);
   await page.getByRole("button",{name:`View event ${grant.observation_id}`,exact:true}).click();const dialog=page.getByRole("dialog");await expect(dialog).toContainText("OAuth evidence");await expect(dialog).toContainText("Grant subjects are not request actors");await expect(dialog).toContainText("Files.Read");await expect(dialog).not.toContainText("AI service & destination");
   await page.screenshot({path:"/tmp/tally-oauth-browser/preview.png",fullPage:true});
 });

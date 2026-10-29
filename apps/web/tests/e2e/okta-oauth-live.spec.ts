@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
+import { inventoryRows, openEvents } from "./live-evidence";
 
 test("HTTP-collected Okta applications and tokens retain distinct evidence", async ({page,context,baseURL}) => {
   test.skip(process.env.TALLY_E2E_OKTA_LIVE !== "1", "Requires a disposable native HTTPS instance and the HTTP collector fixture");
@@ -20,7 +21,7 @@ test("HTTP-collected Okta applications and tokens retain distinct evidence", asy
   const inventory=await context.request.get("/api/v1/tally/estate?limit=2000");const owned=(await inventory.json()).records.filter((r:{detail:{connector_id:string}})=>r.detail.connector_id===source);expect(owned.length).toBeGreaterThan(0);expect(owned.every((r:{detail:{kind:string},sanctioned:unknown})=>["oauth_application","identity_application","oauth_grant","oauth_token"].includes(r.detail.kind)&&r.sanctioned===null)).toBe(true);
   const connectors=await context.request.get("/api/v1/tally/connectors");const runs=(await connectors.json()).oauth_runs;expect(runs.find((run:{connector_instance_id:string})=>run.connector_instance_id===source).status).toBe("complete");
   await page.getByLabel("Data freshness details").click();await expect(page.getByRole("region",{name:"Data freshness",exact:true})).toContainText("pages collected");
-  await page.getByRole("textbox",{name:"Search loaded agent map"}).fill("Okta applications");const map=page.getByRole("region",{name:"Agent estate map",exact:true});await expect(map.getByRole("button",{name:/^ChatGPT /})).toBeVisible();await expect(map.getByRole("button",{name:/^Unknown agent /})).toHaveCount(0);
+  const rows=await inventoryRows(page,"Okta applications","ChatGPT");await expect(rows.first()).toBeVisible();await expect(page.getByRole("region", { name: "AI inventory", exact: true }).getByRole("button", { name: "Unknown agent", exact: true })).toHaveCount(0);await openEvents(page);
   await page.getByRole("button",{name:`View event ${grant.observation_id}`,exact:true}).click();const dialog=page.getByRole("dialog");await expect(dialog).toContainText("OAuth evidence");await expect(dialog).toContainText("Grant subjects are not request actors");await expect(dialog).toContainText("openid");await expect(dialog).not.toContainText("AI service & destination");
   await dialog.getByRole("button",{name:"Close",exact:true}).click();
   const native=data.items.find((e:{oauth:{application?:{client_id:string|null;protocol?:string};evidence:{type:string}}})=>e.oauth?.evidence.type==="application" && e.oauth.application?.protocol==="saml2");expect(native.oauth.application.client_id).toBeNull();

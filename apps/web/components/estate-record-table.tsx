@@ -42,7 +42,7 @@ export function EstateRecordTable({ records, loading = false, onReview }: { reco
   </div>;
 }
 
-function SoftwareDetails({ record }: { record: EstateRecord }) {
+export function SoftwareDetails({ record }: { record: EstateRecord }) {
   const software = record.detail.software;
   const context = record.software_context;
   const rows = [

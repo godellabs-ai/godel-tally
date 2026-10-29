@@ -11289,6 +11289,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::too_many_lines)] // The test enumerates every public path deliberately.
     fn openapi_exposes_only_the_simplified_product_surface() {
         let document = serde_json::to_value(openapi()).expect("OpenAPI JSON");
         let paths = document["paths"].as_object().expect("OpenAPI paths");

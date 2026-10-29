@@ -364,14 +364,25 @@ fn evidence(record: &EstateRecord, state: EvidenceState, related_id: Option<Uuid
 
 fn tenant_location(record: &EstateRecord) -> Option<Location> {
     let label = |provider: serde_json::Value, scope: Option<serde_json::Value>, id: &str| {
-        let provider = provider.as_str().unwrap_or("source").replace('_', " ");
+        let provider = match provider.as_str().unwrap_or("source") {
+            "teams" => "Microsoft Teams".to_owned(),
+            "github" => "GitHub".to_owned(),
+            "slack" => "Slack".to_owned(),
+            "aws_agent_core" => "AWS AgentCore".to_owned(),
+            "vertex_agent_engine" => "Vertex AI Agent Engine".to_owned(),
+            "entra" => "Microsoft Entra".to_owned(),
+            "google_workspace" => "Google Workspace".to_owned(),
+            "okta" => "Okta".to_owned(),
+            "generic" => "SaaS inventory".to_owned(),
+            other => other.replace('_', " "),
+        };
         let scope = scope
             .as_ref()
             .and_then(serde_json::Value::as_str)
             .map(|s| s.replace('_', " "));
         match scope {
-            Some(scope) => format!("{provider} {scope} · {id}"),
-            None => format!("{provider} tenant · {id}"),
+            Some(scope) => format!("{provider} · {scope} {id}"),
+            None => format!("{provider} · tenant {id}"),
         }
     };
     if let Some(saas) = &record.detail.saas_inventory {
@@ -592,15 +603,29 @@ pub fn group(records: &[EstateRecord]) -> Vec<Row> {
                     surface_for(target, relationship)
                 };
                 let state = state_for(relationship, target);
-                builder
-                    .row(
-                        key(&["at", &source.id.to_string(), &target.id.to_string()]),
-                        target,
-                        target.detail.name.clone(),
-                        surface,
-                        Some(location_of(source)),
-                    )
-                    .add(evidence(edge, state, None));
+                // Process signatures key every process instance separately. Repeated starts of
+                // the same reviewed signature on one device record are one AI at one location.
+                let row_key = if relationship == "reported start" {
+                    key(&[
+                        "start",
+                        &source.id.to_string(),
+                        &target.detail.kind,
+                        &target.detail.name,
+                    ])
+                } else {
+                    key(&["at", &source.id.to_string(), &target.id.to_string()])
+                };
+                let row = builder.row(
+                    row_key,
+                    target,
+                    target.detail.name.clone(),
+                    surface,
+                    Some(location_of(source)),
+                );
+                if !row.ai_ids.contains(&target.id) {
+                    row.ai_ids.push(target.id);
+                }
+                row.add(evidence(edge, state, None));
             }
             "queried" | "observed connection" | "calls" | "configured to use"
                 if TARGET_KINDS.contains(&target.detail.kind.as_str()) =>

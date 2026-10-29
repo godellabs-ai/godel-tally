@@ -245,7 +245,7 @@ pub fn identity_summary(
             kind: "multiple",
             label: format!("{} associated identities", people.len()),
             detail: if let [role] = roles.as_slice() {
-                format!("Each a {}{more}", role_label(role, state))
+                format!("Same role: {}{more}", role_label(role, state))
             } else {
                 format!("Roles differ; open for the basis of each{more}")
             },
@@ -454,7 +454,7 @@ mod tests {
             IdentitySummary {
                 kind: "multiple",
                 label: "2 associated identities".into(),
-                detail: "Each a last logged-in user".into()
+                detail: "Same role: last logged-in user".into()
             }
         );
         let mixed = [

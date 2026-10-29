@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { loadRetainedEvent } from "./live-evidence";
+import { inventoryRows, loadRetainedEvent } from "./live-evidence";
 
 test("EDR process candidates stay neutral in the live map and connector setup", async ({ page, context, baseURL }) => {
   test.skip(process.env.TALLY_E2E_PROCESS_LIVE !== "1", "Requires native process fixtures on a disposable HTTPS installation");
@@ -22,10 +22,10 @@ test("EDR process candidates stay neutral in the live map and connector setup", 
     const event = data.items[0];
     expect(event.inventory.user_role).toBe("process_account");
     expect(event.agent.state).toBe("start_reported");
+    const rows = await inventoryRows(page, label, /^@modelcontextprotocol\//);
+    await expect(rows.first()).toContainText("Process start reported; current liveness unknown");
+    await expect(rows.first()).toContainText("Reported process account");
     const eventButton = await loadRetainedEvent(page, event.observation_id, source);
-    await page.getByRole("textbox", { name: "Search loaded agent map" }).fill(label);
-    const map = page.getByRole("region", { name: "Agent estate map", exact: true });
-    await expect(map.getByRole("button", { name: /^@modelcontextprotocol\/.*Process start · MCP candidate$/ }).first()).toBeVisible();
     await eventButton.click();
     const dialog = page.getByRole("dialog");
     await expect(dialog).toContainText("Process start reported");

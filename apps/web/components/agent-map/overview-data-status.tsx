@@ -5,11 +5,14 @@ import { useEffect, useRef, useState } from "react";
 import { ChevronDown, Clock3, RefreshCw } from "lucide-react";
 import { browserTimeZone, formatDateTime } from "../../lib/datetime";
 import { syncAllConnectors, tallyFetch, type ConnectorStatesResponse } from "../../lib/tally";
-import { eventLabel, type EventStreamResponse } from "../../lib/event-stream";
+import { eventLabel } from "../../lib/event-stream";
 import { Button } from "../ui/button";
 
-export function OverviewDataStatus({ data, loading, revision, onReload }: {
-  data?: EventStreamResponse;
+export function OverviewDataStatus({ asOf, latestActivity, loading, revision, onReload }: {
+  /** Time the server grouped the inventory being shown. */
+  asOf?: number;
+  /** Most recent evidence among the shown results, as reported by the server. */
+  latestActivity?: number | null;
   loading: boolean;
   revision: number;
   onReload: () => void;
@@ -54,18 +57,17 @@ export function OverviewDataStatus({ data, loading, revision, onReload }: {
   }
 
   const sourceName = (id: string) => { const source = connectors?.items.find(item => item.connector_instance_id === id); return source?.friendly_name || source?.display_name || "OAuth"; };
-  const latestActivity = data?.items.reduce<string | null>((latest, event) => !latest || Date.parse(event.observed_at) > Date.parse(latest) ? event.observed_at : latest, null);
   const latestSync = connectors?.items.reduce<string | null>((latest, source) => source.last_success_at && (!latest || Date.parse(source.last_success_at) > Date.parse(latest)) ? source.last_success_at : latest, null);
   const attention = connectors?.items.filter(source => source.health === "error" || source.health === "delayed").length ?? 0;
   return <section aria-label="Data freshness" className="relative rounded-xl border border-border bg-card/95 p-2.5 shadow-sm backdrop-blur-sm">
     <details className="group">
       <summary aria-label="Data freshness details" className="cursor-pointer list-none pr-36 outline-primary [&::-webkit-details-marker]:hidden">
         <span className="flex items-center gap-1.5 text-[11px] font-semibold text-muted-foreground"><Clock3 aria-hidden="true" className="size-3.5 text-primary"/>Data freshness<ChevronDown aria-hidden="true" className="size-3 transition-transform group-open:rotate-180"/></span>
-        <span className="mt-1 block text-[11px] font-medium" title="Latest source activity in this authorization view">{latestActivity ? <Timestamp value={latestActivity} compact/> : loading ? "Checking activity…" : "No activity loaded"}</span>
+        <span className="mt-1 block text-[11px] font-medium" title="Most recent evidence in the current view">{latestActivity ? <Timestamp value={latestActivity} compact/> : loading ? "Checking evidence…" : "No evidence in this view"}</span>
       </summary>
       <div className="mt-3 space-y-2 border-t border-border/60 pt-3 text-[11px]">
         <div><p className="text-muted-foreground">Most recent successful source sync</p><p className="mt-1 font-medium">{connectorError ? "Source status unavailable" : latestSync ? <Timestamp value={latestSync}/> : connectors ? "No successful sync recorded" : "Checking sources…"}</p></div>
-        <p className="text-muted-foreground">Snapshot as of {data ? <Timestamp value={data.snapshot}/> : "Checking saved results…"}.</p>
+        <p className="text-muted-foreground">Inventory grouped at {asOf ? <Timestamp value={asOf}/> : "Checking saved results…"}.</p>
         {connectors?.software_coverage?.map(coverage => <div key={coverage.connector_instance_id} className="rounded-lg border border-border p-2">
           <p className="font-semibold">{connectors.items.find(source => source.connector_instance_id === coverage.connector_instance_id)?.friendly_name || connectors.items.find(source => source.connector_instance_id === coverage.connector_instance_id)?.display_name || "MDM"} · Software coverage</p>
           <p className="mt-1">Complete for {coverage.complete} of {coverage.devices} reported devices.{coverage.access_denied ? ` Access denied: ${coverage.access_denied}.` : ""}{coverage.incomplete ? ` Incomplete: ${coverage.incomplete}.` : ""}{coverage.not_collected ? ` Not collected: ${coverage.not_collected}.` : ""}{coverage.unsupported ? ` Unsupported: ${coverage.unsupported}.` : ""}{coverage.stale ? ` Stale: ${coverage.stale}.` : ""}</p>

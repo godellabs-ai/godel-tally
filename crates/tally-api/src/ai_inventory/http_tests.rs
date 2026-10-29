@@ -19,7 +19,10 @@ async fn get(app: &axum::Router, uri: &str) -> (axum::http::StatusCode, Value) {
     let bytes = axum::body::to_bytes(response.into_body(), 4 << 20)
         .await
         .unwrap();
-    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
 }
 
 fn identity(email: &str) -> IdentityObservation {
@@ -107,7 +110,11 @@ async fn inventory_pages_search_and_details_are_backend_grouped_and_honest() {
     assert_eq!(first["total"], 4);
     assert_eq!(first["items"].as_array().unwrap().len(), 2);
     let cursor = first["next_cursor"].as_str().expect("more than one page");
-    let (_, second) = get(&app, &format!("/api/v1/tally/ai-inventory?limit=2&cursor={cursor}")).await;
+    let (_, second) = get(
+        &app,
+        &format!("/api/v1/tally/ai-inventory?limit=2&cursor={cursor}"),
+    )
+    .await;
     assert_eq!(second["total"], 4, "totals do not depend on the page");
     assert!(second["next_cursor"].is_null());
     let mut keys: Vec<String> = [&first, &second]
@@ -122,14 +129,21 @@ async fn inventory_pages_search_and_details_are_backend_grouped_and_honest() {
     let (_, search) = get(&app, "/api/v1/tally/ai-inventory?q=mbp-018").await;
     assert_eq!(search["total"], 1);
     let installed = &search["items"][0];
-    assert_eq!(installed["state"]["summary"], "Installed; execution unknown");
+    assert_eq!(
+        installed["state"]["summary"],
+        "Installed; execution unknown"
+    );
     assert_eq!(installed["identity"]["summary"]["label"], "Not reported");
     assert_eq!(installed["identity"]["request_actor_inferred"], false);
 
     let (_, network) = get(&app, "/api/v1/tally/ai-inventory?surface=network").await;
     assert_eq!(network["total"], 1);
     let row = &network["items"][0];
-    assert_eq!(row["sources"].as_array().unwrap().len(), 2, "both sources, one row");
+    assert_eq!(
+        row["sources"].as_array().unwrap().len(),
+        2,
+        "both sources, one row"
+    );
     assert_eq!(row["location"]["display"], "lap-042");
     assert_eq!(row["identity"]["summary"]["label"], "alice@example.test");
     assert_eq!(

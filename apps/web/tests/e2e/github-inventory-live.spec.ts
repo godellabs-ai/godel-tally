@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { randomUUID } from "node:crypto";
+import { inventoryRows, openEvents } from "./live-evidence";
 
 test("GitHub acquired seats remain inventory and setup saves sealed credentials", async ({ page, context, baseURL }) => {
   test.skip(process.env.TALLY_E2E_GITHUB_LIVE !== "1", "Requires the authorized HTTPS preview and native GitHub HTTP fixture");
@@ -30,9 +31,9 @@ test("GitHub acquired seats remain inventory and setup saves sealed credentials"
   const run = (await connectors.json()).saas_inventory_runs.find((r: { connector_instance_id: string }) => r.connector_instance_id === source);
   expect(run.status).toBe("complete");
   expect(run.failed_scopes).toBe(0);
-  await page.getByRole("textbox", { name: "Search loaded agent map" }).fill("GitHub installations and seats");
-  const map = page.getByRole("region", { name: "Agent estate map", exact: true });
-  await expect(map.getByRole("button", { name: /^GitHub Copilot / }).first()).toHaveAccessibleDescription(/inventory only/);
+  const rows = await inventoryRows(page, "GitHub installations and seats", "GitHub Copilot");
+  await expect(rows.first()).toContainText(/Seat assigned; use not established|Installed; execution unknown/);
+  await openEvents(page);
   await page.getByRole("button", { name: `View event ${seat.observation_id}`, exact: true }).click();
   const drawer = page.getByRole("dialog");
   await expect(drawer.getByLabel("SaaS inventory evidence")).toContainText("Pending cancellation");

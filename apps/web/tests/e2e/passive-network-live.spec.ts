@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { inventoryRows, openEvents } from "./live-evidence";
 
 test("passive DNS and proxy evidence keeps source meaning through the public UI", async ({ page, context, baseURL }) => {
   test.skip(process.env.TALLY_E2E_PASSIVE_LIVE !== "1", "Requires the authorized native receiver fixtures");
@@ -24,14 +25,13 @@ test("passive DNS and proxy evidence keeps source meaning through the public UI"
     expect(event.service?.ai_request).not.toBe(true);
     expect(event.network?.request_count).toBeUndefined();
     expect(event.mcp).toBeUndefined();
-    await page.getByRole("textbox", { name: "Search loaded agent map" }).fill(label);
-    const map = page.getByRole("region", { name: "Agent estate map", exact: true });
-    const destinations = map.getByRole("button", { name: /^api\.openai\.com / });
+    const destinations = await inventoryRows(page, label, /OpenAI/);
     // The DNS fixture has two source-scoped devices contacting the same destination.
-    // Both paths must survive; a unique-label assertion would incorrectly require a merge.
+    // Both rows must survive; a unique-label assertion would incorrectly require a merge.
     const paths = source === "ddddddd2-7777-4777-8777-777777777772" ? 2 : 1;
     await expect(destinations).toHaveCount(paths);
-    for (let index = 0; index < paths; index++) await expect(destinations.nth(index)).toBeVisible();
+    for (let index = 0; index < paths; index++) await expect(destinations.nth(index)).not.toContainText("Request observed");
+    await openEvents(page);
     await page.getByRole("button", { name: `View event ${event.observation_id}`, exact: true }).click();
     const dialog = page.getByRole("dialog");
     await expect(dialog).toContainText("api.openai.com");

@@ -1,10 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
 import { eventStreamFixture } from "../fixtures/event-stream";
+import { inventoryItems, inventoryPage } from "../fixtures/ai-inventory";
 import type { DataInventory, SampleDataStatus } from "../../lib/tally";
 const counts: DataInventory = { ai_logs: 135, inventory_entities: 820, findings: 129, endpoint_hosts: 129, destination_hosts: 129, endpoint_users: 129, connectors: 43, connector_runs: 43, ingestion_receipts: 43, scanner_runs: 0, audit_events: 1, registry_sanctions: 90 };
 const zero = Object.fromEntries(Object.keys(counts).map(key => [key, 0])) as unknown as DataInventory;
 async function setup(page: Page, { populated = false, role = "admin", failInventory = false } = {}) {
-  await page.context().addCookies([{ name: "tally_session", value: "sample-test", url: test.info().project.use.baseURL! }]);
+  if (!process.env.TALLY_E2E_STORAGE_STATE) await page.context().addCookies([{ name: "tally_session", value: "sample-test", url: test.info().project.use.baseURL! }]);
   let hasFindings = populated;
   let status: SampleDataStatus = { present: false, state: "absent", created_at: null, counts: zero, connector_types: ["nextdns_csv_v1"], categories: ["Internet security"], observation_kinds: ["dns_query"] };
   const writes: { path: string; body: unknown }[] = [];
@@ -16,6 +17,7 @@ async function setup(page: Page, { populated = false, role = "admin", failInvent
       if (path.endsWith("/data/sample")) { status = { ...status, present: true, state: "ready", counts }; hasFindings = true; }
       if (path.endsWith("/data/sample/delete")) status = { ...status, present: false, state: "absent", counts: zero };
     }
+    if (path.endsWith("/ai-inventory")) return route.fulfill(failInventory ? { status: 503, json: { error: "unavailable" } } : { json: inventoryPage(new URL(route.request().url()).searchParams, hasFindings ? inventoryItems() : []) });
     if (path.endsWith("/event-stream")) {
       const data = eventStreamFixture(new URL(route.request().url()).searchParams);
       if (!hasFindings) { data.items = []; data.findings = []; data.total = 0; data.total_pages = 1; }
@@ -33,13 +35,14 @@ test("empty overview adds evaluation data and refreshes findings", async ({ page
   await expect(page.getByRole("heading", { name: "See your AI estate come to life" })).toBeVisible();
   await page.getByRole("button", { name: "Add evaluation data", exact: true }).click();
   await expect(page.getByRole("button", { name: "Add evaluation data", exact: true })).toHaveCount(0);
-  await expect(page.getByRole("region", { name: "Overview findings" }).getByText("Example AI", { exact: true }).first()).toBeVisible();
+  await expect(page.getByRole("region", { name: "AI inventory" }).locator("[data-inventory-key]").first()).toBeVisible();
   expect(writes.filter(w => w.path.endsWith("/data/sample"))).toHaveLength(1);
 });
 for (const scenario of [{ populated: true }, { role: "member" }, { failInventory: true }]) {
   test(`overview hides sample action for ${JSON.stringify(scenario)}`, async ({ page }) => {
     await setup(page, scenario); await page.goto("/");
-    await expect(page.getByRole("region", { name: "Overview findings" })).toBeVisible();
+    await expect(page.getByRole("region", { name: "AI inventory" })).toBeVisible();
+    await expect(page.getByRole("region", { name: "AI inventory" })).toHaveAttribute("aria-busy", "false");
     await expect(page.getByRole("button", { name: "Add evaluation data", exact: true })).toHaveCount(0);
   });
 }

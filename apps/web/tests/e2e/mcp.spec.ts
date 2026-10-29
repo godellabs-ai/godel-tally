@@ -1,8 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
+import { inventoryDetail, inventoryGraph, inventoryPage } from "../fixtures/ai-inventory";
 import type { McpDecision, McpRegistry } from "../../lib/mcp";
 
 async function setup(page: Page, role = "admin") {
-  await page.context().addCookies([{ name: "tally_session", value: "mcp-test", url: test.info().project.use.baseURL! }]);
+  if (!process.env.TALLY_E2E_STORAGE_STATE) await page.context().addCookies([{ name: "tally_session", value: "mcp-test", url: test.info().project.use.baseURL! }]);
   const changes: unknown[] = [];
   const rules: Record<string, Record<string, boolean>> = {};
   const decision = (key: string, tool: string | null): McpDecision => ({ server_key: key, server_name: "Context7", tool_name: tool, server_sanctioned: rules[key]?.[""] ?? null, tool_override: tool ? rules[key]?.[tool] ?? null : null, sanctioned: (tool ? rules[key]?.[tool] : undefined) ?? rules[key]?.[""] ?? null, decision_source: tool && rules[key]?.[tool] !== undefined ? "tool_override" : rules[key]?.[""] !== undefined ? "server" : "authorization_queue" });
@@ -31,6 +32,12 @@ async function setup(page: Page, role = "admin") {
     return route.fulfill({ json: { items, findings: [], sources: [{ connector_id: "kong", label: "Kong MCP" }], identities: {}, mcp_decisions: { "mcp-event": value }, total: items.length, page: 1, total_pages: 1, page_size: 100, snapshot: Date.now() } });
   });
   await page.route("**/api/v1/tally/connectors", route => route.fulfill({ json: { items: [], jobs: [] } }));
+  await page.route("**/api/v1/tally/ai-inventory**", route => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith("/graph")) return route.fulfill({ json: inventoryGraph(url.searchParams) });
+    if (url.pathname.endsWith("/ai-inventory")) return route.fulfill({ json: inventoryPage(url.searchParams) });
+    return route.fulfill({ json: inventoryDetail(decodeURIComponent(url.pathname.split("/").pop()!)) });
+  });
   return changes;
 }
 
@@ -105,21 +112,27 @@ test("MCP is readable by members and decision controls stay admin-only", async (
   expect(changes).toEqual([]);
 });
 
-test("MCP server and tool appear on the canvas and can be reviewed in Authorization Queue", async ({ page }) => {
+test("MCP servers appear in the inventory and map and can be reviewed in Authorization Queue", async ({ page }) => {
   const changes = await setup(page);
   await page.goto("/");
-  await page.getByRole("button", { name: "Expand all branches" }).click();
-  const map = page.getByRole("region", { name: "Agent estate map", exact: true });
-  await expect(map.getByRole("button", { name: /^Context7 / })).toBeVisible();
-  await expect(map.getByRole("button", { name: /^query-docs / })).toBeVisible();
+  const row = page.getByRole("region", { name: "AI inventory", exact: true }).locator('[data-inventory-key="context7"]');
+  await expect(row).toContainText("MCP · LAP-042");
+  await expect(row).toContainText("Configured; execution not established");
+  await page.getByRole("button", { name: "Map", exact: true }).click();
+  const map = page.getByRole("region", { name: "AI estate map", exact: true });
+  await map.getByRole("button", { name: "Expand all branches" }).click();
+  await expect(map.getByRole("button", { name: /^Context7\. Configured/ })).toBeVisible();
+  await page.goto("/?view=authorization");
   await page.getByRole("button", { name: "View event mcp-event", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByText("MCP server & tool", { exact: true })).toBeVisible();
   await dialog.getByRole("button", { name: "Sanction MCP server", exact: true }).click();
   await expect(dialog).toHaveCount(0);
   expect(changes[0]).toEqual({ server_keys: ["mcp.context7"], tool_name: null, sanctioned: true });
+  await page.locator("#findings").getByRole("button", { name: "All", exact: true }).click();
   await expect(page.locator("#findings").getByText("Sanctioned", { exact: true })).not.toHaveCount(0);
 });
+
 
 test("Connectors offers the four passive MCP intake options", async ({ page }) => {
   await setup(page); await page.goto("/connectors");

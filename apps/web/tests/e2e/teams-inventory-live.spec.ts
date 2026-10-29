@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { randomUUID } from "node:crypto";
+import { inventoryRows, openEvents } from "./live-evidence";
 
 test("Teams HTTP-acquired installations retain scope, associations and setup permissions", async ({ page, context, baseURL }) => {
   test.skip(process.env.TALLY_E2E_TEAMS_LIVE !== "1", "Requires the authorized HTTPS preview and native Teams HTTP fixture");
@@ -24,9 +25,9 @@ test("Teams HTTP-acquired installations retain scope, associations and setup per
   const run = state.saas_inventory_runs.find((r: { connector_instance_id: string }) => r.connector_instance_id === source);
   expect(run.status).toBe("complete");
   expect(run.failed_scopes).toBe(0);
-  await page.getByRole("textbox", { name: "Search loaded agent map" }).fill("Teams installations");
-  const map = page.getByRole("region", { name: "Agent estate map", exact: true });
-  await expect(map.getByRole("button", { name: /^ChatGPT / }).first()).toHaveAccessibleDescription(/inventory only/);
+  const rows = await inventoryRows(page, "Teams installations", "ChatGPT");
+  await expect(rows.first()).toContainText("Installed; execution unknown");
+  await openEvents(page);
   await page.getByRole("button", { name: `View event ${event.observation_id}`, exact: true }).click();
   const drawer = page.getByRole("dialog");
   await expect(drawer).toContainText("Associated subject");
