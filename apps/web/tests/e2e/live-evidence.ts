@@ -9,7 +9,7 @@ export async function inventoryRows(page: Page, query: string, name: string | Re
     const url = new URL(r.url());
     return url.pathname === "/api/v1/tally/ai-inventory" && url.searchParams.get("q") === query && r.request().method() === "GET";
   });
-  await page.goto(`/?q=${encodeURIComponent(query)}`);
+  await page.goto(`/?layout=list&q=${encodeURIComponent(query)}`);
   const result = await response;
   expect(result.ok(), await result.text()).toBe(true);
   const inventory = page.getByRole("region", { name: "AI inventory", exact: true });

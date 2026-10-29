@@ -114,7 +114,7 @@ test("MCP is readable by members and decision controls stay admin-only", async (
 
 test("MCP servers appear in the inventory and map and can be reviewed in Authorization Queue", async ({ page }) => {
   const changes = await setup(page);
-  await page.goto("/");
+  await page.goto("/?layout=list");
   const row = page.getByRole("region", { name: "AI inventory", exact: true }).locator('[data-inventory-key="context7"]');
   await expect(row).toContainText("MCP · LAP-042");
   await expect(row).toContainText("Configured; execution not established");
@@ -122,7 +122,7 @@ test("MCP servers appear in the inventory and map and can be reviewed in Authori
   const map = page.getByRole("region", { name: "AI estate map", exact: true });
   await map.getByRole("button", { name: "Expand all branches" }).click();
   await expect(map.getByRole("button", { name: /^Context7\. Configured/ })).toBeVisible();
-  await page.goto("/?view=authorization");
+  await page.goto("/?view=authorization#findings");
   await page.getByRole("button", { name: "View event mcp-event", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByText("MCP server & tool", { exact: true })).toBeVisible();

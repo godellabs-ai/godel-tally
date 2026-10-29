@@ -11,6 +11,11 @@ function association(label: string | null, role: string, role_label: string, sou
   return { label, role, role_label, status, source, basis, valid_until: null, observation_id: null };
 }
 
+/** The server's review: only decidable items carry a decision or sit in the authorization queue. */
+export function review(sanctioned: boolean | null, decidable: boolean, flagged = false): InventoryItem["review"] {
+  return { sanctioned, flagged, decidable, status: sanctioned === true ? "sanctioned" : sanctioned === false ? "unsanctioned" : decidable ? "authorization_queue" : "not_applicable" };
+}
+
 function item(key: string, name: string, surface: string, location: [string, string] | null, state: string, summary: string, identity: InventoryItem["identity"]["summary"], extra: Partial<InventoryItem> = {}): InventoryItem {
   return {
     key, name, ai_kind: "agent", ai_ids: [`record-${key}`], product: null,
@@ -21,7 +26,7 @@ function item(key: string, name: string, surface: string, location: [string, str
     evidence_sentence: null, outcome: null, sources: [{ connector_id: `source-${key}`, connector_type: "fixture", name: "Fixture source", states: [state] }],
     evidence_count: 1, related_count: 0,
     identity: { summary: identity, associations: [], truncated: false, expired_evidence: 0, request_actor_inferred: false, device: null },
-    review: { sanctioned: null, flagged: false }, first_seen: now - 72 * hour, last_seen: now - hour, last_activity: now - hour, ...extra,
+    review: review(null, false), first_seen: now - 72 * hour, last_seen: now - hour, last_activity: now - hour, ...extra,
   };
 }
 
@@ -31,13 +36,13 @@ const unknown = { kind: "unknown" as const, label: "Not reported", detail: "No s
 export function inventoryItems(): InventoryItem[] {
   const items = [
     item("claude-mbp017", "Claude", "device_app", ["device", "MBP-017"], "installed", "Installed; execution unknown", { kind: "single", label: "Bob", detail: "Assigned device owner, not a proven user · Intune" }, { ai_kind: "software", sources: [{ connector_id: "jamf", connector_type: "jamf_platform", name: "Jamf", states: ["installed"] }] }),
-    item("openai-lap042", "OpenAI API", "network", ["device", "LAP-042"], "network_contact", "Network contact; destination contact, not necessarily an AI request", { kind: "single", label: "alice@example.test", detail: "User reported with this evidence · Zscaler" }, { ai_kind: "provider", outcome: "Blocked", last_activity: now - 2 * hour, sources: [{ connector_id: "zscaler", connector_type: "zscaler", name: "Zscaler", states: ["network_contact"] }, { connector_id: "palo", connector_type: "palo_alto", name: "Palo Alto", states: ["network_contact"] }] }),
+    item("openai-lap042", "OpenAI API", "network", ["device", "LAP-042"], "network_contact", "Network contact; destination contact, not necessarily an AI request", { kind: "single", label: "alice@example.test", detail: "User reported with this evidence · Zscaler" }, { ai_kind: "provider", review: review(null, true), outcome: "Blocked", last_activity: now - 2 * hour, sources: [{ connector_id: "zscaler", connector_type: "zscaler", name: "Zscaler", states: ["network_contact"] }, { connector_id: "palo", connector_type: "palo_alto", name: "Palo Alto", states: ["network_contact"] }] }),
     item("cursor-lap099", "Cursor", "agent", ["device", "LAP-099"], "process_start", "Process start reported; current liveness unknown", { kind: "single", label: "casey", detail: "Reported process account · Defender" }, { last_activity: now - 3 * hour }),
     item("support-agentcore", "Support agent", "managed_agent", ["tenant", "AWS AgentCore · account 1234 us-east-1"], "configured", "Configured; execution not established", unknown, { last_activity: now - 4 * hour }),
     item("teams-app", "Helpdesk AI", "saas_app", ["tenant", "Microsoft Teams · group team-1"], "installed", "Installed; execution unknown", { kind: "single", label: "Finance team", detail: "Associated group, not a proven user · Teams installations" }, { last_activity: now - 5 * hour }),
     item("gemini-workspace", "Gemini", "oauth_app", ["tenant", "Google Workspace · tenant corp"], "access_granted", "Access granted; device and use not established", { kind: "single", label: "dana@example.test", detail: "Grant subject, not a proven user · Workspace OAuth" }, { last_activity: now - 6 * hour }),
     item("dns-address", "OpenAI API", "network", ["source_address", "10.1.2.3"], "dns_lookup", "DNS lookup; a lookup only; no connection or request established", { kind: "unknown", label: "Not reported", detail: "The source did not report a user for this contact." }, { ai_kind: "provider", last_activity: now - 7 * hour }),
-    item("context7", "Context7", "mcp", ["device", "LAP-042"], "configured", "Configured; execution not established", unknown, { ai_kind: "mcp_server", review: { sanctioned: false, flagged: false }, last_activity: now - 8 * hour }),
+    item("context7", "Context7", "mcp", ["device", "LAP-042"], "configured", "Configured; execution not established", unknown, { ai_kind: "mcp_server", review: review(false, true), last_activity: now - 8 * hour }),
     item("shared-ws", "ChatGPT", "device_app", ["device", "SHARED-WS-1"], "installed", "Installed; execution unknown", { kind: "multiple", label: "2 associated identities", detail: "Same role: last logged-in user" }, { ai_kind: "software", last_activity: now - 9 * hour }),
     item("claude-mbp018", "Claude", "device_app", ["device", "MBP-018"], "installed", "No longer reported; last reported installed", unknown, { ai_kind: "software", lifecycle: { value: "no_longer_reported", label: "No longer reported", source_state: "no_longer_reported" }, last_activity: now - 30 * hour }),
   ];
@@ -54,18 +59,22 @@ export function fillerItems(count: number): InventoryItem[] {
 export function inventoryPage(params: URLSearchParams, items = inventoryItems()): InventoryPage {
   const q = (params.get("q") ?? "").toLowerCase();
   const list = (name: string) => (params.get(name) ?? "").split(",").filter(Boolean);
-  const review = params.get("review");
+  const decision = params.get("review");
   const admits = (row: InventoryItem, skip?: string) => (!q || [row.name, row.location?.display, row.identity.summary.label, ...row.sources.map(source => source.name)].some(value => value?.toLowerCase().includes(q)))
     && (skip === "surface" || !list("surface").length || list("surface").includes(row.surface.value))
     && (skip === "evidence" || !list("evidence").length || list("evidence").includes(row.state.value))
-    && (!review || (review === "sanctioned" ? row.review.sanctioned === true : review === "unsanctioned" ? row.review.sanctioned === false : review === "unreviewed" ? row.review.sanctioned === null : row.review.flagged));
+    && (skip === "review" || !decision || (decision === "unreviewed" ? row.review.sanctioned === null : decision === "flagged" ? row.review.flagged : row.review.status === decision));
   const matching = items.filter(row => admits(row)).sort((a, b) => b.last_activity - a.last_activity || a.key.localeCompare(b.key));
   const limit = Number(params.get("limit") ?? 50);
   const start = Number(params.get("cursor") ?? 0);
   const count = (facet: string, value: (row: InventoryItem) => string) => (labels: Record<string, string>) => Object.entries(labels).map(([key, label]) => ({ value: key, label, count: items.filter(row => admits(row, facet) && value(row) === key).length }));
   return {
     as_of: now, total: matching.length, items: matching.slice(start, start + limit), next_cursor: start + limit < matching.length ? String(start + limit) : null,
-    facets: { surface: count("surface", row => row.surface.value)(surfaces), evidence: count("evidence", row => row.state.value)(states) },
+    facets: { surface: count("surface", row => row.surface.value)(surfaces), evidence: count("evidence", row => row.state.value)(states), review: [
+      { value: "", label: "All AI", count: items.filter(row => admits(row, "review")).length },
+      ...count("review", row => row.review.status)({ sanctioned: "Sanctioned", unsanctioned: "Unsanctioned", authorization_queue: "Authorization queue" }),
+      { value: "flagged", label: "Flagged", count: items.filter(row => admits(row, "review") && row.review.flagged).length },
+    ] },
     scope, scan_limited: false, limits: ["Search covers AI names, locations, providers, related destinations, sources and identities reported with the evidence."],
   };
 }
@@ -84,6 +93,8 @@ export function inventoryDetail(key: string, items = inventoryItems()): Inventor
   };
 }
 
+const decisions = (rows: InventoryItem[]) => rows.reduce<Record<string, number>>((counts, row) => ({ ...counts, [row.review.status]: (counts[row.review.status] ?? 0) + 1 }), {});
+
 export function inventoryGraph(params: URLSearchParams, items = inventoryItems()): InventoryGraph {
   const rows = inventoryPage(new URLSearchParams({ ...Object.fromEntries(params), limit: "1000" }), items).items;
   const bySurface = new Map<string, InventoryItem[]>();
@@ -91,7 +102,7 @@ export function inventoryGraph(params: URLSearchParams, items = inventoryItems()
   const children: InventoryGraphNode[] = [...bySurface].map(([surface, list]) => {
     const locations = new Map<string, InventoryItem[]>();
     for (const row of list) locations.set(row.location?.display ?? "Location not reported", [...(locations.get(row.location?.display ?? "Location not reported") ?? []), row]);
-    return { id: `surface:${surface}`, kind: "surface", surface, label: surfaces[surface], count: list.length, more: 0, children: [...locations].map(([label, items]) => ({ id: `location:${surface}:${label}`, kind: "location", location_kind: items[0].location?.kind ?? "none", label, count: items.length, more: 0, children: items.map(row => ({ id: `item:${row.key}`, kind: "item", key: row.key, label: row.name, surface, state: { value: row.state.value, label: row.state.label }, sanctioned: row.review.sanctioned, children: [] })) })) };
+    return { id: `surface:${surface}`, kind: "surface", surface, label: surfaces[surface], count: list.length, review: decisions(list), more: 0, children: [...locations].map(([label, items]) => ({ id: `location:${surface}:${label}`, kind: "location", location_kind: items[0].location?.kind ?? "none", label, count: items.length, review: decisions(items), more: 0, children: items.map(row => ({ id: `item:${row.key}`, kind: "item", key: row.key, label: row.name, surface, state: { value: row.state.value, label: row.state.label }, sanctioned: row.review.sanctioned, decision: row.review.status, children: [] })) })) };
   });
-  return { as_of: now, total: rows.length, scan_limited: false, scope, root: { id: "estate", kind: "estate", label: "AI estate", count: rows.length, more: 0, children } };
+  return { as_of: now, total: rows.length, scan_limited: false, scope, root: { id: "estate", kind: "estate", label: "AI estate", count: rows.length, review: decisions(rows), more: 0, children } };
 }

@@ -467,8 +467,13 @@ pub(crate) fn item_lines(detail: &Value) -> Vec<(Tone, String)> {
             Tone::Text,
             format!(
                 "Review     {}{}",
-                decision(&item["review"]["sanctioned"])
-                    .replace("authorization queue", "not reviewed"),
+                match item["review"]["status"].as_str() {
+                    Some("sanctioned") => "sanctioned",
+                    Some("unsanctioned") => "unsanctioned",
+                    Some("authorization_queue") => "awaiting decision (authorization queue)",
+                    Some(_) => "no decision applies (neutral inventory)",
+                    None => "not reported",
+                },
                 if item["review"]["flagged"] == true {
                     " · flagged"
                 } else {

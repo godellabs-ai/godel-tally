@@ -386,13 +386,29 @@ fn tenant_location(record: &EstateRecord) -> Option<Location> {
         }
     };
     if let Some(saas) = &record.detail.saas_inventory {
+        // A user or group scope reads as the subject the source names, not its native ID.
+        let subject = match &saas.evidence {
+            tally_core::SaasInventoryEvidence::Record(
+                tally_core::SaasInventoryRecord::ApplicationInstallation {
+                    subject: Some(subject),
+                    ..
+                },
+            ) if subject.source_id == saas.scope_id => subject.identity.as_ref().and_then(|i| {
+                [&i.email, &i.display_label]
+                    .into_iter()
+                    .flatten()
+                    .find(|v| !v.is_empty())
+                    .cloned()
+            }),
+            _ => None,
+        };
         return Some(Location {
             id: None,
             kind: "tenant",
             label: label(
                 serde_json::to_value(saas.provider).ok()?,
                 serde_json::to_value(saas.scope_kind).ok(),
-                &saas.scope_id,
+                subject.as_deref().unwrap_or(&saas.scope_id),
             ),
             hostname_keyed: false,
         });
@@ -409,14 +425,23 @@ fn tenant_location(record: &EstateRecord) -> Option<Location> {
             hostname_keyed: false,
         });
     }
-    record.detail.region.as_ref().map(|region| Location {
-        id: None,
-        kind: "account",
-        label: format!(
-            "{} · {region}",
-            record.detail.connector_type.replace('_', " ")
-        ),
-        hostname_keyed: false,
+    record.detail.region.as_ref().map(|region| {
+        let kind = &record.detail.connector_type;
+        let cloud = if kind.starts_with("aws") {
+            "AWS".to_owned()
+        } else if kind.starts_with("azure") {
+            "Azure".to_owned()
+        } else if kind.starts_with("gcp") {
+            "Google Cloud".to_owned()
+        } else {
+            kind.replace('_', " ")
+        };
+        Location {
+            id: None,
+            kind: "account",
+            label: format!("{cloud} · {region}"),
+            hostname_keyed: false,
+        }
     })
 }
 

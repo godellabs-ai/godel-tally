@@ -22,7 +22,7 @@ test("MDM installation evidence and incomplete coverage are visible without inve
       software_coverage: [{ connector_instance_id: "mdm", devices: 1, complete: 0, access_denied: 1, incomplete: 0, not_collected: 0, unsupported: 0, stale: 0, last_device_snapshot: at }],
     } : { items: [] } });
   });
-  await page.goto("/");
+  await page.goto("/?layout=list");
   const row = page.getByRole("region", { name: "AI inventory", exact: true }).locator('[data-inventory-key="cursor-mdm"]');
   await expect(row).toContainText("Device apps · mdm-laptop");
   await expect(row).toContainText("Installed; execution unknown (incomplete coverage)");

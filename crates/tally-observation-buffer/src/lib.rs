@@ -99,6 +99,31 @@ impl ObservationBuffer {
             .collect())
     }
 
+    /// Every estate record up to `limit`, ordered by ID, in a single read.
+    pub async fn estate_scan(
+        &self,
+        limit: u32,
+    ) -> Result<Vec<estate::EstateRecord>, ObservationBufferError> {
+        if let Some(store) = &self.clickhouse {
+            return store.estate_scan(limit).await;
+        }
+        let mut records = BTreeMap::<Uuid, estate::EstateRecord>::new();
+        for observation in self.observations.read().await.values() {
+            for record in estate::project(observation) {
+                records
+                    .entry(record.id)
+                    .and_modify(|existing| {
+                        existing.first_seen = existing.first_seen.min(record.first_seen);
+                        if record.last_seen >= existing.last_seen {
+                            existing.last_seen = record.last_seen;
+                            existing.detail = record.detail.clone();
+                        }
+                    })
+                    .or_insert(record);
+            }
+        }
+        Ok(records.into_values().take(limit as usize).collect())
+    }
     pub async fn activity(
         &self,
         installation: Uuid,

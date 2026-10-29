@@ -508,3 +508,33 @@ fn repeated_process_starts_on_one_device_are_one_row() {
     }]));
     assert_eq!(other.len(), 2, "different devices stay separate");
 }
+
+#[test]
+fn authorization_queue_holds_only_undecided_decidable_items() {
+    use super::{Review, ReviewStatus};
+    let status = |value: Value| Review::of(&value).status;
+    let provider = json!({"detail": {"kind": "provider"}, "registry_id": Uuid::from_u128(1), "sanctioned": null});
+    assert_eq!(status(provider.clone()), ReviewStatus::AuthorizationQueue);
+    let mut decided = provider;
+    decided["sanctioned"] = json!(false);
+    assert_eq!(status(decided), ReviewStatus::Unsanctioned);
+    assert_eq!(
+        status(json!({"detail": {"kind": "mcp_server"}, "sanctioned": true})),
+        ReviewStatus::Sanctioned
+    );
+    assert_eq!(
+        status(json!({"detail": {"kind": "agent"}, "sanctioned": null})),
+        ReviewStatus::AuthorizationQueue
+    );
+    // Neutral inventory never queues: installed software, OAuth and SaaS inventory take no decision.
+    for neutral in [
+        json!({"detail": {"kind": "software"}, "sanctioned": null}),
+        json!({"detail": {"kind": "oauth_grant"}, "sanctioned": null}),
+        json!({"detail": {"kind": "saas_application", "saas_inventory": {}}, "sanctioned": null}),
+        json!({"detail": {"kind": "managed_agent_inventory"}, "sanctioned": null}),
+        json!({"detail": {"kind": "provider"}, "sanctioned": null}),
+        json!({"detail": {"kind": "agent"}, "decision_managed": true, "sanctioned": null}),
+    ] {
+        assert_eq!(status(neutral), ReviewStatus::NotApplicable);
+    }
+}

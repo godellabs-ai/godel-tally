@@ -196,7 +196,7 @@ struct AiInventoryArgs {
     /// Comma-separated evidence states, e.g. `installed,request_observed`.
     #[arg(long)]
     evidence: Option<String>,
-    #[arg(long, value_parser=["sanctioned","unsanctioned","unreviewed","flagged"])]
+    #[arg(long, value_parser=["sanctioned","unsanctioned","authorization_queue","unreviewed","flagged"])]
     review: Option<String>,
     #[arg(long, default_value_t=30, value_parser=clap::value_parser!(u16).range(1..=365))]
     window_days: u16,

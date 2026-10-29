@@ -31,7 +31,7 @@ async function setup(page: Page, { populated = false, role = "admin", failInvent
   return writes;
 }
 test("empty overview adds evaluation data and refreshes findings", async ({ page }) => {
-  const writes = await setup(page); await page.goto("/");
+  const writes = await setup(page); await page.goto("/?layout=list");
   await expect(page.getByRole("heading", { name: "See your AI estate come to life" })).toBeVisible();
   await page.getByRole("button", { name: "Add evaluation data", exact: true }).click();
   await expect(page.getByRole("button", { name: "Add evaluation data", exact: true })).toHaveCount(0);
@@ -40,7 +40,7 @@ test("empty overview adds evaluation data and refreshes findings", async ({ page
 });
 for (const scenario of [{ populated: true }, { role: "member" }, { failInventory: true }]) {
   test(`overview hides sample action for ${JSON.stringify(scenario)}`, async ({ page }) => {
-    await setup(page, scenario); await page.goto("/");
+    await setup(page, scenario); await page.goto("/?layout=list");
     await expect(page.getByRole("region", { name: "AI inventory" })).toBeVisible();
     await expect(page.getByRole("region", { name: "AI inventory" })).toHaveAttribute("aria-busy", "false");
     await expect(page.getByRole("button", { name: "Add evaluation data", exact: true })).toHaveCount(0);

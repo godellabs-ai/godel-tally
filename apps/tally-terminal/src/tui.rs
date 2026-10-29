@@ -53,6 +53,7 @@ struct App {
     filter: String,
     surface: Option<String>,
     evidence: Option<String>,
+    review: Option<String>,
     window: u16,
     input: Option<Input>,
     confirm: Option<Change>,
@@ -77,6 +78,7 @@ impl Default for App {
             filter: String::new(),
             surface: None,
             evidence: None,
+            review: None,
             window: WINDOWS[0],
             input: None,
             confirm: None,
@@ -159,6 +161,7 @@ impl App {
                     ("q", Some(&self.filter).filter(|f| !f.is_empty())),
                     ("surface", self.surface.as_ref()),
                     ("evidence", self.evidence.as_ref()),
+                    ("review", self.review.as_ref()),
                 ] {
                     if let Some(value) = value {
                         q.push((key.into(), value.clone()));
@@ -199,8 +202,9 @@ impl App {
             .into_iter()
             .flatten()
             .filter(|f| {
-                f["count"].as_u64().unwrap_or(0) > 0
-                    || current.is_some_and(|c| f["value"] == c.as_str())
+                f["value"] != ""
+                    && (f["count"].as_u64().unwrap_or(0) > 0
+                        || current.is_some_and(|c| f["value"] == c.as_str()))
             })
             .filter_map(|f| f["value"].as_str().map(str::to_owned))
             .collect();
@@ -677,6 +681,11 @@ fn handle_key(app: &mut App, key: KeyEvent, mutating: bool) -> Fetch {
             app.reset_page();
             return Fetch::List;
         }
+        KeyCode::Char('g') if app.tab == Tab::Inventory => {
+            app.review = app.cycle("review", app.review.as_ref());
+            app.reset_page();
+            return Fetch::List;
+        }
         KeyCode::Char('w') if app.tab == Tab::Inventory => {
             let index = WINDOWS.iter().position(|w| *w == app.window).unwrap_or(0);
             app.window = WINDOWS[(index + 1) % WINDOWS.len()];
@@ -687,6 +696,7 @@ fn handle_key(app: &mut App, key: KeyEvent, mutating: bool) -> Fetch {
             app.filter.clear();
             app.surface = None;
             app.evidence = None;
+            app.review = None;
             app.window = WINDOWS[0];
             app.reset_page();
             return Fetch::List;
@@ -785,6 +795,25 @@ fn bar(count: u64, max: u64, width: usize) -> String {
     )
 }
 
+/// Inventory decisions: only items that take a decision are sanctioned, unsanctioned or queued.
+fn decision_line(inventory: &Value) -> Line<'static> {
+    let count = |value: &str| {
+        inventory["facets"]["review"]
+            .as_array()
+            .and_then(|facets| facets.iter().find(|f| f["value"] == value))
+            .and_then(|f| f["count"].as_u64())
+            .map_or_else(|| "—".into(), |v| v.to_string())
+    };
+    Line::from(vec![
+        Span::styled(count("unsanctioned"), Style::new().red().bold()),
+        Span::raw(" unsanctioned · "),
+        Span::styled(count("authorization_queue"), Style::new().yellow().bold()),
+        Span::raw(" awaiting decision · "),
+        Span::styled(count("sanctioned"), Style::new().green()),
+        Span::raw(" sanctioned"),
+    ])
+}
+
 fn facet_lines(value: &Value, facet: &str) -> Vec<Line<'static>> {
     let facets: Vec<&Value> = value["facets"][facet]
         .as_array()
@@ -847,7 +876,7 @@ fn render_dashboard(frame: &mut Frame, app: &mut App, area: Rect) {
             ),
             Span::raw(" AI items present or observed"),
         ]),
-        Line::raw(""),
+        decision_line(inventory),
     ];
     lines.extend(facet_lines(inventory, "surface"));
     frame.render_widget(
@@ -1125,7 +1154,7 @@ fn render(frame: &mut Frame, app: &mut App, busy: bool) {
         render_dashboard(frame, app, body);
     } else if app.tab == Tab::Inventory {
         let filters = format!(
-            "{} of {} · search: {} · surface: {} · evidence: {} · activity: last {} days · page {}",
+            "{} of {} · search: {} · surface: {} · evidence: {} · decision: {} · activity: last {} days · page {}",
             app.rows.len(),
             app.data["total"]
                 .as_u64()
@@ -1137,6 +1166,7 @@ fn render(frame: &mut Frame, app: &mut App, busy: bool) {
             },
             app.facet_label("surface", app.surface.as_ref()),
             app.facet_label("evidence", app.evidence.as_ref()),
+            app.facet_label("review", app.review.as_ref()),
             app.window,
             app.page
         );
@@ -1258,7 +1288,7 @@ fn render(frame: &mut Frame, app: &mut App, busy: bool) {
 const HELP: &str =
     "Move: 1–6 or Tab/Shift-Tab between sections · ↑↓ or j/k select · Enter open · Esc back
 Dashboard: totals by surface and evidence, source health, review backlog, recent AI
-AI inventory: / search (server-wide) · f surface · v evidence · w activity window · x clear
+AI inventory: / search (server-wide) · f surface · v evidence · g decision · w activity window · x clear
   Enter investigates an item: evidence chain, identities and their basis, timeline
   In an item: o follows its newest evidence into Events (Esc returns) · x raw JSON
   a/d record a sanction decision where one applies · f flags for review

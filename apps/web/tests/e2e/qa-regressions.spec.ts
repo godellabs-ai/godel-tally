@@ -204,7 +204,7 @@ test("mobile overview remains scrollable and retains its loading space (018, 021
   let ready!: () => void;
   const gate = new Promise<void>(resolve => { ready = resolve; });
   await page.route("**/api/v1/tally/ai-inventory?**", async route => { await gate; await route.fulfill({ json: inventoryPage(new URL(route.request().url()).searchParams) }); });
-  await page.goto("/");
+  await page.goto("/?layout=list");
   const inventory = page.getByRole("region", { name: "AI inventory", exact: true });
   const search = page.getByRole("textbox", { name: "Search AI inventory" });
   await expect(inventory.getByRole("list", { name: "Loading AI inventory" })).toBeVisible();

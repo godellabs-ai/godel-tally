@@ -31,7 +31,8 @@ verification bypass. HTTP is accepted only for loopback development servers.
 ## Views and controls
 
 The TUI opens on a **Dashboard**: AI items by surface and by strongest evidence,
-source health and collection gaps, the provider/model review backlog, and the most
+inventory decision counts (unsanctioned, awaiting decision, sanctioned), source
+health and collection gaps, the provider/model review backlog, and the most
 recent AI evidence. Every number comes from the same backend APIs as the console;
 nothing is grouped in the terminal.
 
@@ -49,7 +50,7 @@ nothing is grouped in the terminal.
 | 1–6, Tab / Shift-Tab | Jump between sections |
 | ↑↓ or j/k, Enter, Esc | Select, open, go back |
 | / | Search on the server (inventory, events) or filter the page shown |
-| f / v / w / x (inventory) | Cycle surface, cycle evidence state, cycle activity window (30/7/90 days), clear filters |
+| f / v / g / w / x (inventory) | Cycle surface, cycle evidence state, cycle decision (sanctioned, unsanctioned, authorization queue, flagged), cycle activity window (30/7/90 days), clear filters |
 | n / b | Next/previous page |
 | o (in an AI item) | Follow its newest evidence into Events; Esc returns to the item |
 | a / d (in an AI item) | Sanction/unsanction where a decision applies (provider/model registry, MCP, reviewable resources) |

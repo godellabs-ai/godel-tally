@@ -18,14 +18,21 @@ Nothing is merged in the browser.
 
 | Endpoint | Purpose |
 | --- | --- |
-| `GET /api/v1/tally/ai-inventory` | One page of rows. Query: `q`, `surface`, `evidence` (comma lists), `review` (`sanctioned`, `unsanctioned`, `unreviewed`, `flagged`), `window_days` (1–365, default 30), `limit` (≤100), `cursor`, `fresh`. Returns `total` (exact for the query), `facets`, `scope`, `next_cursor`, `scan_limited` and `limits`. |
+| `GET /api/v1/tally/ai-inventory` | One page of rows. Query: `q`, `surface`, `evidence` (comma lists), `review` (`sanctioned`, `unsanctioned`, `authorization_queue`, `unreviewed`, `flagged`), `window_days` (1–365, default 30), `limit` (≤100), `cursor`, `fresh`. Returns `total` (exact for the query), `facets` (surface, evidence and review counts), `scope`, `next_cursor`, `scan_limited` and `limits`. |
 | `GET /api/v1/tally/ai-inventory/{key}` | Drawer context: every supporting observation with a plain sentence, role-labelled identity associations and their basis, enriched estate records (lifecycle and governance), creator (or "Not reported"), related items at the same location and timeline notes. |
-| `GET /api/v1/tally/ai-inventory/graph` | Top-down tree (estate → surface → location → item) for the same filters. Counts are exact; children are bounded (40 locations per surface, 20 items per location) and long branches link to the list. |
+| `GET /api/v1/tally/ai-inventory/graph` | Top-down tree (estate → surface → location → item) for the same filters. Counts are exact; branches carry their unsanctioned and awaiting-decision counts and items their decision. Children are bounded (40 locations per surface, 20 items per location) and long branches link to the list. |
 
 Rows are read with the same permission as `/estate`. Review actions keep their
 existing endpoints and authorities: provider/model decisions in the AI registry,
 MCP server/tool decisions in the MCP registry, and per-resource estate reviews.
 Installed software, OAuth and SaaS inventory remain neutral (flag only).
+
+Each row's `review.status` is one of:
+
+- `sanctioned` / `unsanctioned`: the owning authority has a decision.
+- `authorization_queue`: the item takes a decision (registry provider or model,
+  MCP server or tool, agent, workflow, workload or endpoint) and has none yet.
+- `not_applicable`: neutral inventory. It is never shown as unsanctioned or queued.
 
 ## Grouping rules
 
@@ -86,9 +93,11 @@ source reported inside the evidence (seat/grant subjects, request users).
 
 ## Bounds and limitations
 
-- Rows are rebuilt from the estate at most every 10 seconds (or on `fresh=true`
-  and after review decisions). A read stops at 200,000 estate records and then
-  reports `scan_limited` instead of a partial total.
+- Rows are rebuilt from the estate in one read. A snapshot younger than 10 seconds
+  is reused; one up to 5 minutes old is served while a single background rebuild
+  replaces it; older snapshots are rebuilt before answering. `fresh=true` and
+  review decisions always rebuild. Every response carries `as_of`. A read stops at
+  200,000 estate records and then reports `scan_limited` instead of a partial total.
 - Search covers AI names, locations, providers, products, related destinations,
   source names and types, and identities reported with the evidence. Identities
   correlated later (for example device owners) are shown but not searched.
@@ -99,9 +108,16 @@ source reported inside the evidence (seat/grant subjects, request users).
 
 ## Views
 
-- **Inventory** (default): the list, with search, surface chips, and a compact
-  Filters control for evidence, review status and activity window. Active filters
-  are chips and are kept in the URL.
-- **Map**: the simplified top-down estate tree from `/ai-inventory/graph`.
-- **Events**: the retained event stream with authorization review. Earlier links
-  (`/?view=authorization`, `/findings?view=…`, `#findings`) open it.
+Above every view, four counts (All AI, Sanctioned, Unsanctioned, Authorization
+queue) filter the map and list by decision.
+
+- **Map** (default): the simplified top-down estate tree from `/ai-inventory/graph`.
+  AI nodes carry a decision dot; branches show how many items under them are
+  unsanctioned or awaiting a decision.
+- **List** (`?layout=list`): search, surface chips, and a compact Filters control for
+  evidence, review status and activity window. Active filters are chips and are kept
+  in the URL.
+- **Events**: the retained event stream with event-level authorization review.
+  `#findings` opens it; `/?view=authorization` (and `sanctioned`/`unsanctioned`)
+  filter the inventory by decision, and open the event stream with that status when
+  combined with `#findings`.

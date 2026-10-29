@@ -513,6 +513,22 @@ impl ClickHouse {
         let cursor = after.map_or(String::new(), |id| format!(" AND id > toUUID('{id}')"));
         self.rows::<Row>(&format!("SELECT id, record_type, min(first_seen) AS first_seen, max(last_seen) AS last_seen, argMaxMerge(detail) AS detail FROM tally_estate WHERE {}{cursor} GROUP BY record_type, id ORDER BY id LIMIT {}", self.scope(), limit.clamp(1,2001))).await?.into_iter().map(|r| Ok(EstateRecord { id:r.id, record_type:r.record_type, first_seen:r.first_seen, last_seen:r.last_seen, detail:serde_json::from_str(&r.detail)? })).collect()
     }
+    /// Every estate record up to `limit`, in one aggregation. Paging re-aggregates the whole
+    /// projection for each page, so a full read pages only when the caller needs a cursor.
+    pub async fn estate_scan(
+        &self,
+        limit: u32,
+    ) -> Result<Vec<EstateRecord>, ObservationBufferError> {
+        #[derive(Deserialize)]
+        struct Row {
+            id: Uuid,
+            record_type: String,
+            first_seen: i64,
+            last_seen: i64,
+            detail: String,
+        }
+        self.rows::<Row>(&format!("SELECT id, record_type, min(first_seen) AS first_seen, max(last_seen) AS last_seen, argMaxMerge(detail) AS detail FROM tally_estate WHERE {} GROUP BY record_type, id ORDER BY id LIMIT {}", self.scope(), limit.max(1))).await?.into_iter().map(|r| Ok(EstateRecord { id:r.id, record_type:r.record_type, first_seen:r.first_seen, last_seen:r.last_seen, detail:serde_json::from_str(&r.detail)? })).collect()
+    }
     pub async fn snapshot(
         &self,
     ) -> Result<crate::ObservationBufferSnapshot, ObservationBufferError> {

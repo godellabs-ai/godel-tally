@@ -9,7 +9,10 @@ pub(crate) mod text;
 
 use std::{
     collections::{BTreeMap, HashMap},
-    sync::{Arc, OnceLock},
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
     time::{Duration as StdDuration, Instant},
 };
 
@@ -27,10 +30,12 @@ use text::Association;
 
 use super::{ApiError, AppState, Json, StatusCode};
 
-const ESTATE_PAGE: u32 = 2_000;
-const MAX_ESTATE_RECORDS: usize = 200_000;
+const MAX_ESTATE_RECORDS: u32 = 200_000;
 const MAX_FOLD_CANDIDATES: usize = 2_000;
+const IDENTITY_CONCURRENCY: usize = 10;
 const CACHE_TTL: StdDuration = StdDuration::from_secs(10);
+/// Older rows are rebuilt before they are served; younger expired rows are served while they refresh.
+const STALE_LIMIT: StdDuration = StdDuration::from_secs(300);
 const DEFAULT_PAGE: usize = 50;
 const MAX_PAGE: usize = 100;
 const ROW_OBSERVATIONS: usize = 5;
@@ -43,6 +48,82 @@ const DAY_MS: i64 = 86_400_000;
 struct Review {
     sanctioned: Option<bool>,
     flagged: bool,
+    /// The item takes a sanction decision: a registry provider or model, MCP server or tool,
+    /// agent, workflow, workload or endpoint. Installed software, `OAuth` and `SaaS` inventory do not.
+    decidable: bool,
+    status: ReviewStatus,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum ReviewStatus {
+    Sanctioned,
+    Unsanctioned,
+    /// Decidable, with no decision yet.
+    AuthorizationQueue,
+    /// Neutral inventory: no sanction decision applies.
+    #[default]
+    NotApplicable,
+}
+
+impl ReviewStatus {
+    const ALL: [Self; 3] = [
+        Self::Sanctioned,
+        Self::Unsanctioned,
+        Self::AuthorizationQueue,
+    ];
+
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Sanctioned => "sanctioned",
+            Self::Unsanctioned => "unsanctioned",
+            Self::AuthorizationQueue => "authorization_queue",
+            Self::NotApplicable => "not_applicable",
+        }
+    }
+
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Sanctioned => "Sanctioned",
+            Self::Unsanctioned => "Unsanctioned",
+            Self::AuthorizationQueue => "Authorization queue",
+            Self::NotApplicable => "No decision applies",
+        }
+    }
+}
+
+impl Review {
+    /// Mirrors the console's review options for an enriched estate record.
+    fn of(value: &Value) -> Self {
+        let kind = value["detail"]["kind"].as_str().unwrap_or("");
+        let decidable = value["detail"]["saas_inventory"].is_null()
+            && value["detail"]["oauth"].is_null()
+            && !kind.starts_with("oauth_")
+            && kind != "software"
+            && value["decision_managed"] != true
+            && (matches!(
+                kind,
+                "agent"
+                    | "workflow"
+                    | "mcp_server"
+                    | "mcp_tool"
+                    | "mcp_config"
+                    | "endpoint"
+                    | "workload"
+            ) || !value["registry_id"].is_null());
+        let sanctioned = value["sanctioned"].as_bool();
+        Self {
+            sanctioned,
+            flagged: value["flagged"].as_bool().unwrap_or(false),
+            decidable,
+            status: match sanctioned {
+                Some(true) => ReviewStatus::Sanctioned,
+                Some(false) => ReviewStatus::Unsanctioned,
+                None if decidable => ReviewStatus::AuthorizationQueue,
+                None => ReviewStatus::NotApplicable,
+            },
+        }
+    }
 }
 
 struct Snapshot {
@@ -57,9 +138,13 @@ struct Snapshot {
 
 type Cache = HashMap<usize, Arc<Snapshot>>;
 static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
+/// Bumped by every invalidation, so a background rebuild that began earlier never replaces it.
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+static REFRESHING: AtomicBool = AtomicBool::new(false);
 
 /// Drops cached rows after a review decision so the next read reflects it.
 pub(crate) async fn invalidate() {
+    GENERATION.fetch_add(1, Ordering::SeqCst);
     if let Some(cache) = CACHE.get() {
         cache.lock().await.clear();
     }
@@ -71,8 +156,27 @@ async fn snapshot(state: &AppState, fresh: bool) -> Result<Arc<Snapshot>, ApiErr
     let mut guard = cache.lock().await;
     if !fresh
         && let Some(existing) = guard.get(&key)
-        && existing.built.elapsed() < CACHE_TTL
+        && existing.built.elapsed() < STALE_LIMIT
     {
+        // Expired rows are served while one background rebuild replaces them. Every response
+        // carries its `as_of`, so a refreshing view never claims to be newer than it is.
+        if existing.built.elapsed() >= CACHE_TTL && !REFRESHING.swap(true, Ordering::SeqCst) {
+            let state = state.clone();
+            let generation = GENERATION.load(Ordering::SeqCst);
+            tokio::spawn(async move {
+                if let Ok(built) = build(&state).await {
+                    let mut guard = cache.lock().await;
+                    if GENERATION.load(Ordering::SeqCst) == generation
+                        && guard
+                            .get(&key)
+                            .is_none_or(|current| current.as_of < built.as_of)
+                    {
+                        guard.insert(key, Arc::new(built));
+                    }
+                }
+                REFRESHING.store(false, Ordering::SeqCst);
+            });
+        }
         return Ok(existing.clone());
     }
     let built = Arc::new(build(state).await?);
@@ -88,26 +192,15 @@ async fn build(state: &AppState) -> Result<Snapshot, ApiError> {
         .map_err(ApiError::dependency)?
         .installation_id;
     let as_of = Utc::now().timestamp_millis();
-    let mut records = Vec::new();
-    let mut after = None;
-    let mut scan_limited = false;
-    loop {
-        let page = state
-            .observations
-            .estate(ESTATE_PAGE, after)
-            .await
-            .map_err(ApiError::dependency)?;
-        let complete = page.len() < ESTATE_PAGE as usize;
-        after = page.last().map(|r| r.id);
-        records.extend(page);
-        if complete || after.is_none() {
-            break;
-        }
-        if records.len() >= MAX_ESTATE_RECORDS {
-            scan_limited = true;
-            break;
-        }
-    }
+    let timer = Instant::now();
+    // One aggregation: paging would re-aggregate the whole projection for every page.
+    let mut records = state
+        .observations
+        .estate_scan(MAX_ESTATE_RECORDS + 1)
+        .await
+        .map_err(ApiError::dependency)?;
+    let scan_limited = records.len() > MAX_ESTATE_RECORDS as usize;
+    records.truncate(MAX_ESTATE_RECORDS as usize);
     let rows = model::group(&records);
     let records: HashMap<Uuid, EstateRecord> = records.into_iter().map(|r| (r.id, r)).collect();
     let mut rows = fold_confirmed(state, installation, rows).await?;
@@ -122,13 +215,7 @@ async fn build(state: &AppState) -> Result<Snapshot, ApiError> {
         let Some(id) = value["id"].as_str().and_then(|v| v.parse::<Uuid>().ok()) else {
             continue;
         };
-        governance.insert(
-            id,
-            Review {
-                sanctioned: value["sanctioned"].as_bool(),
-                flagged: value["flagged"].as_bool().unwrap_or(false),
-            },
-        );
+        governance.insert(id, Review::of(&value));
         if let Some(name) = value["detail"]["name"].as_str() {
             names.insert(id, name.to_owned());
         }
@@ -152,6 +239,7 @@ async fn build(state: &AppState) -> Result<Snapshot, ApiError> {
             row.name.clone_from(name);
         }
     }
+    tracing::debug!(records = records.len(), rows = rows.len(), elapsed = ?timer.elapsed(), "AI inventory snapshot built");
     let review = rows
         .iter()
         .map(|row| {
@@ -250,7 +338,8 @@ pub(super) struct InventoryQuery {
     surface: Option<String>,
     /// Comma-separated evidence states; a row matches when any in-scope evidence has the state.
     evidence: Option<String>,
-    /// `sanctioned`, `unsanctioned`, `unreviewed` or `flagged`.
+    /// `sanctioned`, `unsanctioned`, `authorization_queue` (decidable, no decision yet),
+    /// `unreviewed` (no decision, including neutral inventory) or `flagged`.
     review: Option<String>,
     /// Activity window in days (1-365, default 30). Inventory states are not windowed.
     window_days: Option<u16>,
@@ -292,10 +381,12 @@ impl Filter {
             .collect::<Option<Vec<_>>>()
             .ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "invalid_evidence_state"))?;
         let review = query.review.clone().filter(|v| !v.is_empty());
-        if review
-            .as_deref()
-            .is_some_and(|v| !matches!(v, "sanctioned" | "unsanctioned" | "unreviewed" | "flagged"))
-        {
+        if review.as_deref().is_some_and(|v| {
+            !matches!(
+                v,
+                "sanctioned" | "unsanctioned" | "authorization_queue" | "unreviewed" | "flagged"
+            )
+        }) {
             return Err(ApiError::new(
                 StatusCode::BAD_REQUEST,
                 "invalid_review_filter",
@@ -334,13 +425,17 @@ impl Filter {
                 || row
                     .scoped(self.since)
                     .any(|e| self.states.contains(&e.state)))
-            && match self.review.as_deref() {
-                Some("sanctioned") => review.sanctioned == Some(true),
-                Some("unsanctioned") => review.sanctioned == Some(false),
-                Some("unreviewed") => review.sanctioned.is_none(),
-                Some("flagged") => review.flagged,
-                _ => true,
-            }
+            && (skip == Some("review")
+                || match self.review.as_deref() {
+                    Some("sanctioned") => review.sanctioned == Some(true),
+                    Some("unsanctioned") => review.sanctioned == Some(false),
+                    Some("authorization_queue") => {
+                        review.status == ReviewStatus::AuthorizationQueue
+                    }
+                    Some("unreviewed") => review.sanctioned.is_none(),
+                    Some("flagged") => review.flagged,
+                    _ => true,
+                })
     }
 
     fn scope(&self) -> Value {
@@ -370,8 +465,15 @@ fn matching<'a>(snapshot: &'a Snapshot, filter: &Filter) -> Vec<&'a Row> {
 fn facets(snapshot: &Snapshot, filter: &Filter) -> Value {
     let mut surfaces = BTreeMap::<&str, usize>::new();
     let mut states = BTreeMap::<&str, usize>::new();
+    let mut reviews = BTreeMap::<&str, usize>::new();
+    let (mut all, mut flagged) = (0, 0);
     for row in &snapshot.rows {
         let review = snapshot.review[&row.key];
+        if filter.admits(row, review, Some("review")) {
+            all += 1;
+            flagged += usize::from(review.flagged);
+            *reviews.entry(review.status.as_str()).or_default() += 1;
+        }
         if filter.admits(row, review, Some("surface")) {
             *surfaces.entry(row.surface.as_str()).or_default() += 1;
         }
@@ -384,6 +486,11 @@ fn facets(snapshot: &Snapshot, filter: &Filter) -> Value {
     json!({
         "surface": Surface::ALL.iter().map(|s| json!({"value": s.as_str(), "label": s.label(), "count": surfaces.get(s.as_str()).copied().unwrap_or(0)})).collect::<Vec<_>>(),
         "evidence": EvidenceState::ALL.iter().map(|s| json!({"value": s.as_str(), "label": text::state_label(*s), "count": states.get(s.as_str()).copied().unwrap_or(0)})).collect::<Vec<_>>(),
+        // Counts under every other filter; "all" includes neutral inventory with no decision.
+        "review": std::iter::once(json!({"value": "", "label": "All AI", "count": all}))
+            .chain(ReviewStatus::ALL.iter().map(|s| json!({"value": s.as_str(), "label": s.label(), "count": reviews.get(s.as_str()).copied().unwrap_or(0)})))
+            .chain(std::iter::once(json!({"value": "flagged", "label": "Flagged", "count": flagged})))
+            .collect::<Vec<_>>(),
     })
 }
 
@@ -486,6 +593,35 @@ fn associations_of(
             label: directory_name(&context["directory"]).or_else(|| identity_label(&value)),
             basis: format!("{source} reported this identity with the evidence."),
             role,
+            status: "observed".into(),
+            source: Some(source.to_owned()),
+            valid_until: None,
+            observation_id: Some(observation.observation_id),
+        });
+    }
+    // The subject a SaaS source names on the installation or seat itself. An association by
+    // assignment, never a request actor.
+    if let Some(tally_core::SaasInventoryEvidence::Record(
+        tally_core::SaasInventoryRecord::ApplicationInstallation {
+            subject: Some(subject),
+            ..
+        }
+        | tally_core::SaasInventoryRecord::SeatAssignment { subject, .. },
+    )) = observation.saas_inventory.as_ref().map(|s| &s.evidence)
+        && let Some(identity) = &subject.identity
+    {
+        let value = serde_json::to_value(identity).unwrap_or_default();
+        out.push(Association {
+            label: identity_label(&value),
+            basis: format!(
+                "{source} names this user as the {} for this record.",
+                if state == EvidenceState::SeatAssigned {
+                    "seat assignee"
+                } else {
+                    "installation subject"
+                }
+            ),
+            role: "associated_user".into(),
             status: "observed".into(),
             source: Some(source.to_owned()),
             valid_until: None,
@@ -791,7 +927,7 @@ fn row_view(
 
 async fn page_views(
     state: &AppState,
-    snapshot: &Snapshot,
+    snapshot: &Arc<Snapshot>,
     rows: &[&Row],
     since: i64,
     limit: usize,
@@ -806,19 +942,44 @@ async fn page_views(
         .into_iter()
         .filter_map(|v| Some((v["id"].as_str()?.to_owned(), v)))
         .collect();
-    let mut views = Vec::with_capacity(rows.len());
-    for row in rows {
-        let identity = resolve_identity(state, snapshot, row, since, limit, names).await?;
-        views.push(row_view(
-            row,
-            snapshot,
-            since,
-            enriched.get(&row.ai_ids[0].to_string()),
-            &identity,
-            names,
-        ));
+    // Rows resolve concurrently, a bounded batch at a time; the page keeps its order.
+    let mut identities = Vec::with_capacity(rows.len());
+    for batch in rows.chunks(IDENTITY_CONCURRENCY) {
+        let mut tasks = tokio::task::JoinSet::new();
+        for (offset, row) in batch.iter().enumerate() {
+            let (state, snapshot, row, names) = (
+                state.clone(),
+                snapshot.clone(),
+                (*row).clone(),
+                names.clone(),
+            );
+            tasks.spawn(async move {
+                resolve_identity(&state, &snapshot, &row, since, limit, &names)
+                    .await
+                    .map(|identity| (offset, identity))
+            });
+        }
+        let mut resolved = Vec::with_capacity(batch.len());
+        while let Some(result) = tasks.join_next().await {
+            resolved.push(result.map_err(ApiError::dependency)??);
+        }
+        resolved.sort_by_key(|(offset, _)| *offset);
+        identities.extend(resolved.into_iter().map(|(_, identity)| identity));
     }
-    Ok(views)
+    Ok(rows
+        .iter()
+        .zip(&identities)
+        .map(|(row, identity)| {
+            row_view(
+                row,
+                snapshot,
+                since,
+                enriched.get(&row.ai_ids[0].to_string()),
+                identity,
+                names,
+            )
+        })
+        .collect())
 }
 
 /// Paged AI inventory: one row per AI item and location, grouped in the backend.
@@ -1001,10 +1162,25 @@ pub(super) async fn graph(
             .1
             .push(row);
     }
+    // Decision counts let the map show where unsanctioned and undecided AI sits.
+    let decisions = |rows: &mut dyn Iterator<Item = &&Row>| {
+        let mut counts = BTreeMap::<&str, usize>::new();
+        for row in rows {
+            let status = snapshot
+                .review
+                .get(&row.key)
+                .copied()
+                .unwrap_or_default()
+                .status;
+            *counts.entry(status.as_str()).or_default() += 1;
+        }
+        json!(counts)
+    };
     let children: Vec<Value> = surfaces
         .into_iter()
         .map(|(surface, locations)| {
             let count: usize = locations.values().map(|(_, rows)| rows.len()).sum();
+            let review = decisions(&mut locations.values().flat_map(|(_, rows)| rows.iter()));
             let mut locations: Vec<(String, (Value, Vec<&Row>))> = locations.into_iter().collect();
             locations.sort_by(|a, b| {
                 let last = |rows: &Vec<&Row>| rows.iter().map(|r| r.last_activity(filter.since)).max();
@@ -1017,6 +1193,7 @@ pub(super) async fn graph(
                 "surface": surface.as_str(),
                 "label": surface.label(),
                 "count": count,
+                "review": review,
                 "more": more,
                 "children": locations.into_iter().take(GRAPH_LOCATIONS).map(|(key, (location, rows))| json!({
                     "id": format!("location:{}:{key}", surface.as_str()),
@@ -1024,11 +1201,12 @@ pub(super) async fn graph(
                     "location_kind": location["kind"],
                     "label": location["label"],
                     "count": rows.len(),
+                    "review": decisions(&mut rows.iter()),
                     "more": rows.len().saturating_sub(GRAPH_ITEMS),
                     "children": rows.iter().take(GRAPH_ITEMS).map(|row| {
                         let state = row.state(filter.since).unwrap_or(EvidenceState::Reported);
                         let review = snapshot.review.get(&row.key).copied().unwrap_or_default();
-                        json!({"id": format!("item:{}", row.key), "kind": "item", "key": row.key, "label": row.name, "ai_kind": row.ai_kind, "surface": surface.as_str(), "state": {"value": state.as_str(), "label": text::state_label(state)}, "sanctioned": review.sanctioned, "children": []})
+                        json!({"id": format!("item:{}", row.key), "kind": "item", "key": row.key, "label": row.name, "ai_kind": row.ai_kind, "surface": surface.as_str(), "state": {"value": state.as_str(), "label": text::state_label(state)}, "sanctioned": review.sanctioned, "decision": review.status.as_str(), "children": []})
                     }).collect::<Vec<_>>(),
                 })).collect::<Vec<_>>(),
             })
@@ -1039,7 +1217,7 @@ pub(super) async fn graph(
         "total": rows.len(),
         "scan_limited": snapshot.scan_limited,
         "scope": filter.scope(),
-        "root": {"id": "estate", "kind": "estate", "label": "AI estate", "count": rows.len(), "more": 0, "children": children},
+        "root": {"id": "estate", "kind": "estate", "label": "AI estate", "count": rows.len(), "review": decisions(&mut rows.iter()), "more": 0, "children": children},
     })))
 }
 

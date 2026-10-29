@@ -30,6 +30,9 @@
 .header { fill: var(--muted-foreground); font-size: 10px; font-weight: 700; letter-spacing: 1.1px; }
 .toggle { fill: var(--card); stroke: var(--border); }
 .badge { fill: #b91c1c; }
+.badgePass { fill: #15803d; }
+.badgeQueue { fill: #f59e0b; }
+.badgeQueueText { fill: #1c1917; font-size: 10px; font-weight: 600; }
 .badgeText { fill: white; font-size: 10px; font-weight: 600; }
 .review { cursor: pointer; outline: none; }
 .review rect { fill: var(--card); stroke: #b45309; }

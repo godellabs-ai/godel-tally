@@ -3,7 +3,7 @@ import Link from "next/link";
 import { AlertTriangle, Bot, Boxes, ChevronLeft, ChevronRight, Cloud, KeyRound, Laptop, Network, Plug, TerminalSquare } from "lucide-react";
 import { serviceLogo } from "../../lib/service-logos";
 import { formatDateTime } from "../../lib/datetime";
-import { relativeTime, type InventoryItem, type InventoryPage } from "../../lib/ai-inventory";
+import { relativeTime, reviewLabel, type InventoryItem, type InventoryPage } from "../../lib/ai-inventory";
 import { Button } from "../ui/button";
 
 const surfaceIcons: Record<string, typeof Bot> = { device_app: Laptop, agent: TerminalSquare, network: Network, saas_app: Boxes, oauth_app: KeyRound, managed_agent: Bot, cloud_resource: Cloud, mcp: Plug };
@@ -27,6 +27,14 @@ export function StateBadge({ state, activity }: { state: string; activity: boole
   return <span className={`inline-flex shrink-0 items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold ${activity ? activityTone : inventoryTone}`}>{state}</span>;
 }
 
+const decisionTone: Record<string, string> = { sanctioned: "border-pass/40 bg-pass/10 text-pass", unsanctioned: "border-destructive/40 bg-destructive/10 text-destructive", authorization_queue: "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300" };
+
+/** Only items that take a decision carry one; neutral inventory shows nothing rather than "unsanctioned". */
+export function DecisionBadge({ review }: { review: InventoryItem["review"] }) {
+  const tone = review.status ? decisionTone[review.status] : undefined;
+  return tone ? <span className={`inline-flex shrink-0 items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold ${tone}`}>{reviewLabel(review)}</span> : null;
+}
+
 export function LifecycleBadge({ lifecycle }: { lifecycle: InventoryItem["lifecycle"] }) {
   const tone = lifecycleTone[lifecycle.value];
   return tone ? <span className={`inline-flex shrink-0 items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold ${tone}`}>{lifecycle.label}</span> : null;
@@ -44,7 +52,7 @@ function Row({ item, onOpen }: { item: InventoryItem; onOpen: (key: string) => v
     </div>
     <div className="min-w-0">
       <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground md:hidden">Evidence</p>
-      <div className="flex flex-wrap items-center gap-1.5"><StateBadge state={item.state.label} activity={item.state.activity}/><LifecycleBadge lifecycle={item.lifecycle}/>{item.outcome ? <span className="text-[11px] font-medium text-muted-foreground">Action: {item.outcome}</span> : null}</div>
+      <div className="flex flex-wrap items-center gap-1.5"><StateBadge state={item.state.label} activity={item.state.activity}/><LifecycleBadge lifecycle={item.lifecycle}/><DecisionBadge review={item.review}/>{item.outcome ? <span className="text-[11px] font-medium text-muted-foreground">Action: {item.outcome}</span> : null}</div>
       <p className="mt-1 text-xs leading-relaxed text-muted-foreground line-clamp-2">{item.state.summary}<span className="block truncate" title={item.sources.map(source => source.name).join(", ")}>Reported by {item.sources.map(source => source.name).join(", ") || "an unnamed source"}</span></p>
     </div>
     <div className="min-w-0">

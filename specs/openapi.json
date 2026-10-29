@@ -48,7 +48,7 @@
           {
             "name": "review",
             "in": "query",
-            "description": "`sanctioned`, `unsanctioned`, `unreviewed` or `flagged`.",
+            "description": "`sanctioned`, `unsanctioned`, `authorization_queue` (decidable, no decision yet),\n`unreviewed` (no decision, including neutral inventory) or `flagged`.",
             "required": false,
             "schema": {
               "type": "string"
@@ -146,7 +146,7 @@
           {
             "name": "review",
             "in": "query",
-            "description": "`sanctioned`, `unsanctioned`, `unreviewed` or `flagged`.",
+            "description": "`sanctioned`, `unsanctioned`, `authorization_queue` (decidable, no decision yet),\n`unreviewed` (no decision, including neutral inventory) or `flagged`.",
             "required": false,
             "schema": {
               "type": "string"
@@ -249,7 +249,7 @@
           {
             "name": "review",
             "in": "query",
-            "description": "`sanctioned`, `unsanctioned`, `unreviewed` or `flagged`.",
+            "description": "`sanctioned`, `unsanctioned`, `authorization_queue` (decidable, no decision yet),\n`unreviewed` (no decision, including neutral inventory) or `flagged`.",
             "required": false,
             "schema": {
               "type": "string"

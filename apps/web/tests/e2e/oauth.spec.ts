@@ -25,7 +25,7 @@ test("OAuth consent and coverage appear without invented AI requests or actors",
   await page.route("**/api/v1/auth/**",route=>route.fulfill({json:{user:{id:"test",role:"admin",email:"admin@example.test"}}}));
   const consent=oauthItem({});
   await page.route("**/api/v1/tally/**",route=>new URL(route.request().url()).pathname.endsWith("/ai-inventory")?route.fulfill({json:inventoryPage(new URL(route.request().url()).searchParams,[consent])}):route.fulfill({json:new URL(route.request().url()).pathname.endsWith("/event-stream")?data:new URL(route.request().url()).pathname.endsWith("/connectors")?{items:[{connector_instance_id:"entra",display_name:"Corporate Entra",health:"healthy",last_success_at:at}],jobs:[],oauth_coverage:[{connector_instance_id:"entra",dataset:"delegated_grants",scopes:1,complete:0,access_denied:1,incomplete:0,not_collected:0,unsupported:0,stale:0,examined:0,matched:0,last_attempt:at,last_complete:at}]}:{items:[]}}));
-  await page.goto("/");
+  await page.goto("/?layout=list");
   const row=page.getByRole("region",{name:"AI inventory",exact:true}).locator('[data-inventory-key="chatgpt-oauth"]');
   await expect(row).toContainText("Access granted; device and use not established");
   await expect(row).toContainText("Grant subject, not a proven user");
@@ -45,7 +45,7 @@ test("paged collection progress shows pending scopes without inventing map appli
   await page.route("**/api/v1/auth/**",route=>route.fulfill({json:{user:{id:"test",role:"admin",email:"admin@example.test"}}}));
   const pending=oauthItem({state:{value:"configured",label:"Configured",summary:"Configured; execution not established (incomplete coverage)",activity:false},lifecycle:{value:"incomplete",label:"Incomplete coverage",source_state:"collection_in_progress"}});
   await page.route("**/api/v1/tally/**",route=>new URL(route.request().url()).pathname.endsWith("/ai-inventory")?route.fulfill({json:inventoryPage(new URL(route.request().url()).searchParams,[pending])}):route.fulfill({json:new URL(route.request().url()).pathname.endsWith("/event-stream")?data:new URL(route.request().url()).pathname.endsWith("/connectors")?{items:[{connector_instance_id:"source",display_name:"Corporate Okta",health:"healthy",last_success_at:at}],jobs:[],oauth_runs:[{connector_instance_id:"source",run_id:"run",provider:"okta",status:"running",started_at:at,updated_at:at,pages:2,scopes:1,complete_scopes:0,failed_scopes:0,examined:1000,matched:830}],oauth_coverage:[{connector_instance_id:"source",dataset:"application_registrations",scopes:1,complete:0,collecting:1,pages:2,access_denied:0,incomplete:0,not_collected:0,unsupported:0,stale:0,examined:1000,matched:830,last_attempt:at,last_complete:null}]}:{items:[]}}));
-  await page.goto("/");
+  await page.goto("/?layout=list");
   const row=page.getByRole("region",{name:"AI inventory",exact:true}).locator('[data-inventory-key="chatgpt-oauth"]');
   await expect(row).toContainText("Incomplete coverage");
   await expect(page.getByRole("region",{name:"AI inventory",exact:true}).locator("[data-inventory-key]")).toHaveCount(1);

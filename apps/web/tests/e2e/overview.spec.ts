@@ -30,7 +30,7 @@ const inventory = (page: Page) => page.getByRole("region", { name: "AI inventory
 const row = (page: Page, key: string) => inventory(page).locator(`[data-inventory-key="${key}"]`);
 
 test("the main screen answers what AI, where, on what evidence, and with which identity", async ({ page }) => {
-  await setup(page); await page.goto("/");
+  await setup(page); await page.goto("/?layout=list");
   const claude = row(page, "claude-mbp017");
   await expect(claude).toContainText("Claude");
   await expect(claude).toContainText("Device apps · MBP-017");
@@ -44,7 +44,7 @@ test("the main screen answers what AI, where, on what evidence, and with which i
 });
 
 test("distinct evidence keeps distinct conclusions and unknowns stay unknown", async ({ page }) => {
-  await setup(page); await page.goto("/");
+  await setup(page); await page.goto("/?layout=list");
   await expect(row(page, "openai-lap042")).toContainText("Network contact; destination contact, not necessarily an AI request");
   await expect(row(page, "openai-lap042")).toContainText("Action: Blocked");
   await expect(row(page, "openai-lap042")).toContainText("Reported by Zscaler, Palo Alto");
@@ -62,7 +62,7 @@ test("distinct evidence keeps distinct conclusions and unknowns stay unknown", a
 });
 
 test("the drawer explains the evidence chain, identity basis, timeline and missing creator", async ({ page }) => {
-  await setup(page); await page.goto("/");
+  await setup(page); await page.goto("/?layout=list");
   const open = row(page, "claude-mbp017").getByRole("button", { name: "Claude", exact: true });
   await open.click();
   const drawer = page.getByRole("dialog");
@@ -80,7 +80,7 @@ test("the drawer explains the evidence chain, identity basis, timeline and missi
 });
 
 test("rows open from the keyboard and source events are one click from the evidence", async ({ page }) => {
-  await setup(page); await page.goto("/");
+  await setup(page); await page.goto("/?layout=list");
   const open = row(page, "openai-lap042").getByRole("button", { name: "OpenAI API", exact: true });
   await open.focus(); await page.keyboard.press("Enter");
   const drawer = page.getByRole("dialog");
@@ -94,7 +94,7 @@ test("rows open from the keyboard and source events are one click from the evide
 
 test("pages come from the server with exact totals and no client-side merging", async ({ page }) => {
   const requests = await setup(page, { items: [...inventoryItems(), ...fillerItems(55)] });
-  await page.goto("/");
+  await page.goto("/?layout=list");
   await expect(inventory(page).getByRole("status")).toHaveText("Showing 1–50 of 65 AI items");
   await inventory(page).getByRole("button", { name: "Next page" }).click();
   await expect(inventory(page).getByRole("status")).toHaveText("Showing 51–65 of 65 AI items");
@@ -106,7 +106,7 @@ test("pages come from the server with exact totals and no client-side merging", 
 });
 
 test("search and filters are server queries, visible as chips and kept in the URL", async ({ page }) => {
-  const requests = await setup(page); await page.goto("/");
+  const requests = await setup(page); await page.goto("/?layout=list");
   await page.getByRole("textbox", { name: "Search AI inventory" }).fill("alice");
   await expect(inventory(page).getByRole("status")).toHaveText("Showing 1–1 of 1 AI item");
   expect(requests.at(-1)?.get("q")).toBe("alice");
@@ -125,30 +125,57 @@ test("search and filters are server queries, visible as chips and kept in the UR
 });
 
 test("failures are errors, not an empty estate, and empty results say what they mean", async ({ page }) => {
-  await setup(page, { fail: true }); await page.goto("/");
+  await setup(page, { fail: true }); await page.goto("/?layout=list");
   await expect(inventory(page).getByRole("alert")).toContainText("A failed request is not an empty inventory");
   await expect(inventory(page)).not.toContainText("No AI evidence");
   await page.unrouteAll();
-  await setup(page, { items: [] }); await page.goto("/");
+  await setup(page, { items: [] }); await page.goto("/?layout=list");
   await expect(inventory(page)).toContainText("No AI evidence from connected sources yet.");
   await expect(inventory(page)).toContainText("not proof that no AI is present");
-  await setup(page); await page.goto("/?q=nothing-matches");
+  await setup(page); await page.goto("/?layout=list&q=nothing-matches");
   await expect(inventory(page)).toContainText("No AI matches these filters.");
 });
 
-test("the map shows the estate top-down from backend counts and opens items", async ({ page }) => {
-  await setup(page); await page.goto("/?layout=map");
+test("the map is the default view, shows the estate top-down from backend counts and opens items", async ({ page }) => {
+  await setup(page); await page.goto("/");
   const map = page.getByRole("region", { name: "AI estate map" });
-  await expect(map.getByRole("button", { name: /^AI estate\. 10 AI items/ })).toBeVisible();
+  await expect(map.getByRole("button", { name: /^AI estate\. 10 AI items · 1 unsanctioned · 1 awaiting decision/ })).toBeVisible();
+  await expect(page.getByRole("group", { name: "Overview view" }).getByRole("button", { name: "Map" })).toHaveAttribute("aria-pressed", "true");
+  await expect(inventory(page)).toHaveCount(0);
   await map.getByRole("button", { name: "Expand all branches" }).click();
   await map.getByRole("button", { name: /^Cursor\. Process start reported\. Open details/ }).click();
   await expect(page.getByRole("dialog").getByRole("heading", { name: "Cursor" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(map.getByRole("button", { name: /^OpenAI API\. Network contact · Awaiting decision\. Open details/ })).toBeVisible();
+  await page.getByRole("group", { name: "Overview view" }).getByRole("button", { name: "List" }).click();
+  await expect(inventory(page).getByRole("status")).toHaveText("Showing 1–10 of 10 AI items");
+  await expect(page).toHaveURL(/layout=list/);
+});
+
+test("sanctioned, unsanctioned and authorization queue counts filter the map and list", async ({ page }) => {
+  const requests = await setup(page); await page.goto("/");
+  const strip = page.getByRole("group", { name: "Authorization status" });
+  await expect(strip.getByRole("button", { name: /^All AI 10/ })).toHaveAttribute("aria-pressed", "true");
+  await expect(strip.getByRole("button", { name: /^Sanctioned 0/ })).toBeVisible();
+  await expect(strip.getByRole("button", { name: /^Unsanctioned 1/ })).toBeVisible();
+  await strip.getByRole("button", { name: /^Authorization queue 1/ }).click();
+  await expect.poll(() => requests.at(-1)?.get("review")).toBe("authorization_queue");
+  await expect(page).toHaveURL(/review=authorization_queue/);
+  await expect(page.getByRole("region", { name: "AI estate map" }).getByRole("button", { name: /^AI estate\. 1 AI item/ })).toBeVisible();
+  await page.getByRole("group", { name: "Overview view" }).getByRole("button", { name: "List" }).click();
+  await expect(row(page, "openai-lap042")).toContainText("Awaiting decision");
+  await expect(inventory(page).getByRole("status")).toHaveText("Showing 1–1 of 1 AI item");
+  // Neutral inventory takes no decision, so it is never shown as awaiting one or as unsanctioned.
+  await strip.getByRole("button", { name: /^Authorization queue/ }).click();
+  await expect(row(page, "claude-mbp017")).not.toContainText(/Awaiting decision|Unsanctioned/);
+  await page.goto("/?view=authorization");
+  await expect(strip.getByRole("button", { name: /^Authorization queue/ })).toHaveAttribute("aria-pressed", "true");
 });
 
 test("phones keep the inventory readable without horizontal scrolling", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await setup(page, { items: [...inventoryItems(), ...fillerItems(1).map(item => ({ ...item, name: "An exceptionally long AI application name that must wrap or truncate cleanly" }))] });
-  await page.goto("/");
+  await page.goto("/?layout=list");
   await expect(row(page, "claude-mbp017")).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
   await row(page, "claude-mbp017").getByRole("button", { name: "Claude", exact: true }).click();
@@ -160,14 +187,14 @@ test("legacy finding links preserve the requested filter", async ({ page }) => {
   await setup(page); await page.goto("/findings?view=sanctioned");
   await expect(page).toHaveURL(/\/\?view=sanctioned#findings$/);
   await expect(page.getByRole("region", { name: "Overview findings" })).toBeVisible();
-  await page.goto("/?view=unsanctioned");
+  await page.goto("/?layout=list&view=unsanctioned");
   await expect(page.getByLabel("Active filters")).toContainText("Unsanctioned");
   await expect(row(page, "context7")).toBeVisible();
   await expect(inventory(page).getByRole("status")).toHaveText("Showing 1–1 of 1 AI item");
 });
 
 test("the inventory and drawer pass automated accessibility checks", async ({ page }, info) => {
-  await setup(page); await page.goto("/");
+  await setup(page); await page.goto("/?layout=list");
   await expect(row(page, "claude-mbp017")).toBeVisible();
   const rules = ["label", "button-name", "list", "listitem", "heading-order", "color-contrast", "aria-allowed-attr", "aria-required-children", "nested-interactive"];
   const check = async (name: string) => {
@@ -184,7 +211,7 @@ test("the inventory and drawer pass automated accessibility checks", async ({ pa
 test("an unrecognized server response is an error, not an empty estate", async ({ page }) => {
   await setup(page);
   await page.route("**/api/v1/tally/ai-inventory?**", route => route.fulfill({ json: { items: [] } }));
-  await page.goto("/");
+  await page.goto("/?layout=list");
   await expect(inventory(page).getByRole("alert")).toContainText("may not support the AI inventory yet");
   await expect(inventory(page)).not.toContainText("No AI evidence");
 });

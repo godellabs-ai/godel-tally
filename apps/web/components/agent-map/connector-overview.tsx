@@ -12,16 +12,17 @@ import { InventoryToolbar } from "../ai-inventory/inventory-toolbar";
 import { InventoryList } from "../ai-inventory/inventory-list";
 import { InventoryDrawer } from "../ai-inventory/inventory-drawer";
 import { InventoryMap } from "../ai-inventory/inventory-map";
+import { ReviewStrip } from "../ai-inventory/review-strip";
 import { useInventoryGraph, useInventoryItem, useInventoryPage } from "../ai-inventory/use-ai-inventory";
 
 const views: Array<{ value: OverviewView; label: string; icon: typeof List }> = [
-  { value: "list", label: "Inventory", icon: List },
   { value: "map", label: "Map", icon: Network },
+  { value: "list", label: "List", icon: List },
   { value: "events", label: "Events", icon: ScrollText },
 ];
 const currentHash = () => typeof window === "undefined" ? "" : window.location.hash;
 
-/** The overview: one backend-grouped AI inventory, an optional map, and the raw event stream. */
+/** The overview: one backend-grouped AI inventory as a map (default) or list, and the raw event stream. */
 export function ConnectorOverview() {
   const params = useSearchParams();
   const pathname = usePathname();
@@ -96,6 +97,7 @@ export function ConnectorOverview() {
     </header>
     {user?.role === "admin" && !filtered && page.data?.total === 0 ? <SampleData empty onChanged={reload}/> : null}
     {page.data?.scan_limited ? <p role="status" className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs">The estate exceeds the overview&apos;s read limit. Totals and search cover the records read so far, not the whole estate. Narrow the view with filters.</p> : null}
+    {view !== "events" ? <ReviewStrip facets={facets?.review} review={filters.review} onChange={review => setFilters(old => ({ ...old, review }))}/> : null}
     <div role="group" aria-label="Overview view" className="inline-flex rounded-lg border border-border bg-card p-0.5">
       {views.map(option => <button key={option.value} type="button" aria-pressed={view === option.value} onClick={() => setView(option.value)} className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold ${view === option.value ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}><option.icon aria-hidden="true" className="size-3.5"/>{option.label}</button>)}
     </div>
@@ -105,7 +107,7 @@ export function ConnectorOverview() {
     </section> : <>
       <InventoryToolbar filters={filters} query={query} onQuery={setQuery} onChange={next => { setFilters(next); setQuery(next.q); }} surfaces={facets?.surface ?? []} evidence={facets?.evidence ?? []}/>
       {view === "map"
-        ? <InventoryMap graph={graph.data} loading={graph.loading} error={graph.error} onOpen={openItem} onShowAll={showAll} onRetry={reload}/>
+        ? <InventoryMap graph={graph.data} loading={graph.loading} error={graph.error} filtered={filtered} onOpen={openItem} onShowAll={showAll} onRetry={reload}/>
         : <InventoryList page={page.data} loading={page.loading} error={page.error} filtered={filtered} pageNumber={page.page} pageSize={page.pageSize} onOpen={openItem} onNext={page.next} onPrevious={page.previous} onRetry={page.retry} onClear={clear}/>}
       {page.data?.limits.length ? <details className="text-xs text-muted-foreground"><summary className="cursor-pointer">About this view</summary><ul className="mt-2 list-disc space-y-1 pl-5">{[page.data.scope.inventory, ...page.data.limits].map(limit => <li key={limit}>{limit}</li>)}</ul></details> : null}
     </>}

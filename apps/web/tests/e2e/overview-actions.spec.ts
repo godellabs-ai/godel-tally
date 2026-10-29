@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { agentEstateFixture } from "../fixtures/agent-estate";
-import { inventoryDetail, inventoryItems, inventoryPage } from "../fixtures/ai-inventory";
+import { inventoryDetail, inventoryItems, inventoryPage, review } from "../fixtures/ai-inventory";
 import { eventStatus, type EventStreamResponse } from "../../lib/event-stream";
 
 const inventory = (page: Page) => page.getByRole("region", { name: "AI inventory", exact: true });
@@ -11,7 +11,7 @@ async function setup(page: Page, role = "admin") {
   const state = { fresh: false, denied: false, provider: false, model: false, syncs: 0, reads: 0, decisions: [] as unknown[], tableRequests: [] as URLSearchParams[], inventoryRequests: [] as URLSearchParams[] };
   const items = () => {
     const rows = inventoryItems();
-    rows[1].review = { sanctioned: state.provider ? true : null, flagged: false };
+    rows[1].review = review(state.provider ? true : null, true);
     if (state.fresh) rows[1].last_activity = Date.parse("2026-10-29T07:59:00Z");
     return rows;
   };
@@ -64,7 +64,7 @@ async function setup(page: Page, role = "admin") {
 
 test("freshness stays compact beside the inventory heading and survives a second visit", async ({ page }, info) => {
   await setup(page);
-  await page.goto("/");
+  await page.goto("/?layout=list");
   const latest = 'time[datetime="2026-10-29T07:00:00.000Z"]';
   await expect(freshness(page).locator(latest)).toBeVisible();
   await freshness(page).locator("summary").click();
@@ -76,7 +76,7 @@ test("freshness stays compact beside the inventory heading and survives a second
   expect(bounds!.height).toBeLessThan(80);
   expect(bounds!.y).toBeLessThan(list!.y);
   await page.screenshot({ path: info.outputPath("overview-freshness.png") });
-  await page.goto("/signin"); await page.goto("/");
+  await page.goto("/signin"); await page.goto("/?layout=list");
   await expect(freshness(page).locator(latest)).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(freshness(page).getByRole("button", { name: "Refresh data", exact: true })).toBeVisible();
@@ -89,7 +89,7 @@ test("freshness stays compact beside the inventory heading and survives a second
 
 test("refresh requests collection, keeps filters, and checks actual results later", async ({ page }) => {
   const state = await setup(page, "member");
-  await page.clock.install(); await page.goto("/");
+  await page.clock.install(); await page.goto("/?layout=list");
   await page.getByRole("group", { name: "Surface" }).getByRole("button", { name: /Network \/ browser/ }).click();
   await expect.poll(() => state.inventoryRequests.at(-1)?.get("surface")).toBe("network");
   await freshness(page).getByRole("button", { name: "Refresh data", exact: true }).click();
@@ -113,7 +113,7 @@ test("refresh requests collection, keeps filters, and checks actual results late
 });
 
 test("Authorization Queue links open the event review with its status and unlinked events", async ({ page }) => {
-  const state = await setup(page); await page.goto("/?view=authorization");
+  const state = await setup(page); await page.goto("/?view=authorization#findings");
   await expect(findings(page).getByRole("button", { name: "Authorization Queue", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(findings(page).getByRole("table").locator("tbody tr")).toHaveCount(3);
   await expect(findings(page).getByRole("button", { name: "View event mcp-event", exact: true })).toHaveText("Review");
@@ -125,7 +125,7 @@ test("Authorization Queue links open the event review with its status and unlink
 });
 
 test("provider decisions from the inventory drawer and from events update both views", async ({ page }) => {
-  const state = await setup(page); await page.goto("/");
+  const state = await setup(page); await page.goto("/?layout=list");
   await inventory(page).locator('[data-inventory-key="openai-lap042"]').getByRole("button", { name: "OpenAI API", exact: true }).click();
   const drawer = page.getByRole("dialog");
   await expect(drawer).toContainText("Provider decision in the AI registry");
@@ -134,7 +134,7 @@ test("provider decisions from the inventory drawer and from events update both v
   await expect.poll(() => state.inventoryRequests.at(-1)?.get("fresh")).toBe("true");
   await expect(drawer).toContainText("Sanctioned");
   await page.keyboard.press("Escape");
-  await page.goto("/?view=authorization");
+  await page.goto("/?view=authorization#findings");
   await findings(page).getByRole("button", { name: "View event edr-event", exact: true }).click();
   const panel = page.getByRole("dialog");
   await expect(panel).toContainText("applies to that provider or model across Tally");
@@ -145,13 +145,13 @@ test("provider decisions from the inventory drawer and from events update both v
 });
 
 test("refused syncs and decisions stay visible and do not claim success", async ({ page }) => {
-  const state = await setup(page); state.denied = true; await page.goto("/");
+  const state = await setup(page); state.denied = true; await page.goto("/?layout=list");
   await freshness(page).getByRole("button", { name: "Refresh data", exact: true }).click();
   await expect(freshness(page).getByRole("alert")).toContainText("Collection is unavailable");
   await inventory(page).locator('[data-inventory-key="openai-lap042"]').getByRole("button", { name: "OpenAI API", exact: true }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Sanction", exact: true }).click();
   await expect(page.getByRole("dialog").getByRole("alert")).toContainText("Decision was refused");
-  await expect(page.getByRole("dialog")).toContainText("Not reviewed");
+  await expect(page.getByRole("dialog")).toContainText("Awaiting decision");
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Events", exact: true }).click();
   await findings(page).getByRole("button", { name: "View event edr-event", exact: true }).click();
