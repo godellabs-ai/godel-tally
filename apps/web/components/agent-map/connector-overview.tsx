@@ -114,6 +114,6 @@ export function ConnectorOverview() {
         : <InventoryList page={page.data} loading={page.loading} error={page.error} filtered={filtered} pageNumber={page.page} pageSize={page.pageSize} onOpen={openItem} onNext={page.next} onPrevious={page.previous} onRetry={page.retry} onClear={clear}/>}
       {page.data?.limits.length ? <details className="text-xs text-muted-foreground"><summary className="cursor-pointer">About this view</summary><ul className="mt-2 list-disc space-y-1 pl-5">{[page.data.scope.inventory, ...page.data.limits].map(limit => <li key={limit}>{limit}</li>)}</ul></details> : null}
     </>}
-    <InventoryDrawer itemKey={itemKey} detail={detail.data} loading={detail.loading} error={detail.error} onClose={() => setItemKey(null)} onOpen={setItemKey} onEvent={showEvent} onChanged={refetch} returnFocus={returnFocus}/>
+    <InventoryDrawer itemKey={itemKey} detail={detail.data} preview={page.data?.items.find(row => row.key === itemKey)} loading={detail.loading} error={detail.error} onClose={() => setItemKey(null)} onOpen={setItemKey} onEvent={showEvent} onChanged={refetch} returnFocus={returnFocus}/>
   </div>;
 }

@@ -8,7 +8,7 @@ import { mcpEvidenceLabel } from "../../lib/mcp";
 import { eventLabel } from "../../lib/event-stream";
 import { entityKind, estateReviewOptions, type EstateRecord, type EstateReviewAction } from "../../lib/estate";
 import { reviewEstateRecord } from "../../lib/estate-review";
-import { reviewLabel, type InventoryDetail } from "../../lib/ai-inventory";
+import { reviewLabel, type InventoryDetail, type InventoryItem } from "../../lib/ai-inventory";
 import { IdentityList } from "./identity-list";
 import { OAuthDetails } from "../oauth-details";
 import { SaasInventoryDetails } from "../saas-inventory-details";
@@ -50,13 +50,15 @@ function Review({ record, onChanged }: { record: EstateRecord; onChanged: () => 
   </div>;
 }
 
-export function InventoryDrawer({ itemKey, detail, loading, error, onClose, onOpen, onEvent, onChanged, returnFocus }: {
+export function InventoryDrawer({ itemKey, detail, preview, loading, error, onClose, onOpen, onEvent, onChanged, returnFocus }: {
   itemKey: string | null; detail?: InventoryDetail; loading: boolean; error?: string;
+  /** The row as the list already has it, shown while the detail loads. */
+  preview?: InventoryItem;
   onClose: () => void; onOpen: (key: string) => void; onEvent: (observationId: string) => void; onChanged: () => void;
   /** Returns focus to whatever opened the drawer; the drawer has no Radix trigger of its own. */
   returnFocus: () => void;
 }) {
-  const item = detail?.item;
+  const item = detail?.item ?? (preview?.key === itemKey ? preview : undefined);
   const primary = detail?.records.find(record => record.id === item?.ai_ids[0]);
   const reviewable = detail?.records.filter(record => item?.ai_ids.includes(record.id) || ["provider", "model", "mcp_tool"].includes(record.detail.kind)) ?? [];
   return <Drawer open={Boolean(itemKey)} onOpenChange={open => { if (!open) onClose(); }}>
@@ -75,8 +77,11 @@ export function InventoryDrawer({ itemKey, detail, loading, error, onClose, onOp
             <dt className="text-muted-foreground">Where</dt><dd>{item.location?.display ?? "Location not reported"}{item.location?.hostname_keyed ? <span className="block text-xs text-muted-foreground">Device matched by the hostname the source reported.</span> : null}</dd>
             <dt className="text-muted-foreground">Identity</dt><dd><span className="font-medium">{item.identity.summary.label}</span><span className="block text-xs text-muted-foreground">{item.identity.summary.detail}</span></dd>
           </dl>
-          {detail.meaning ? <div className="rounded-lg border border-primary/30 bg-primary/5 p-3 text-sm leading-relaxed"><p className="mb-1 text-xs font-semibold text-primary">What this means</p>{detail.meaning}</div> : null}
+          {detail?.meaning ? <div className="rounded-lg border border-primary/30 bg-primary/5 p-3 text-sm leading-relaxed"><p className="mb-1 text-xs font-semibold text-primary">What this means</p>{detail.meaning}</div> : null}
         </header>
+        {!detail ? <div className="border-t border-border px-5 py-4">
+          {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : <p role="status" className="text-sm text-muted-foreground">Loading evidence and identity context…</p>}
+        </div> : <>
         <Section title={detail.evidence_total && detail.evidence_total > detail.evidence.length ? `Evidence chain (${detail.evidence.length} ${detail.evidence.length === 1 ? "kind" : "kinds"} · ${detail.evidence_total} records)` : `Evidence chain (${detail.evidence.length})`}>
           <ol className="space-y-3">{detail.evidence.map(evidence => <li key={`${evidence.record_id}:${evidence.state.value}:${evidence.observation_id}`} className={`rounded-lg border border-border p-3 ${evidence.in_scope ? "" : "opacity-70"}`}>
             <div className="flex flex-wrap items-center gap-1.5"><StateBadge state={evidence.state.label} activity={["request_observed", "network_contact", "dns_lookup", "activity_reported", "process_start"].includes(evidence.state.value)}/>{(evidence.count ?? 1) > 1 ? <span className="text-[11px] font-semibold text-muted-foreground">{evidence.count} records</span> : null}{evidence.in_scope ? null : <span className="text-[11px] text-muted-foreground">Outside the {detail.scope.window_days}-day activity window</span>}</div>
@@ -136,6 +141,7 @@ export function InventoryDrawer({ itemKey, detail, loading, error, onClose, onOp
           </div>)}
           {primary ? null : <p className="text-xs text-muted-foreground">The primary inventory record is no longer retained.</p>}
         </Section>
+        </>}
       </div>}
     </DrawerContent>
   </Drawer>;
