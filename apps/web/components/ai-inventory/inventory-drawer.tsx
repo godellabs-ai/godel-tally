@@ -9,6 +9,7 @@ import { eventLabel } from "../../lib/event-stream";
 import { entityKind, estateReviewOptions, type EstateRecord, type EstateReviewAction } from "../../lib/estate";
 import { reviewEstateRecord } from "../../lib/estate-review";
 import { reviewLabel, type InventoryDetail } from "../../lib/ai-inventory";
+import { IdentityList } from "./identity-list";
 import { OAuthDetails } from "../oauth-details";
 import { SaasInventoryDetails } from "../saas-inventory-details";
 import { SoftwareDetails } from "../estate-record-table";
@@ -74,19 +75,22 @@ export function InventoryDrawer({ itemKey, detail, loading, error, onClose, onOp
             <dt className="text-muted-foreground">Where</dt><dd>{item.location?.display ?? "Location not reported"}{item.location?.hostname_keyed ? <span className="block text-xs text-muted-foreground">Device matched by the hostname the source reported.</span> : null}</dd>
             <dt className="text-muted-foreground">Identity</dt><dd><span className="font-medium">{item.identity.summary.label}</span><span className="block text-xs text-muted-foreground">{item.identity.summary.detail}</span></dd>
           </dl>
+          {detail.meaning ? <div className="rounded-lg border border-primary/30 bg-primary/5 p-3 text-sm leading-relaxed"><p className="mb-1 text-xs font-semibold text-primary">What this means</p>{detail.meaning}</div> : null}
         </header>
-        <Section title={`Evidence chain (${detail.evidence.length})`}>
+        <Section title={detail.evidence_total && detail.evidence_total > detail.evidence.length ? `Evidence chain (${detail.evidence.length} ${detail.evidence.length === 1 ? "kind" : "kinds"} · ${detail.evidence_total} records)` : `Evidence chain (${detail.evidence.length})`}>
           <ol className="space-y-3">{detail.evidence.map(evidence => <li key={`${evidence.record_id}:${evidence.state.value}:${evidence.observation_id}`} className={`rounded-lg border border-border p-3 ${evidence.in_scope ? "" : "opacity-70"}`}>
-            <div className="flex flex-wrap items-center gap-1.5"><StateBadge state={evidence.state.label} activity={["request_observed", "network_contact", "dns_lookup", "activity_reported", "process_start"].includes(evidence.state.value)}/>{evidence.in_scope ? null : <span className="text-[11px] text-muted-foreground">Outside the {detail.scope.window_days}-day activity window</span>}</div>
+            <div className="flex flex-wrap items-center gap-1.5"><StateBadge state={evidence.state.label} activity={["request_observed", "network_contact", "dns_lookup", "activity_reported", "process_start"].includes(evidence.state.value)}/>{(evidence.count ?? 1) > 1 ? <span className="text-[11px] font-semibold text-muted-foreground">{evidence.count} records</span> : null}{evidence.in_scope ? null : <span className="text-[11px] text-muted-foreground">Outside the {detail.scope.window_days}-day activity window</span>}</div>
             <p className="mt-2 leading-relaxed">{evidence.sentence}</p>
             {evidence.related ? <p className="mt-1 text-xs text-muted-foreground">{entityKind(evidence.related.kind)}: <span className="break-all">{evidence.related.name}</span></p> : null}
             {evidence.mcp_evidence ? <p className="mt-1 text-xs text-muted-foreground">{mcpEvidenceLabel(evidence.mcp_evidence)}</p> : null}
             <p className="mt-2 text-xs text-muted-foreground">First observed {time(evidence.first_seen)} · Last observed {time(evidence.last_seen)}</p>
-            <Button size="xs" variant="link" className="mt-1 h-auto px-0" onClick={() => onEvent(evidence.observation_id)}><ExternalLink/>Show source event</Button>
+            <Button size="xs" variant="link" className="mt-1 h-auto px-0" onClick={() => onEvent(evidence.observation_id)}><ExternalLink/>{(evidence.count ?? 1) > 1 ? "Show newest source event" : "Show source event"}</Button>
           </li>)}</ol>
         </Section>
-        <Section title="Associated identities">
-          {item.identity.associations.length ? <ul className="space-y-2">{item.identity.associations.map((association, index) => <li key={`${association.label}:${association.role}:${index}`} className="rounded-lg border border-border p-3">
+        <Section title={(item.identity.total ?? 0) > 1 ? `Associated identities (${item.identity.total})` : "Associated identities"}>
+          {item.identity.roles && item.identity.roles.length && (item.identity.total ?? 0) > item.identity.associations.length
+            ? <><p className="text-sm">{item.identity.roles.map(role => `${role.count} ${role.role_label}`).join(" · ")}</p><IdentityList itemKey={item.key} total={item.identity.total ?? 0}/></>
+            : item.identity.associations.length ? <ul className="space-y-2">{item.identity.associations.map((association, index) => <li key={`${association.label}:${association.role}:${index}`} className="rounded-lg border border-border p-3">
             <p><span className="font-medium">{association.label ?? "Identity not reported"}</span> · {association.role_label}{association.status === "observed" ? "" : ` · ${eventLabel(association.status)}`}</p>
             <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{association.basis}{association.valid_until ? ` Valid until ${formatDateTime(association.valid_until)}.` : ""}</p>
           </li>)}</ul> : <p className="text-muted-foreground">No source reports an associated person or service identity for this evidence.</p>}

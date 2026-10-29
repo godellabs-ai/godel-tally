@@ -65,28 +65,11 @@ pub(crate) fn decision(rules: &Rules, key: &str, name: &str, tool: Option<&str>)
 }
 
 async fn inventory(state: &AppState) -> Result<(Vec<EstateRecord>, bool), ApiError> {
-    let mut cursor = None;
-    let mut records = Vec::new();
-    // Paginate the persistent inventory; retain a stated bound on admin registry reads.
-    for _ in 0..50 {
-        let page = state
-            .observations
-            .estate(2000, cursor)
-            .await
-            .map_err(ApiError::dependency)?;
-        if page.is_empty() {
-            return Ok((records, false));
-        }
-        cursor = page.last().map(|record| record.id);
-        let more = page.len() == 2000;
-        records.extend(page.into_iter().filter(|record| {
-            record.record_type == "node" && record.detail.mcp_server_key.is_some()
-        }));
-        if !more {
-            return Ok((records, false));
-        }
-    }
-    Ok((records, true))
+    // The AI inventory already holds the whole estate; scanning it again per request is slow.
+    crate::ai_inventory::cached_records(state, |record| {
+        record.record_type == "node" && record.detail.mcp_server_key.is_some()
+    })
+    .await
 }
 
 #[utoipa::path(get, path="/api/v1/tally/registry/mcp", responses((status=200,body=serde_json::Value)))]
@@ -223,7 +206,7 @@ pub(crate) async fn update(
             .bind(Uuid::now_v7()).bind(tally_store_postgres::audit_actor()).bind(key).bind(serde_json::json!({"installation_id":installation,"tool_name":request.tool_name,"sanctioned":request.sanctioned,"content_retained":false})).execute(&mut *transaction).await.map_err(ApiError::dependency)?;
     }
     transaction.commit().await.map_err(ApiError::dependency)?;
-    crate::ai_inventory::invalidate().await;
+    crate::ai_inventory::invalidate();
     Ok(Json(
         serde_json::json!({"affected":keys.len(),"saved":true}),
     ))

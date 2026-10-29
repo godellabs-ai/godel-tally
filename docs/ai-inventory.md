@@ -19,7 +19,8 @@ Nothing is merged in the browser.
 | Endpoint | Purpose |
 | --- | --- |
 | `GET /api/v1/tally/ai-inventory` | One page of rows. Query: `q`, `surface`, `evidence` (comma lists), `review` (`sanctioned`, `unsanctioned`, `authorization_queue`, `unreviewed`, `flagged`), `window_days` (1–365, default 30), `limit` (≤100), `cursor`, `fresh`. Returns `total` (exact for the query), `facets` (surface, evidence and review counts), `scope`, `next_cursor`, `scan_limited` and `limits`. |
-| `GET /api/v1/tally/ai-inventory/{key}` | Drawer context: every supporting observation with a plain sentence, role-labelled identity associations and their basis, enriched estate records (lifecycle and governance), creator (or "Not reported"), related items at the same location and timeline notes. |
+| `GET /api/v1/tally/ai-inventory/{key}/identities` | Every identity sources reported for one row (grant subjects, seat assignees, reported users), searched (`q`, `role`) and paged (`offset`, `limit` ≤200) on the server. Rows and the drawer carry a 12-identity preview with `total` and counts by role. |
+| `GET /api/v1/tally/ai-inventory/{key}` | Drawer context: supporting evidence grouped by kind and source (one entry with a `count`, e.g. 500 users' grants to one app), a plain-language `meaning` for easily misread rows, role-labelled identity associations and their basis, enriched estate records (lifecycle and governance), creator (or "Not reported"), related items at the same location and timeline notes. |
 | `GET /api/v1/tally/ai-inventory/graph` | Top-down tree (estate → surface → location → item) for the same filters. Counts are exact; branches carry their unsanctioned and awaiting-decision counts and items their decision. Children are bounded (40 locations per surface, 20 items per location) and long branches link to the list. |
 
 Rows are read with the same permission as `/estate`. Review actions keep their
@@ -95,8 +96,11 @@ source reported inside the evidence (seat/grant subjects, request users).
 
 - Rows are rebuilt from the estate in one read. A snapshot younger than 10 seconds
   is reused; one up to 5 minutes old is served while a single background rebuild
-  replaces it; older snapshots are rebuilt before answering. `fresh=true` and
-  review decisions always rebuild. Every response carries `as_of`. A read stops at
+  replaces it; older snapshots are rebuilt before answering. `fresh=true` rebuilds,
+  and concurrent fresh reads share one rebuild. A review decision refreshes only
+  review state on the next read; the grouped rows are reused. Every response
+  carries `as_of`. The drawer enriches the primary record, one example of each
+  other record kind and up to 25 related records; `records_total` counts them all. A read stops at
   200,000 estate records and then reports `scan_limited` instead of a partial total.
 - Search covers AI names, locations, providers, products, related destinations,
   source names and types, and identities reported with the evidence. Identities

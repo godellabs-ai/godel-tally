@@ -129,9 +129,12 @@ test("provider decisions from the inventory drawer and from events update both v
   await inventory(page).locator('[data-inventory-key="openai-lap042"]').getByRole("button", { name: "OpenAI API", exact: true }).click();
   const drawer = page.getByRole("dialog");
   await expect(drawer).toContainText("Provider decision in the AI registry");
+  const before = state.inventoryRequests.length;
   await drawer.getByRole("button", { name: "Sanction", exact: true }).click();
   await expect.poll(() => state.decisions).toEqual([{ provider_ids: ["provider-openai"], model_ids: [], sanctioned: true }]);
-  await expect.poll(() => state.inventoryRequests.at(-1)?.get("fresh")).toBe("true");
+  // A decision refetches; the server refreshes review state without rebuilding the estate.
+  await expect.poll(() => state.inventoryRequests.length).toBeGreaterThan(before);
+  expect(state.inventoryRequests.at(-1)?.get("fresh")).toBeNull();
   await expect(drawer).toContainText("Sanctioned");
   await page.keyboard.press("Escape");
   await page.goto("/?view=authorization#findings");

@@ -16,6 +16,12 @@ async function setup(page: Page, options: Options = {}) {
       requests.push(url.searchParams);
       return options.fail ? route.fulfill({ status: 503, json: { error: "unavailable" } }) : route.fulfill({ json: inventoryPage(url.searchParams, items) });
     }
+    if (url.pathname.endsWith("/identities")) {
+      const q = (url.searchParams.get("q") ?? "").toLowerCase();
+      const all = Array.from({ length: 120 }, (_, n) => ({ label: `person${String(n).padStart(3, "0")}@example.test`, role: "grant_subject", role_label: "grant subject", evidence: "Access granted" })).filter(i => i.label.includes(q));
+      const offset = Number(url.searchParams.get("offset") ?? 0), limit = Number(url.searchParams.get("limit") ?? 50);
+      return route.fulfill({ json: { total: all.length, items: all.slice(offset, offset + limit), next_offset: offset + limit < all.length ? offset + limit : null } });
+    }
     if (url.pathname.includes("/ai-inventory/")) {
       const detail = inventoryDetail(decodeURIComponent(url.pathname.split("/").pop()!), items);
       return detail ? route.fulfill({ json: detail }) : route.fulfill({ status: 404, json: { error: "inventory_item_not_found" } });
@@ -214,4 +220,34 @@ test("an unrecognized server response is an error, not an empty estate", async (
   await page.goto("/?layout=list");
   await expect(inventory(page).getByRole("alert")).toContainText("may not support the AI inventory yet");
   await expect(inventory(page)).not.toContainText("No AI evidence");
+});
+
+test("an app with many consent grants explains itself and pages its people instead of listing every record", async ({ page }) => {
+  const items = inventoryItems();
+  const gemini = items.find(item => item.key === "gemini-workspace")!;
+  gemini.identity = { ...gemini.identity, summary: { kind: "multiple", label: "120 grant subjects", detail: "Each consented to this app; consent is not proof of use" }, total: 120, roles: [{ role: "grant_subject", role_label: "grant subjects", count: 120 }],
+    associations: [{ label: "person000@example.test", role: "grant_subject", role_label: "grant subject", status: "observed", source: "Workspace OAuth", basis: "Reported as the grant subject.", valid_until: null, observation_id: null }] };
+  await setup(page, { items });
+  await page.route("**/api/v1/tally/ai-inventory/gemini-workspace?**", async route => {
+    const detail = inventoryDetail("gemini-workspace", items)!;
+    detail.evidence = [{ ...detail.evidence[0], count: 120, sentence: "Workspace OAuth reports 120 user grants (consent to this app) on Google Workspace · tenant corp. Device and use not established." }];
+    detail.evidence_total = 121;
+    detail.meaning = "Gemini is connected to Google Workspace · tenant corp, and 120 users have consented to let it access their account data (delegated OAuth permissions). Consent shows who connected the app, not who uses it or how often.";
+    await route.fulfill({ json: detail });
+  });
+  await page.goto("/?layout=list");
+  await row(page, "gemini-workspace").getByRole("button", { name: "Gemini", exact: true }).click();
+  const drawer = page.getByRole("dialog");
+  await expect(drawer).toContainText("What this means");
+  await expect(drawer).toContainText("Consent shows who connected the app, not who uses it");
+  await expect(drawer).toContainText("Evidence chain (1 kind · 121 records)");
+  await expect(drawer).toContainText("120 records");
+  await expect(drawer).toContainText("120 grant subjects");
+  const people = drawer.getByRole("list", { name: "Associated identities" });
+  await expect(people.getByRole("listitem")).toHaveCount(50);
+  await drawer.getByRole("button", { name: /^Show 50 more/ }).click();
+  await expect(people.getByRole("listitem")).toHaveCount(100);
+  await drawer.getByRole("textbox", { name: "Search associated identities" }).fill("person11");
+  await expect(drawer).toContainText("10 matching “person11”");
+  await expect(people.getByRole("listitem")).toHaveCount(10);
 });

@@ -310,6 +310,10 @@ pub fn routes(state: AppState) -> Router {
         .route("/api/v1/tally/ai-inventory", get(ai_inventory::list))
         .route("/api/v1/tally/ai-inventory/graph", get(ai_inventory::graph))
         .route("/api/v1/tally/ai-inventory/{key}", get(ai_inventory::item))
+        .route(
+            "/api/v1/tally/ai-inventory/{key}/identities",
+            get(ai_inventory::identities),
+        )
         .route("/api/v1/tally/estate/activity", get(estate::activity))
         .route(
             "/api/v1/tally/estate/activity/query",
@@ -1505,7 +1509,7 @@ async fn registry_sanction(
         )
         .await
         .map_err(ApiError::from_store)?;
-    ai_inventory::invalidate().await;
+    ai_inventory::invalidate();
     Ok(Json(RegistrySanctionResponse { affected }))
 }
 
@@ -10425,6 +10429,7 @@ pub enum OverviewState {
         ai_inventory::list,
         ai_inventory::graph,
         ai_inventory::item,
+        ai_inventory::identities,
         estate::activity,
         event_stream::event_stream,
         estate::activity_records,
@@ -11311,6 +11316,7 @@ mod tests {
             "/api/v1/tally/ai-inventory",
             "/api/v1/tally/ai-inventory/graph",
             "/api/v1/tally/ai-inventory/{key}",
+            "/api/v1/tally/ai-inventory/{key}/identities",
             "/api/v1/tally/estate/activity",
             "/api/v1/tally/estate/activity/query",
             "/api/v1/tally/registry/estate-reviews",

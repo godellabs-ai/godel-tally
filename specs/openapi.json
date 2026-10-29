@@ -309,6 +309,76 @@
         }
       }
     },
+    "/api/v1/tally/ai-inventory/{key}/identities": {
+      "get": {
+        "tags": [
+          "ai_inventory"
+        ],
+        "summary": "Every identity sources reported for one row (grant subjects, seat assignees, reported users),\npaged and searchable. Served from the snapshot: no per-person resolution.",
+        "operationId": "ai_inventory_identities",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "description": "Inventory row key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Matches the reported label (for example an email address).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "role",
+            "in": "query",
+            "description": "Filter by role, e.g. `grant_subject`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown row"
+          }
+        }
+      }
+    },
     "/api/v1/tally/audit": {
       "get": {
         "tags": [],

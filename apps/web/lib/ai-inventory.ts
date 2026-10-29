@@ -6,7 +6,9 @@ export interface InventoryLocation { id: string | null; kind: string; label: str
 export interface InventoryAssociation { role: string; role_label: string; label: string | null; status: string; source: string | null; basis: string; valid_until: string | null; observation_id: string | null }
 export interface InventoryIdentity {
   summary: { kind: "single" | "multiple" | "ambiguous" | "unknown" | "expired"; label: string; detail: string };
-  associations: InventoryAssociation[]; truncated: boolean; expired_evidence: number; request_actor_inferred: false;
+  /** A preview; `total` counts every association and `/identities` pages the reported ones. */
+  associations: InventoryAssociation[]; total?: number; roles?: Array<{ role: string; /** Pluralised when count > 1. */ role_label: string; count: number }>;
+  truncated: boolean; expired_evidence: number; request_actor_inferred: false;
   device: { device_id: string | null; hostname: string | null; status: string; reason: string } | null;
 }
 export interface InventoryItem {
@@ -27,12 +29,12 @@ export interface InventoryPage {
   facets: { surface: InventoryFacet[]; evidence: InventoryFacet[]; review: InventoryFacet[] }; scope: InventoryScope; scan_limited: boolean; limits: string[];
 }
 export interface InventoryEvidence {
-  state: Labelled; in_scope: boolean; sentence: string; source: string; connector_id: string; connector_type: string; relationship: string;
+  state: Labelled; in_scope: boolean; count?: number; sentence: string; source: string; connector_id: string; connector_type: string; relationship: string;
   observation_id: string; record_id: string; related: { id: string; kind: string; name: string } | null;
   first_seen: number; last_seen: number; outcome: string | null; mcp_evidence: string | null;
 }
 export interface InventoryDetail {
-  as_of: number; item: InventoryItem; evidence: InventoryEvidence[]; records: EstateRecord[];
+  as_of: number; item: InventoryItem; evidence: InventoryEvidence[]; evidence_total?: number; meaning?: string | null; records: EstateRecord[]; records_total?: number;
   related_items: Array<{ key: string; name: string; surface: string; state: string; same_product: boolean }>;
   creator: { reported: false; label: string } | { reported: true; associations: InventoryAssociation[] };
   timeline: { first_observed: number; last_observed: number; last_activity_in_scope: number; notes: string[] };
@@ -120,3 +122,5 @@ export function relativeTime(time: number, now = Date.now()) {
   const minutes = Math.max(0, Math.floor((now - time) / 60000));
   return minutes < 1 ? "just now" : minutes < 60 ? `${minutes}m ago` : minutes < 1440 ? `${Math.floor(minutes / 60)}h ago` : `${Math.floor(minutes / 1440)}d ago`;
 }
+
+export interface InventoryIdentityPage { total: number; items: Array<{ label: string; role: string; role_label: string; evidence: string }>; next_offset: number | null }

@@ -497,11 +497,24 @@ pub(crate) fn item_lines(detail: &Value) -> Vec<(Tone, String)> {
             "           Device matched by the hostname the source reported.".into(),
         ));
     }
+    if let Some(meaning) = detail["meaning"].as_str() {
+        out.push((Tone::Text, String::new()));
+        out.push((Tone::Heading, "What this means".into()));
+        out.push((Tone::Text, meaning.to_owned()));
+    }
     let evidence = list(detail, "evidence");
     out.push((Tone::Text, String::new()));
     out.push((
         Tone::Heading,
-        format!("Evidence chain ({})", evidence.len()),
+        match detail["evidence_total"].as_u64() {
+            Some(total) if total > evidence.len() as u64 => {
+                format!(
+                    "Evidence chain ({} kinds · {total} records)",
+                    evidence.len()
+                )
+            }
+            _ => format!("Evidence chain ({})", evidence.len()),
+        },
     ));
     for (index, e) in evidence.iter().enumerate() {
         out.push((
@@ -538,6 +551,22 @@ pub(crate) fn item_lines(detail: &Value) -> Vec<(Tone, String)> {
     let associations = list(&item["identity"], "associations");
     out.push((Tone::Text, String::new()));
     out.push((Tone::Heading, "Associated identities".into()));
+    // Grants and seats can name thousands of people: show counts by role and a preview.
+    let total = item["identity"]["total"].as_u64().unwrap_or(0);
+    if total > associations.len() as u64 {
+        let roles: Vec<String> = list(&item["identity"], "roles")
+            .iter()
+            .map(|r| format!("{} {}", r["count"], text(r, "/role_label")))
+            .collect();
+        out.push((
+            Tone::Text,
+            format!(
+                "{} · showing {} of {total}",
+                roles.join(" · "),
+                associations.len()
+            ),
+        ));
+    }
     if associations.is_empty() {
         out.push((
             Tone::Muted,

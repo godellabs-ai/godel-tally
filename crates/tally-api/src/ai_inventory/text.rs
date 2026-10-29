@@ -99,6 +99,91 @@ pub fn evidence_summary(state: EvidenceState, lifecycle: &str) -> String {
     }
 }
 
+/// "grant subject" → "grant subjects"; phrases keep their qualifier singular.
+pub fn plural(label: &str) -> String {
+    match label.split_once(' ') {
+        Some(("user", rest)) => format!("users {rest}"),
+        _ => format!("{label}s"),
+    }
+}
+
+/// Several records of one kind from one source, e.g. every user's grant to one application.
+#[must_use]
+pub fn evidence_group_sentence(
+    state: EvidenceState,
+    source: &str,
+    location: Option<&str>,
+    count: usize,
+) -> String {
+    let what = match state {
+        EvidenceState::AccessGranted => "user grants (consent to this app)",
+        EvidenceState::SeatAssigned => "seat assignments",
+        EvidenceState::Installed => "installations",
+        EvidenceState::Configured => "configuration records",
+        EvidenceState::ProcessStart => "process starts",
+        EvidenceState::NetworkContact => "network contacts",
+        EvidenceState::DnsLookup => "DNS lookups",
+        EvidenceState::RequestObserved => "observed requests",
+        EvidenceState::ActivityReported | EvidenceState::Reported => "reports",
+    };
+    let place = location
+        .map(|l| format!(" {} {l}", if state.is_activity() { "from" } else { "on" }))
+        .unwrap_or_default();
+    format!(
+        "{source} reports {count} {what}{place}. {}.",
+        capitalise(caveat(state))
+    )
+}
+
+/// What a row means in plain words, for rows whose evidence is easy to misread.
+#[must_use]
+pub fn meaning(
+    name: &str,
+    location: Option<&str>,
+    states: &[(EvidenceState, usize)],
+    people: usize,
+) -> Option<String> {
+    let count = |s: EvidenceState| {
+        states
+            .iter()
+            .find(|(state, _)| *state == s)
+            .map_or(0, |(_, n)| *n)
+    };
+    let place = location.unwrap_or("this tenant");
+    let registered = count(EvidenceState::Configured) > 0;
+    if count(EvidenceState::AccessGranted) > 0 {
+        return Some(format!(
+            "{name} is {}connected to {place}, and {people} {} consented to let it access their account data (delegated OAuth permissions). Consent shows who connected the app, not who uses it or how often.",
+            if registered {
+                "registered as an application and "
+            } else {
+                ""
+            },
+            if people == 1 {
+                "user has"
+            } else {
+                "users have"
+            },
+        ));
+    }
+    if count(EvidenceState::SeatAssigned) > 0 {
+        return Some(format!(
+            "{people} {} assigned a {name} seat in {place}. A seat is a licence, not proof of use.",
+            if people == 1 {
+                "person is"
+            } else {
+                "people are"
+            },
+        ));
+    }
+    if registered && place.contains("tenant") {
+        return Some(format!(
+            "{name} is registered as an application in {place}. No user consent was reported, so nobody is shown as using it."
+        ));
+    }
+    None
+}
+
 /// One sentence naming the reporting source and only what it established.
 #[must_use]
 pub fn evidence_sentence(
@@ -124,8 +209,12 @@ pub fn evidence_sentence(
 #[must_use]
 pub fn role_label(role: &str, state: Option<EvidenceState>) -> String {
     match (role, state) {
-        ("associated_user", Some(EvidenceState::AccessGranted)) => "grant subject".into(),
-        ("associated_user", Some(EvidenceState::SeatAssigned)) => "seat assignee".into(),
+        ("associated_user", Some(EvidenceState::AccessGranted)) | ("grant_subject", _) => {
+            "grant subject".into()
+        }
+        ("associated_user", Some(EvidenceState::SeatAssigned)) | ("seat_assignee", _) => {
+            "seat assignee".into()
+        }
         ("request_actor", _) => "authenticated request user".into(),
         ("source_reported_user", _) => "user reported with this evidence".into(),
         ("process_account", _) => "reported process account".into(),
@@ -244,11 +333,18 @@ pub fn identity_summary(
         roles.dedup();
         return IdentitySummary {
             kind: "multiple",
-            label: format!("{} associated identities", people.len()),
-            detail: if let [role] = roles.as_slice() {
-                format!("Same role: {}{more}", role_label(role, state))
+            label: if let [role] = roles.as_slice() {
+                format!("{} {}", people.len(), plural(&role_label(role, state)))
             } else {
-                format!("Roles differ; open for the basis of each{more}")
+                format!("{} associated identities", people.len())
+            },
+            detail: match roles.as_slice() {
+                ["grant_subject"] => {
+                    format!("Each consented to this app; consent is not proof of use{more}")
+                }
+                ["seat_assignee"] => format!("Each holds a seat; a seat is not proof of use{more}"),
+                [role] => format!("Same role: {}{more}", role_label(role, state)),
+                _ => format!("Roles differ; open for the basis of each{more}"),
             },
         };
     }
@@ -454,7 +550,7 @@ mod tests {
             identity_summary(&both, None, false),
             IdentitySummary {
                 kind: "multiple",
-                label: "2 associated identities".into(),
+                label: "2 last logged-in users".into(),
                 detail: "Same role: last logged-in user".into()
             }
         );
@@ -518,5 +614,60 @@ mod tests {
             "10.0.0.5 (source address, not a unique device)"
         );
         assert_eq!(location_display("device", "  "), "Location not reported");
+    }
+
+    #[test]
+    fn many_grants_read_as_consent_not_use() {
+        assert_eq!(plural("grant subject"), "grant subjects");
+        assert_eq!(
+            plural("user reported with this evidence"),
+            "users reported with this evidence"
+        );
+        let sentence = evidence_group_sentence(
+            EvidenceState::AccessGranted,
+            "Entra ID",
+            Some("Microsoft Entra · tenant t"),
+            500,
+        );
+        assert!(sentence.starts_with("Entra ID reports 500 user grants (consent to this app) on Microsoft Entra · tenant t."), "{sentence}");
+        let text = meaning(
+            "Notion",
+            Some("Microsoft Entra · tenant t"),
+            &[
+                (EvidenceState::Configured, 1),
+                (EvidenceState::AccessGranted, 500),
+            ],
+            500,
+        )
+        .unwrap();
+        assert!(text.contains("registered as an application"), "{text}");
+        assert!(text.contains("500 users have consented"), "{text}");
+        assert!(text.contains("not who uses it"), "{text}");
+        assert!(
+            meaning(
+                "Cursor",
+                Some("hlc-wl-1"),
+                &[(EvidenceState::Installed, 1)],
+                1
+            )
+            .is_none()
+        );
+        let summary = identity_summary(
+            &(0..3)
+                .map(|n| Association {
+                    role: "grant_subject".into(),
+                    label: Some(format!("p{n}")),
+                    status: "observed".into(),
+                    source: None,
+                    basis: String::new(),
+                    valid_until: None,
+                    observation_id: None,
+                })
+                .collect::<Vec<_>>(),
+            Some(EvidenceState::Configured),
+            false,
+        );
+        assert_eq!(summary.label, "3 grant subjects");
+        assert!(summary.detail.contains("not proof of use"));
     }
 }

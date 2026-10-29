@@ -33,7 +33,9 @@ export function ConnectorOverview() {
   const [status, setStatus] = useState<EventAuthorizationStatus>(initial.status);
   const [itemKey, setItemKey] = useState<string | null>(initial.item);
   const [events, setEvents] = useState({ query: initial.view === "events" ? initial.filters.q : "", revision: 0 });
-  const [revision, setRevision] = useState(0);
+  // `fresh` asks the server to rebuild from the estate (Refresh, new data); a decision only
+  // refetches, and the server refreshes review state on its own.
+  const [{ revision, fresh }, setReload] = useState({ revision: 0, fresh: false });
   const [synced, setSynced] = useState(params.toString());
   const user = useCurrentUser();
 
@@ -61,11 +63,12 @@ export function ConnectorOverview() {
     return () => window.clearTimeout(timer);
   }, [query, filters.q]);
 
-  const page = useInventoryPage(filters, revision);
-  const graph = useInventoryGraph(filters, revision, view === "map");
+  const page = useInventoryPage(filters, revision, fresh);
+  const graph = useInventoryGraph(filters, revision, view === "map", fresh);
   const detail = useInventoryItem(itemKey, filters.window, revision);
   const facets = page.data?.facets;
-  const reload = () => setRevision(old => old + 1);
+  const reload = () => setReload(old => ({ revision: old.revision + 1, fresh: true }));
+  const refetch = () => setReload(old => ({ revision: old.revision + 1, fresh: false }));
   const opener = useRef<{ element: HTMLElement | null; key: string } | null>(null);
   function openItem(key: string) {
     const active = document.activeElement;
@@ -103,7 +106,7 @@ export function ConnectorOverview() {
     </div>
     {view === "events" ? <section id="findings" tabIndex={-1} aria-label="Overview findings" className="min-w-0 scroll-mt-20 space-y-3">
       <p className="text-xs text-muted-foreground">Raw retained events with authorization review. Use the inventory for the consolidated view; these rows are individual observations.</p>
-      <EventStream key={events.revision} initialQuery={events.query} refreshToken={revision} status={status} onStatusChange={setStatus} onReviewed={reload} onReload={reload}/>
+      <EventStream key={events.revision} initialQuery={events.query} refreshToken={revision} status={status} onStatusChange={setStatus} onReviewed={refetch} onReload={reload}/>
     </section> : <>
       <InventoryToolbar filters={filters} query={query} onQuery={setQuery} onChange={next => { setFilters(next); setQuery(next.q); }} surfaces={facets?.surface ?? []} evidence={facets?.evidence ?? []}/>
       {view === "map"
@@ -111,6 +114,6 @@ export function ConnectorOverview() {
         : <InventoryList page={page.data} loading={page.loading} error={page.error} filtered={filtered} pageNumber={page.page} pageSize={page.pageSize} onOpen={openItem} onNext={page.next} onPrevious={page.previous} onRetry={page.retry} onClear={clear}/>}
       {page.data?.limits.length ? <details className="text-xs text-muted-foreground"><summary className="cursor-pointer">About this view</summary><ul className="mt-2 list-disc space-y-1 pl-5">{[page.data.scope.inventory, ...page.data.limits].map(limit => <li key={limit}>{limit}</li>)}</ul></details> : null}
     </>}
-    <InventoryDrawer itemKey={itemKey} detail={detail.data} loading={detail.loading} error={detail.error} onClose={() => setItemKey(null)} onOpen={setItemKey} onEvent={showEvent} onChanged={reload} returnFocus={returnFocus}/>
+    <InventoryDrawer itemKey={itemKey} detail={detail.data} loading={detail.loading} error={detail.error} onClose={() => setItemKey(null)} onOpen={setItemKey} onEvent={showEvent} onChanged={refetch} returnFocus={returnFocus}/>
   </div>;
 }

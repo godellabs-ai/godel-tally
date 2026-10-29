@@ -33,6 +33,10 @@ use super::{ApiError, AppState, Json, StatusCode};
 const MAX_ESTATE_RECORDS: u32 = 200_000;
 const MAX_FOLD_CANDIDATES: usize = 2_000;
 const IDENTITY_CONCURRENCY: usize = 10;
+const IDENTITY_PREVIEW: usize = 12;
+/// Records the drawer enriches: the primary record, one example of each other kind, related items.
+const DETAIL_RECORD_KINDS: usize = 6;
+const DETAIL_RELATED_RECORDS: usize = 25;
 const CACHE_TTL: StdDuration = StdDuration::from_secs(10);
 /// Older rows are rebuilt before they are served; younger expired rows are served while they refresh.
 const STALE_LIMIT: StdDuration = StdDuration::from_secs(300);
@@ -130,46 +134,118 @@ struct Snapshot {
     built: Instant,
     as_of: i64,
     installation: Uuid,
-    rows: Vec<Row>,
-    records: HashMap<Uuid, EstateRecord>,
+    /// Shared with snapshots that only refresh review state.
+    rows: Arc<Vec<Row>>,
+    records: Arc<HashMap<Uuid, EstateRecord>>,
     review: HashMap<String, Review>,
+    /// The decision generation `review` reflects.
+    review_generation: u64,
     scan_limited: bool,
 }
 
 type Cache = HashMap<usize, Arc<Snapshot>>;
 static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
-/// Bumped by every invalidation, so a background rebuild that began earlier never replaces it.
+/// Bumped by every review decision; a snapshot whose review is older refreshes it on next read.
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 static REFRESHING: AtomicBool = AtomicBool::new(false);
 
-/// Drops cached rows after a review decision so the next read reflects it.
-pub(crate) async fn invalidate() {
+/// Marks review state stale after a decision. Decisions change who is sanctioned, not what the
+/// estate holds, so the next read recomputes review state and reuses the grouped rows.
+pub(crate) fn invalidate() {
     GENERATION.fetch_add(1, Ordering::SeqCst);
-    if let Some(cache) = CACHE.get() {
-        cache.lock().await.clear();
-    }
+}
+
+/// Review state for every row, from the primary record's current governance.
+async fn reviews(
+    state: &AppState,
+    rows: &[Row],
+    records: &HashMap<Uuid, EstateRecord>,
+) -> Result<HashMap<String, Review>, ApiError> {
+    let primaries: Vec<EstateRecord> = rows
+        .iter()
+        .filter_map(|row| records.get(&row.ai_ids[0]).cloned())
+        .collect();
+    let governance: HashMap<Uuid, Review> = crate::estate::enrich_records(state, primaries, false)
+        .await?
+        .iter()
+        .filter_map(|value| {
+            Some((
+                value["id"].as_str()?.parse::<Uuid>().ok()?,
+                Review::of(value),
+            ))
+        })
+        .collect();
+    Ok(rows
+        .iter()
+        .map(|row| {
+            (
+                row.key.clone(),
+                governance.get(&row.ai_ids[0]).copied().unwrap_or_default(),
+            )
+        })
+        .collect())
+}
+
+/// Estate records matching `keep`, from the shared snapshot rather than a fresh estate scan.
+/// The flag reports whether the snapshot stopped at its read limit.
+pub(crate) async fn cached_records(
+    state: &AppState,
+    keep: impl Fn(&EstateRecord) -> bool,
+) -> Result<(Vec<EstateRecord>, bool), ApiError> {
+    let snapshot = snapshot(state, false).await?;
+    let mut records: Vec<EstateRecord> = snapshot
+        .records
+        .values()
+        .filter(|r| keep(r))
+        .cloned()
+        .collect();
+    records.sort_by_key(|r| r.id);
+    Ok((records, snapshot.scan_limited))
 }
 
 async fn snapshot(state: &AppState, fresh: bool) -> Result<Arc<Snapshot>, ApiError> {
     let cache = CACHE.get_or_init(Mutex::default);
     let key = Arc::as_ptr(&state.observations) as usize;
+    let requested = Instant::now();
     let mut guard = cache.lock().await;
-    if !fresh
-        && let Some(existing) = guard.get(&key)
-        && existing.built.elapsed() < STALE_LIMIT
+    let generation = GENERATION.load(Ordering::SeqCst);
+    // A fresh read is satisfied by a rebuild that finished after it was asked for, so the list
+    // and map refreshing together share one rebuild.
+    if let Some(existing) = guard.get(&key).cloned()
+        && (if fresh {
+            existing.built >= requested
+        } else {
+            existing.built.elapsed() < STALE_LIMIT
+        })
     {
+        let existing = if existing.review_generation == generation {
+            existing
+        } else {
+            let refreshed = Arc::new(Snapshot {
+                built: existing.built,
+                as_of: existing.as_of,
+                installation: existing.installation,
+                rows: existing.rows.clone(),
+                records: existing.records.clone(),
+                review: reviews(state, &existing.rows, &existing.records).await?,
+                review_generation: generation,
+                scan_limited: existing.scan_limited,
+            });
+            guard.insert(key, refreshed.clone());
+            refreshed
+        };
         // Expired rows are served while one background rebuild replaces them. Every response
         // carries its `as_of`, so a refreshing view never claims to be newer than it is.
         if existing.built.elapsed() >= CACHE_TTL && !REFRESHING.swap(true, Ordering::SeqCst) {
             let state = state.clone();
-            let generation = GENERATION.load(Ordering::SeqCst);
             tokio::spawn(async move {
-                if let Ok(built) = build(&state).await {
+                // A decision made during the rebuild leaves its review older than the
+                // generation, so the next read refreshes it.
+                if let Ok(built) = build(&state, generation).await {
                     let mut guard = cache.lock().await;
-                    if GENERATION.load(Ordering::SeqCst) == generation
-                        && guard
-                            .get(&key)
-                            .is_none_or(|current| current.as_of < built.as_of)
+                    if guard
+                        .get(&key)
+                        .is_none_or(|current| current.as_of < built.as_of)
                     {
                         guard.insert(key, Arc::new(built));
                     }
@@ -177,14 +253,14 @@ async fn snapshot(state: &AppState, fresh: bool) -> Result<Arc<Snapshot>, ApiErr
                 REFRESHING.store(false, Ordering::SeqCst);
             });
         }
-        return Ok(existing.clone());
+        return Ok(existing);
     }
-    let built = Arc::new(build(state).await?);
+    let built = Arc::new(build(state, generation).await?);
     guard.insert(key, built.clone());
     Ok(built)
 }
 
-async fn build(state: &AppState) -> Result<Snapshot, ApiError> {
+async fn build(state: &AppState, review_generation: u64) -> Result<Snapshot, ApiError> {
     let installation = state
         .postgres
         .get_or_create_installation_identity()
@@ -253,9 +329,10 @@ async fn build(state: &AppState) -> Result<Snapshot, ApiError> {
         built: Instant::now(),
         as_of,
         installation,
-        rows,
-        records,
+        rows: Arc::new(rows),
+        records: Arc::new(records),
         review,
+        review_generation,
         scan_limited,
     })
 }
@@ -467,7 +544,7 @@ fn facets(snapshot: &Snapshot, filter: &Filter) -> Value {
     let mut states = BTreeMap::<&str, usize>::new();
     let mut reviews = BTreeMap::<&str, usize>::new();
     let (mut all, mut flagged) = (0, 0);
-    for row in &snapshot.rows {
+    for row in snapshot.rows.iter() {
         let review = snapshot.review[&row.key];
         if filter.admits(row, review, Some("review")) {
             all += 1;
@@ -621,7 +698,12 @@ fn associations_of(
                     "installation subject"
                 }
             ),
-            role: "associated_user".into(),
+            role: if state == EvidenceState::SeatAssigned {
+                "seat_assignee"
+            } else {
+                "associated_user"
+            }
+            .into(),
             status: "observed".into(),
             source: Some(source.to_owned()),
             valid_until: None,
@@ -743,6 +825,15 @@ struct Identity {
     device: Option<Value>,
 }
 
+/// Grant and seat subjects keep their own role whatever the row's strongest evidence is.
+fn subject_role(identity: &model::ReportedIdentity) -> String {
+    match (identity.role.as_str(), identity.state) {
+        ("associated_user", EvidenceState::AccessGranted) => "grant_subject".into(),
+        ("associated_user", EvidenceState::SeatAssigned) => "seat_assignee".into(),
+        (role, _) => role.to_owned(),
+    }
+}
+
 /// Resolves identity for one row from its newest in-scope evidence observations.
 async fn resolve_identity(
     state: &AppState,
@@ -774,7 +865,7 @@ async fn resolve_identity(
         .reported_identities
         .iter()
         .map(|identity| Association {
-            role: identity.role.clone(),
+            role: subject_role(identity),
             label: Some(identity.label.clone()),
             status: "observed".into(),
             source: None,
@@ -849,6 +940,20 @@ async fn resolve_identity(
     })
 }
 
+fn role_counts(associations: &[Association], state: EvidenceState) -> Vec<Value> {
+    let mut counts = BTreeMap::<&str, usize>::new();
+    for a in associations.iter().filter(|a| a.label.is_some()) {
+        *counts.entry(a.role.as_str()).or_default() += 1;
+    }
+    counts
+        .into_iter()
+        .map(|(role, count)| {
+            let label = text::role_label(role, Some(state));
+            json!({"role": role, "role_label": if count == 1 { label.clone() } else { text::plural(&label) }, "count": count})
+        })
+        .collect()
+}
+
 fn row_view(
     row: &Row,
     snapshot: &Snapshot,
@@ -913,11 +1018,14 @@ fn row_view(
         "sources": sources,
         "evidence_count": row.scoped(since).count(),
         "related_count": row.related_ids.len(),
-        "identity": {"summary": summary, "associations": identity.associations.iter().map(|a| {
+        // A preview: grants and seats can name thousands of people. The full list is paged
+        // by `/ai-inventory/{key}/identities`.
+        "identity": {"summary": summary, "associations": identity.associations.iter().take(IDENTITY_PREVIEW).map(|a| {
             let mut value = json!(a);
             value["role_label"] = json!(text::role_label(&a.role, Some(state)));
             value
-        }).collect::<Vec<_>>(), "truncated": identity.truncated, "expired_evidence": identity.expired_evidence, "device": identity.device, "request_actor_inferred": false},
+        }).collect::<Vec<_>>(), "total": identity.associations.len(), "roles": role_counts(&identity.associations, state),
+            "truncated": identity.truncated, "expired_evidence": identity.expired_evidence, "device": identity.device, "request_actor_inferred": false},
         "review": review,
         "first_seen": row.first_seen,
         "last_seen": row.last_seen,
@@ -1057,15 +1165,42 @@ pub(super) async fn item(
         .location
         .as_ref()
         .map(|l| text::location_display(l.kind, &l.label));
-    let evidence: Vec<Value> = row
-        .evidence
+    // Records of one kind from one source are one entry: 500 users' grants to one app are one
+    // piece of evidence with a count, not 500 entries. The newest record speaks for the group.
+    let mut groups: Vec<(&model::Evidence, usize, i64, i64, bool)> = Vec::new();
+    for e in &row.evidence {
+        let in_scope = !e.state.is_activity() || e.last_seen >= filter.since;
+        match groups.iter_mut().find(|(g, ..)| {
+            g.state == e.state
+                && g.connector_id == e.connector_id
+                && g.relationship == e.relationship
+                && g.outcome == e.outcome
+        }) {
+            Some((lead, count, first, last, scoped)) => {
+                *count += 1;
+                *first = (*first).min(e.first_seen);
+                *last = (*last).max(e.last_seen);
+                *scoped |= in_scope;
+                if e.last_seen > lead.last_seen {
+                    *lead = e;
+                }
+            }
+            None => groups.push((e, 1, e.first_seen, e.last_seen, in_scope)),
+        }
+    }
+    let evidence: Vec<Value> = groups
         .iter()
-        .map(|e| {
+        .map(|(e, count, first, last, in_scope)| {
             let source = source_name(&names, e.connector_id, &e.connector_type);
             json!({
                 "state": {"value": e.state.as_str(), "label": text::state_label(e.state)},
-                "in_scope": !e.state.is_activity() || e.last_seen >= filter.since,
-                "sentence": text::evidence_sentence(e.state, &source, location.as_deref(), e.outcome.as_deref()),
+                "in_scope": in_scope,
+                "count": count,
+                "sentence": if *count > 1 {
+                    text::evidence_group_sentence(e.state, &source, location.as_deref(), *count)
+                } else {
+                    text::evidence_sentence(e.state, &source, location.as_deref(), e.outcome.as_deref())
+                },
                 "source": source,
                 "connector_id": e.connector_id,
                 "connector_type": e.connector_type,
@@ -1073,20 +1208,56 @@ pub(super) async fn item(
                 "observation_id": e.observation_id,
                 "record_id": e.record_id,
                 "related": e.related_id.and_then(|id| snapshot.records.get(&id)).map(|r| json!({"id": r.id, "kind": r.detail.kind, "name": r.detail.name})),
-                "first_seen": e.first_seen,
-                "last_seen": e.last_seen,
+                "first_seen": first,
+                "last_seen": last,
                 "outcome": e.outcome,
                 "mcp_evidence": e.mcp,
             })
         })
         .collect();
-    let mut ids: Vec<Uuid> = row.ai_ids.clone();
-    ids.extend(row.related_ids.iter().copied());
+    // Enrich only what the drawer shows: the primary record, one example of each other kind
+    // and a bounded set of related records.
+    let mut ids: Vec<Uuid> = Vec::new();
+    let mut kinds = Vec::new();
+    for id in &row.ai_ids {
+        let kind = snapshot.records.get(id).map(|r| {
+            (
+                r.detail.kind.clone(),
+                r.detail.oauth.as_ref().map(|o| o.dataset),
+            )
+        });
+        if ids.is_empty() || (!kinds.contains(&kind) && ids.len() < DETAIL_RECORD_KINDS) {
+            kinds.push(kind);
+            ids.push(*id);
+        }
+    }
+    ids.extend(row.related_ids.iter().take(DETAIL_RELATED_RECORDS).copied());
     let records: Vec<EstateRecord> = ids
         .iter()
         .filter_map(|id| snapshot.records.get(id).cloned())
         .collect();
     let records = crate::estate::enrich_records(&state, records, true).await?;
+    let state_counts: Vec<(EvidenceState, usize)> =
+        groups.iter().fold(Vec::new(), |mut acc, (e, count, ..)| {
+            match acc.iter_mut().find(|(s, _)| *s == e.state) {
+                Some((_, n)) => *n += count,
+                None => acc.push((e.state, *count)),
+            }
+            acc
+        });
+    let people = view["identity"]["roles"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|r| {
+            matches!(
+                r["role"].as_str(),
+                Some("grant_subject" | "seat_assignee" | "associated_user")
+            )
+        })
+        .filter_map(|r| r["count"].as_u64())
+        .max()
+        .unwrap_or(0);
     let related: Vec<Value> = row
         .location
         .as_ref()
@@ -1117,7 +1288,10 @@ pub(super) async fn item(
         "as_of": snapshot.as_of,
         "item": view,
         "evidence": evidence,
+        "evidence_total": row.evidence.len(),
+        "meaning": text::meaning(&row.name, location.as_deref(), &state_counts, usize::try_from(people).unwrap_or(usize::MAX)),
         "records": records,
+        "records_total": row.ai_ids.len() + row.related_ids.len(),
         "related_items": related,
         "creator": if creators.is_empty() { json!({"reported": false, "label": "Not reported"}) } else { json!({"reported": true, "associations": creators}) },
         "timeline": {
@@ -1130,6 +1304,62 @@ pub(super) async fn item(
             ],
         },
         "scope": filter.scope(),
+    })))
+}
+
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub(super) struct IdentityQuery {
+    /// Matches the reported label (for example an email address).
+    q: Option<String>,
+    /// Filter by role, e.g. `grant_subject`.
+    role: Option<String>,
+    offset: Option<usize>,
+    limit: Option<u16>,
+}
+
+/// Every identity sources reported for one row (grant subjects, seat assignees, reported users),
+/// paged and searchable. Served from the snapshot: no per-person resolution.
+#[utoipa::path(get, path = "/api/v1/tally/ai-inventory/{key}/identities", operation_id = "ai_inventory_identities", params(("key" = String, Path, description = "Inventory row key"), IdentityQuery), responses((status = 200, body = serde_json::Value), (status = 404, description = "Unknown row")))]
+pub(super) async fn identities(
+    State(state): State<AppState>,
+    Path(key): Path<String>,
+    Query(query): Query<IdentityQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let snapshot = snapshot(&state, false).await?;
+    let row = snapshot
+        .rows
+        .iter()
+        .find(|row| row.key == key)
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "inventory_item_not_found"))?;
+    let term = query.q.as_deref().unwrap_or("").trim().to_lowercase();
+    let mut matching: Vec<&model::ReportedIdentity> = row
+        .reported_identities
+        .iter()
+        .filter(|i| term.is_empty() || i.label.to_lowercase().contains(&term))
+        .filter(|i| {
+            query
+                .role
+                .as_deref()
+                .is_none_or(|role| subject_role(i) == role)
+        })
+        .collect();
+    matching.sort_by(|a, b| a.label.cmp(&b.label));
+    let offset = query.offset.unwrap_or(0);
+    let limit = usize::from(query.limit.unwrap_or(50).clamp(1, 200));
+    let items: Vec<Value> = matching
+        .iter()
+        .skip(offset)
+        .take(limit)
+        .map(|i| {
+            let role = subject_role(i);
+            json!({"label": i.label, "role": role, "role_label": text::role_label(&role, Some(i.state)), "evidence": text::state_label(i.state)})
+        })
+        .collect();
+    Ok(Json(json!({
+        "total": matching.len(),
+        "items": items,
+        "next_offset": (offset + limit < matching.len()).then_some(offset + limit),
     })))
 }
 

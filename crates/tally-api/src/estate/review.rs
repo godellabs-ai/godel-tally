@@ -93,7 +93,7 @@ pub(crate) async fn update(
     sqlx::query("INSERT INTO audit_log (audit_id,actor,action,entity_type,entity_id,detail) VALUES ($1,$5,$2,'estate_entity',$3,$4)")
         .bind(Uuid::now_v7()).bind(action).bind(request.entity_id.to_string()).bind(serde_json::json!({"installation_id":identity.installation_id,"kind":record.detail.kind,"content_retained":false})).bind(tally_store_postgres::audit_actor()).execute(&mut *transaction).await.map_err(ApiError::dependency)?;
     transaction.commit().await.map_err(ApiError::dependency)?;
-    crate::ai_inventory::invalidate().await;
+    crate::ai_inventory::invalidate();
     Ok(Json(
         serde_json::json!({"entity_id":request.entity_id,"saved":true}),
     ))

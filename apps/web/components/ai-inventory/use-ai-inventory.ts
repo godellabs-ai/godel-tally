@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { tallyFetch } from "../../lib/tally";
 import { inventoryQuery, type InventoryDetail, type InventoryFilters, type InventoryGraph, type InventoryPage } from "../../lib/ai-inventory";
 
@@ -19,7 +19,7 @@ const validDetail = (detail: InventoryDetail) => Boolean(detail.item?.key) && Ar
 const validGraph = (graph: InventoryGraph) => Array.isArray(graph.root?.children) && Number.isFinite(graph.total);
 
 /** One server page at a time. Previous pages are revisited by their cursors, never merged. */
-export function useInventoryPage(filters: InventoryFilters, refreshToken: number) {
+export function useInventoryPage(filters: InventoryFilters, refreshToken: number, fresh = false) {
   const generation = JSON.stringify([filters, refreshToken]);
   const [cursors, setCursors] = useState<{ generation: string; stack: (string | undefined)[] }>({ generation, stack: [undefined] });
   const stack = cursors.generation === generation ? cursors.stack : [undefined];
@@ -27,9 +27,13 @@ export function useInventoryPage(filters: InventoryFilters, refreshToken: number
   const key = JSON.stringify([generation, cursor]);
   const [result, setResult] = useState<{ key: string; data?: InventoryPage; error?: string } | null>(null);
   const [retry, setRetry] = useState(0);
+  // A refresh rebuilds once; later filter or page changes read the rebuilt snapshot.
+  const freshFor = useRef<number | null>(null);
   useEffect(() => {
     const controller = new AbortController();
-    const query = inventoryQuery(filters, { limit: String(PAGE_SIZE), cursor, fresh: refreshToken && !cursor ? "true" : undefined });
+    const rebuild = fresh && !cursor && freshFor.current !== refreshToken;
+    if (rebuild) freshFor.current = refreshToken;
+    const query = inventoryQuery(filters, { limit: String(PAGE_SIZE), cursor, fresh: rebuild ? "true" : undefined });
     load<InventoryPage>(`/ai-inventory?${query}`, controller.signal, "AI inventory", validPage)
       .then(data => { if (!controller.signal.aborted) setResult({ key, data }); })
       .catch(cause => { if (!controller.signal.aborted) setResult({ key, error: cause instanceof Error ? cause.message : "AI inventory unavailable." }); });
@@ -62,13 +66,16 @@ export function useInventoryItem(key: string | null, window: number, refreshToke
   return { data: current?.data, error: current?.error, loading: Boolean(key) && !current };
 }
 
-export function useInventoryGraph(filters: InventoryFilters, refreshToken: number, enabled: boolean) {
+export function useInventoryGraph(filters: InventoryFilters, refreshToken: number, enabled: boolean, fresh = false) {
   const id = JSON.stringify([filters, refreshToken]);
   const [result, setResult] = useState<{ id: string; data?: InventoryGraph; error?: string } | null>(null);
+  const freshFor = useRef<number | null>(null);
   useEffect(() => {
     if (!enabled) return;
     const controller = new AbortController();
-    load<InventoryGraph>(`/ai-inventory/graph?${inventoryQuery(filters)}`, controller.signal, "AI map", validGraph)
+    const rebuild = fresh && freshFor.current !== refreshToken;
+    if (rebuild) freshFor.current = refreshToken;
+    load<InventoryGraph>(`/ai-inventory/graph?${inventoryQuery(filters, { fresh: rebuild ? "true" : undefined })}`, controller.signal, "AI map", validGraph)
       .then(data => { if (!controller.signal.aborted) setResult({ id, data }); })
       .catch(cause => { if (!controller.signal.aborted) setResult({ id, error: cause instanceof Error ? cause.message : "AI map unavailable." }); });
     return () => controller.abort();
