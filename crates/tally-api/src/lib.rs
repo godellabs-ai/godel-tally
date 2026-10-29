@@ -2,6 +2,7 @@
 
 #![allow(dead_code)]
 
+mod ai_inventory;
 mod connector_operations;
 mod data_preview;
 mod estate;
@@ -306,6 +307,9 @@ pub fn routes(state: AppState) -> Router {
         .route("/api/v1/tally/version", get(version))
         .route("/api/v1/tally/overview", get(overview))
         .route("/api/v1/tally/estate", get(estate::inventory))
+        .route("/api/v1/tally/ai-inventory", get(ai_inventory::list))
+        .route("/api/v1/tally/ai-inventory/graph", get(ai_inventory::graph))
+        .route("/api/v1/tally/ai-inventory/{key}", get(ai_inventory::item))
         .route("/api/v1/tally/estate/activity", get(estate::activity))
         .route(
             "/api/v1/tally/estate/activity/query",
@@ -10417,6 +10421,9 @@ pub enum OverviewState {
     paths(
         identity::capabilities, identity::activity,
         estate::inventory,
+        ai_inventory::list,
+        ai_inventory::graph,
+        ai_inventory::item,
         estate::activity,
         event_stream::event_stream,
         estate::activity_records,
@@ -11299,6 +11306,9 @@ mod tests {
             "/api/v1/tally/findings/{finding_id}/activity",
             "/api/v1/tally/connectors/capabilities",
             "/api/v1/tally/estate",
+            "/api/v1/tally/ai-inventory",
+            "/api/v1/tally/ai-inventory/graph",
+            "/api/v1/tally/ai-inventory/{key}",
             "/api/v1/tally/estate/activity",
             "/api/v1/tally/estate/activity/query",
             "/api/v1/tally/registry/estate-reviews",

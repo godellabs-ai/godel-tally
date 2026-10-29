@@ -10,6 +10,305 @@
     "version": "0.1.6"
   },
   "paths": {
+    "/api/v1/tally/ai-inventory": {
+      "get": {
+        "tags": [
+          "ai_inventory"
+        ],
+        "summary": "Paged AI inventory: one row per AI item and location, grouped in the backend.",
+        "operationId": "ai_inventory",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Matches AI name, location, provider, product, related destinations, sources and\nsource-reported identities.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "surface",
+            "in": "query",
+            "description": "Comma-separated surfaces, e.g. `device_app,network`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "evidence",
+            "in": "query",
+            "description": "Comma-separated evidence states; a row matches when any in-scope evidence has the state.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "review",
+            "in": "query",
+            "description": "`sanctioned`, `unsanctioned`, `unreviewed` or `flagged`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "window_days",
+            "in": "query",
+            "description": "Activity window in days (1-365, default 30). Inventory states are not windowed.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "fresh",
+            "in": "query",
+            "description": "Rebuild instead of reusing rows grouped in the last few seconds.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid filter or cursor"
+          }
+        }
+      }
+    },
+    "/api/v1/tally/ai-inventory/graph": {
+      "get": {
+        "tags": [
+          "ai_inventory"
+        ],
+        "summary": "Top-down view: estate, surface, location, AI item. Counts are exact; children are bounded.",
+        "operationId": "ai_inventory_graph",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Matches AI name, location, provider, product, related destinations, sources and\nsource-reported identities.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "surface",
+            "in": "query",
+            "description": "Comma-separated surfaces, e.g. `device_app,network`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "evidence",
+            "in": "query",
+            "description": "Comma-separated evidence states; a row matches when any in-scope evidence has the state.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "review",
+            "in": "query",
+            "description": "`sanctioned`, `unsanctioned`, `unreviewed` or `flagged`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "window_days",
+            "in": "query",
+            "description": "Activity window in days (1-365, default 30). Inventory states are not windowed.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "fresh",
+            "in": "query",
+            "description": "Rebuild instead of reusing rows grouped in the last few seconds.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tally/ai-inventory/{key}": {
+      "get": {
+        "tags": [
+          "ai_inventory"
+        ],
+        "summary": "The full investigation context for one inventory row.",
+        "operationId": "ai_inventory_item",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Matches AI name, location, provider, product, related destinations, sources and\nsource-reported identities.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "surface",
+            "in": "query",
+            "description": "Comma-separated surfaces, e.g. `device_app,network`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "evidence",
+            "in": "query",
+            "description": "Comma-separated evidence states; a row matches when any in-scope evidence has the state.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "review",
+            "in": "query",
+            "description": "`sanctioned`, `unsanctioned`, `unreviewed` or `flagged`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "window_days",
+            "in": "query",
+            "description": "Activity window in days (1-365, default 30). Inventory states are not windowed.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "fresh",
+            "in": "query",
+            "description": "Rebuild instead of reusing rows grouped in the last few seconds.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "404": {
+            "description": "Row not found"
+          }
+        }
+      }
+    },
     "/api/v1/tally/audit": {
       "get": {
         "tags": [],

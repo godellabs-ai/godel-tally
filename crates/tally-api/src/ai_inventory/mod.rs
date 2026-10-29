@@ -1,0 +1,1028 @@
+//! AI inventory read model shared by the GUI and the TUI.
+//!
+//! Rows are grouped in the backend from the complete estate projection, so every client gets the
+//! same search, filters, exact totals and stable pages. Identity is resolved only for the rows a
+//! response returns, using the existing activity and resource identity resolver.
+
+pub(crate) mod model;
+pub(crate) mod text;
+
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::{Arc, OnceLock},
+    time::{Duration as StdDuration, Instant},
+};
+
+use axum::extract::{Path, Query, State};
+use chrono::Utc;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use tally_observation_buffer::estate::EstateRecord;
+use tokio::sync::Mutex;
+use utoipa::IntoParams;
+use uuid::Uuid;
+
+use model::{EvidenceState, Row, Surface};
+use text::Association;
+
+use super::{ApiError, AppState, Json, StatusCode};
+
+const ESTATE_PAGE: u32 = 2_000;
+const MAX_ESTATE_RECORDS: usize = 200_000;
+const MAX_FOLD_CANDIDATES: usize = 2_000;
+const CACHE_TTL: StdDuration = StdDuration::from_secs(10);
+const DEFAULT_PAGE: usize = 50;
+const MAX_PAGE: usize = 100;
+const ROW_OBSERVATIONS: usize = 5;
+const DETAIL_OBSERVATIONS: usize = 20;
+const GRAPH_LOCATIONS: usize = 40;
+const GRAPH_ITEMS: usize = 20;
+const DAY_MS: i64 = 86_400_000;
+
+#[derive(Debug, Clone, Copy, Default, Serialize)]
+struct Review {
+    sanctioned: Option<bool>,
+    flagged: bool,
+}
+
+struct Snapshot {
+    built: Instant,
+    as_of: i64,
+    installation: Uuid,
+    rows: Vec<Row>,
+    records: HashMap<Uuid, EstateRecord>,
+    review: HashMap<String, Review>,
+    scan_limited: bool,
+}
+
+type Cache = HashMap<usize, Arc<Snapshot>>;
+static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
+
+/// Drops cached rows after a review decision so the next read reflects it.
+pub(crate) async fn invalidate() {
+    if let Some(cache) = CACHE.get() {
+        cache.lock().await.clear();
+    }
+}
+
+async fn snapshot(state: &AppState, fresh: bool) -> Result<Arc<Snapshot>, ApiError> {
+    let cache = CACHE.get_or_init(Mutex::default);
+    let key = Arc::as_ptr(&state.observations) as usize;
+    let mut guard = cache.lock().await;
+    if !fresh
+        && let Some(existing) = guard.get(&key)
+        && existing.built.elapsed() < CACHE_TTL
+    {
+        return Ok(existing.clone());
+    }
+    let built = Arc::new(build(state).await?);
+    guard.insert(key, built.clone());
+    Ok(built)
+}
+
+async fn build(state: &AppState) -> Result<Snapshot, ApiError> {
+    let installation = state
+        .postgres
+        .get_or_create_installation_identity()
+        .await
+        .map_err(ApiError::dependency)?
+        .installation_id;
+    let as_of = Utc::now().timestamp_millis();
+    let mut records = Vec::new();
+    let mut after = None;
+    let mut scan_limited = false;
+    loop {
+        let page = state
+            .observations
+            .estate(ESTATE_PAGE, after)
+            .await
+            .map_err(ApiError::dependency)?;
+        let complete = page.len() < ESTATE_PAGE as usize;
+        after = page.last().map(|r| r.id);
+        records.extend(page);
+        if complete || after.is_none() {
+            break;
+        }
+        if records.len() >= MAX_ESTATE_RECORDS {
+            scan_limited = true;
+            break;
+        }
+    }
+    let rows = model::group(&records);
+    let records: HashMap<Uuid, EstateRecord> = records.into_iter().map(|r| (r.id, r)).collect();
+    let mut rows = fold_confirmed(state, installation, rows).await?;
+    let primaries: Vec<EstateRecord> = rows
+        .iter()
+        .filter_map(|row| records.get(&row.ai_ids[0]).cloned())
+        .collect();
+    let enriched = crate::estate::enrich_records(state, primaries, false).await?;
+    let mut governance = HashMap::<Uuid, Review>::new();
+    let mut names = HashMap::<Uuid, String>::new();
+    for value in enriched {
+        let Some(id) = value["id"].as_str().and_then(|v| v.parse::<Uuid>().ok()) else {
+            continue;
+        };
+        governance.insert(
+            id,
+            Review {
+                sanctioned: value["sanctioned"].as_bool(),
+                flagged: value["flagged"].as_bool().unwrap_or(false),
+            },
+        );
+        if let Some(name) = value["detail"]["name"].as_str() {
+            names.insert(id, name.to_owned());
+        }
+    }
+    // Registry providers carry catalog IDs in the projection; show their registry names.
+    for row in rows.iter_mut().filter(|row| row.ai_kind == "provider") {
+        if let Some(name) = names.get(&row.ai_ids[0]).filter(|name| **name != row.name) {
+            row.search_terms.push(name.clone());
+            row.name.clone_from(name);
+        }
+    }
+    let review = rows
+        .iter()
+        .map(|row| {
+            (
+                row.key.clone(),
+                governance.get(&row.ai_ids[0]).copied().unwrap_or_default(),
+            )
+        })
+        .collect();
+    Ok(Snapshot {
+        built: Instant::now(),
+        as_of,
+        installation,
+        rows,
+        records,
+        review,
+        scan_limited,
+    })
+}
+
+/// Folds the same product on the same device only when the existing resolver places both rows'
+/// newest evidence on one device entity. Hostname equality only nominates a candidate.
+async fn fold_confirmed(
+    state: &AppState,
+    installation: Uuid,
+    rows: Vec<Row>,
+) -> Result<Vec<Row>, ApiError> {
+    let pairs = model::fold_candidates(&rows);
+    if pairs.is_empty() {
+        return Ok(rows);
+    }
+    let mut indexes: Vec<usize> = pairs.iter().flat_map(|(a, b)| [*a, *b]).collect();
+    indexes.sort_unstable();
+    indexes.dedup();
+    indexes.truncate(MAX_FOLD_CANDIDATES);
+    let mut devices = HashMap::<usize, Uuid>::new();
+    for chunk in indexes.chunks(8) {
+        let mut tasks = tokio::task::JoinSet::new();
+        for &index in chunk {
+            let Some(observation) = rows[index]
+                .evidence
+                .iter()
+                .max_by_key(|e| e.last_seen)
+                .map(|e| e.observation_id)
+            else {
+                continue;
+            };
+            let state = state.clone();
+            tasks.spawn(async move {
+                let Some(observation) = state
+                    .observations
+                    .get_observation(observation)
+                    .await
+                    .map_err(ApiError::dependency)?
+                else {
+                    return Ok(None);
+                };
+                let context = state
+                    .postgres
+                    .activity_identity_context(
+                        installation,
+                        &tally_core::ActivityAttribution::from(&observation),
+                    )
+                    .await
+                    .map_err(ApiError::dependency)?;
+                let device = &context["device"];
+                let resolved = matches!(device["status"].as_str(), Some("observed" | "correlated"));
+                Ok::<_, ApiError>(
+                    resolved
+                        .then(|| device["device_id"].as_str()?.parse().ok())
+                        .flatten()
+                        .map(|id| (index, id)),
+                )
+            });
+        }
+        while let Some(result) = tasks.join_next().await {
+            if let Some((index, device)) = result.map_err(ApiError::dependency)?? {
+                devices.insert(index, device);
+            }
+        }
+    }
+    let confirmed: Vec<(usize, usize)> = pairs
+        .into_iter()
+        .filter(|(a, b)| devices.get(a).is_some_and(|d| devices.get(b) == Some(d)))
+        .collect();
+    Ok(model::fold(rows, &confirmed))
+}
+
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub(super) struct InventoryQuery {
+    /// Matches AI name, location, provider, product, related destinations, sources and
+    /// source-reported identities.
+    q: Option<String>,
+    /// Comma-separated surfaces, e.g. `device_app,network`.
+    surface: Option<String>,
+    /// Comma-separated evidence states; a row matches when any in-scope evidence has the state.
+    evidence: Option<String>,
+    /// `sanctioned`, `unsanctioned`, `unreviewed` or `flagged`.
+    review: Option<String>,
+    /// Activity window in days (1-365, default 30). Inventory states are not windowed.
+    window_days: Option<u16>,
+    limit: Option<u16>,
+    cursor: Option<String>,
+    /// Rebuild instead of reusing rows grouped in the last few seconds.
+    fresh: Option<bool>,
+}
+
+struct Filter {
+    term: String,
+    surfaces: Vec<Surface>,
+    states: Vec<EvidenceState>,
+    review: Option<String>,
+    since: i64,
+    days: u16,
+}
+
+impl Filter {
+    fn parse(query: &InventoryQuery, as_of: i64) -> Result<Self, ApiError> {
+        let list = |value: &Option<String>| {
+            value
+                .as_deref()
+                .unwrap_or("")
+                .split(',')
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        let surfaces = list(&query.surface)
+            .iter()
+            .map(|v| Surface::parse(v))
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "invalid_surface"))?;
+        let states = list(&query.evidence)
+            .iter()
+            .map(|v| EvidenceState::parse(v))
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "invalid_evidence_state"))?;
+        let review = query.review.clone().filter(|v| !v.is_empty());
+        if review
+            .as_deref()
+            .is_some_and(|v| !matches!(v, "sanctioned" | "unsanctioned" | "unreviewed" | "flagged"))
+        {
+            return Err(ApiError::new(
+                StatusCode::BAD_REQUEST,
+                "invalid_review_filter",
+            ));
+        }
+        let days = query.window_days.unwrap_or(30).clamp(1, 365);
+        Ok(Self {
+            term: query
+                .q
+                .as_deref()
+                .unwrap_or("")
+                .trim()
+                .chars()
+                .take(256)
+                .collect::<String>()
+                .to_lowercase(),
+            surfaces,
+            states,
+            review,
+            since: as_of - i64::from(days) * DAY_MS,
+            days,
+        })
+    }
+
+    /// `skip` leaves one facet unfiltered so its counts show what selecting another value yields.
+    fn admits(&self, row: &Row, review: Review, skip: Option<&str>) -> bool {
+        let Some(_) = row.state(self.since) else {
+            return false;
+        };
+        row.matches(&self.term)
+            && (skip == Some("surface")
+                || self.surfaces.is_empty()
+                || self.surfaces.contains(&row.surface))
+            && (skip == Some("evidence")
+                || self.states.is_empty()
+                || row
+                    .scoped(self.since)
+                    .any(|e| self.states.contains(&e.state)))
+            && match self.review.as_deref() {
+                Some("sanctioned") => review.sanctioned == Some(true),
+                Some("unsanctioned") => review.sanctioned == Some(false),
+                Some("unreviewed") => review.sanctioned.is_none(),
+                Some("flagged") => review.flagged,
+                _ => true,
+            }
+    }
+
+    fn scope(&self) -> Value {
+        json!({
+            "window_days": self.days,
+            "since": self.since,
+            "activity": format!("Activity evidence from the last {} days", self.days),
+            "inventory": "Installed, configured, seat and access evidence uses current source membership; no-longer-reported items are labelled, not hidden.",
+        })
+    }
+}
+
+fn matching<'a>(snapshot: &'a Snapshot, filter: &Filter) -> Vec<&'a Row> {
+    let mut rows: Vec<&Row> = snapshot
+        .rows
+        .iter()
+        .filter(|row| filter.admits(row, snapshot.review[&row.key], None))
+        .collect();
+    rows.sort_by(|a, b| {
+        b.last_activity(filter.since)
+            .cmp(&a.last_activity(filter.since))
+            .then_with(|| a.key.cmp(&b.key))
+    });
+    rows
+}
+
+fn facets(snapshot: &Snapshot, filter: &Filter) -> Value {
+    let mut surfaces = BTreeMap::<&str, usize>::new();
+    let mut states = BTreeMap::<&str, usize>::new();
+    for row in &snapshot.rows {
+        let review = snapshot.review[&row.key];
+        if filter.admits(row, review, Some("surface")) {
+            *surfaces.entry(row.surface.as_str()).or_default() += 1;
+        }
+        if filter.admits(row, review, Some("evidence"))
+            && let Some(state) = row.state(filter.since)
+        {
+            *states.entry(state.as_str()).or_default() += 1;
+        }
+    }
+    json!({
+        "surface": Surface::ALL.iter().map(|s| json!({"value": s.as_str(), "label": s.label(), "count": surfaces.get(s.as_str()).copied().unwrap_or(0)})).collect::<Vec<_>>(),
+        "evidence": EvidenceState::ALL.iter().map(|s| json!({"value": s.as_str(), "label": text::state_label(*s), "count": states.get(s.as_str()).copied().unwrap_or(0)})).collect::<Vec<_>>(),
+    })
+}
+
+fn cursor_of(row: &Row, since: i64) -> String {
+    format!("{}~{}", row.last_activity(since), row.key)
+}
+
+fn after_cursor<'a>(
+    rows: Vec<&'a Row>,
+    cursor: Option<&str>,
+    since: i64,
+) -> Result<Vec<&'a Row>, ApiError> {
+    let Some(cursor) = cursor.filter(|c| !c.is_empty()) else {
+        return Ok(rows);
+    };
+    let (time, key) = cursor
+        .split_once('~')
+        .and_then(|(t, k)| Some((t.parse::<i64>().ok()?, k)))
+        .ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "invalid_cursor"))?;
+    Ok(rows
+        .into_iter()
+        .filter(|row| {
+            let last = row.last_activity(since);
+            last < time || (last == time && row.key.as_str() > key)
+        })
+        .collect())
+}
+
+/// Connector display names; source labels are untrusted text and are only ever rendered as text.
+async fn connector_names(state: &AppState) -> Result<HashMap<Uuid, String>, ApiError> {
+    Ok(state
+        .postgres
+        .list_connector_labels()
+        .await
+        .map_err(ApiError::dependency)?
+        .into_iter()
+        .map(|c| {
+            let name = [c.friendly_name, c.display_name]
+                .into_iter()
+                .find(|n| !n.trim().is_empty())
+                .unwrap_or_else(|| c.connector_type.replace('_', " "));
+            (c.connector_instance_id, name)
+        })
+        .collect())
+}
+
+fn source_name(names: &HashMap<Uuid, String>, id: Uuid, kind: &str) -> String {
+    names
+        .get(&id)
+        .cloned()
+        .unwrap_or_else(|| kind.replace('_', " "))
+}
+
+fn identity_label(identity: &Value) -> Option<String> {
+    ["email", "display_label", "source_subject"]
+        .iter()
+        .find_map(|k| identity[*k].as_str().filter(|v| !v.is_empty()))
+        .map(str::to_owned)
+}
+
+fn directory_name(directory: &Value) -> Option<String> {
+    (directory["status"] == "matched")
+        .then(|| {
+            directory["profile"]["display_name"]
+                .as_str()
+                .map(str::to_owned)
+        })
+        .flatten()
+}
+
+/// Turns one resolved observation into explicit, role-labelled associations.
+#[allow(clippy::too_many_lines)] // Each identity source keeps its own role and basis.
+fn associations_of(
+    observation: &tally_core::Observation,
+    context: &Value,
+    state: EvidenceState,
+    source: &str,
+    location: Option<&str>,
+    names: &HashMap<Uuid, String>,
+    now: i64,
+) -> Vec<Association> {
+    let mut out = Vec::new();
+    let place = location.unwrap_or("this location");
+    if let Some(identity) = &observation.actor.identity {
+        let value = serde_json::to_value(identity).unwrap_or_default();
+        let role = observation
+            .inventory
+            .user_role
+            .as_ref()
+            .and_then(|r| serde_json::to_value(r).ok()?.as_str().map(str::to_owned))
+            .unwrap_or_else(|| {
+                if state.is_activity() {
+                    "source_reported_user"
+                } else {
+                    "associated_user"
+                }
+                .into()
+            });
+        out.push(Association {
+            label: directory_name(&context["directory"]).or_else(|| identity_label(&value)),
+            basis: format!("{source} reported this identity with the evidence."),
+            role,
+            status: "observed".into(),
+            source: Some(source.to_owned()),
+            valid_until: None,
+            observation_id: Some(observation.observation_id),
+        });
+    }
+    let process = &context["process"];
+    match process["status"].as_str() {
+        Some("correlated") if process["process_account"].is_object() => out.push(Association {
+            role: "process_account".into(),
+            label: identity_label(&process["process_account"]),
+            status: "correlated".into(),
+            source: Some(source.to_owned()),
+            basis: format!("The same process on {place} was reported with this account."),
+            valid_until: None,
+            observation_id: process["observation_id"]
+                .as_str()
+                .and_then(|v| v.parse().ok()),
+        }),
+        Some("ambiguous") => out.push(Association {
+            role: "process_account".into(),
+            label: None,
+            status: "ambiguous".into(),
+            source: Some(source.to_owned()),
+            basis: "Process records for this device conflict.".into(),
+            valid_until: None,
+            observation_id: None,
+        }),
+        _ => {}
+    }
+    if context["device"]["status"] == "ambiguous" && observation.actor.identity.is_none() {
+        out.push(Association {
+            role: "device_owner".into(),
+            label: None,
+            status: "ambiguous".into(),
+            source: Some(source.to_owned()),
+            basis: context["device"]["reason"]
+                .as_str()
+                .unwrap_or("The device could not be resolved to one record.")
+                .to_owned(),
+            valid_until: None,
+            observation_id: None,
+        });
+    }
+    for user in context["related_users"].as_array().into_iter().flatten() {
+        let role = user["role"]
+            .as_str()
+            .unwrap_or("associated_user")
+            .to_owned();
+        let link_source = user["connector_instance_id"]
+            .as_str()
+            .and_then(|v| v.parse::<Uuid>().ok())
+            .map_or_else(
+                || "a directory source".to_owned(),
+                |id| source_name(names, id, "source"),
+            );
+        let valid_until = user["valid_until"].as_str().map(str::to_owned);
+        let expired = valid_until
+            .as_deref()
+            .and_then(|v| chrono::DateTime::parse_from_rfc3339(v).ok())
+            .is_some_and(|v| v.timestamp_millis() < now);
+        out.push(Association {
+            label: directory_name(&user["directory"]).or_else(|| identity_label(&user["identity"])),
+            basis: format!(
+                "{} is associated with {place} as its {} according to {link_source}.",
+                directory_name(&user["directory"])
+                    .or_else(|| identity_label(&user["identity"]))
+                    .unwrap_or_else(|| "An identity".into()),
+                text::role_label(&role, None),
+            ),
+            role,
+            status: if expired { "expired" } else { "correlated" }.into(),
+            source: Some(link_source),
+            valid_until,
+            observation_id: user["observation_id"].as_str().and_then(|v| v.parse().ok()),
+        });
+    }
+    let resource = &context["resource"];
+    for candidate in resource["candidates"].as_array().into_iter().flatten() {
+        let role = candidate["role"]
+            .as_str()
+            .unwrap_or("associated_user")
+            .to_owned();
+        let link_source = candidate["connector_instance_id"]
+            .as_str()
+            .and_then(|v| v.parse::<Uuid>().ok())
+            .map_or_else(
+                || "a source".to_owned(),
+                |id| source_name(names, id, "source"),
+            );
+        out.push(Association {
+            label: directory_name(&candidate["directory"])
+                .or_else(|| identity_label(&candidate["identity"])),
+            basis: format!(
+                "{link_source} reports this identity as the resource's {}.",
+                text::role_label(&role, Some(state))
+            ),
+            role,
+            status: if resource["status"] == "ambiguous" {
+                "ambiguous"
+            } else {
+                "correlated"
+            }
+            .into(),
+            source: Some(link_source),
+            valid_until: candidate["valid_until"].as_str().map(str::to_owned),
+            observation_id: candidate["observation_id"]
+                .as_str()
+                .and_then(|v| v.parse().ok()),
+        });
+    }
+    out
+}
+
+struct Identity {
+    associations: Vec<Association>,
+    truncated: bool,
+    expired_evidence: usize,
+    device: Option<Value>,
+}
+
+/// Resolves identity for one row from its newest in-scope evidence observations.
+async fn resolve_identity(
+    state: &AppState,
+    snapshot: &Snapshot,
+    row: &Row,
+    since: i64,
+    limit: usize,
+    names: &HashMap<Uuid, String>,
+) -> Result<Identity, ApiError> {
+    let mut evidence: Vec<&model::Evidence> = row.scoped(since).collect();
+    evidence.sort_by_key(|e| std::cmp::Reverse(e.last_seen));
+    let mut seen = Vec::new();
+    for item in evidence {
+        if !seen
+            .iter()
+            .any(|(id, _): &(Uuid, &model::Evidence)| *id == item.observation_id)
+        {
+            seen.push((item.observation_id, item));
+        }
+    }
+    let truncated = seen.len() > limit;
+    seen.truncate(limit);
+    let location = row
+        .location
+        .as_ref()
+        .map(|l| text::location_display(l.kind, &l.label));
+    let now = Utc::now().timestamp_millis();
+    let mut associations: Vec<Association> = row
+        .reported_identities
+        .iter()
+        .map(|identity| Association {
+            role: identity.role.clone(),
+            label: Some(identity.label.clone()),
+            status: "observed".into(),
+            source: None,
+            basis: format!(
+                "The source reported this identity as the {}.",
+                text::role_label(&identity.role, Some(identity.state))
+            ),
+            valid_until: None,
+            observation_id: None,
+        })
+        .collect();
+    let mut expired_evidence = 0;
+    let mut device = None;
+    let mut tasks = tokio::task::JoinSet::new();
+    for (observation_id, item) in seen {
+        let state = state.clone();
+        let installation = snapshot.installation;
+        let item_state = item.state;
+        let source = source_name(names, item.connector_id, &item.connector_type);
+        tasks.spawn(async move {
+            let Some(observation) = state
+                .observations
+                .get_observation(observation_id)
+                .await
+                .map_err(ApiError::dependency)?
+            else {
+                return Ok::<_, ApiError>(None);
+            };
+            let context = state
+                .postgres
+                .activity_identity_context(
+                    installation,
+                    &tally_core::ActivityAttribution::from(&observation),
+                )
+                .await
+                .map_err(ApiError::dependency)?;
+            Ok(Some((observation, context, item_state, source)))
+        });
+    }
+    while let Some(result) = tasks.join_next().await {
+        match result.map_err(ApiError::dependency)?? {
+            None => expired_evidence += 1,
+            Some((observation, context, item_state, source)) => {
+                if device.is_none() && context["device"]["device_id"].is_string() {
+                    device = Some(context["device"].clone());
+                }
+                for association in associations_of(
+                    &observation,
+                    &context,
+                    item_state,
+                    &source,
+                    location.as_deref(),
+                    names,
+                    now,
+                ) {
+                    if !associations.iter().any(|a| {
+                        a.label == association.label
+                            && a.role == association.role
+                            && a.status == association.status
+                    }) {
+                        associations.push(association);
+                    }
+                }
+            }
+        }
+    }
+    Ok(Identity {
+        associations,
+        truncated,
+        expired_evidence,
+        device,
+    })
+}
+
+fn row_view(
+    row: &Row,
+    snapshot: &Snapshot,
+    since: i64,
+    enriched: Option<&Value>,
+    identity: &Identity,
+    names: &HashMap<Uuid, String>,
+) -> Value {
+    let state = row.state(since).unwrap_or(EvidenceState::Reported);
+    let inventory_state = enriched.and_then(|value| {
+        [
+            "software_context",
+            "oauth_context",
+            "saas_inventory_context",
+        ]
+        .iter()
+        .find_map(|k| value[*k]["state"].as_str())
+    });
+    let lifecycle = text::lifecycle(inventory_state);
+    let lead = row.scoped(since).find(|e| e.state == state);
+    let location = row
+        .location
+        .as_ref()
+        .map(|l| text::location_display(l.kind, &l.label));
+    let mut sources: Vec<Value> = Vec::new();
+    for item in row.scoped(since) {
+        let name = source_name(names, item.connector_id, &item.connector_type);
+        match sources.iter_mut().find(|s| s["connector_id"] == json!(item.connector_id)) {
+            Some(source) => {
+                let states = source["states"].as_array_mut().expect("states");
+                if !states.contains(&json!(item.state.as_str())) {
+                    states.push(json!(item.state.as_str()));
+                }
+            }
+            None => sources.push(json!({"connector_id": item.connector_id, "connector_type": item.connector_type, "name": name, "states": [item.state.as_str()]})),
+        }
+    }
+    let mut states: Vec<EvidenceState> = row.scoped(since).map(|e| e.state).collect();
+    states.sort();
+    states.dedup();
+    let summary = text::identity_summary(&identity.associations, Some(state), identity.truncated);
+    let review = snapshot.review.get(&row.key).copied().unwrap_or_default();
+    json!({
+        "key": row.key,
+        "name": row.name,
+        "ai_kind": row.ai_kind,
+        "ai_ids": row.ai_ids,
+        "product": row.product,
+        "surface": {"value": row.surface.as_str(), "label": row.surface.label()},
+        "location": row.location.as_ref().map(|l| json!({"id": l.id, "kind": l.kind, "label": l.label, "display": text::location_display(l.kind, &l.label), "hostname_keyed": l.hostname_keyed})),
+        "state": {"value": state.as_str(), "label": text::state_label(state), "summary": text::evidence_summary(state, lifecycle), "activity": state.is_activity()},
+        "states": states.iter().map(|s| json!({"value": s.as_str(), "label": text::state_label(*s)})).collect::<Vec<_>>(),
+        "lifecycle": {"value": lifecycle, "label": text::lifecycle_label(lifecycle), "source_state": inventory_state},
+        "evidence_sentence": lead.map(|e| text::evidence_sentence(e.state, &source_name(names, e.connector_id, &e.connector_type), location.as_deref(), e.outcome.as_deref())),
+        "outcome": lead.and_then(|e| e.outcome.clone()),
+        "sources": sources,
+        "evidence_count": row.scoped(since).count(),
+        "related_count": row.related_ids.len(),
+        "identity": {"summary": summary, "associations": identity.associations, "truncated": identity.truncated, "expired_evidence": identity.expired_evidence, "device": identity.device, "request_actor_inferred": false},
+        "review": review,
+        "first_seen": row.first_seen,
+        "last_seen": row.last_seen,
+        "last_activity": row.last_activity(since),
+    })
+}
+
+async fn page_views(
+    state: &AppState,
+    snapshot: &Snapshot,
+    rows: &[&Row],
+    since: i64,
+    limit: usize,
+    names: &HashMap<Uuid, String>,
+) -> Result<Vec<Value>, ApiError> {
+    let primaries: Vec<EstateRecord> = rows
+        .iter()
+        .filter_map(|row| snapshot.records.get(&row.ai_ids[0]).cloned())
+        .collect();
+    let enriched: HashMap<String, Value> = crate::estate::enrich_records(state, primaries, true)
+        .await?
+        .into_iter()
+        .filter_map(|v| Some((v["id"].as_str()?.to_owned(), v)))
+        .collect();
+    let mut views = Vec::with_capacity(rows.len());
+    for row in rows {
+        let identity = resolve_identity(state, snapshot, row, since, limit, names).await?;
+        views.push(row_view(
+            row,
+            snapshot,
+            since,
+            enriched.get(&row.ai_ids[0].to_string()),
+            &identity,
+            names,
+        ));
+    }
+    Ok(views)
+}
+
+/// Paged AI inventory: one row per AI item and location, grouped in the backend.
+#[utoipa::path(get, path = "/api/v1/tally/ai-inventory", operation_id = "ai_inventory", params(InventoryQuery), responses((status = 200, body = serde_json::Value), (status = 400, description = "Invalid filter or cursor")))]
+pub(super) async fn list(
+    State(state): State<AppState>,
+    Query(query): Query<InventoryQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let snapshot = snapshot(&state, query.fresh.unwrap_or(false)).await?;
+    let filter = Filter::parse(&query, snapshot.as_of)?;
+    let rows = matching(&snapshot, &filter);
+    let total = rows.len();
+    let limit = query
+        .limit
+        .map_or(DEFAULT_PAGE, usize::from)
+        .clamp(1, MAX_PAGE);
+    let remaining = after_cursor(rows, query.cursor.as_deref(), filter.since)?;
+    let page: Vec<&Row> = remaining.iter().take(limit).copied().collect();
+    let next_cursor = (remaining.len() > page.len())
+        .then(|| page.last().map(|row| cursor_of(row, filter.since)))
+        .flatten();
+    let names = connector_names(&state).await?;
+    let items = page_views(
+        &state,
+        &snapshot,
+        &page,
+        filter.since,
+        ROW_OBSERVATIONS,
+        &names,
+    )
+    .await?;
+    Ok(Json(json!({
+        "as_of": snapshot.as_of,
+        "total": total,
+        "items": items,
+        "next_cursor": next_cursor,
+        "facets": facets(&snapshot, &filter),
+        "scope": filter.scope(),
+        "scan_limited": snapshot.scan_limited,
+        "limits": [
+            "Search covers AI names, locations, providers, related destinations, sources and identities reported with the evidence. Identities correlated later (for example device owners) appear in rows but are not searched.",
+            "Inventory lifecycle is shown per row and is not a filter.",
+        ],
+    })))
+}
+
+/// The full investigation context for one inventory row.
+#[utoipa::path(get, path = "/api/v1/tally/ai-inventory/{key}", operation_id = "ai_inventory_item", params(("key" = String, Path), InventoryQuery), responses((status = 200, body = serde_json::Value), (status = 404, description = "Row not found")))]
+#[allow(clippy::too_many_lines)] // One response assembles the drawer's progressive sections.
+pub(super) async fn item(
+    State(state): State<AppState>,
+    Path(key): Path<String>,
+    Query(query): Query<InventoryQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let snapshot = snapshot(&state, query.fresh.unwrap_or(false)).await?;
+    let filter = Filter::parse(&query, snapshot.as_of)?;
+    let row = snapshot
+        .rows
+        .iter()
+        .find(|row| row.key == key)
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "inventory_item_not_found"))?;
+    let names = connector_names(&state).await?;
+    let view = page_views(
+        &state,
+        &snapshot,
+        &[row],
+        filter.since,
+        DETAIL_OBSERVATIONS,
+        &names,
+    )
+    .await?
+    .pop()
+    .unwrap_or_default();
+    let location = row
+        .location
+        .as_ref()
+        .map(|l| text::location_display(l.kind, &l.label));
+    let evidence: Vec<Value> = row
+        .evidence
+        .iter()
+        .map(|e| {
+            let source = source_name(&names, e.connector_id, &e.connector_type);
+            json!({
+                "state": {"value": e.state.as_str(), "label": text::state_label(e.state)},
+                "in_scope": !e.state.is_activity() || e.last_seen >= filter.since,
+                "sentence": text::evidence_sentence(e.state, &source, location.as_deref(), e.outcome.as_deref()),
+                "source": source,
+                "connector_id": e.connector_id,
+                "connector_type": e.connector_type,
+                "relationship": e.relationship,
+                "observation_id": e.observation_id,
+                "record_id": e.record_id,
+                "related": e.related_id.and_then(|id| snapshot.records.get(&id)).map(|r| json!({"id": r.id, "kind": r.detail.kind, "name": r.detail.name})),
+                "first_seen": e.first_seen,
+                "last_seen": e.last_seen,
+                "outcome": e.outcome,
+                "mcp_evidence": e.mcp,
+            })
+        })
+        .collect();
+    let mut ids: Vec<Uuid> = row.ai_ids.clone();
+    ids.extend(row.related_ids.iter().copied());
+    let records: Vec<EstateRecord> = ids
+        .iter()
+        .filter_map(|id| snapshot.records.get(id).cloned())
+        .collect();
+    let records = crate::estate::enrich_records(&state, records, true).await?;
+    let related: Vec<Value> = row
+        .location
+        .as_ref()
+        .and_then(|l| l.id)
+        .map(|location| {
+            snapshot
+                .rows
+                .iter()
+                .filter(|other| {
+                    other.key != row.key
+                        && other.location.as_ref().and_then(|l| l.id) == Some(location)
+                })
+                .take(25)
+                .map(|other| {
+                    let state = other.state(filter.since).unwrap_or(EvidenceState::Reported);
+                    json!({"key": other.key, "name": other.name, "surface": other.surface.label(), "state": text::state_label(state), "same_product": other.product.is_some() && other.product == row.product})
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let creators: Vec<&Value> = view["identity"]["associations"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|a| a["role"] == "creator")
+        .collect();
+    Ok(Json(json!({
+        "as_of": snapshot.as_of,
+        "item": view,
+        "evidence": evidence,
+        "records": records,
+        "related_items": related,
+        "creator": if creators.is_empty() { json!({"reported": false, "label": "Not reported"}) } else { json!({"reported": true, "associations": creators}) },
+        "timeline": {
+            "first_observed": row.first_seen,
+            "last_observed": row.last_seen,
+            "last_activity_in_scope": row.last_activity(filter.since),
+            "notes": [
+                "First observed is the earliest retained evidence, not the creation time.",
+                "Inventory refresh times are not usage times.",
+            ],
+        },
+        "scope": filter.scope(),
+    })))
+}
+
+/// Top-down view: estate, surface, location, AI item. Counts are exact; children are bounded.
+#[utoipa::path(get, path = "/api/v1/tally/ai-inventory/graph", operation_id = "ai_inventory_graph", params(InventoryQuery), responses((status = 200, body = serde_json::Value)))]
+pub(super) async fn graph(
+    State(state): State<AppState>,
+    Query(query): Query<InventoryQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let snapshot = snapshot(&state, query.fresh.unwrap_or(false)).await?;
+    let filter = Filter::parse(&query, snapshot.as_of)?;
+    let rows = matching(&snapshot, &filter);
+    let mut surfaces = BTreeMap::<Surface, BTreeMap<String, (Value, Vec<&Row>)>>::new();
+    for row in &rows {
+        let (location_key, location) = match &row.location {
+            Some(l) => (
+                l.id.map_or_else(|| format!("{}:{}", l.kind, l.label), |id| id.to_string()),
+                json!({"kind": l.kind, "label": text::location_display(l.kind, &l.label)}),
+            ),
+            None => (
+                "none".into(),
+                json!({"kind": "none", "label": "Location not reported"}),
+            ),
+        };
+        surfaces
+            .entry(row.surface)
+            .or_default()
+            .entry(location_key)
+            .or_insert_with(|| (location, Vec::new()))
+            .1
+            .push(row);
+    }
+    let children: Vec<Value> = surfaces
+        .into_iter()
+        .map(|(surface, locations)| {
+            let count: usize = locations.values().map(|(_, rows)| rows.len()).sum();
+            let mut locations: Vec<(String, (Value, Vec<&Row>))> = locations.into_iter().collect();
+            locations.sort_by(|a, b| {
+                let last = |rows: &Vec<&Row>| rows.iter().map(|r| r.last_activity(filter.since)).max();
+                last(&b.1.1).cmp(&last(&a.1.1)).then_with(|| a.0.cmp(&b.0))
+            });
+            let more = locations.len().saturating_sub(GRAPH_LOCATIONS);
+            json!({
+                "id": format!("surface:{}", surface.as_str()),
+                "kind": "surface",
+                "surface": surface.as_str(),
+                "label": surface.label(),
+                "count": count,
+                "more": more,
+                "children": locations.into_iter().take(GRAPH_LOCATIONS).map(|(key, (location, rows))| json!({
+                    "id": format!("location:{}:{key}", surface.as_str()),
+                    "kind": "location",
+                    "location_kind": location["kind"],
+                    "label": location["label"],
+                    "count": rows.len(),
+                    "more": rows.len().saturating_sub(GRAPH_ITEMS),
+                    "children": rows.iter().take(GRAPH_ITEMS).map(|row| {
+                        let state = row.state(filter.since).unwrap_or(EvidenceState::Reported);
+                        let review = snapshot.review.get(&row.key).copied().unwrap_or_default();
+                        json!({"id": format!("item:{}", row.key), "kind": "item", "key": row.key, "label": row.name, "ai_kind": row.ai_kind, "surface": surface.as_str(), "state": {"value": state.as_str(), "label": text::state_label(state)}, "sanctioned": review.sanctioned, "children": []})
+                    }).collect::<Vec<_>>(),
+                })).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    Ok(Json(json!({
+        "as_of": snapshot.as_of,
+        "total": rows.len(),
+        "scan_limited": snapshot.scan_limited,
+        "scope": filter.scope(),
+        "root": {"id": "estate", "kind": "estate", "label": "AI estate", "count": rows.len(), "more": 0, "children": children},
+    })))
+}
+
+#[cfg(test)]
+mod tests;
+
+#[cfg(test)]
+mod http_tests;

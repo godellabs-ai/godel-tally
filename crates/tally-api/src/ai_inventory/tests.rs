@@ -1,0 +1,376 @@
+use chrono::{Duration, Utc};
+use serde_json::{Value, json};
+use tally_connectors::{Cursor, PseudonymizationKey, VendorImportConfig, saas_inventory};
+use tally_core::{Hostname, IpAddress, Observation, ObservationKind};
+use tally_observation_buffer::estate::{EstateRecord, project};
+use uuid::Uuid;
+
+use super::model::{self, EvidenceState, Surface};
+
+const INSTALLATION: Uuid = Uuid::from_u128(9);
+
+/// Merges projected records the way the estate store does: min first, max last, newest detail.
+fn estate(observations: Vec<Observation>) -> Vec<EstateRecord> {
+    let mut records = std::collections::BTreeMap::<Uuid, EstateRecord>::new();
+    for observation in observations {
+        for record in project(&observation) {
+            records
+                .entry(record.id)
+                .and_modify(|existing| {
+                    existing.first_seen = existing.first_seen.min(record.first_seen);
+                    if record.last_seen >= existing.last_seen {
+                        existing.last_seen = record.last_seen;
+                        existing.detail = record.detail.clone();
+                    }
+                })
+                .or_insert(record);
+        }
+    }
+    records.into_values().collect()
+}
+
+fn network(connector: Uuid, connector_type: &str, host: &str, destination: &str) -> Observation {
+    let mut o = crate::tests::usage_observation(ObservationKind::HttpMetadata);
+    o.installation_id = INSTALLATION;
+    o.connector.instance_id = connector;
+    o.connector.connector_type = connector_type.into();
+    o.actor.hostname = Some(host.into());
+    o.destination.host = Some(Hostname::parse(destination).unwrap());
+    o
+}
+
+fn software(
+    connector: Uuid,
+    device_key: &str,
+    host: &str,
+    signature: &str,
+    name: &str,
+) -> Observation {
+    let mut o = crate::tests::usage_observation(ObservationKind::SoftwareInventory);
+    o.installation_id = INSTALLATION;
+    o.connector.instance_id = connector;
+    o.connector.connector_type = "jamf_platform".into();
+    o.service = tally_core::ServiceObservation::default();
+    o.destination = tally_core::DestinationObservation::default();
+    o.actor = tally_core::ActorObservation {
+        hostname: Some(host.into()),
+        device_key: Some(device_key.into()),
+        ..Default::default()
+    };
+    o.software = Some(tally_core::SoftwareObservation {
+        key: format!("{signature}-key"),
+        source_id: format!("{signature}-source"),
+        name: name.into(),
+        version: Some("1.0".into()),
+        publisher: None,
+        bundle_id: None,
+        signature_id: signature.into(),
+        signature_version: "test".into(),
+        match_basis: "name".into(),
+        reported_at: None,
+    });
+    o
+}
+
+fn process(connector: Uuid, host: &str, name: &str) -> Observation {
+    let mut o = crate::tests::usage_observation(ObservationKind::ProcessStart);
+    o.installation_id = INSTALLATION;
+    o.connector.instance_id = connector;
+    o.connector.connector_type = "microsoft_defender".into();
+    o.service = tally_core::ServiceObservation::default();
+    o.destination = tally_core::DestinationObservation::default();
+    o.actor = tally_core::ActorObservation {
+        hostname: Some(host.into()),
+        device_key: Some(format!("{host}-defender")),
+        ..Default::default()
+    };
+    o.agent.key = Some(format!("{host}:{name}"));
+    o.agent.name = Some(name.into());
+    o.agent.kind = Some("agent".into());
+    o
+}
+
+fn saas(records: &Value, dataset: &str, scope: (&str, &str), connector: Uuid) -> Vec<Observation> {
+    let input = json!({"provider":"generic","tenant_id":"corp","observed_at":Utc::now(),"run_id":Uuid::now_v7(),"sequence":0,"previous_digest":null,"status":"complete","completed_traversals":[],"pages":[{"dataset":dataset,"scope_kind":scope.0,"scope_id":scope.1,"page_number":0,"previous_digest":null,"source_page_key":"a".repeat(64),"final_page":true,"status":"complete","examined":records.as_array().map_or(0, Vec::len),"records":records}]});
+    let config = VendorImportConfig {
+        installation_id: INSTALLATION,
+        connector_instance_id: connector,
+        implementation_version: "test".into(),
+        source_lineage_id: None,
+        received_at: Utc::now(),
+        checkpoint: Cursor("test".into()),
+        pseudonymization_key: PseudonymizationKey::new(&[7; 32]).unwrap(),
+    };
+    saas_inventory::import_json(
+        &serde_json::to_vec(&input).unwrap(),
+        tally_core::SaasInventoryProvider::Generic,
+        &config,
+    )
+    .unwrap()
+    .batch
+    .observations
+}
+
+#[test]
+fn two_sources_for_one_device_and_provider_are_one_row_with_both_sources() {
+    let zscaler = Uuid::from_u128(1);
+    let palo = Uuid::from_u128(2);
+    let rows = model::group(&estate(vec![
+        network(zscaler, "zscaler", "lap-042", "api.openai.com"),
+        network(palo, "palo_alto", "lap-042", "api.openai.com"),
+        // A second destination of the same provider stays in the same row.
+        network(zscaler, "zscaler", "lap-042", "chatgpt.com"),
+    ]));
+    let network: Vec<_> = rows
+        .iter()
+        .filter(|r| r.surface == Surface::Network)
+        .collect();
+    assert_eq!(network.len(), 1, "{rows:#?}");
+    let row = network[0];
+    assert_eq!(row.location.as_ref().unwrap().label, "lap-042");
+    let connectors: std::collections::BTreeSet<_> =
+        row.evidence.iter().map(|e| e.connector_id).collect();
+    assert_eq!(connectors.len(), 2);
+    assert_eq!(
+        row.ai_kind, "provider",
+        "named by the registry provider, not one hostname"
+    );
+    assert_eq!(row.related_ids.len(), 2, "both destinations remain visible");
+    assert!(row.location.as_ref().unwrap().hostname_keyed);
+}
+
+#[test]
+fn the_same_product_on_two_devices_stays_two_rows() {
+    let jamf = Uuid::from_u128(3);
+    let rows = model::group(&estate(vec![
+        software(jamf, "device-a", "MBP-017", "claude", "Claude"),
+        software(jamf, "device-b", "MBP-018", "claude", "Claude"),
+    ]));
+    let installed: Vec<_> = rows
+        .iter()
+        .filter(|r| r.surface == Surface::DeviceApp)
+        .collect();
+    assert_eq!(installed.len(), 2);
+    assert!(
+        installed
+            .iter()
+            .all(|r| r.state(0) == Some(EvidenceState::Installed))
+    );
+    let mut devices: Vec<_> = installed
+        .iter()
+        .map(|r| r.location.as_ref().unwrap().label.clone())
+        .collect();
+    devices.sort();
+    assert_eq!(devices, ["MBP-017", "MBP-018"]);
+    assert!(
+        installed
+            .iter()
+            .all(|r| !r.location.as_ref().unwrap().hostname_keyed)
+    );
+}
+
+#[test]
+fn process_and_install_fold_only_when_the_resolver_confirms_one_device() {
+    let rows = model::group(&estate(vec![
+        software(
+            Uuid::from_u128(3),
+            "device-a",
+            "lap-099",
+            "cursor",
+            "Cursor",
+        ),
+        process(Uuid::from_u128(4), "LAP-099", "Cursor"),
+        // Claude Code is not Claude Desktop; it never becomes a fold candidate.
+        process(Uuid::from_u128(4), "lap-099", "Claude Code"),
+        software(
+            Uuid::from_u128(3),
+            "device-a",
+            "lap-099",
+            "claude",
+            "Claude",
+        ),
+    ]));
+    assert_eq!(rows.len(), 4);
+    let pairs = model::fold_candidates(&rows);
+    assert_eq!(pairs.len(), 1);
+    let (a, b) = pairs[0];
+    assert_eq!(rows[a].product, rows[b].product);
+    // Unconfirmed: nothing folds.
+    assert_eq!(model::fold(rows.clone(), &[]).len(), 4);
+    let folded = model::fold(rows, &pairs);
+    assert_eq!(folded.len(), 3);
+    let cursor = folded
+        .iter()
+        .find(|r| r.product.as_deref() == Some("software:cursor"))
+        .unwrap();
+    assert_eq!(
+        cursor.ai_kind, "software",
+        "the inventory record stays primary"
+    );
+    assert_eq!(cursor.ai_ids.len(), 2);
+    let states: Vec<_> = cursor.evidence.iter().map(|e| e.state).collect();
+    assert!(
+        states.contains(&EvidenceState::Installed) && states.contains(&EvidenceState::ProcessStart)
+    );
+    assert_eq!(cursor.state(0), Some(EvidenceState::ProcessStart));
+}
+
+#[test]
+fn activity_outside_the_window_does_not_lead_but_inventory_remains() {
+    let mut old = process(Uuid::from_u128(4), "lap-099", "Cursor");
+    old.observed_at = Utc::now() - Duration::days(90);
+    let rows = model::group(&estate(vec![
+        software(
+            Uuid::from_u128(3),
+            "device-a",
+            "lap-099",
+            "cursor",
+            "Cursor",
+        ),
+        old,
+    ]));
+    let since = (Utc::now() - Duration::days(30)).timestamp_millis();
+    let process_row = rows.iter().find(|r| r.ai_kind == "agent").unwrap();
+    assert_eq!(
+        process_row.state(since),
+        None,
+        "old activity is out of scope"
+    );
+    assert_eq!(process_row.state(0), Some(EvidenceState::ProcessStart));
+    let installed = rows.iter().find(|r| r.ai_kind == "software").unwrap();
+    assert_eq!(installed.state(since), Some(EvidenceState::Installed));
+}
+
+#[test]
+fn dns_lookups_blocked_outcomes_and_source_addresses_stay_distinct() {
+    let dns = |network_key: Option<&str>| {
+        let mut o = network(
+            Uuid::from_u128(5),
+            "aws_route53_resolver_v1",
+            "ignored",
+            "api.openai.com",
+        );
+        o.kind = ObservationKind::DnsQuery;
+        o.actor = tally_core::ActorObservation {
+            source_ip: Some(IpAddress::parse("10.1.2.3").unwrap()),
+            ..Default::default()
+        };
+        o.network.network_key = network_key.map(str::to_owned);
+        o.service.ai_request = false;
+        o
+    };
+    let mut blocked = network(
+        Uuid::from_u128(1),
+        "zscaler",
+        "lap-042",
+        "api.anthropic.com",
+    );
+    blocked.service.vendor_application_id = Some("svc.anthropic.api".into());
+    blocked.service.ai_request = false;
+    blocked.outcome.action = Some("Blocked".into());
+    let rows = model::group(&estate(vec![dns(Some("vpc-a")), blocked]));
+    let anthropic = rows
+        .iter()
+        .find(|r| r.location.as_ref().is_some_and(|l| l.label == "lap-042"))
+        .unwrap();
+    assert_eq!(anthropic.state(0), Some(EvidenceState::NetworkContact));
+    assert_eq!(anthropic.evidence[0].outcome.as_deref(), Some("Blocked"));
+    let address = rows
+        .iter()
+        .find(|r| {
+            r.location
+                .as_ref()
+                .is_some_and(|l| l.kind == "source_address")
+        })
+        .expect("a scoped DNS source address is a labelled location");
+    assert!(!address.location.as_ref().unwrap().hostname_keyed);
+    assert_eq!(address.state(0), Some(EvidenceState::DnsLookup));
+    // Without a network scope there is no device at all; the lookup stays a lookup.
+    let rows = model::group(&estate(vec![dns(None)]));
+    assert_eq!(rows.len(), 1, "{rows:#?}");
+    assert!(rows[0].location.is_none());
+    assert_eq!(rows[0].surface, Surface::Network);
+    assert_eq!(rows[0].state(0), Some(EvidenceState::DnsLookup));
+}
+
+#[test]
+fn seats_attach_to_their_application_and_keep_the_subject_role() {
+    let connector = Uuid::from_u128(6);
+    let observations = saas(
+        &json!([
+            {"type":"seat_assignment","id":"seat-1","app":{"id":"copilot","name":"GitHub Copilot","domains":[]},"subject":{"kind":"user","id":"user-1","email":"dana@example.com"},"status":"assigned"},
+            {"type":"seat_assignment","id":"seat-2","app":{"id":"copilot","name":"GitHub Copilot","domains":[]},"subject":{"kind":"user","id":"user-2","email":"ravi@example.com"},"status":"assigned"}
+        ]),
+        "seats",
+        ("tenant", "tenant"),
+        connector,
+    );
+    let rows = model::group(&estate(observations));
+    assert_eq!(
+        rows.len(),
+        1,
+        "seats are associations, not separate AI items: {rows:#?}"
+    );
+    let row = &rows[0];
+    assert_eq!(row.name, "GitHub Copilot");
+    assert_eq!(row.state(0), Some(EvidenceState::SeatAssigned));
+    let mut subjects: Vec<_> = row
+        .reported_identities
+        .iter()
+        .map(|i| (i.label.as_str(), i.role.as_str()))
+        .collect();
+    subjects.sort_unstable();
+    assert_eq!(
+        subjects,
+        [
+            ("dana@example.com", "associated_user"),
+            ("ravi@example.com", "associated_user")
+        ]
+    );
+    assert!(row.matches("dana@"));
+}
+
+#[test]
+fn similarly_named_apps_in_different_teams_remain_separate() {
+    let connector = Uuid::from_u128(7);
+    let install = |team: &str| {
+        saas(
+            &json!([{"type":"application_installation","id":format!("install-{team}"),"app":{"id":"chatgpt","name":"ChatGPT"},"status":"installed","subject":{"kind":"group","id":team}}]),
+            "applications",
+            ("group", team),
+            connector,
+        )
+    };
+    let mut observations = install("team-1");
+    observations.extend(install("team-2"));
+    let rows = model::group(&estate(observations));
+    let apps: Vec<_> = rows
+        .iter()
+        .filter(|r| r.surface == Surface::SaasApp)
+        .collect();
+    assert_eq!(apps.len(), 2, "{rows:#?}");
+    assert!(
+        apps.iter()
+            .all(|r| r.state(0) == Some(EvidenceState::Installed))
+    );
+    assert_ne!(apps[0].location, apps[1].location);
+}
+
+#[test]
+fn row_keys_are_stable_across_rebuilds() {
+    let observations = vec![network(
+        Uuid::from_u128(1),
+        "zscaler",
+        "lap-042",
+        "api.openai.com",
+    )];
+    let a: Vec<_> = model::group(&estate(observations.clone()))
+        .into_iter()
+        .map(|r| r.key)
+        .collect();
+    let b: Vec<_> = model::group(&estate(observations))
+        .into_iter()
+        .map(|r| r.key)
+        .collect();
+    assert_eq!(a, b);
+}

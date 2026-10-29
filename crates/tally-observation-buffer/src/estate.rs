@@ -63,6 +63,14 @@ pub struct EstateDetail {
     pub software_device_key: Option<String>,
     #[serde(default)]
     pub software_source_scope: Option<String>,
+    /// Latest source-reported action/result, bounded. Absent for records projected before it existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<String>,
+    /// Source observation kind, so evidence without a reported origin keeps its meaning.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observation_kind: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ai_request: bool,
 }
 
 /// Deterministic identities never join people using an IP address. An Entra object ID is used
@@ -537,6 +545,16 @@ impl Projection<'_> {
             oauth: o.oauth.clone(),
             saas_inventory: o.saas_inventory.clone(),
             software_device_key: o.software.as_ref().and(o.actor.device_key.clone()),
+            observation_kind: serde_json::to_value(o.kind)
+                .ok()
+                .and_then(|kind| kind.as_str().map(str::to_owned)),
+            ai_request: o.service.ai_request,
+            outcome: o
+                .outcome
+                .action
+                .as_deref()
+                .or(o.outcome.result.as_deref())
+                .map(|value| value.chars().take(64).collect()),
             software_source_scope: o
                 .software
                 .as_ref()

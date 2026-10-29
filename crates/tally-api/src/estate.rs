@@ -321,19 +321,45 @@ pub(super) async fn inventory(
     let more = records.len() > limit as usize;
     records.truncate(limit as usize);
     let next_cursor = more.then(|| records.last().map(|r| r.id)).flatten();
+    let records = enrich_records(&state, records, true).await?;
+    Ok(Json(
+        serde_json::json!({ "records": records, "next_cursor": next_cursor, "coverage": {
+        "endpoint_devices_30d": endpoint_devices,
+        "scope": "Observed and configured AI only. Coverage depends on connected sources and their permissions.",
+        "limits": ["Network-only evidence cannot identify a local agent or stdio MCP server.", "Configured agents and MCP configuration files prove declared inventory, not execution.", "Identity comes from source metadata; Tally does not attribute users by IP alone.", "Devices include reported source addresses. An IP can be shared or belong to a proxy; it does not prove a unique device.", "Inventory survives AI log retention. Historical finding attribution does not prove request-level user/device co-occurrence."]
+    } }),
+    ))
+}
+
+/// Governance and lifecycle enrichment shared by the estate and AI inventory reads.
+/// # Errors
+/// Returns an error if registry, review or lifecycle state cannot be read.
+#[allow(clippy::too_many_lines)] // Enrich records under a single policy snapshot.
+pub(crate) async fn enrich_records(
+    state: &AppState,
+    records: Vec<tally_observation_buffer::estate::EstateRecord>,
+    lifecycle: bool,
+) -> Result<Vec<serde_json::Value>, ApiError> {
     let registry = state.registry.snapshot();
     let (providers, models) = tokio::join!(
         state.postgres.list_registry_providers(),
-        catalog_models(&state, &records),
+        catalog_models(state, &records),
     );
     let providers = providers.map_err(ApiError::dependency)?;
     let models = models?;
-    let review_rows = estate_reviews(&state, &records).await?;
-    let mcp_rules = crate::mcp::rules(&state).await?;
-    let software_contexts = software_inventory_contexts(&state, &records).await?;
-    let oauth_contexts = oauth_inventory_contexts(&state, &records).await?;
-    let saas_contexts = saas_inventory_contexts(&state, &records).await?;
-    let records = records
+    let review_rows = estate_reviews(state, &records).await?;
+    let mcp_rules = crate::mcp::rules(state).await?;
+    // Lifecycle contexts are per-record lookups; callers enrich only a bounded page with them.
+    let (software_contexts, oauth_contexts, saas_contexts) = if lifecycle {
+        (
+            software_inventory_contexts(state, &records).await?,
+            oauth_inventory_contexts(state, &records).await?,
+            saas_inventory_contexts(state, &records).await?,
+        )
+    } else {
+        Default::default()
+    };
+    records
         .into_iter()
         .map(|mut record| {
             let entry = record
@@ -436,14 +462,7 @@ pub(super) async fn inventory(
             value["mcp_decision"] = serde_json::json!(mcp_decision);
             Ok::<_, ApiError>(value)
         })
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(Json(
-        serde_json::json!({ "records": records, "next_cursor": next_cursor, "coverage": {
-        "endpoint_devices_30d": endpoint_devices,
-        "scope": "Observed and configured AI only. Coverage depends on connected sources and their permissions.",
-        "limits": ["Network-only evidence cannot identify a local agent or stdio MCP server.", "Configured agents and MCP configuration files prove declared inventory, not execution.", "Identity comes from source metadata; Tally does not attribute users by IP alone.", "Devices include reported source addresses. An IP can be shared or belong to a proxy; it does not prove a unique device.", "Inventory survives AI log retention. Historical finding attribution does not prove request-level user/device co-occurrence."]
-    } }),
-    ))
+        .collect::<Result<Vec<_>, _>>()
 }
 
 async fn software_inventory_contexts(
