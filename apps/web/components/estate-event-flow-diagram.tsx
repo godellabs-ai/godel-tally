@@ -4,6 +4,7 @@ import React, { useMemo, useState, useRef, useEffect, useLayoutEffect } from "re
 import { Server, User, Bot, Database, ShieldCheck, ShieldAlert, ShieldX, FolderCheck, Clock3, Search, CircleHelp } from "lucide-react";
 import { flowPathHasColumn, type EstateFlowPath as FlowPath, type EstateFlowCount as NamedCount } from "../lib/estate-event-flow";
 import { cn } from "@/lib/utils";
+import { compareFlowNodes } from "../lib/flow-node-order";
 
 import { authorizationStatusDisplayName, sourceDisplayName, verdictDisplayName, hasReportedDecision } from "../lib/estate-flow-labels";
 export { authorizationStatusDisplayName, sourceDisplayName, verdictDisplayName } from "../lib/estate-flow-labels";
@@ -51,6 +52,8 @@ export interface EventFlowDiagramProps {
   expandPaths?: boolean;
   className?: string;
   formatAgent?: (name: string) => string;
+  /** Prefer nodes on these paths without selecting them or changing counts/filtering. */
+  prioritizePath?: (path: FlowPath) => boolean;
   logoForNode?: (category: string, name: string) => string | null;
   sourceIcon?: (name: string) => React.ComponentType<{ className?: string; strokeWidth?: number }> | undefined;
 }
@@ -198,6 +201,7 @@ export function EventFlowDiagram({
   className,
   expandPaths = false,
   formatAgent = identityLabel,
+  prioritizePath,
   logoForNode,
   sourceIcon,
 }: EventFlowDiagramProps) {
@@ -361,19 +365,15 @@ export function EventFlowDiagram({
       }
     }
 
+    const preferredPaths = new Set(flowPaths.flatMap((path, index) => prioritizePath?.(path) ? [index] : []));
     const columns = colNodes.map(m =>
-      Array.from(m.values()).sort((a, b) => {
-        const aBottom = BOTTOM_NODE_NAMES.has(a.name);
-        const bBottom = BOTTOM_NODE_NAMES.has(b.name);
-        if (aBottom !== bBottom) return aBottom ? 1 : -1;
-        return b.value - a.value;
-      })
+      Array.from(m.values()).sort((a, b) => compareFlowNodes(a, b, preferredPaths, node => BOTTOM_NODE_NAMES.has(node.name)))
     );
     const links = Array.from(linksMap.values());
     const maxLinkValue = Math.max(1, ...links.map(l => l.value));
 
     return { columns, links, maxLinkValue };
-  }, [paths, verdictCounts, formatAgent, columnHeaders]);
+  }, [paths, verdictCounts, formatAgent, columnHeaders, prioritizePath]);
 
   const nodesById = useMemo(() => {
     const map = new Map<string, DiagramNode>();
