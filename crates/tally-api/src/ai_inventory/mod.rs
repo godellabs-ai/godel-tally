@@ -847,10 +847,16 @@ async fn resolve_identity(
     evidence.sort_by_key(|e| std::cmp::Reverse(e.last_seen));
     let mut seen = Vec::new();
     for item in evidence {
-        if !seen
-            .iter()
-            .any(|(id, _): &(Uuid, &model::Evidence)| *id == item.observation_id)
-        {
+        // A grant or seat names its subject on the record itself (`reported_identities`); the
+        // resolver adds only what the source holds about the app, so the newest one per source
+        // is enough. Resolving every grant would repeat that work per person.
+        let subject_listed = matches!(
+            item.state,
+            EvidenceState::AccessGranted | EvidenceState::SeatAssigned
+        ) && seen.iter().any(|(_, other): &(Uuid, &model::Evidence)| {
+            other.state == item.state && other.connector_id == item.connector_id
+        });
+        if !subject_listed && !seen.iter().any(|(id, _)| *id == item.observation_id) {
             seen.push((item.observation_id, item));
         }
     }
