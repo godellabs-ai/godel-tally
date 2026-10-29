@@ -102,7 +102,7 @@ export function InventoryDrawer({ itemKey, detail, preview, loading, error, onCl
           {item.identity.device ? <p className="text-xs text-muted-foreground">Device resolution: {eventLabel(item.identity.device.status)}. {item.identity.device.reason}</p> : null}
           {item.identity.truncated ? <p className="text-xs text-muted-foreground">Only the newest supporting observations were resolved; more evidence exists.</p> : null}
           {item.identity.expired_evidence ? <p className="text-xs text-muted-foreground">{item.identity.expired_evidence} supporting observation(s) passed event retention; their identity context is unavailable.</p> : null}
-          <p className="text-xs text-muted-foreground">An owner, grant subject or seat assignee is an association, not proof that the person used this AI. Tally never infers a request actor.</p>
+          <p className="text-xs text-muted-foreground">An owner, a user who consented or a seat assignee is an association, not proof that the person used this AI. Tally never infers a request actor.</p>
         </Section>
         <Section title="Timeline">
           <dl className="grid gap-2 sm:grid-cols-[180px_1fr]">

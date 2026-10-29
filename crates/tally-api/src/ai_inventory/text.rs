@@ -210,7 +210,7 @@ pub fn evidence_sentence(
 pub fn role_label(role: &str, state: Option<EvidenceState>) -> String {
     match (role, state) {
         ("associated_user", Some(EvidenceState::AccessGranted)) | ("grant_subject", _) => {
-            "grant subject".into()
+            "user who consented".into()
         }
         ("associated_user", Some(EvidenceState::SeatAssigned)) | ("seat_assignee", _) => {
             "seat assignee".into()
@@ -508,7 +508,7 @@ mod tests {
                 false
             )
             .detail,
-            "Grant subject, not a proven user"
+            "User who consented, not a proven user"
         );
         assert_eq!(
             role_label("associated_user", Some(EvidenceState::SeatAssigned)),
@@ -619,6 +619,7 @@ mod tests {
     #[test]
     fn many_grants_read_as_consent_not_use() {
         assert_eq!(plural("grant subject"), "grant subjects");
+        assert_eq!(plural("user who consented"), "users who consented");
         assert_eq!(
             plural("user reported with this evidence"),
             "users reported with this evidence"
@@ -667,7 +668,7 @@ mod tests {
             Some(EvidenceState::Configured),
             false,
         );
-        assert_eq!(summary.label, "3 grant subjects");
+        assert_eq!(summary.label, "3 users who consented");
         assert!(summary.detail.contains("not proof of use"));
     }
 }

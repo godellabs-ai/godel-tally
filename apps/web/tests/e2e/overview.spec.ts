@@ -18,7 +18,7 @@ async function setup(page: Page, options: Options = {}) {
     }
     if (url.pathname.endsWith("/identities")) {
       const q = (url.searchParams.get("q") ?? "").toLowerCase();
-      const all = Array.from({ length: 120 }, (_, n) => ({ label: `person${String(n).padStart(3, "0")}@example.test`, role: "grant_subject", role_label: "grant subject", evidence: "Access granted" })).filter(i => i.label.includes(q));
+      const all = Array.from({ length: 120 }, (_, n) => ({ label: `person${String(n).padStart(3, "0")}@example.test`, role: "grant_subject", role_label: "user who consented", evidence: "Access granted" })).filter(i => i.label.includes(q));
       const offset = Number(url.searchParams.get("offset") ?? 0), limit = Number(url.searchParams.get("limit") ?? 50);
       return route.fulfill({ json: { total: all.length, items: all.slice(offset, offset + limit), next_offset: offset + limit < all.length ? offset + limit : null } });
     }
@@ -75,7 +75,7 @@ test("the drawer explains the evidence chain, identity basis, timeline and missi
   await expect(drawer.getByRole("heading", { name: "Claude" })).toBeVisible();
   await expect(drawer).toContainText("Jamf reports installed on MBP-017");
   await expect(drawer).toContainText("Bob is associated with MBP-017 as its assigned device owner according to Intune.");
-  await expect(drawer).toContainText("An owner, grant subject or seat assignee is an association, not proof that the person used this AI.");
+  await expect(drawer).toContainText("An owner, a user who consented or a seat assignee is an association, not proof that the person used this AI.");
   await expect(drawer).toContainText("First observed is the earliest retained evidence, not the creation time.");
   await drawer.getByText("Created or provisioned by").click();
   await expect(drawer).toContainText("Not reported by any connected source.");
@@ -225,8 +225,8 @@ test("an unrecognized server response is an error, not an empty estate", async (
 test("an app with many consent grants explains itself and pages its people instead of listing every record", async ({ page }) => {
   const items = inventoryItems();
   const gemini = items.find(item => item.key === "gemini-workspace")!;
-  gemini.identity = { ...gemini.identity, summary: { kind: "multiple", label: "120 grant subjects", detail: "Each consented to this app; consent is not proof of use" }, total: 120, roles: [{ role: "grant_subject", role_label: "grant subjects", count: 120 }],
-    associations: [{ label: "person000@example.test", role: "grant_subject", role_label: "grant subject", status: "observed", source: "Workspace OAuth", basis: "Reported as the grant subject.", valid_until: null, observation_id: null }] };
+  gemini.identity = { ...gemini.identity, summary: { kind: "multiple", label: "120 users who consented", detail: "Each consented to this app; consent is not proof of use" }, total: 120, roles: [{ role: "grant_subject", role_label: "users who consented", count: 120 }],
+    associations: [{ label: "person000@example.test", role: "grant_subject", role_label: "user who consented", status: "observed", source: "Workspace OAuth", basis: "Reported as the grant subject.", valid_until: null, observation_id: null }] };
   await setup(page, { items });
   await page.route("**/api/v1/tally/ai-inventory/gemini-workspace?**", async route => {
     const detail = inventoryDetail("gemini-workspace", items)!;
@@ -242,7 +242,7 @@ test("an app with many consent grants explains itself and pages its people inste
   await expect(drawer).toContainText("Consent shows who connected the app, not who uses it");
   await expect(drawer).toContainText("Evidence chain (1 kind · 121 records)");
   await expect(drawer).toContainText("120 records");
-  await expect(drawer).toContainText("120 grant subjects");
+  await expect(drawer).toContainText("120 users who consented");
   const people = drawer.getByRole("list", { name: "Associated identities" });
   await expect(people.getByRole("listitem")).toHaveCount(50);
   await drawer.getByRole("button", { name: /^Show 50 more/ }).click();

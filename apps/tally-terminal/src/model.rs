@@ -602,7 +602,8 @@ pub(crate) fn item_lines(detail: &Value) -> Vec<(Tone, String)> {
     }
     out.push((
         Tone::Muted,
-        "An owner, grant subject or seat assignee is an association, not proof of use.".into(),
+        "An owner, a user who consented or a seat assignee is an association, not proof of use."
+            .into(),
     ));
     out.push((Tone::Text, String::new()));
     out.push((Tone::Heading, "Timeline".into()));
