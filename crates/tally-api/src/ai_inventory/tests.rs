@@ -538,3 +538,18 @@ fn authorization_queue_holds_only_undecided_decidable_items() {
         assert_eq!(status(neutral), ReviewStatus::NotApplicable);
     }
 }
+
+#[test]
+fn inventory_collection_steps_are_not_reported_as_actions() {
+    let row = |state: EvidenceState, outcome: &str| {
+        let mut record =
+            estate(vec![process(Uuid::from_u128(1), "lap-1", "Claude Code")]).remove(0);
+        record.detail.outcome = Some(outcome.into());
+        super::model::evidence_for_test(&record, state).outcome
+    };
+    assert_eq!(row(EvidenceState::Configured, "resource_enumerated"), None);
+    assert_eq!(
+        row(EvidenceState::NetworkContact, "Blocked").as_deref(),
+        Some("Blocked")
+    );
+}

@@ -339,6 +339,11 @@ fn state_for(relationship: &str, ai: &EstateRecord) -> EvidenceState {
     }
 }
 
+#[cfg(test)]
+pub(super) fn evidence_for_test(record: &EstateRecord, state: EvidenceState) -> Evidence {
+    evidence(record, state, None)
+}
+
 fn evidence(record: &EstateRecord, state: EvidenceState, related_id: Option<Uuid>) -> Evidence {
     let detail = &record.detail;
     Evidence {
@@ -354,9 +359,16 @@ fn evidence(record: &EstateRecord, state: EvidenceState, related_id: Option<Uuid
         observation_id: detail.observation_id,
         first_seen: record.first_seen,
         last_seen: record.last_seen,
-        outcome: detail.outcome.clone().or_else(|| {
-            (mcp_evidence(record).as_deref() == Some("tool_denied")).then(|| "Denied".to_owned())
-        }),
+        // An action (allowed, blocked, denied) belongs to activity; inventory sources report
+        // collection steps such as `resource_enumerated` there, which are not actions.
+        outcome: detail
+            .outcome
+            .clone()
+            .or_else(|| {
+                (mcp_evidence(record).as_deref() == Some("tool_denied"))
+                    .then(|| "Denied".to_owned())
+            })
+            .filter(|_| state.is_activity()),
         mcp: mcp_evidence(record),
         related_id,
     }
