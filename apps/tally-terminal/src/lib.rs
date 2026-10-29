@@ -83,6 +83,15 @@ enum Command {
         before: Option<Uuid>,
     },
     Events(EventArgs),
+    /// Backend-grouped AI inventory: one row per AI item and location, exact totals.
+    AiInventory(AiInventoryArgs),
+    /// Investigation context for one AI inventory row (evidence, identities, timeline).
+    AiItem {
+        key: String,
+        #[arg(long, default_value_t=30, value_parser=clap::value_parser!(u16).range(1..=365))]
+        window_days: u16,
+    },
+    /// Raw estate projection records (nodes and edges), as used by embedding hosts.
     Inventory {
         #[arg(long, default_value_t=100, value_parser=clap::value_parser!(u16).range(1..=2000))]
         limit: u16,
@@ -174,6 +183,49 @@ struct EventArgs {
     /// Reuse the response cutoff when fetching another page.
     #[arg(long)]
     snapshot: Option<i64>,
+}
+
+#[derive(Debug, Args)]
+struct AiInventoryArgs {
+    /// Search AI, location, provider, source name or reported identity.
+    #[arg(long)]
+    query: Option<String>,
+    /// Comma-separated surfaces, e.g. `device_app,network`.
+    #[arg(long)]
+    surface: Option<String>,
+    /// Comma-separated evidence states, e.g. `installed,request_observed`.
+    #[arg(long)]
+    evidence: Option<String>,
+    #[arg(long, value_parser=["sanctioned","unsanctioned","unreviewed","flagged"])]
+    review: Option<String>,
+    #[arg(long, default_value_t=30, value_parser=clap::value_parser!(u16).range(1..=365))]
+    window_days: u16,
+    #[arg(long, default_value_t=50, value_parser=clap::value_parser!(u16).range(1..=100))]
+    limit: u16,
+    /// `next_cursor` from a previous response.
+    #[arg(long)]
+    cursor: Option<String>,
+}
+
+impl AiInventoryArgs {
+    fn query(&self) -> Vec<(String, String)> {
+        let mut fields = vec![
+            ("window_days".into(), self.window_days.to_string()),
+            ("limit".into(), self.limit.to_string()),
+        ];
+        for (key, value) in [
+            ("q", &self.query),
+            ("surface", &self.surface),
+            ("evidence", &self.evidence),
+            ("review", &self.review),
+            ("cursor", &self.cursor),
+        ] {
+            if let Some(value) = value {
+                fields.push((key.into(), value.clone()));
+            }
+        }
+        fields
+    }
 }
 
 impl EventArgs {
@@ -334,6 +386,21 @@ where
             .await?
         }
         Command::Events(args) => api.get("/api/v1/tally/event-stream", &args.query()).await?,
+        Command::AiInventory(args) => api.get("/api/v1/tally/ai-inventory", &args.query()).await?,
+        Command::AiItem { key, window_days } => {
+            ensure!(
+                !key.is_empty()
+                    && key
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'),
+                "An inventory key contains only letters, digits, '-' or '_'"
+            );
+            api.get(
+                &format!("/api/v1/tally/ai-inventory/{key}"),
+                &[("window_days".into(), window_days.to_string())],
+            )
+            .await?
+        }
         Command::Inventory { limit, after } => {
             let mut query = vec![("limit".into(), limit.to_string())];
             if let Some(after) = after {

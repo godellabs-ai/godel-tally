@@ -1505,6 +1505,7 @@ async fn registry_sanction(
         )
         .await
         .map_err(ApiError::from_store)?;
+    ai_inventory::invalidate().await;
     Ok(Json(RegistrySanctionResponse { affected }))
 }
 

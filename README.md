@@ -25,7 +25,7 @@ what is sanctioned, what needs review, and which source supplied the evidence.
 
 *The built-in evaluation workspace. Real product names and realistic enterprise activity, generated for evaluation. No vendor connections are required.*
 
-The standalone overview now uses an expandable [agent estate map](docs/agent-estate-map.md), with source evidence and device correlation alongside the findings table.
+The standalone overview is a backend-grouped [AI inventory](docs/ai-inventory.md): which AI is present or observed, where, on what evidence, and which identities sources associate with it, with an investigation drawer, a top-down map and the raw event stream one click away.
 
 The [Rust TUI and JSON CLI](docs/terminal.md) operate the same inventory, evidence,
 connector jobs and governance APIs: `tallyd cli login`, then `tallyd tui`.

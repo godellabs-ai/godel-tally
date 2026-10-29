@@ -71,6 +71,7 @@ pub fn lifecycle_label(lifecycle: &str) -> &'static str {
         "no_longer_reported" => "No longer reported",
         "identification_changed" => "Identification changed",
         "incomplete" => "Incomplete coverage",
+        "not_applicable" => "Activity evidence only",
         _ => "Inventory state unknown",
     }
 }

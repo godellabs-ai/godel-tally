@@ -2,9 +2,9 @@ use serde_json::{Value, json};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Tab {
-    Overview,
-    Connectors,
+    Dashboard,
     Inventory,
+    Connectors,
     Events,
     Findings,
     Providers,
@@ -12,21 +12,21 @@ pub(crate) enum Tab {
     Mcp,
 }
 impl Tab {
-    pub const ALL: [Self; 8] = [
-        Self::Overview,
-        Self::Connectors,
-        Self::Inventory,
-        Self::Events,
-        Self::Findings,
-        Self::Providers,
-        Self::Models,
-        Self::Mcp,
+    /// Top-level sections shown in the header; Providers, Models and MCP share Registry.
+    pub const SECTIONS: [(&'static str, Self); 6] = [
+        ("Dashboard", Self::Dashboard),
+        ("AI inventory", Self::Inventory),
+        ("Sources", Self::Connectors),
+        ("Events", Self::Events),
+        ("Findings", Self::Findings),
+        ("Registry", Self::Providers),
     ];
+    pub const REGISTRY: [Self; 3] = [Self::Providers, Self::Models, Self::Mcp];
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Overview => "Overview",
-            Self::Connectors => "Connectors",
-            Self::Inventory => "Inventory",
+            Self::Dashboard => "Dashboard",
+            Self::Inventory => "AI inventory",
+            Self::Connectors => "Sources",
             Self::Events => "Events",
             Self::Findings => "Findings",
             Self::Providers => "Providers",
@@ -34,11 +34,21 @@ impl Tab {
             Self::Mcp => "MCP",
         }
     }
+    pub const fn section(self) -> usize {
+        match self {
+            Self::Dashboard => 0,
+            Self::Inventory => 1,
+            Self::Connectors => 2,
+            Self::Events => 3,
+            Self::Findings => 4,
+            Self::Providers | Self::Models | Self::Mcp => 5,
+        }
+    }
     pub const fn path(self) -> &'static str {
         match self {
-            Self::Overview => "/api/v1/tally/overview",
+            Self::Dashboard => "/api/v1/tally/overview",
+            Self::Inventory => "/api/v1/tally/ai-inventory",
             Self::Connectors => "/api/v1/tally/connectors",
-            Self::Inventory => "/api/v1/tally/estate",
             Self::Events => "/api/v1/tally/event-stream",
             Self::Findings => "/api/v1/tally/findings",
             Self::Providers => "/api/v1/tally/registry/providers",
@@ -55,6 +65,8 @@ pub(crate) struct Row {
     pub kind: String,
     pub state: String,
     pub seen: String,
+    /// Associated identity summary; used by AI inventory rows only.
+    pub identity: String,
     pub detail: Value,
 }
 fn text(value: &Value, path: &str) -> String {
@@ -90,6 +102,7 @@ pub(crate) fn rows(tab: Tab, value: &Value, history: bool) -> Vec<Row> {
             kind: "Gate MCP tool".into(),
             state: text(&v, "/status"),
             seen: "—".into(),
+            identity: String::new(),
             detail: json!({"host_governance":"gate", "server_key":v["server_key"], "tool_name":v["tool_name"], "tool":v}),
         }).collect();
     }
@@ -106,27 +119,15 @@ pub(crate) fn rows(tab: Tab, value: &Value, history: bool) -> Vec<Row> {
                 ),
                 state: text(&v, "/status"),
                 seen: text(&v, "/completed_at"),
+                identity: String::new(),
                 detail: v,
             })
             .collect();
     }
     match tab {
-        Tab::Overview => value
-            .as_object()
-            .into_iter()
-            .flatten()
-            .map(|(key, v)| Row {
-                key: key.clone(),
-                title: key.replace('_', " "),
-                kind: "summary".into(),
-                state: if v.is_null() {
-                    "—".into()
-                } else {
-                    v.to_string()
-                },
-                seen: String::new(),
-                detail: json!({key:v}),
-            })
+        Tab::Dashboard => list(&value["inventory"], "items")
+            .iter()
+            .map(inventory_row)
             .collect(),
         Tab::Connectors => list(value, "items")
             .into_iter()
@@ -158,29 +159,20 @@ pub(crate) fn rows(tab: Tab, value: &Value, history: bool) -> Vec<Row> {
                         .filter(|s| !s.is_empty())
                         .unwrap_or(v["display_name"].as_str().unwrap_or("Connector"))
                         .into(),
-                    kind: text(&v, "/connector_type"),
+                    kind: coverage_summary(&detail, false)
+                        .unwrap_or_else(|| text(&v, "/connector_type").replace('_', " ")),
                     state: if job.as_ref().is_some_and(|j| j["status"] == "paused") {
                         "paused".into()
                     } else {
                         text(&v, "/health")
                     },
-                    seen: text(&v, "/last_success_at"),
+                    seen: ago(&v["last_success_at"], chrono::Utc::now().timestamp_millis()),
+                    identity: String::new(),
                     detail,
                 }
             })
             .collect(),
-        Tab::Inventory => list(value, "records")
-            .into_iter()
-            .filter(|v| v["record_type"] == "node")
-            .map(|v| Row {
-                key: text(&v, "/id"),
-                title: text(&v, "/detail/name"),
-                kind: text(&v, "/detail/kind"),
-                state: text(&v, "/detail/state"),
-                seen: text(&v, "/last_seen"),
-                detail: v,
-            })
-            .collect(),
+        Tab::Inventory => list(value, "items").iter().map(inventory_row).collect(),
         Tab::Events => list(value, "items")
             .into_iter()
             .map(|v| {
@@ -230,7 +222,8 @@ pub(crate) fn rows(tab: Tab, value: &Value, history: bool) -> Vec<Row> {
                         .and_then(Value::as_str)
                         .unwrap_or("reported")
                         .into(),
-                    seen: text(&v, "/observed_at"),
+                    seen: when(&v["observed_at"]),
+                    identity: String::new(),
                     detail,
                 }
             })
@@ -243,7 +236,8 @@ pub(crate) fn rows(tab: Tab, value: &Value, history: bool) -> Vec<Row> {
                 title: text(&v, "/provider/name"),
                 kind: text(&v, "/evidence_kind"),
                 state: text(&v, "/status"),
-                seen: text(&v, "/last_used_at"),
+                seen: when(&v["last_used_at"]),
+                identity: String::new(),
                 detail: v,
             })
             .collect(),
@@ -270,7 +264,8 @@ pub(crate) fn rows(tab: Tab, value: &Value, history: bool) -> Vec<Row> {
                     },
                 ),
                 state: decision(&v["sanctioned"]),
-                seen: text(v, "/last_used_at"),
+                seen: when(&v["last_used_at"]),
+                identity: String::new(),
                 detail: v.clone(),
             })
             .collect(),
@@ -285,6 +280,7 @@ pub(crate) fn rows(tab: Tab, value: &Value, history: bool) -> Vec<Row> {
                     kind: "MCP server".into(),
                     state: decision(&server["decision"]["sanctioned"]),
                     seen: text(&server, "/last_seen"),
+                    identity: String::new(),
                     detail: server.clone(),
                 }];
                 for tool in list(&server, "tools") {
@@ -295,6 +291,7 @@ pub(crate) fn rows(tab: Tab, value: &Value, history: bool) -> Vec<Row> {
                         kind: "MCP tool".into(),
                         state: decision(&tool["decision"]["sanctioned"]),
                         seen: text(&tool, "/last_seen"),
+                        identity: String::new(),
                         detail: json!({"server_key":key,"tool_name":tool_name,"tool":tool}),
                     });
                 }
@@ -302,6 +299,383 @@ pub(crate) fn rows(tab: Tab, value: &Value, history: bool) -> Vec<Row> {
             })
             .collect(),
     }
+}
+
+/// A short, sortable time: "2026-10-29 07:00 UTC". Accepts epoch milliseconds or RFC 3339.
+pub(crate) fn when(value: &Value) -> String {
+    let time = value
+        .as_i64()
+        .and_then(chrono::DateTime::from_timestamp_millis)
+        .or_else(|| {
+            value
+                .as_str()
+                .and_then(|v| chrono::DateTime::parse_from_rfc3339(v).ok())
+                .map(|v| v.to_utc())
+        });
+    time.map_or_else(
+        || "—".into(),
+        |t| t.format("%Y-%m-%d %H:%M UTC").to_string(),
+    )
+}
+
+/// "Bob · Assigned device owner": the name with the relationship that qualifies it.
+fn identity_cell(item: &Value) -> String {
+    let label = text(item, "/identity/summary/label");
+    let kind = item["identity"]["summary"]["kind"]
+        .as_str()
+        .unwrap_or("unknown");
+    let role = item["identity"]["summary"]["detail"]
+        .as_str()
+        .and_then(|d| d.split([',', '·', ';']).next())
+        .map(str::trim)
+        .filter(|r| !r.is_empty());
+    match (kind, role) {
+        ("single" | "multiple", Some(role)) => format!("{label} · {role}"),
+        _ => label,
+    }
+}
+
+/// One AI inventory row: AI, where, strongest evidence (with lifecycle) and identity summary.
+pub(crate) fn inventory_row(item: &Value) -> Row {
+    let lifecycle = item["lifecycle"]["value"].as_str().unwrap_or("unknown");
+    let state = text(item, "/state/label");
+    Row {
+        key: text(item, "/key"),
+        title: text(item, "/name"),
+        kind: format!(
+            "{} · {}",
+            text(item, "/surface/label"),
+            item.pointer("/location/display")
+                .and_then(Value::as_str)
+                .unwrap_or("location not reported")
+        ),
+        state: if matches!(lifecycle, "current" | "unknown" | "not_applicable") {
+            state
+        } else {
+            format!("{state} · {}", text(item, "/lifecycle/label"))
+        },
+        seen: ago(
+            &item["last_activity"],
+            chrono::Utc::now().timestamp_millis(),
+        ),
+        identity: identity_cell(item),
+        detail: item.clone(),
+    }
+}
+
+/// Collection coverage problems for one source, or None when its datasets are complete.
+/// `unsupported` (a dataset the source cannot provide) is a limitation, not a failure, and is
+/// listed only when `limitations` is set.
+pub(crate) fn coverage_summary(detail: &Value, limitations: bool) -> Option<String> {
+    let mut problems = Vec::new();
+    for (field, label) in [
+        ("software_coverage", "software"),
+        ("oauth_coverage", "applications"),
+        ("saas_inventory_coverage", "SaaS inventory"),
+    ] {
+        for coverage in list(detail, field) {
+            let issues: Vec<String> = [
+                ("access_denied", "denied"),
+                ("incomplete", "incomplete"),
+                ("not_collected", "not collected"),
+                ("stale", "stale"),
+                ("unsupported", "unsupported"),
+            ]
+            .iter()
+            .filter(|(key, _)| limitations || *key != "unsupported")
+            .filter_map(|(key, name)| {
+                coverage[*key]
+                    .as_u64()
+                    .filter(|n| *n > 0)
+                    .map(|n| format!("{n} {name}"))
+            })
+            .collect();
+            if !issues.is_empty() {
+                let dataset = coverage["dataset"]
+                    .as_str()
+                    .map(|d| format!(" ({})", d.replace('_', " ")))
+                    .unwrap_or_default();
+                problems.push(format!("{label}{dataset}: {}", issues.join(", ")));
+            }
+        }
+    }
+    problems.dedup();
+    (!problems.is_empty()).then(|| problems.join(" · "))
+}
+
+/// "9h ago" style age for tables; detail views show absolute times.
+pub(crate) fn ago(value: &Value, now: i64) -> String {
+    let Some(time) = value.as_i64().or_else(|| {
+        value
+            .as_str()
+            .and_then(|v| chrono::DateTime::parse_from_rfc3339(v).ok())
+            .map(|v| v.timestamp_millis())
+    }) else {
+        return "—".into();
+    };
+    let minutes = (now - time).max(0) / 60_000;
+    match minutes {
+        0 => "just now".into(),
+        1..=59 => format!("{minutes}m ago"),
+        60..=1439 => format!("{}h ago", minutes / 60),
+        _ => format!("{}d ago", minutes / 1440),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Tone {
+    Heading,
+    Text,
+    Muted,
+    Warn,
+}
+
+/// The drawer's progressive sections as terminal lines; raw JSON stays one key away.
+#[allow(clippy::too_many_lines)] // One linear rendering of the investigation sections.
+pub(crate) fn item_lines(detail: &Value) -> Vec<(Tone, String)> {
+    let item = &detail["item"];
+    let mut out = vec![
+        (Tone::Heading, text(item, "/name")),
+        (
+            Tone::Muted,
+            format!(
+                "{} · {}",
+                text(item, "/surface/label"),
+                item.pointer("/location/display")
+                    .and_then(Value::as_str)
+                    .unwrap_or("Location not reported")
+            ),
+        ),
+        (Tone::Text, String::new()),
+        (
+            Tone::Text,
+            format!("Evidence   {}", text(item, "/state/summary")),
+        ),
+        (
+            Tone::Text,
+            format!("Inventory  {}", text(item, "/lifecycle/label")),
+        ),
+        (
+            Tone::Text,
+            format!(
+                "Identity   {} — {}",
+                text(item, "/identity/summary/label"),
+                text(item, "/identity/summary/detail")
+            ),
+        ),
+        (
+            Tone::Text,
+            format!(
+                "Review     {}{}",
+                decision(&item["review"]["sanctioned"])
+                    .replace("authorization queue", "not reviewed"),
+                if item["review"]["flagged"] == true {
+                    " · flagged"
+                } else {
+                    ""
+                }
+            ),
+        ),
+    ];
+    if item["lifecycle"]["value"] != "not_applicable" {
+        out.insert(
+            4,
+            (
+                Tone::Text,
+                format!("Inventory  {}", text(item, "/lifecycle/label")),
+            ),
+        );
+    }
+    if item["location"]["hostname_keyed"] == true {
+        out.push((
+            Tone::Muted,
+            "           Device matched by the hostname the source reported.".into(),
+        ));
+    }
+    let evidence = list(detail, "evidence");
+    out.push((Tone::Text, String::new()));
+    out.push((
+        Tone::Heading,
+        format!("Evidence chain ({})", evidence.len()),
+    ));
+    for (index, e) in evidence.iter().enumerate() {
+        out.push((
+            if e["in_scope"] == false {
+                Tone::Muted
+            } else {
+                Tone::Text
+            },
+            format!(
+                "{:>2}. [{}] {}",
+                index + 1,
+                text(e, "/state/label"),
+                text(e, "/sentence")
+            ),
+        ));
+        out.push((
+            Tone::Muted,
+            format!(
+                "    First {} · last {}{}{}",
+                when(&e["first_seen"]),
+                when(&e["last_seen"]),
+                e.pointer("/related/name")
+                    .and_then(Value::as_str)
+                    .map(|name| format!(" · {name}"))
+                    .unwrap_or_default(),
+                if e["in_scope"] == false {
+                    " · outside the activity window"
+                } else {
+                    ""
+                }
+            ),
+        ));
+    }
+    let associations = list(&item["identity"], "associations");
+    out.push((Tone::Text, String::new()));
+    out.push((Tone::Heading, "Associated identities".into()));
+    if associations.is_empty() {
+        out.push((
+            Tone::Muted,
+            "No source reports an associated person or service identity.".into(),
+        ));
+    }
+    for a in &associations {
+        let status = a["status"].as_str().unwrap_or("observed");
+        out.push((
+            if status == "ambiguous" {
+                Tone::Warn
+            } else {
+                Tone::Text
+            },
+            format!(
+                "• {} · {}{}",
+                a["label"].as_str().unwrap_or("Identity not reported"),
+                text(a, "/role_label"),
+                if status == "observed" {
+                    String::new()
+                } else {
+                    format!(" ({status})")
+                }
+            ),
+        ));
+        out.push((Tone::Muted, format!("  {}", text(a, "/basis"))));
+    }
+    if item["identity"]["truncated"] == true {
+        out.push((
+            Tone::Muted,
+            "Only the newest supporting observations were resolved.".into(),
+        ));
+    }
+    out.push((
+        Tone::Muted,
+        "An owner, grant subject or seat assignee is an association, not proof of use.".into(),
+    ));
+    out.push((Tone::Text, String::new()));
+    out.push((Tone::Heading, "Timeline".into()));
+    out.push((
+        Tone::Text,
+        format!(
+            "First observed  {}",
+            when(&detail["timeline"]["first_observed"])
+        ),
+    ));
+    out.push((
+        Tone::Text,
+        format!(
+            "Last observed   {}",
+            when(&detail["timeline"]["last_observed"])
+        ),
+    ));
+    for note in list(&detail["timeline"], "notes") {
+        out.push((
+            Tone::Muted,
+            format!("  {}", note.as_str().unwrap_or_default()),
+        ));
+    }
+    out.push((
+        Tone::Text,
+        format!(
+            "Created by      {}",
+            if detail["creator"]["reported"] == true {
+                list(&detail["creator"], "associations")
+                    .iter()
+                    .filter_map(|a| a["label"].as_str().map(str::to_owned))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            } else {
+                "Not reported".into()
+            }
+        ),
+    ));
+    let related = list(detail, "related_items");
+    if !related.is_empty() {
+        out.push((Tone::Text, String::new()));
+        out.push((Tone::Heading, "Other AI at this location".into()));
+        for r in related {
+            out.push((
+                Tone::Text,
+                format!(
+                    "• {} · {} · {}",
+                    text(&r, "/name"),
+                    text(&r, "/surface"),
+                    text(&r, "/state")
+                ),
+            ));
+        }
+    }
+    out
+}
+
+/// Which decision a reviewer can record on an inventory record, routed to its existing authority.
+pub(crate) fn review_change(record: &Value, action: &str) -> Option<(String, Value)> {
+    let detail = &record["detail"];
+    let kind = detail["kind"].as_str().unwrap_or_default();
+    let neutral = detail.get("software").is_some_and(|v| !v.is_null())
+        || detail.get("oauth").is_some_and(|v| !v.is_null())
+        || detail.get("saas_inventory").is_some_and(|v| !v.is_null())
+        || kind.starts_with("oauth_")
+        || kind == "software";
+    let id = record["id"].as_str()?;
+    if action == "flag" || action == "clear_flag" {
+        return Some((
+            "/api/v1/tally/registry/estate-reviews".into(),
+            json!({"entity_id": id, "action": action}),
+        ));
+    }
+    let sanctioned = match action {
+        "sanction" => true,
+        "unsanction" => false,
+        _ => return None,
+    };
+    if let (Some(server), "mcp_server" | "mcp_tool") = (detail["mcp_server_key"].as_str(), kind) {
+        return Some((
+            "/api/v1/tally/registry/mcp/sanctions".into(),
+            json!({"server_keys":[server], "tool_name": if kind == "mcp_tool" { detail["mcp_tool_name"].clone() } else { Value::Null }, "sanctioned": sanctioned}),
+        ));
+    }
+    if let Some(registry) = record["registry_id"].as_str() {
+        let model = kind == "model";
+        return Some((
+            "/api/v1/tally/registry/sanctions".into(),
+            json!({"provider_ids": if model { vec![] } else { vec![registry] }, "model_ids": if model { vec![registry] } else { vec![] }, "sanctioned": sanctioned}),
+        ));
+    }
+    let reviewable = [
+        "agent",
+        "workflow",
+        "mcp_server",
+        "mcp_tool",
+        "mcp_config",
+        "endpoint",
+        "workload",
+    ]
+    .contains(&kind);
+    (!neutral && record["decision_managed"] != true && reviewable).then(|| {
+        (
+            "/api/v1/tally/registry/estate-reviews".into(),
+            json!({"entity_id": id, "action": action}),
+        )
+    })
 }
 
 #[cfg(test)]

@@ -731,7 +731,13 @@ fn row_view(
         .iter()
         .find_map(|k| value[*k]["state"].as_str())
     });
-    let lifecycle = text::lifecycle(inventory_state);
+    // Activity-only rows have no inventory membership to report.
+    let lifecycle = if inventory_state.is_none() && row.scoped(since).all(|e| e.state.is_activity())
+    {
+        "not_applicable"
+    } else {
+        text::lifecycle(inventory_state)
+    };
     let lead = row.scoped(since).find(|e| e.state == state);
     let location = row
         .location

@@ -436,7 +436,11 @@ fn collection_pages_and_progress_never_become_inventory() {
         ("tenant", "tenant"),
         Uuid::from_u128(6),
     );
-    assert_ne!(page.len(), 0, "the empty collection still reports its pages");
+    assert_ne!(
+        page.len(),
+        0,
+        "the empty collection still reports its pages"
+    );
     assert!(model::group(&estate(page)).is_empty());
 }
 

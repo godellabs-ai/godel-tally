@@ -223,6 +223,7 @@ pub(crate) async fn update(
             .bind(Uuid::now_v7()).bind(tally_store_postgres::audit_actor()).bind(key).bind(serde_json::json!({"installation_id":installation,"tool_name":request.tool_name,"sanctioned":request.sanctioned,"content_retained":false})).execute(&mut *transaction).await.map_err(ApiError::dependency)?;
     }
     transaction.commit().await.map_err(ApiError::dependency)?;
+    crate::ai_inventory::invalidate().await;
     Ok(Json(
         serde_json::json!({"affected":keys.len(),"saved":true}),
     ))

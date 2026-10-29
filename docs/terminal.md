@@ -30,21 +30,38 @@ verification bypass. HTTP is accepted only for loopback development servers.
 
 ## Views and controls
 
+The TUI opens on a **Dashboard**: AI items by surface and by strongest evidence,
+source health and collection gaps, the provider/model review backlog, and the most
+recent AI evidence. Every number comes from the same backend APIs as the console;
+nothing is grouped in the terminal.
+
+| Section (number key) | What it shows |
+| --- | --- |
+| 1 Dashboard | Summary panels and the most recent AI items (Enter to investigate) |
+| 2 AI inventory | One row per AI item and location: where, strongest evidence, associated identity, last evidence. Search, totals and pages are server-side. |
+| 3 Sources | Each source's health, last success and coverage gaps; sync, pause/resume, run history |
+| 4 Events | The retained event stream, searched on the server |
+| 5 Findings | Provider/model usage findings |
+| 6 Registry | Providers, Models and MCP decisions (`[` / `]` switch) |
+
 | Control | Action |
 | --- | --- |
-| Tab / Shift-Tab | Overview, Connectors, Inventory, Events, Findings, Providers, Models, MCP |
-| Up/Down or j/k | Select a row; scroll when evidence is open |
-| Enter / Esc | Open/close source metadata and correlated evidence |
-| / | Search events on the server; filter the current page in other views |
-| n / b | Next/previous event, inventory, history or host MCP page |
-| r | Refresh from the first page |
-| s on a connector | Queue a sync through the existing leased job |
-| p on a connector | Pause/resume its schedule |
-| h on a connector | Show durable run receipts; Esc returns |
-| a / d on Providers, Models or MCP | Record a sanctioned/unsanctioned decision |
-| c on standalone MCP | Clear a server decision or tool override |
-| e | Export the current API page to a new JSON file |
-| ? / q | Help / quit |
+| 1–6, Tab / Shift-Tab | Jump between sections |
+| ↑↓ or j/k, Enter, Esc | Select, open, go back |
+| / | Search on the server (inventory, events) or filter the page shown |
+| f / v / w / x (inventory) | Cycle surface, cycle evidence state, cycle activity window (30/7/90 days), clear filters |
+| n / b | Next/previous page |
+| o (in an AI item) | Follow its newest evidence into Events; Esc returns to the item |
+| a / d (in an AI item) | Sanction/unsanction where a decision applies (provider/model registry, MCP, reviewable resources) |
+| f (in an AI item) | Flag or unflag for review; installed software, OAuth and SaaS inventory stay neutral |
+| x (in a detail) | Toggle the raw JSON record |
+| s / p / h (Sources) | Queue a sync, pause/resume, run history |
+| a / d / c (Registry) | Sanction, unsanction, clear an MCP override |
+| r, e, ?, q | Refresh, export what is on screen as JSON, help, quit |
+
+An AI item shows the evidence chain (one sentence per source and what it established),
+each associated identity with its role and basis, the timeline with its caveats, the
+creator when a source reports one, and other AI at the same location.
 
 Mutations show a confirmation before submission. A confirmation does not grant
 permissions: the server still applies the same account/host RBAC as the GUI.
@@ -75,6 +92,8 @@ metadata; a single page is not a whole-tenant export.
 tallyd cli overview
 tallyd cli connectors
 tallyd cli capabilities
+tallyd cli ai-inventory --query cursor --surface device_app,agent --window-days 30
+tallyd cli ai-item ITEM_KEY
 tallyd cli inventory --limit 100
 tallyd cli events --kind process_start --page-size 100
 tallyd cli events --query 'AI editor' --connector SOURCE_UUID
