@@ -18,8 +18,8 @@ use sigstore_verify::{
 };
 use tally_core::{
     ConnectorContribution, EvidenceLinkContribution, FindingContribution, Hostname,
-    IntegrationContractBundle, InventoryContribution, Observation, ReportSectionContribution,
-    SignedHostRequestContext,
+    IntegrationContractBundle, InventoryContribution, LocalHostSnapshot, Observation,
+    ReportSectionContribution, SignedHostRequestContext,
 };
 use tally_registry_lib::{
     RegistryBundle, RegistryManifest, RegistryOverlay, RegistrySource, RegistrySourceDocument,
@@ -886,6 +886,14 @@ fn schemas(root: &Path, check: bool) -> Result<()> {
     write_or_check(
         &specs.join("signed-host-request-context.schema.json"),
         &signed_host_request_context,
+        check,
+    )?;
+    let local_host = with_newline(serde_json::to_string_pretty(&schemars::schema_for!(
+        LocalHostSnapshot
+    ))?);
+    write_or_check(
+        &specs.join("local-host-snapshot.schema.json"),
+        &local_host,
         check,
     )?;
     println!(

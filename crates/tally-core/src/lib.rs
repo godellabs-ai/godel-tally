@@ -13,6 +13,15 @@ mod attribution;
 mod claim;
 mod entity;
 mod integration;
+mod local_host;
+pub use local_host::{
+    BrowserFamily, ExtensionHost, LOCAL_HOST_ACTIVE_WINDOW_DAYS, LOCAL_HOST_BROWSER_LOOKBACK_DAYS,
+    LOCAL_HOST_CONTRACT_VERSION, LOCAL_HOST_MAX_COLLECTORS, LOCAL_HOST_MAX_MODELS_PER_SERVER,
+    LOCAL_HOST_MAX_RECORDS, LocalHostAccount, LocalHostAccountKind, LocalHostCollector,
+    LocalHostCollectorKind, LocalHostContractError, LocalHostDevice, LocalHostOs, LocalHostRecord,
+    LocalHostScanMode, LocalHostSignatureVersions, LocalHostSnapshot, McpClient, McpTransport,
+    ModelStore,
+};
 mod mcp;
 mod oauth;
 mod oauth_paging;
