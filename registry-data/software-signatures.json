@@ -1,5 +1,5 @@
 {
-  "version": "2026-10-28.1",
+  "version": "2026-11-12.1",
   "source": "https://github.com/AmanSK5/shadow-ai-guard",
   "source_revision": "451bc29ea9d058625a0e184e24461e8b23b72eee",
   "source_path": "charts/ai-guard/files/registry.json",
@@ -27,6 +27,15 @@
       "bundle_ids": [
         "com.openai.chat"
       ]
+    },
+    {
+      "id": "codex",
+      "name": "Codex",
+      "names": [
+        "Codex.app",
+        "Codex"
+      ],
+      "bundle_ids": []
     },
     {
       "id": "cursor",
@@ -159,6 +168,7 @@
     }
   ],
   "local_adjustments": [
-    "Notion is labelled as an application; its installation does not prove that optional AI features are enabled."
+    "Notion is labelled as an application; its installation does not prove that optional AI features are enabled.",
+    "Codex is matched by name only: on some Macs ChatGPT.app and Codex.app both report the bundle identifier com.openai.codex."
   ]
 }

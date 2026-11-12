@@ -95,39 +95,41 @@ Chromium history; Claude Code and Codex running; Ollama installed and serving a 
 
 ## Handover: macOS
 
-Nothing macOS-specific has run yet. The code paths exist and compile for Linux; they need a
-Mac build and a run.
+**Verified on 2026-11-12** on an Apple silicon MacBook Pro (macOS 26.5.2), with the client
+cross-built on Linux (`scripts/build-macos-client.sh`) and run over SSH against a test server
+reached through an SSH reverse tunnel on `127.0.0.1`:
 
-**Building for the Mac on Linux.** The client links CoreFoundation, Security and IOKit
-(`security-framework`, `rustls-platform-verifier`, `machine-uid`, `sysinfo`), so a Linux
-cross-build needs Apple's macOS SDK and a linker that understands it:
+- A 1.1-second scan uploaded 32 records: Chrome history (Claude on 17 of the last 30 days,
+  Gemini 9, ChatGPT 10, Perplexity in August), ChatGPT, Claude and Codex apps from
+  `Info.plist`, Copilot, Copilot Chat and Cline in VS Code, ChatGPT desktop, Claude Desktop,
+  Claude Code and Codex running, and 18 Hugging Face models. Nothing URL-shaped was sent.
+- Safari history was readable over SSH (sshd holds Full Disk Access there). A Terminal
+  session without Full Disk Access should report Safari as `access_denied`; not yet tried.
+- On this Mac, ChatGPT.app and Codex.app both report bundle ID `com.openai.codex`; Codex is
+  now a name-only software signature (signatures 2026-11-12.1).
 
-1. On the Mac: `xcode-select -p` (install Command Line Tools if missing), then copy
-   `/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk` to the Linux build machine
-   (only `usr/lib`, `usr/include` and `System/Library/Frameworks/{CoreFoundation,Security,IOKit}.framework` are needed).
-2. On Linux: install Zig and `cargo-zigbuild` (as `scripts/build-release.sh` does through
-   `uv`), `rustup target add aarch64-apple-darwin`, then
-   `SDKROOT=/path/MacOSX.sdk cargo zigbuild --release -p tally-terminal --target aarch64-apple-darwin`.
-3. Copy `target/aarch64-apple-darwin/release/tally` to the Mac. Unsigned binaries need
-   `xattr -d com.apple.quarantine tally` once.
+**Building for the Mac.** `scripts/build-macos-client.sh /path/to/MacOSX.sdk` builds the
+client with clang-18 and ld64.lld; copy the SDK from the Mac's Command Line Tools first (the
+script header shows how). The binary is ad-hoc signed by lld and runs on Apple silicon; it is
+not notarized, so a downloaded copy needs `xattr -d com.apple.quarantine`.
 
-A macOS CI runner that builds and uploads the `tally` binary avoids copying the SDK.
+**Still to check on a Mac:**
 
-**What to check on the Mac** (point it at any reachable Tally, e.g. the preview):
+- Safari from Terminal with and without Full Disk Access.
+- Arc, Edge or Brave while open (only Chrome had history on the test Mac).
+- Ollama or LM Studio serving models (neither was installed).
+- MCP servers in Claude Desktop, Cursor and VS Code (the test Mac had none configured).
+- **Scan this computer** from a native macOS install (LaunchAgent `tallyd`).
+- EDR behaviour when reading `History` and `History.db`.
 
-- `tally scan --dry-run` lists Safari as `access_denied` until the terminal app has Full
-  Disk Access; with it, Safari visits appear and nothing else changes.
-- Chrome, Arc, Edge and Brave profiles under `~/Library/Application Support` are read while
-  the browsers are open (locked file plus write-ahead log).
-- `/Applications/*.app` matches by bundle ID (Claude, ChatGPT, Cursor, Ollama, LM Studio);
-  `Info.plist` versions appear.
-- Claude Desktop runs as `Claude`, Claude Code as `claude`; both are told apart.
-- `machine-uid` returns the IOPlatformUUID without prompts; the account is a person
-  (UID 501).
-- Ollama on 11434 or LM Studio on 1234 list their models.
-- MCP from `~/Library/Application Support/Claude/claude_desktop_config.json`, `~/.cursor/mcp.json`,
-  `~/Library/Application Support/Code/User/mcp.json`.
-- The EDR (if any) does not flag reading `History` or `History.db`.
+**Inventory UX found on the Mac:**
+
+- Many model files (18 here) crowd the list as separate Device apps rows. Group them per
+  store, or give local models their own surface.
+- A running app and the same installed app (Claude Desktop, ChatGPT) are separate rows;
+  fold them when they come from one local-host source.
+- Empty browser collectors (installed browsers without history) are listed as complete with
+  `examined: 0`; omit them from the terminal summary's coverage line.
 
 ## Phase 2: live mode by default
 
