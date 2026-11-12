@@ -1447,6 +1447,7 @@ fn admin_only(method: &Method, path: &str) -> bool {
     ) || route.starts_with("directory/")
         || route.starts_with("data/")
         || route.starts_with("imports")
+        || (route == "local-host/self-scan" && *method == Method::POST)
         || (route.starts_with("connectors/jobs/") && route.contains("/backfill"))
         || (route.starts_with("connectors/")
             && (route.ends_with("/configuration")
@@ -1733,6 +1734,7 @@ mod tests {
             (Method::DELETE, "/api/v1/tally/connectors/abc"),
             (Method::POST, "/api/v1/tally/imports"),
             (Method::POST, "/api/v1/tally/imports/preview"),
+            (Method::POST, "/api/v1/tally/local-host/self-scan"),
             (Method::POST, "/api/v1/tally/connectors/jobs/abc/backfill"),
             (
                 Method::POST,
@@ -1750,6 +1752,10 @@ mod tests {
             (Method::POST, "/api/v1/tally/registry/sanctions"),
             (Method::POST, "/api/v1/tally/estate/activity/query"),
             (Method::GET, "/api/v1/tally/findings"),
+            // Members scan their own computers.
+            (Method::GET, "/api/v1/tally/local-host/signatures"),
+            (Method::POST, "/api/v1/tally/local-host/snapshots"),
+            (Method::GET, "/api/v1/tally/local-host/self-scan"),
         ] {
             assert!(!admin_only(&method, path), "{method} {path}");
         }

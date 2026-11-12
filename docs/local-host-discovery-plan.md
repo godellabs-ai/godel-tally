@@ -51,37 +51,83 @@ Mapping to the existing model:
 - [x] Upload contract with validation and tests (`local_host.rs`).
 - [x] Generated schema `specs/local-host-snapshot.schema.json`, checked by `make schema-check`.
 - [x] Privacy contract and threat model (`local-host-privacy.md`).
-- [ ] Spike: read Chromium, Firefox and Safari history in memory on macOS and Linux, with the
-      browser running (locked file, write-ahead log).
-- [ ] Spike: how CrowdStrike and Defender for Endpoint (macOS, Linux) react to reading history
+- [x] Read history in memory with the browser running: done on Linux for Chromium and
+      Firefox (write-ahead-log replay, tested against a live writer). Safari awaits macOS.
+- [ ] How CrowdStrike and Defender for Endpoint (macOS, Linux) react to reading history
       files; Apple notarization plan.
-- [ ] Spike: per-installation salt for device keys, and the per-computer upload credential.
+- [x] Per-installation device salt (`/local-host/signatures`).
+- [ ] Per-computer upload credential (Phase 2).
 
 ## Phase 1: one-off scan of past AI use
 
-1. **Scanner crate.** Collectors for browser history, installed apps, extensions, processes,
-   loopback model servers, model folders and MCP configuration. No administrator rights.
-   Fixed file allowlist for browser data. Each collector reports coverage, including
-   access-denied gaps.
-2. **Server.** `local_host` import adapter; `browser_ai_use` snapshot table in PostgreSQL;
-   `browser_visit` evidence state; evidence wording such as "Edge on *Build laptop*: ChatGPT
-   active on 18 of the last 30 days"; OpenAPI and capability specs; evaluation sample data;
-   deletion coverage; member visibility limited to their own computers.
-3. **Client.** `tally scan` with the consent prompt, a local preview of what will be sent,
-   upload, and a terminal summary grouped by surface with a link to the console.
-   `--dry-run` and `--json` print without uploading. Also available as `tallyd cli scan`.
-4. **Native self-scan.** After the first administrator signs in, the console asks the same
-   consent question; `tallyd` then scans its own computer. Container installs show the
-   `tally scan` command instead.
-5. **Console and TUI.** Empty Overview: "Scan this computer" (native) or "Scan your laptop"
-   with commands per OS. Connectors hub: a **Computers** card listing scanned computers with
-   last scan and coverage. TUI: `browser_visit` in the evidence filter, computers in Sources.
-6. **Docs.** `docs/local-host.md`; update the "installs nothing on employee devices"
-   statements in `passive-network.md`, the FAQ and the README.
+Status (2026-11-12): working end to end on Linux; macOS code paths are built and await a run
+on a Mac.
 
-Exit: on a fresh native install on a developer Mac, the AI inventory is populated within
-about 30 seconds of consent. `tally scan` on a Linux laptop against a Docker install does the
-same.
+- [x] Scanner crate `tally-host-sensor`: browser history (Chromium family, Firefox, Safari)
+      read in memory with write-ahead-log replay; installed apps; editor and browser
+      extensions; the account's own AI processes; loopback model servers; model folders; MCP
+      configuration. Coverage gaps are reported per collector and browser.
+- [x] Server: `/api/v1/tally/local-host/signatures`, `/local-host/snapshots` (members may
+      scan their own computers) and `/local-host/self-scan` (administrators, native installs
+      only). Snapshots are bound to their source ID and checked against issued signatures.
+      Browser AI use is written to inventory only, never to the event store.
+- [x] `browser_visit` evidence state; browser visits are attributed to the scanning account.
+- [x] Registry 2026.11.1 adds Claude, Gemini, Google AI Studio, NotebookLM, Microsoft
+      Copilot, Perplexity, Le Chat, Grok and Meta AI as browser products.
+- [x] `tally scan` / `tallyd cli scan` with the one-time consent prompt, `--dry-run`,
+      `--json`, `--label`, a terminal summary and a private local receipt.
+- [x] Console: **Scan a computer** on the empty Overview and on Connectors, with one-click
+      self-scan and the list of scanned computers.
+- [ ] Run on macOS (see "Handover: macOS" below).
+- [ ] Limit members to their own computers (today scanned computers follow existing
+      inventory permissions).
+- [ ] Publish the `tally` client on its own, signed and notarized, so laptops do not need
+      the server binary. The console currently shows `tallyd cli … scan`.
+- [ ] Browser extension catalog is small (Grammarly only); add verified extension IDs.
+- [ ] Commit the end-to-end browser test (today it is a scratch Playwright script: reset an
+      empty install, press **Scan this computer**, expect a populated Overview).
+- [ ] CHANGELOG entry and a `tally scan` section in `docs/terminal.md`.
+- [ ] The installer's final screen should point to **Scan this computer**.
+
+Verified on Linux: a fresh installation shows nine real AI items about one second after
+**Scan this computer** (browser use of ChatGPT, Claude, Gemini, Perplexity and Grok from
+Chromium history; Claude Code and Codex running; Ollama installed and serving a model).
+
+## Handover: macOS
+
+Nothing macOS-specific has run yet. The code paths exist and compile for Linux; they need a
+Mac build and a run.
+
+**Building for the Mac on Linux.** The client links CoreFoundation, Security and IOKit
+(`security-framework`, `rustls-platform-verifier`, `machine-uid`, `sysinfo`), so a Linux
+cross-build needs Apple's macOS SDK and a linker that understands it:
+
+1. On the Mac: `xcode-select -p` (install Command Line Tools if missing), then copy
+   `/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk` to the Linux build machine
+   (only `usr/lib`, `usr/include` and `System/Library/Frameworks/{CoreFoundation,Security,IOKit}.framework` are needed).
+2. On Linux: install Zig and `cargo-zigbuild` (as `scripts/build-release.sh` does through
+   `uv`), `rustup target add aarch64-apple-darwin`, then
+   `SDKROOT=/path/MacOSX.sdk cargo zigbuild --release -p tally-terminal --target aarch64-apple-darwin`.
+3. Copy `target/aarch64-apple-darwin/release/tally` to the Mac. Unsigned binaries need
+   `xattr -d com.apple.quarantine tally` once.
+
+A macOS CI runner that builds and uploads the `tally` binary avoids copying the SDK.
+
+**What to check on the Mac** (point it at any reachable Tally, e.g. the preview):
+
+- `tally scan --dry-run` lists Safari as `access_denied` until the terminal app has Full
+  Disk Access; with it, Safari visits appear and nothing else changes.
+- Chrome, Arc, Edge and Brave profiles under `~/Library/Application Support` are read while
+  the browsers are open (locked file plus write-ahead log).
+- `/Applications/*.app` matches by bundle ID (Claude, ChatGPT, Cursor, Ollama, LM Studio);
+  `Info.plist` versions appear.
+- Claude Desktop runs as `Claude`, Claude Code as `claude`; both are told apart.
+- `machine-uid` returns the IOPlatformUUID without prompts; the account is a person
+  (UID 501).
+- Ollama on 11434 or LM Studio on 1234 list their models.
+- MCP from `~/Library/Application Support/Claude/claude_desktop_config.json`, `~/.cursor/mcp.json`,
+  `~/Library/Application Support/Code/User/mcp.json`.
+- The EDR (if any) does not flag reading `History` or `History.db`.
 
 ## Phase 2: live mode by default
 

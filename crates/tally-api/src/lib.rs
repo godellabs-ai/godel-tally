@@ -8,6 +8,7 @@ mod data_preview;
 mod estate;
 mod event_stream;
 mod identity;
+mod local_host;
 mod mcp;
 mod sample_data;
 pub mod scim;
@@ -274,11 +275,11 @@ pub fn embedded_registry() -> anyhow::Result<(RegistryBundle, RegistryManifest)>
     use anyhow::Context as _;
 
     let manifest = serde_json::from_str::<RegistryManifest>(include_str!(
-        "../../../registry-data/dist/tally-registry-2026.10.1.manifest.json"
+        "../../../registry-data/dist/tally-registry-2026.11.1.manifest.json"
     ))
     .context("parse embedded Tally registry manifest")?;
     let bundle = verify_artifact(
-        include_bytes!("../../../registry-data/dist/tally-registry-2026.10.1.json.zst"),
+        include_bytes!("../../../registry-data/dist/tally-registry-2026.11.1.json.zst"),
         &manifest,
     )
     .context("verify embedded Tally registry artifact")?;
@@ -377,6 +378,7 @@ pub fn routes(state: AppState) -> Router {
             "/api/v1/tally/connectors/jobs/{job_id}/backfill",
             post(commit_connector_backfill),
         )
+        .merge(local_host::routes(MAX_IMPORT_REQUEST_BYTES))
         .route(
             "/api/v1/tally/imports/preview",
             post(preview_import).layer(DefaultBodyLimit::max(MAX_IMPORT_REQUEST_BYTES)),
@@ -5436,6 +5438,7 @@ async fn preview_import(
     axum::extract::State(state): axum::extract::State<AppState>,
     Json(body): Json<ImportPreviewRequest>,
 ) -> Result<Json<ImportPreviewResponse>, ApiError> {
+    reject_local_host_import(body.adapter)?;
     let identity = state
         .postgres
         .get_or_create_installation_identity()
@@ -5456,10 +5459,30 @@ async fn preview_import(
         (status = 422, body = ProblemDetails)
     )
 )]
-#[allow(clippy::too_many_lines)]
 async fn commit_import(
     axum::extract::State(state): axum::extract::State<AppState>,
     Json(body): Json<ImportCommitRequest>,
+) -> Result<Json<ImportCommitResponse>, ApiError> {
+    reject_local_host_import(body.preview.adapter)?;
+    commit_admitted_import(state, body).await
+}
+
+/// Local-host snapshots carry source-binding and inventory-only rules that only the
+/// `/local-host/snapshots` route applies.
+fn reject_local_host_import(adapter: ImportAdapterInput) -> Result<(), ApiError> {
+    if matches!(adapter, ImportAdapterInput::LocalHost) {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "local_host_import_route",
+        ));
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_lines)]
+async fn commit_admitted_import(
+    state: AppState,
+    body: ImportCommitRequest,
 ) -> Result<Json<ImportCommitResponse>, ApiError> {
     let started_at = Utc::now();
     let identity = state
@@ -7252,6 +7275,8 @@ pub enum ImportAdapterInput {
     Route53Resolver,
     GenericDns,
     GenericProxy,
+    /// Snapshot from the local-host scanner; accepted only through `/local-host/snapshots`.
+    LocalHost,
 
     AwsManagedAi,
     AwsManagedAiApi,
@@ -7344,6 +7369,7 @@ impl ImportAdapterInput {
             }
             Self::GenericDns => tally_connectors::PassiveNetworkSource::GenericDns.descriptor(),
             Self::GenericProxy => tally_connectors::PassiveNetworkSource::GenericProxy.descriptor(),
+            Self::LocalHost => tally_connectors::local_host::descriptor(),
 
             Self::AwsManagedAi => aws_managed_ai_descriptor(),
             Self::AwsManagedAiApi => aws_managed_ai_api_descriptor(),
@@ -7543,6 +7569,7 @@ impl ImportAdapterInput {
                 tally_connectors::PassiveNetworkSource::GenericProxy,
                 config,
             ),
+            Self::LocalHost => tally_connectors::local_host::import_local_host_json(input, config),
 
             Self::AwsCloudFlow => import_cloud_flow_json(input, CloudFlowProvider::Aws, config),
             Self::AwsNetworkMapping => {
@@ -10436,6 +10463,10 @@ pub enum OverviewState {
         estate::review::update,
         mcp::registry,
         mcp::update,
+        local_host::signatures,
+        local_host::upload,
+        local_host::self_scan_status,
+        local_host::self_scan,
         live,
         ready,
         version,
@@ -11244,7 +11275,7 @@ mod tests {
     #[test]
     fn integration_capability_manifest_is_bounded_read_only_and_content_free() {
         let registry: RegistryManifest = serde_json::from_str(include_str!(
-            "../../../registry-data/dist/tally-registry-2026.10.1.manifest.json"
+            "../../../registry-data/dist/tally-registry-2026.11.1.manifest.json"
         ))
         .expect("registry manifest");
         let manifest = build_integration_capability_manifest(
@@ -11341,6 +11372,9 @@ mod tests {
             "/api/v1/tally/health/ready",
             "/api/v1/tally/imports",
             "/api/v1/tally/imports/preview",
+            "/api/v1/tally/local-host/self-scan",
+            "/api/v1/tally/local-host/signatures",
+            "/api/v1/tally/local-host/snapshots",
             "/api/v1/tally/overview",
             "/api/v1/tally/registry/sanctions",
             "/api/v1/tally/registry/models",

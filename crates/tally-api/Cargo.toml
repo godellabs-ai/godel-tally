@@ -18,6 +18,7 @@ tally-connectors.workspace = true
 tally-detect.workspace = true
 tally-observation-buffer.workspace = true
 tally-registry-lib.workspace = true
+tally-host-sensor.workspace = true
 tally-resolve.workspace = true
 tally-risk.workspace = true
 tally-store-postgres.workspace = true

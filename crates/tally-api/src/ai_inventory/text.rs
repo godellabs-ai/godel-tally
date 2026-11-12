@@ -10,6 +10,7 @@ pub fn state_label(state: EvidenceState) -> &'static str {
     match state {
         EvidenceState::RequestObserved => "Request observed",
         EvidenceState::NetworkContact => "Network contact",
+        EvidenceState::BrowserVisit => "Browser visit",
         EvidenceState::DnsLookup => "DNS lookup",
         EvidenceState::ActivityReported => "Activity reported",
         EvidenceState::ProcessStart => "Process start reported",
@@ -25,6 +26,9 @@ fn caveat(state: EvidenceState) -> &'static str {
     match state {
         EvidenceState::RequestObserved => "a past request, not proof it is running now",
         EvidenceState::NetworkContact => "destination contact, not necessarily an AI request",
+        EvidenceState::BrowserVisit => {
+            "a page visit recorded by the browser, not a prompt or request"
+        }
         EvidenceState::DnsLookup => "a lookup only; no connection or request established",
         EvidenceState::ActivityReported | EvidenceState::ProcessStart => "current liveness unknown",
         EvidenceState::Configured => "execution not established",
@@ -39,6 +43,7 @@ fn verb(state: EvidenceState) -> &'static str {
     match state {
         EvidenceState::RequestObserved => "reported an AI request",
         EvidenceState::NetworkContact => "reported destination contact",
+        EvidenceState::BrowserVisit => "recorded browser visits",
         EvidenceState::DnsLookup => "reported a DNS lookup",
         EvidenceState::ActivityReported => "reported activity",
         EvidenceState::ProcessStart => "reported a process start",
@@ -122,6 +127,7 @@ pub fn evidence_group_sentence(
         EvidenceState::Configured => "configuration records",
         EvidenceState::ProcessStart => "process starts",
         EvidenceState::NetworkContact => "network contacts",
+        EvidenceState::BrowserVisit => "browser visit records",
         EvidenceState::DnsLookup => "DNS lookups",
         EvidenceState::RequestObserved => "observed requests",
         EvidenceState::ActivityReported | EvidenceState::Reported => "reports",

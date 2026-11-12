@@ -245,7 +245,8 @@ pub fn project(observation: &Observation) -> Vec<EstateRecord> {
                         )
                     })
             })
-    } else if observation.software.is_some() {
+    } else if observation.software.is_some() || local_host(observation) {
+        // One computer per local-host source, whatever the evidence kind.
         actor
             .device_key
             .as_ref()
@@ -469,6 +470,54 @@ pub fn project(observation: &Observation) -> Vec<EstateRecord> {
         if let Some(provider) = provider {
             graph.edge(resource, provider, "provided by");
         }
+    }
+    graph.records
+}
+
+fn local_host(o: &Observation) -> bool {
+    o.connector.connector_type == LOCAL_HOST_CONNECTOR_TYPE
+}
+
+pub const LOCAL_HOST_CONNECTOR_TYPE: &str = "local_host_v1";
+
+/// Browser AI use from the local-host scanner: the computer, its account and the registry
+/// product, linked by `visited`. This is written to inventory only; the observation is never an
+/// event, so no visit timeline exists.
+#[must_use]
+pub fn project_browser_use(observation: &Observation) -> Vec<EstateRecord> {
+    let (Some(device_key), Some(product)) = (
+        observation.actor.device_key.as_deref(),
+        observation.service.vendor_application_id.as_deref(),
+    ) else {
+        return Vec::new();
+    };
+    let mut graph = Projection {
+        observation,
+        records: Vec::new(),
+    };
+    let device = graph.node(
+        "device",
+        &format!("{}:{device_key}", observation.connector.instance_id),
+        observation
+            .actor
+            .hostname
+            .as_deref()
+            .unwrap_or("This computer"),
+        None,
+    );
+    if let Some(identity) = &observation.actor.identity {
+        let label = identity
+            .email
+            .as_deref()
+            .or(identity.source_subject.as_deref())
+            .unwrap_or("Unresolved identity");
+        let person = graph.node("identity", &identity.subject_key, label, None);
+        graph.edge(person, device, "observed on");
+    }
+    let provider = graph.node("provider", product, product, Some(product));
+    graph.edge(device, provider, "visited");
+    for record in &mut graph.records {
+        record.detail.observation_kind = Some("browser_activity".into());
     }
     graph.records
 }

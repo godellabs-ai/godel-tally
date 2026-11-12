@@ -238,6 +238,9 @@ async function mutateTallyJson<T>(path: string, body: unknown): Promise<TallyMut
 }
 
 const problemMessages: Record<string, string> = {
+  container: "Tally runs in a container here, so it cannot see your computer. Run `tally scan` on the computer instead.",
+  unsupported_os: "Scanning this computer is not supported on its operating system yet.",
+  local_host_scan_failed: "The scan could not finish on this computer. Run `tally scan` in a terminal to see why.",
   sample_connector_read_only: "Evaluation connectors are inactive and cannot connect to live sources. Add a separate connection for your environment.",
   sample_removal_in_progress: "Evaluation data removal is incomplete. Finish removing it before adding a new evaluation workspace.",
   connector_delete_blocked: "A connector is still enforcing a blocklist in its vendor account, so nothing was deleted. Turn off enforcement for that connector, wait for its rules to be removed, and try again.",
@@ -279,6 +282,12 @@ export interface SampleDataStatus {
   present: boolean; state: "absent" | "adding" | "ready" | "partial" | "removing";
   created_at: string | null; counts: DataInventory; connector_types: string[]; categories: string[]; observation_kinds: string[];
 }
+export interface LocalHostSelfScanStatus { available: boolean; reason?: string }
+export interface LocalHostScanResult { source_id: string; run_id: string; status: string; accepted: number; browser_products: number; records: number }
+export function getLocalHostSelfScan() { return getTallyJson<LocalHostSelfScanStatus>("/local-host/self-scan"); }
+export function runLocalHostSelfScan() { return mutateTallyJson<LocalHostScanResult>("/local-host/self-scan", {}); }
+export const LOCAL_HOST_CONNECTOR_TYPE = "local_host_v1";
+
 export function getSampleData() { return getTallyJson<SampleDataStatus>("/data/sample"); }
 export function addSampleData() { return mutateTallyJson<SampleDataStatus>("/data/sample", {}); }
 export function removeSampleData() { return mutateTallyJson<SampleDataStatus>("/data/sample/delete", { confirmation: "delete evaluation data" }); }

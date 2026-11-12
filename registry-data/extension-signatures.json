@@ -1,0 +1,19 @@
+{
+  "version": "2026-11-12.1",
+  "rules": [
+    {"id": "extension.github.copilot", "name": "GitHub Copilot", "hosts": ["vscode", "cursor", "windsurf"], "extension_ids": ["github.copilot"]},
+    {"id": "extension.github.copilot-chat", "name": "GitHub Copilot Chat", "hosts": ["vscode", "cursor", "windsurf"], "extension_ids": ["github.copilot-chat"]},
+    {"id": "extension.anthropic.claude-code", "name": "Claude Code", "hosts": ["vscode", "cursor", "windsurf"], "extension_ids": ["anthropic.claude-code"]},
+    {"id": "extension.openai.codex", "name": "Codex", "hosts": ["vscode", "cursor", "windsurf"], "extension_ids": ["openai.chatgpt"]},
+    {"id": "extension.continue", "name": "Continue", "hosts": ["vscode", "cursor", "windsurf"], "extension_ids": ["continue.continue"]},
+    {"id": "extension.cline", "name": "Cline", "hosts": ["vscode", "cursor", "windsurf"], "extension_ids": ["saoudrizwan.claude-dev"]},
+    {"id": "extension.roo-code", "name": "Roo Code", "hosts": ["vscode", "cursor", "windsurf"], "extension_ids": ["rooveterinaryinc.roo-cline"]},
+    {"id": "extension.kilo-code", "name": "Kilo Code", "hosts": ["vscode", "cursor", "windsurf"], "extension_ids": ["kilocode.kilo-code"]},
+    {"id": "extension.codeium", "name": "Windsurf Plugin (Codeium)", "hosts": ["vscode", "cursor"], "extension_ids": ["codeium.codeium"]},
+    {"id": "extension.tabnine", "name": "Tabnine", "hosts": ["vscode", "cursor", "windsurf"], "extension_ids": ["tabnine.tabnine-vscode"]},
+    {"id": "extension.amazon-q", "name": "Amazon Q", "hosts": ["vscode", "cursor", "windsurf"], "extension_ids": ["amazonwebservices.amazon-q-vscode"]},
+    {"id": "extension.gemini-code-assist", "name": "Gemini Code Assist", "hosts": ["vscode", "cursor", "windsurf"], "extension_ids": ["google.geminicodeassist"]},
+    {"id": "extension.cody", "name": "Cody", "hosts": ["vscode", "cursor", "windsurf"], "extension_ids": ["sourcegraph.cody-ai"]},
+    {"id": "extension.grammarly", "name": "Grammarly", "hosts": ["chrome", "edge", "brave"], "extension_ids": ["kbfnbcaeplbcioakkpcpgfkobkghlhen"]}
+  ]
+}

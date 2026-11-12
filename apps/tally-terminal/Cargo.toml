@@ -12,6 +12,8 @@ name = "tally"
 path = "src/main.rs"
 
 [dependencies]
+tally-core.workspace = true
+tally-host-sensor.workspace = true
 anyhow.workspace = true
 chrono.workspace = true
 clap.workspace = true
@@ -37,7 +39,6 @@ nix = { version = "0.31", default-features = false, features = ["user"] }
 axum.workspace = true
 tokio = { workspace = true, features = ["process"] }
 tally-connectors.workspace = true
-tally-core.workspace = true
 tally-store-postgres.workspace = true
 
 [lints]

@@ -553,3 +553,80 @@ fn inventory_collection_steps_are_not_reported_as_actions() {
         Some("Blocked")
     );
 }
+
+#[test]
+fn a_local_host_scan_is_one_computer_with_browser_visits_kept_apart() {
+    let source = Uuid::from_u128(77);
+    let snapshot = json!({
+        "contract_version": "local-host/1",
+        "run_id": Uuid::nil(),
+        "collected_at": Utc::now() - Duration::minutes(1),
+        "mode": "initial",
+        "device": {"device_key": format!("lh1_{}", "cd".repeat(32)), "label": "Build laptop", "os": "macos", "os_version": "15.1"},
+        "account": {"name": "jdoe", "kind": "person"},
+        "signature_versions": {"registry": "2026.11.1", "software": "2026-10-28.1", "process": "x"},
+        "collectors": [],
+        "records": [
+            {"type": "browser_ai_use", "product_id": "app.openai.chatgpt", "browser": "safari", "last_active_day": Utc::now().date_naive(), "active_days_30": 3},
+            {"type": "installed_application", "signature_id": "cursor", "name": "Cursor", "version": "2.1", "publisher": null, "bundle_id": "com.todesktop.230313mzl4w4u92"},
+            {"type": "running_process", "kind": "agent", "name": "Claude Code"},
+            {"type": "model_server", "fingerprint_id": "fingerprint.ollama.version_v1", "port": 11434, "models": ["llama3.1:8b"]},
+            {"type": "mcp_server", "client": "cursor", "server_name": "files", "transport": "stdio", "package": "@modelcontextprotocol/server-filesystem", "remote_host": null}
+        ]
+    });
+    let config = VendorImportConfig {
+        installation_id: INSTALLATION,
+        connector_instance_id: source,
+        implementation_version: "test".into(),
+        source_lineage_id: None,
+        received_at: Utc::now(),
+        checkpoint: Cursor("local-host:test".into()),
+        pseudonymization_key: PseudonymizationKey::new(&[3; 32]).unwrap(),
+    };
+    let input = serde_json::to_vec(&snapshot).unwrap();
+    let outcome = tally_connectors::local_host::import_local_host_json(&input, &config).unwrap();
+    let parsed = tally_connectors::local_host::parse_snapshot(&input, Utc::now()).unwrap();
+    let mut records = estate(outcome.batch.observations);
+    for browser in tally_connectors::local_host::browser_observations(&parsed, &config).unwrap() {
+        records.extend(tally_observation_buffer::estate::project_browser_use(
+            &browser,
+        ));
+    }
+    let rows = model::group(&records);
+    let by_name = |name: &str| {
+        rows.iter()
+            .find(|r| r.name == name)
+            .unwrap_or_else(|| panic!("{name} missing from {rows:#?}"))
+    };
+    let chatgpt = by_name("app.openai.chatgpt");
+    assert_eq!(chatgpt.surface, Surface::Network);
+    assert_eq!(chatgpt.evidence[0].state, EvidenceState::BrowserVisit);
+    assert_eq!(
+        chatgpt.reported_identities[0].label, "jdoe",
+        "the account whose history this is"
+    );
+    let expectations = [
+        ("Cursor", Surface::DeviceApp, EvidenceState::Installed),
+        ("Claude Code", Surface::Agent, EvidenceState::ProcessStart),
+        (
+            "llama3.1:8b · Ollama",
+            Surface::Agent,
+            EvidenceState::ActivityReported,
+        ),
+        ("files", Surface::Mcp, EvidenceState::Configured),
+    ];
+    for (name, surface, state) in expectations {
+        let row = by_name(name);
+        assert_eq!(
+            (row.surface, row.evidence[0].state),
+            (surface, state),
+            "{name}"
+        );
+    }
+    let locations: std::collections::BTreeSet<_> = rows
+        .iter()
+        .filter_map(|r| r.location.as_ref().map(|l| (l.id, l.label.clone())))
+        .collect();
+    assert_eq!(locations.len(), 1, "one computer: {locations:?}");
+    assert_eq!(locations.iter().next().unwrap().1, "Build laptop");
+}

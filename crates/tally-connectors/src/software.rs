@@ -31,8 +31,8 @@ struct Catalog {
 pub struct Rule {
     pub id: String,
     pub name: String,
-    names: Vec<String>,
-    bundle_ids: Vec<String>,
+    pub names: Vec<String>,
+    pub bundle_ids: Vec<String>,
 }
 fn catalog() -> &'static Catalog {
     static CATALOG: OnceLock<Catalog> = OnceLock::new();
@@ -42,6 +42,9 @@ fn catalog() -> &'static Catalog {
         ))
         .expect("embedded software signatures validated by tests")
     })
+}
+pub fn software_rules() -> &'static [Rule] {
+    &catalog().rules
 }
 pub fn software_signature_version() -> &'static str {
     &catalog().version

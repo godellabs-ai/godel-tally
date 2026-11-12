@@ -65,7 +65,7 @@ fn validate_metadata(_: &std::fs::Metadata, _: bool) -> Result<()> {
     anyhow::bail!("Protected session-file storage currently requires Linux or macOS")
 }
 
-fn parent(path: &Path, create: bool) -> Result<&Path> {
+pub(crate) fn parent(path: &Path, create: bool) -> Result<&Path> {
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -85,6 +85,25 @@ fn parent(path: &Path, create: bool) -> Result<&Path> {
         true,
     )?;
     Ok(parent)
+}
+
+/// Writes an owner-only file atomically in an owner-only directory.
+pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
+    let directory = parent(path, true)?;
+    if let Ok(metadata) = std::fs::symlink_metadata(path) {
+        validate_metadata(&metadata, false)?;
+    }
+    let mut file = tempfile::NamedTempFile::new_in(directory)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.as_file()
+            .set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    }
+    file.write_all(bytes)?;
+    file.as_file().sync_all()?;
+    file.persist(path).context("Save file atomically")?;
+    Ok(())
 }
 
 impl Session {

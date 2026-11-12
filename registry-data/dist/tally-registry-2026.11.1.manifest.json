@@ -1,0 +1,12 @@
+{
+  "schema_version": "1",
+  "registry_version": "2026.11.1",
+  "source_sha256": "d1e5691c927f4b2cf63ef0593f5c36fc34deccd7b8bfe5f33508685572610053",
+  "bundle_file": "tally-registry-2026.11.1.json.zst",
+  "bundle_sha256": "4927753f717166ce97f91557ed2cb68cef9e33cad6e48174973283bac5d8f6a8",
+  "compressed_sha256": "45adb40cfd880b91cf010fe2c8eb43e9e82c889f09463677b4cb1d44f21f2d34",
+  "entry_count": 62,
+  "matcher_count": 40,
+  "fingerprint_count": 6,
+  "compiler_version": "0.1.6"
+}

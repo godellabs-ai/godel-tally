@@ -7,6 +7,7 @@ members = [
   "apps/tally-registry",
   "apps/tally-terminal",
   "crates/tally-core",
+  "crates/tally-host-sensor",
   "crates/tally-config",
   "crates/tally-api",
   "crates/tally-connectors",
@@ -35,6 +36,7 @@ tally-api = { path = "crates/tally-api", default-features = false }
 tally-config = { path = "crates/tally-config" }
 tally-connectors = { path = "crates/tally-connectors" }
 tally-core = { path = "crates/tally-core" }
+tally-host-sensor = { path = "crates/tally-host-sensor" }
 tally-detect = { path = "crates/tally-detect" }
 tally-provenance = { path = "crates/tally-provenance" }
 tally-registry-lib = { package = "tally-registry", path = "crates/tally-registry" }

@@ -1,6 +1,7 @@
 //! Terminal operations use the same authenticated HTTP APIs as the console.
 mod client;
 mod model;
+mod scan;
 mod session;
 mod tui;
 
@@ -58,6 +59,18 @@ enum Command {
     },
     /// Revoke the current standalone session and remove the local credential.
     Logout,
+    /// Find AI on this computer and send it to Tally. Asks once before reading anything.
+    Scan {
+        /// Print the exact request that would be sent, without sending it.
+        #[arg(long)]
+        dry_run: bool,
+        /// Print the snapshot and server response as JSON.
+        #[arg(long)]
+        json: bool,
+        /// Name shown for this computer in Tally; defaults to the hostname.
+        #[arg(long)]
+        label: Option<String>,
+    },
     /// Remove only the local credential; does not revoke a host browser session.
     SessionForget,
     /// Import an already authorized host cookie from stdin; does not create a token or bypass host RBAC.
@@ -363,6 +376,19 @@ where
             json!({"signed_out":true})
         }
         Command::Whoami => api.get("/api/v1/auth/status", &[]).await?,
+        Command::Scan {
+            dry_run,
+            json,
+            label,
+        } => {
+            let args = scan::ScanArgs {
+                dry_run,
+                json,
+                label,
+                yes: cli.yes,
+            };
+            return scan::run(&api, &origin_name, args).await;
+        }
         Command::Tui { refresh_seconds } => return tui::run(api, refresh_seconds).await,
         Command::Overview => api.get("/api/v1/tally/overview", &[]).await?,
         Command::Connectors => api.get("/api/v1/tally/connectors", &[]).await?,

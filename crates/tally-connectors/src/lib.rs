@@ -7,7 +7,8 @@ pub use mdm::{
     DeviceSnapshot, InventoryUser, MdmProvider, MdmSnapshot, import_mdm_json, valid_mdm_origin,
 };
 pub use software::{
-    MdmApplication, MdmSoftwareInventory, identify_software, software_signature_version,
+    MdmApplication, MdmSoftwareInventory, Rule as SoftwareRule, identify_software, software_rules,
+    software_signature_version,
 };
 mod cato;
 mod managed_agents;
@@ -22,6 +23,7 @@ mod defender;
 mod enterprise;
 mod flow;
 mod gateway;
+pub mod local_host;
 pub mod mcp;
 pub mod purview;
 pub mod saas_inventory;

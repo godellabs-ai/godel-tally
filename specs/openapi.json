@@ -1487,6 +1487,115 @@
         }
       }
     },
+    "/api/v1/tally/local-host/self-scan": {
+      "get": {
+        "tags": [
+          "local_host"
+        ],
+        "operationId": "self_scan_status",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalHostSelfScanStatus"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "local_host"
+        ],
+        "summary": "Scans the computer this server runs on, for the account it runs as. Clicking the button is\nthe consent; administrators only.",
+        "operationId": "self_scan",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalHostUploadResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tally/local-host/signatures": {
+      "get": {
+        "tags": [
+          "local_host"
+        ],
+        "operationId": "signatures",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalHostSignatures"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tally/local-host/snapshots": {
+      "post": {
+        "tags": [
+          "local_host"
+        ],
+        "operationId": "upload",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LocalHostUploadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalHostUploadResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/tally/overview": {
       "get": {
         "tags": [],
@@ -2532,6 +2641,20 @@
             }
           }
         }
+      },
+      "BrowserFamily": {
+        "type": "string",
+        "enum": [
+          "chrome",
+          "edge",
+          "brave",
+          "arc",
+          "opera",
+          "vivaldi",
+          "chromium",
+          "firefox",
+          "safari"
+        ]
       },
       "CloudLifecycleState": {
         "type": "string",
@@ -4464,6 +4587,19 @@
           }
         ]
       },
+      "ExtensionHost": {
+        "type": "string",
+        "enum": [
+          "vscode",
+          "cursor",
+          "windsurf",
+          "jetbrains",
+          "chrome",
+          "edge",
+          "brave",
+          "firefox"
+        ]
+      },
       "FindingClientView": {
         "type": "object",
         "required": [
@@ -5014,6 +5150,7 @@
           "route53_resolver",
           "generic_dns",
           "generic_proxy",
+          "local_host",
           "aws_managed_ai",
           "aws_managed_ai_api",
           "azure_openai",
@@ -5536,6 +5673,720 @@
       "IpAddress": {
         "type": "string"
       },
+      "LocalHostAccount": {
+        "type": "object",
+        "description": "The OS account that ran the scan. Only that account's own files are read.",
+        "required": [
+          "name",
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/LocalHostAccountKind"
+          },
+          "name": {
+            "type": "string",
+            "description": "As the OS reports it, for example `jdoe`, `CORP\\jdoe` or `AzureAD\\jdoe@example.com`."
+          }
+        },
+        "additionalProperties": false
+      },
+      "LocalHostAccountKind": {
+        "type": "string",
+        "enum": [
+          "person",
+          "system"
+        ]
+      },
+      "LocalHostApplicationSignature": {
+        "type": "object",
+        "required": [
+          "signature_id",
+          "name",
+          "names",
+          "bundle_ids"
+        ],
+        "properties": {
+          "bundle_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "name": {
+            "type": "string"
+          },
+          "names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Exact application names, compared case-insensitively without `.app` or `.exe`."
+          },
+          "signature_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "LocalHostBrowserProduct": {
+        "type": "object",
+        "required": [
+          "product_id",
+          "name",
+          "hosts"
+        ],
+        "properties": {
+          "hosts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LocalHostHostMatcher"
+            }
+          },
+          "name": {
+            "type": "string"
+          },
+          "product_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "LocalHostCollector": {
+        "type": "object",
+        "description": "Coverage for one collector, optionally for one browser or client. A collector that could\nnot run is reported as a gap rather than omitted.",
+        "required": [
+          "kind",
+          "status",
+          "examined"
+        ],
+        "properties": {
+          "examined": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "kind": {
+            "$ref": "#/components/schemas/LocalHostCollectorKind"
+          },
+          "scope": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/SnapshotCollectionStatus"
+          }
+        },
+        "additionalProperties": false
+      },
+      "LocalHostCollectorKind": {
+        "type": "string",
+        "enum": [
+          "browser_history",
+          "installed_applications",
+          "extensions",
+          "processes",
+          "model_servers",
+          "model_artifacts",
+          "mcp_configs"
+        ]
+      },
+      "LocalHostDevice": {
+        "type": "object",
+        "required": [
+          "device_key",
+          "label",
+          "os"
+        ],
+        "properties": {
+          "device_key": {
+            "type": "string",
+            "description": "`lh1_` and a lowercase hex HMAC-SHA256 of the OS machine ID, computed on the device with\na per-installation salt. The raw machine ID never leaves the device."
+          },
+          "label": {
+            "type": "string",
+            "description": "Chosen by the user at consent time; defaults to the hostname."
+          },
+          "os": {
+            "$ref": "#/components/schemas/LocalHostOs"
+          },
+          "os_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "LocalHostExtensionSignature": {
+        "type": "object",
+        "required": [
+          "signature_id",
+          "name",
+          "hosts",
+          "extension_ids"
+        ],
+        "properties": {
+          "extension_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Compared case-insensitively."
+          },
+          "hosts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExtensionHost"
+            }
+          },
+          "name": {
+            "type": "string"
+          },
+          "signature_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "LocalHostHostMatcher": {
+        "type": "object",
+        "required": [
+          "host",
+          "suffix"
+        ],
+        "properties": {
+          "host": {
+            "type": "string"
+          },
+          "suffix": {
+            "type": "boolean",
+            "description": "Also matches subdomains of `host`."
+          }
+        },
+        "additionalProperties": false
+      },
+      "LocalHostModelProbe": {
+        "type": "string",
+        "enum": [
+          "ollama_tags",
+          "openai_models"
+        ]
+      },
+      "LocalHostModelServerSignature": {
+        "type": "object",
+        "required": [
+          "fingerprint_id",
+          "name",
+          "port",
+          "probe"
+        ],
+        "properties": {
+          "fingerprint_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "port": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "probe": {
+            "$ref": "#/components/schemas/LocalHostModelProbe"
+          }
+        },
+        "additionalProperties": false
+      },
+      "LocalHostOs": {
+        "type": "string",
+        "enum": [
+          "linux",
+          "macos",
+          "windows"
+        ]
+      },
+      "LocalHostProcessSignature": {
+        "type": "object",
+        "required": [
+          "executable",
+          "kind",
+          "name"
+        ],
+        "properties": {
+          "executable": {
+            "type": "string",
+            "description": "Exact executable file name. Command lines are never read."
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "LocalHostRecord": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "A registry product seen in this browser's history. A visit is not a prompt or request.",
+            "required": [
+              "product_id",
+              "browser",
+              "last_active_day",
+              "active_days_30",
+              "type"
+            ],
+            "properties": {
+              "active_days_30": {
+                "type": "integer",
+                "format": "int32",
+                "description": "Distinct days with a visit in the 30 days ending on the collection day.",
+                "minimum": 0
+              },
+              "browser": {
+                "$ref": "#/components/schemas/BrowserFamily"
+              },
+              "last_active_day": {
+                "type": "string",
+                "format": "date"
+              },
+              "product_id": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "browser_ai_use"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Presence does not prove execution.",
+            "required": [
+              "signature_id",
+              "name",
+              "type"
+            ],
+            "properties": {
+              "bundle_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "name": {
+                "type": "string"
+              },
+              "publisher": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "signature_id": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "installed_application"
+                ]
+              },
+              "version": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "host",
+              "extension_id",
+              "signature_id",
+              "type"
+            ],
+            "properties": {
+              "extension_id": {
+                "type": "string"
+              },
+              "host": {
+                "$ref": "#/components/schemas/ExtensionHost"
+              },
+              "signature_id": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "extension"
+                ]
+              },
+              "version": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A signature match on a process running at collection time. No PID or command line.",
+            "required": [
+              "kind",
+              "name",
+              "type"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "running_process"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A loopback model server that answered a registry fingerprint, with the models it lists.",
+            "required": [
+              "fingerprint_id",
+              "port",
+              "models",
+              "type"
+            ],
+            "properties": {
+              "fingerprint_id": {
+                "type": "string"
+              },
+              "models": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "port": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "model_server"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "store",
+              "model",
+              "type"
+            ],
+            "properties": {
+              "model": {
+                "type": "string"
+              },
+              "store": {
+                "$ref": "#/components/schemas/ModelStore"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "model_artifact"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Configuration only; never proof that a tool was invoked. Remote servers report a host,\nnever a URL, because MCP URLs often carry tokens in the path or query.",
+            "required": [
+              "client",
+              "server_name",
+              "transport",
+              "type"
+            ],
+            "properties": {
+              "client": {
+                "$ref": "#/components/schemas/McpClient"
+              },
+              "package": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "remote_host": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Hostname"
+                  }
+                ]
+              },
+              "server_name": {
+                "type": "string"
+              },
+              "transport": {
+                "$ref": "#/components/schemas/McpTransport"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "mcp_server"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "LocalHostScanMode": {
+        "type": "string",
+        "enum": [
+          "initial",
+          "live"
+        ]
+      },
+      "LocalHostSelfScanStatus": {
+        "type": "object",
+        "required": [
+          "available"
+        ],
+        "properties": {
+          "available": {
+            "type": "boolean",
+            "description": "Whether this server can scan the computer it runs on."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "LocalHostSignatureVersions": {
+        "type": "object",
+        "required": [
+          "registry",
+          "software",
+          "process"
+        ],
+        "properties": {
+          "process": {
+            "type": "string"
+          },
+          "registry": {
+            "type": "string"
+          },
+          "software": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "LocalHostSignatures": {
+        "type": "object",
+        "description": "What the scanner may report, issued by the Tally server it uploads to. The scanner keeps\nonly matches against these lists; everything else is discarded on the device.",
+        "required": [
+          "contract_version",
+          "device_salt",
+          "source_namespace",
+          "signature_versions",
+          "browser_products",
+          "applications",
+          "extensions",
+          "processes",
+          "model_servers"
+        ],
+        "properties": {
+          "applications": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LocalHostApplicationSignature"
+            }
+          },
+          "browser_products": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LocalHostBrowserProduct"
+            }
+          },
+          "contract_version": {
+            "type": "string"
+          },
+          "device_salt": {
+            "type": "string",
+            "description": "Hex salt for the device key HMAC; derived from the installation key, never the key."
+          },
+          "extensions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LocalHostExtensionSignature"
+            }
+          },
+          "model_servers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LocalHostModelServerSignature"
+            }
+          },
+          "processes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LocalHostProcessSignature"
+            }
+          },
+          "signature_versions": {
+            "$ref": "#/components/schemas/LocalHostSignatureVersions"
+          },
+          "source_namespace": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUID namespace for this installation's per-computer source IDs."
+          }
+        },
+        "additionalProperties": false
+      },
+      "LocalHostSnapshot": {
+        "type": "object",
+        "description": "One complete scan of one OS account on one machine. Live mode sends a new snapshot only\nwhen its content changes, so a browser product changes at most once per day.",
+        "required": [
+          "contract_version",
+          "run_id",
+          "collected_at",
+          "mode",
+          "device",
+          "account",
+          "signature_versions",
+          "collectors",
+          "records"
+        ],
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/LocalHostAccount"
+          },
+          "collected_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "collectors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LocalHostCollector"
+            }
+          },
+          "contract_version": {
+            "type": "string"
+          },
+          "device": {
+            "$ref": "#/components/schemas/LocalHostDevice"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/LocalHostScanMode"
+          },
+          "records": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LocalHostRecord"
+            }
+          },
+          "run_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "signature_versions": {
+            "$ref": "#/components/schemas/LocalHostSignatureVersions"
+          }
+        },
+        "additionalProperties": false
+      },
+      "LocalHostUploadRequest": {
+        "type": "object",
+        "required": [
+          "source_id",
+          "snapshot"
+        ],
+        "properties": {
+          "snapshot": {
+            "$ref": "#/components/schemas/LocalHostSnapshot"
+          },
+          "source_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
+      "LocalHostUploadResponse": {
+        "type": "object",
+        "required": [
+          "source_id",
+          "run_id",
+          "status",
+          "accepted",
+          "browser_products",
+          "records",
+          "canonical_digest"
+        ],
+        "properties": {
+          "accepted": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Records stored as evidence.",
+            "minimum": 0
+          },
+          "browser_products": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Browser products written to inventory only.",
+            "minimum": 0
+          },
+          "canonical_digest": {
+            "type": "string"
+          },
+          "records": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Records in the snapshot.",
+            "minimum": 0
+          },
+          "run_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "source_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string"
+          }
+        }
+      },
       "ManagedAgentKind": {
         "type": "string",
         "enum": [
@@ -5617,6 +6468,16 @@
               }
             }
           }
+        ]
+      },
+      "McpClient": {
+        "type": "string",
+        "enum": [
+          "claude_desktop",
+          "claude_code",
+          "cursor",
+          "vscode",
+          "windsurf"
         ]
       },
       "McpDecision": {
@@ -5760,6 +6621,14 @@
         },
         "additionalProperties": false
       },
+      "McpTransport": {
+        "type": "string",
+        "enum": [
+          "stdio",
+          "http",
+          "sse"
+        ]
+      },
       "MdmProvider": {
         "type": "string",
         "enum": [
@@ -5767,6 +6636,14 @@
           "addigy",
           "intune",
           "jamf"
+        ]
+      },
+      "ModelStore": {
+        "type": "string",
+        "enum": [
+          "ollama",
+          "hugging_face",
+          "lm_studio"
         ]
       },
       "NetworkObservation": {

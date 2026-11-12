@@ -17,6 +17,8 @@ use uuid::Uuid;
 pub enum EvidenceState {
     RequestObserved,
     NetworkContact,
+    /// A browser on this computer recorded visits to the product; not a request.
+    BrowserVisit,
     DnsLookup,
     ActivityReported,
     ProcessStart,
@@ -28,9 +30,10 @@ pub enum EvidenceState {
 }
 
 impl EvidenceState {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::RequestObserved,
         Self::NetworkContact,
+        Self::BrowserVisit,
         Self::DnsLookup,
         Self::ActivityReported,
         Self::ProcessStart,
@@ -47,6 +50,7 @@ impl EvidenceState {
             self,
             Self::RequestObserved
                 | Self::NetworkContact
+                | Self::BrowserVisit
                 | Self::DnsLookup
                 | Self::ActivityReported
                 | Self::ProcessStart
@@ -57,6 +61,7 @@ impl EvidenceState {
         match self {
             Self::RequestObserved => "request_observed",
             Self::NetworkContact => "network_contact",
+            Self::BrowserVisit => "browser_visit",
             Self::DnsLookup => "dns_lookup",
             Self::ActivityReported => "activity_reported",
             Self::ProcessStart => "process_start",
@@ -237,7 +242,16 @@ impl Row {
 /// `claude.exe` is deliberately absent: it can be Claude Desktop or Claude Code.
 const PROCESS_PRODUCTS: &[(&str, &str)] = &[("Cursor", "cursor"), ("Claude Desktop", "claude")];
 
-const RUNTIME_KINDS: &[&str] = &["agent", "mcp_server", "mcp_config", "software"];
+/// `model_server` and `model_runtime` come from the local-host scanner: a loopback server
+/// listing a model, and a model runtime process.
+const RUNTIME_KINDS: &[&str] = &[
+    "agent",
+    "mcp_server",
+    "mcp_config",
+    "software",
+    "model_server",
+    "model_runtime",
+];
 const TARGET_KINDS: &[&str] = &["endpoint", "model", "provider"];
 
 #[must_use]
@@ -308,6 +322,7 @@ fn state_for(relationship: &str, ai: &EstateRecord) -> EvidenceState {
         "reported start" => EvidenceState::ProcessStart,
         "declares" | "hosts" | "contains" | "configured to use" => EvidenceState::Configured,
         "connects to" | "observed connection" => EvidenceState::NetworkContact,
+        "visited" => EvidenceState::BrowserVisit,
         "queried" => EvidenceState::DnsLookup,
         "calls" => EvidenceState::RequestObserved,
         "runs" => mcp_state(ai).unwrap_or(if ai.detail.state.as_deref() == Some("declared") {
@@ -619,6 +634,20 @@ pub fn group(records: &[EstateRecord]) -> Vec<Row> {
     let mut runtime_links = HashMap::<Uuid, Vec<Uuid>>::new();
     let mut reported = HashMap::<Uuid, Vec<ReportedIdentity>>::new();
     let mut targets_used = BTreeSet::<Uuid>::new();
+    // A scanned computer's account owns the browser history its visits come from.
+    let mut scan_accounts = HashMap::<Uuid, Vec<&EstateRecord>>::new();
+    for edge in &edges {
+        if edge.detail.kind == "observed on"
+            && edge.detail.connector_type
+                == tally_observation_buffer::estate::LOCAL_HOST_CONNECTOR_TYPE
+            && let (Some(person), Some(device)) = (
+                edge.detail.source.and_then(|id| nodes.get(&id).copied()),
+                edge.detail.target,
+            )
+        {
+            scan_accounts.entry(device).or_default().push(person);
+        }
+    }
 
     for edge in &edges {
         let (Some(source), Some(target)) = (
@@ -664,7 +693,7 @@ pub fn group(records: &[EstateRecord]) -> Vec<Row> {
                 }
                 row.add(evidence(edge, state, None));
             }
-            "queried" | "observed connection" | "calls" | "configured to use"
+            "queried" | "observed connection" | "visited" | "calls" | "configured to use"
                 if TARGET_KINDS.contains(&target.detail.kind.as_str()) =>
             {
                 let ai = provider_of
@@ -676,15 +705,26 @@ pub fn group(records: &[EstateRecord]) -> Vec<Row> {
                 let state = state_for(relationship, ai);
                 let related = (ai.id != target.id).then_some(target.id);
                 if located {
-                    builder
-                        .row(
-                            key(&["net", &source.id.to_string(), &ai.id.to_string()]),
-                            ai,
-                            ai.detail.name.clone(),
-                            Surface::Network,
-                            Some(location_of(source)),
-                        )
-                        .add(evidence(edge, state, related));
+                    let row = builder.row(
+                        key(&["net", &source.id.to_string(), &ai.id.to_string()]),
+                        ai,
+                        ai.detail.name.clone(),
+                        Surface::Network,
+                        Some(location_of(source)),
+                    );
+                    row.add(evidence(edge, state, related));
+                    if relationship == "visited" {
+                        for person in scan_accounts.get(&source.id).into_iter().flatten() {
+                            push_identity(
+                                &mut row.reported_identities,
+                                ReportedIdentity {
+                                    label: person.detail.name.clone(),
+                                    role: "source_reported_user".into(),
+                                    state,
+                                },
+                            );
+                        }
+                    }
                 } else if source.detail.kind == "identity" {
                     let row = builder.row(
                         key(&["person", &source.id.to_string(), &ai.id.to_string()]),

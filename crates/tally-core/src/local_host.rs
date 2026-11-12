@@ -231,6 +231,105 @@ pub enum LocalHostRecord {
     },
 }
 
+/// What the scanner may report, issued by the Tally server it uploads to. The scanner keeps
+/// only matches against these lists; everything else is discarded on the device.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LocalHostSignatures {
+    pub contract_version: String,
+    /// Hex salt for the device key HMAC; derived from the installation key, never the key.
+    pub device_salt: String,
+    /// UUID namespace for this installation's per-computer source IDs.
+    pub source_namespace: Uuid,
+    pub signature_versions: LocalHostSignatureVersions,
+    pub browser_products: Vec<LocalHostBrowserProduct>,
+    pub applications: Vec<LocalHostApplicationSignature>,
+    pub extensions: Vec<LocalHostExtensionSignature>,
+    pub processes: Vec<LocalHostProcessSignature>,
+    pub model_servers: Vec<LocalHostModelServerSignature>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LocalHostBrowserProduct {
+    pub product_id: String,
+    pub name: String,
+    pub hosts: Vec<LocalHostHostMatcher>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LocalHostHostMatcher {
+    pub host: String,
+    /// Also matches subdomains of `host`.
+    pub suffix: bool,
+}
+
+impl LocalHostHostMatcher {
+    #[must_use]
+    pub fn matches(&self, host: &str) -> bool {
+        host.eq_ignore_ascii_case(&self.host)
+            || (self.suffix
+                && host.len() > self.host.len()
+                && host.as_bytes()[host.len() - self.host.len() - 1] == b'.'
+                && host[host.len() - self.host.len()..].eq_ignore_ascii_case(&self.host))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LocalHostApplicationSignature {
+    pub signature_id: String,
+    pub name: String,
+    /// Exact application names, compared case-insensitively without `.app` or `.exe`.
+    pub names: Vec<String>,
+    pub bundle_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LocalHostExtensionSignature {
+    pub signature_id: String,
+    pub name: String,
+    pub hosts: Vec<ExtensionHost>,
+    /// Compared case-insensitively.
+    pub extension_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LocalHostProcessSignature {
+    /// Exact executable file name. Command lines are never read.
+    pub executable: String,
+    pub kind: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LocalHostModelServerSignature {
+    pub fingerprint_id: String,
+    pub name: String,
+    pub port: u16,
+    pub probe: LocalHostModelProbe,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LocalHostModelProbe {
+    /// `GET /api/tags`, listing `models[].name`.
+    OllamaTags,
+    /// `GET /v1/models`, listing `data[].id` from an object of type `list`.
+    OpenaiModels,
+}
+
+/// Every source this computer and OS account uploads to has this ID, so a client cannot write
+/// into another computer's source.
+#[must_use]
+pub fn local_host_source_id(namespace: Uuid, device_key: &str, account: &str) -> Uuid {
+    Uuid::new_v5(&namespace, format!("{device_key}\0{account}").as_bytes())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum LocalHostContractError {
     #[error("unsupported local-host contract version")]
@@ -330,7 +429,12 @@ impl LocalHostDevice {
 }
 
 impl LocalHostRecord {
-    fn validate(&self, today: NaiveDate) -> Result<(), &'static str> {
+    /// Checks one record against the contract, relative to the collection day.
+    ///
+    /// # Errors
+    ///
+    /// Returns the name of the first invalid field.
+    pub fn validate(&self, today: NaiveDate) -> Result<(), &'static str> {
         match self {
             Self::BrowserAiUse {
                 product_id,
@@ -591,7 +695,7 @@ mod tests {
                 kind: LocalHostAccountKind::Person,
             },
             signature_versions: LocalHostSignatureVersions {
-                registry: "2026.10.1".into(),
+                registry: "2026.11.1".into(),
                 software: "tally-software-signatures-2026.10.28".into(),
                 process: "tally-process-signatures-2026.10.28".into(),
             },

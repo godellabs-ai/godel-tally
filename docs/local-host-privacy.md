@@ -1,46 +1,61 @@
 # Local-host scanning: what Tally reads, sends and stores
 
-Status: design contract (Phase 0). The scanner is not shipped yet. The upload contract is
-fixed in code: `crates/tally-core/src/local_host.rs`, published as
-[`specs/local-host-snapshot.schema.json`](../specs/local-host-snapshot.schema.json).
-The phased plan is in [local-host-discovery-plan.md](local-host-discovery-plan.md).
-
-macOS and Linux come first; Windows follows later and is already covered by this contract.
-
 The local-host scanner finds AI on the computer it runs on: AI products used in the
-browser, installed AI apps and extensions, AI processes, local model servers and model
+browser, installed AI apps and extensions, running AI agents, local model servers and model
 files, and MCP configuration. It is built so a security team can verify each claim below
 from the code, the schema and the tests.
+
+- Scanner: `crates/tally-host-sensor` (macOS and Linux; Windows later).
+- Upload contract: `crates/tally-core/src/local_host.rs`, published as
+  [`specs/local-host-snapshot.schema.json`](../specs/local-host-snapshot.schema.json).
+- Server: `crates/tally-connectors/src/local_host.rs` and `crates/tally-api/src/local_host.rs`.
+- Plan and status: [local-host-discovery-plan.md](local-host-discovery-plan.md).
+
+## How to run it
+
+On any macOS or Linux computer, as the person whose computer it is:
+
+```sh
+tallyd cli --url https://your-tally login --email you@example.com
+tallyd cli --url https://your-tally scan --dry-run   # show exactly what would be sent
+tallyd cli --url https://your-tally scan
+```
+
+The standalone `tally` client accepts the same commands. On a native installation, an
+administrator can also press **Scan this computer** on the empty Overview or on Connectors;
+that scans the computer Tally runs on, for the account Tally runs as. It is not offered when
+Tally runs in a container, because a container is not the person's computer.
 
 ## Principles
 
 1. **Browser history never leaves the computer.** The scanner matches history against
-   Tally's AI product registry on the device and keeps only a per-product summary.
+   Tally's AI product registry on the computer and keeps only a per-product summary.
 2. **No per-visit record exists anywhere.** Not on the wire, not in PostgreSQL, not in
    ClickHouse.
-3. **Consent first.** Nothing is read until the person answers a one-time prompt.
+3. **Consent first.** `tally scan` reads nothing until the person agrees once on that
+   computer. In the console, pressing **Scan this computer** is the agreement.
 4. **Push only, to your own server.** The scanner sends to the Tally server it was
-   configured with. It never answers requests, so a server cannot pull data from it. There
-   is no telemetry to Gödel Labs or any third party.
-5. **Least privilege.** It runs as the signed-in user without administrator rights and
-   reads only that user's own files.
+   configured with. It never listens for requests, so a server cannot pull data from it.
+   There is no telemetry to Gödel Labs or any third party.
+5. **Least privilege.** It runs as the signed-in account without administrator rights and
+   reads only that account's files and processes.
 
 ## What the scanner reads
 
 | Collector | Reads | Never reads |
 | --- | --- | --- |
-| Browser history | Chromium `History`, Firefox `places.sqlite`, Safari `History.db` for the current user | Cookies, saved passwords (`Login Data`), autofill (`Web Data`), sessions, local storage, cache, bookmarks, page titles |
-| Installed apps | Application folders, Windows uninstall registry keys, package manager metadata | App data or documents |
-| Extensions | Extension manifests for VS Code and its forks, JetBrains and browsers | Extension storage or settings |
-| Processes | Executable names, matched against process signatures | Command lines are classified in memory and never retained |
-| Model servers | Loopback addresses only (`127.0.0.1`, `::1`), registry fingerprint requests that list models | Prompts or responses; no request is sent off the computer |
-| Model files | Model folder names (Ollama, Hugging Face cache, LM Studio) | Model weights or other file contents |
-| MCP configuration | Server names, transport, package or command name, remote host | Arguments, environment variables, headers, tokens, full URLs |
+| Browser history | Chromium `History` (Chrome, Chromium, Edge, Brave, Arc, Vivaldi, Opera), Firefox `places.sqlite`, Safari `History.db`; URL and visit time columns only | Cookies, saved passwords (`Login Data`), autofill (`Web Data`), sessions, local storage, cache, bookmarks, page titles |
+| Installed apps | macOS: `Info.plist` of apps in `/Applications` and `~/Applications`. Linux: desktop entries and file names in standard application and `bin` folders | App data or documents; the `PATH` variable is not used |
+| Extensions | `package.json` identity and version for VS Code, Cursor and Windsurf extensions; Chromium extension folder names | Extension storage or settings |
+| Processes | Executable and process names of the scanning account's own processes | Command lines, arguments, environment, process IDs, other accounts' processes |
+| Model servers | `GET http://127.0.0.1:<port>` model lists on Ollama (11434), LM Studio (1234), vLLM (8000) and llama.cpp (8080) ports, proxies bypassed | Prompts or responses; no request leaves the computer |
+| Model files | Folder names under Ollama, Hugging Face cache and LM Studio model folders | Model weights or other file contents |
+| MCP configuration | Claude Desktop, Claude Code, Cursor, VS Code and Windsurf MCP files: server name, transport, package or command name, remote host | Arguments, environment variables, headers, tokens, URL paths and queries, Claude Code project paths |
 
-Browser history is handled in memory. The file is copied into a memory buffer and opened
-read-only because browsers lock it; nothing is written to disk. Only the URL column is
-selected, and each URL is reduced to a host, matched against the registry and discarded.
-Buffers are cleared afterwards.
+Browser history is read in memory. Browsers lock their history file, so the scanner copies the
+database and its write-ahead log into a memory buffer (zeroed when dropped), applies committed
+log frames, and opens the image read-only in SQLite; nothing is written to disk. Each URL is
+reduced to its host, matched against the registry and dropped. Titles are never selected.
 
 Reading Safari history on macOS requires Full Disk Access. Without it, Safari is reported as
 a coverage gap (`access_denied`); the scanner does not ask for broader access.
@@ -52,73 +67,75 @@ in the schema; the server rejects unknown fields.
 
 | Field | Example | Notes |
 | --- | --- | --- |
-| Device key | `lh1_9f…` | HMAC-SHA256 of the OS machine ID with a per-installation salt, computed on the device. The raw machine ID is not sent. |
-| Device label | `Build laptop` | Chosen by the user at consent time; defaults to the hostname. |
-| OS and version | `windows`, `11 (26100)` | |
-| OS account name | `AzureAD\jdoe@example.com` | Used to attribute findings to a person through the directory. `root`, `SYSTEM` and service accounts are marked as non-person accounts. |
-| Browser AI use | `app.openai.chatgpt`, `edge`, last active `2026-11-12`, active on 18 of the last 30 days | One row per registry product and browser. |
-| Installed app | signature `cursor`, name, version, publisher, bundle ID | |
+| Device key | `lh1_9f…` | HMAC-SHA256 of the OS machine ID with a per-installation salt, computed on the computer. The raw machine ID is not sent. |
+| Device label | `Build laptop` | `--label`, or the hostname. |
+| OS and version | `macos`, `15.1` | |
+| OS account name | `jdoe` | Attributes findings to a person; resolved to a directory user only when the resolver confirms it. `root` and service accounts are marked as non-person accounts. |
+| Browser AI use | `app.openai.chatgpt`, `chrome`, last active `2026-11-12`, active on 18 of the last 30 days | One row per registry product and browser. |
+| Installed app | signature `cursor`, name, version, bundle ID | |
 | Extension | host `vscode`, ID `github.copilot`, version | |
-| Running AI process | `agent`, `Claude Code` | No PID or command line. |
+| Running AI agent | `agent`, `Claude Code` | No process ID or command line. |
 | Model server | fingerprint, loopback port, model names | |
 | Model file | store `ollama`, model `llama3.1:8b` | |
 | MCP server | client `cursor`, name `github`, transport, package, remote host | |
-| Coverage | each collector and browser: complete, access denied, unsupported, not collected | Gaps are reported, never hidden. |
+| Coverage | each collector and browser: complete, access denied, incomplete, not collected | Gaps are reported, never hidden. |
 
 **Never sent:** URLs, paths, query strings, page titles, individual visit times, visit
 counts, browser profile names, domains that are not registry AI products, command lines,
 process IDs, MCP arguments, environment variables, headers or tokens, file contents, and
 prompts or responses.
 
-Validation rejects anything shaped like a URL (`://`, `?`, `#`) in every text field, rejects
-spaces and `=` in MCP package names so arguments such as `--api-key=…` cannot be carried,
-and accepts browser products only as registry IDs such as `app.openai.chatgpt`, never as
-hostnames or URLs. Activity is day-granular and limited to the last 90 days.
+Validation, on the computer and again on the server, rejects anything shaped like a URL
+(`://`, `?`, `#`) in every text field, rejects spaces and `=` in MCP package names so
+arguments such as `--api-key=…` cannot be carried, and accepts browser products only as
+registry IDs such as `app.openai.chatgpt`. Activity is day-granular and limited to 90 days.
 
-Before anything is sent, `tally scan --dry-run` prints the exact bytes that would be
-uploaded. Every upload leaves a local receipt of what was sent.
+`tally scan --dry-run` prints the exact request body without sending it. After every upload
+the client keeps a private receipt of exactly what was sent in
+`~/.local/state/godel-tally/local-host-last-upload.json`.
 
 ## What the server stores
 
-- **Browser AI use is inventory, not events.** It is stored as a snapshot in PostgreSQL and
-  replaced by the next scan. Nothing from browser history is written to the event stream
-  (`tally_ai_events` in ClickHouse). The AI inventory projection in ClickHouse
-  (`tally_estate`) holds the same derived fact as for MDM software: this product, on this
-  device, first and last active day.
-- **Live mode cannot build a timeline.** A product in a browser changes at most once per day
-  per device: the first visit of the day updates "last active"; later visits change nothing,
-  so nothing is sent.
-- **Retention.** Products not active within the administrator's retention window expire.
-  Deleting a computer's source uses Tally's existing data deletion with a preview.
-- **Visibility.** Administrators see every computer. Members see only their own computers.
-- **Audit.** Consent, every upload, revocation and deletion are recorded in the audit log.
-
-## Credentials
-
-A computer uploads with a credential scoped to its own source. It can only submit snapshots
-for that source; it cannot read any data. It is stored in the OS keystore (macOS Keychain,
-Windows DPAPI, Linux Secret Service; an owner-only file only where none is available), rotated,
-and revocable from the computer's source page. TLS is required; there is no option to skip
-certificate verification.
+- **Browser AI use is inventory, not events.** The server writes it only to the AI inventory
+  projection (`tally_estate`): this product, on this computer, for this account, first and
+  last active day. Nothing from browser history is written to the event store
+  (`tally_ai_events`), and active-day counts are not stored.
+- **Other records** are stored like the same evidence from other sources: installed
+  software, process signatures, MCP configuration and model servers become events and
+  inventory, without arguments or paths.
+- **One source per computer and account.** Its ID is derived from the device key and account,
+  and the server refuses a snapshot whose ID does not match, so one computer cannot write
+  into another's source. Deleting the source uses Tally's existing data deletion.
+- **Signatures are checked.** Products, software, extension, process and fingerprint IDs must
+  be ones this server issued.
 
 ## Threat model
 
 | Threat | Mitigation |
 | --- | --- |
-| A curious administrator wants someone's browsing history | It is not on the server. The most detailed browser fact stored is "product X, last active day, active days in 30". |
-| The Tally server is compromised | The scanner is push-only and never answers requests. The attacker gets the derived inventory already stored, not history. The per-computer credential cannot read data. |
-| A tampered or buggy client tries to upload URLs or secrets | The server validates the fixed schema, rejects unknown fields and URL-shaped values, and accepts products, signatures and fingerprints only if they exist in its registry. |
-| The upload is intercepted | TLS with certificate verification; no bypass option. |
-| The scanner binary is replaced | Signed releases (Apple notarization, Windows Authenticode), published checksums and an SBOM. |
-| The scanner is mistaken for an info-stealer by EDR | It never opens cookie, password or session files. The exact file list above is published for EDR allowlisting. |
-| A shared computer mixes users | The scan runs as the signed-in OS account and reads only that account's files. Each account is attributed separately. |
-| Consent is assumed | Nothing is read before the one-time prompt is answered. Turning scanning off revokes the credential and offers deletion. |
+| A curious administrator wants someone's browsing history | It is not on the server. The most detailed browser fact stored is "product X on this computer, last active day". |
+| The Tally server is compromised | The scanner is push-only and never listens. The attacker gets the derived inventory already stored, not history. |
+| A tampered or buggy client tries to upload URLs or secrets | The server validates the fixed schema, rejects unknown fields and URL-shaped values, binds the snapshot to its source ID, and accepts only signature IDs it issued. |
+| The upload is intercepted | TLS with certificate verification for every non-loopback server; no bypass option. |
+| The scanner is mistaken for an info-stealer by EDR | It never opens cookie, password or session files. The exact file list above can be used for EDR allowlisting. |
+| A shared computer mixes users | The scan runs as the signed-in OS account and reads only that account's files and processes. Each account is a separate source. |
+| Consent is assumed | Nothing is read before the person agrees. The agreement is stored privately on that computer (`local-host-consent.json`). |
+
+## Not done yet
+
+- A per-computer, write-only upload credential (today `tally scan` uses the signed-in
+  user's 12-hour session) and live mode, both in Phase 2.
+- Limiting members to their own computers. Today scanned computers follow the existing
+  inventory permissions.
+- Signed and notarized client builds with published checksums.
+- Windows.
 
 ## How to verify
 
 - Schema: [`specs/local-host-snapshot.schema.json`](../specs/local-host-snapshot.schema.json)
-  is generated from the Rust types and checked in CI (`make schema-check`).
+  is generated from the Rust types and checked by `make schema-check`.
 - Contract tests in `crates/tally-core/src/local_host.rs` show that the wire format rejects
-  URL, title, visit-count, profile, argument, environment, header and machine-ID fields, and
-  that no valid snapshot can contain a URL-shaped value.
+  URL, title, visit-count, profile, argument, environment, header and machine-ID fields.
+- Scanner tests show that only history databases are opened, that titles and paths do not
+  survive reduction, and that MCP arguments, keys and project paths are dropped.
 - `tally scan --dry-run` on your own computer shows exactly what would be sent.

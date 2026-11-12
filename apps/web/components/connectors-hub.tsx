@@ -24,6 +24,8 @@ import {
 } from "@/components/ui/dialog";
 import { getVendorFromIdentifier, VendorIcon } from "./vendor-icon";
 import { ConnectorConfigModal } from "./connector-config-modal";
+import { LocalHostScan } from "./local-host-scan";
+import { useCurrentUser } from "../lib/current-user";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   deleteConnector,
@@ -78,6 +80,7 @@ export function ConnectorsHub({
   const [jobs, setJobs] = React.useState<ConnectorJob[]>(
     initialData?.jobs ?? []
   );
+  const user = useCurrentUser();
   const [syncingAll, setSyncingAll] = React.useState(false);
   const [deleting, setDeleting] = React.useState(false);
   const [notice, setNotice] = React.useState<Notice | null>(null);
@@ -232,6 +235,8 @@ export function ConnectorsHub({
           </button>
         </div>
       )}
+
+      {!embedded && user ? <LocalHostScan isAdmin={user.role === "admin"} onScanned={() => void refreshNow()} /> : null}
 
       {/* Available integrations */}
       <div id="integration-catalog" className="space-y-4">

@@ -5,6 +5,7 @@ import { List, Network, ScrollText } from "lucide-react";
 import { defaultFilters, activeFilterCount, overviewSearch, readOverviewParams, type InventoryFilters, type InventoryGraphNode, type OverviewView } from "../../lib/ai-inventory";
 import type { EventAuthorizationStatus } from "../../lib/event-stream";
 import { useCurrentUser } from "../../lib/current-user";
+import { LocalHostScan } from "../local-host-scan";
 import { EventStream } from "../event-stream";
 import { SampleData } from "../sample-data";
 import { OverviewDataStatus } from "./overview-data-status";
@@ -98,7 +99,8 @@ export function ConnectorOverview() {
       </div>
       <div className="w-full sm:w-[22rem]"><OverviewDataStatus asOf={page.data?.as_of} latestActivity={page.data?.items[0]?.last_activity ?? null} loading={page.loading} revision={revision} onReload={reload}/></div>
     </header>
-    {user?.role === "admin" && !filtered && page.data?.total === 0 ? <SampleData empty onChanged={reload}/> : null}
+    {user && !filtered && page.data?.total === 0 ? <LocalHostScan empty isAdmin={user.role === "admin"} onScanned={reload}/> : null}
+    {user?.role === "admin" && !filtered && page.data?.total === 0 ? <SampleData onChanged={reload}/> : null}
     {page.data?.scan_limited ? <p role="status" className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs">The estate exceeds the overview&apos;s read limit. Totals and search cover the records read so far, not the whole estate. Narrow the view with filters.</p> : null}
     {view !== "events" ? <ReviewStrip facets={facets?.review} review={filters.review} onChange={review => setFilters(old => ({ ...old, review }))}/> : null}
     <div role="group" aria-label="Overview view" className="inline-flex rounded-lg border border-border bg-card p-0.5">
