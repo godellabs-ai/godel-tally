@@ -513,9 +513,12 @@ fn location_of(node: &EstateRecord) -> Location {
             (Some(namespace), "workload") => format!("{} · {namespace}", detail.name),
             _ => detail.name.clone(),
         },
-        // Software devices are connector-scoped by the inventory source; other devices are
-        // keyed by a reported hostname and may merge equal names across sources.
-        hostname_keyed: detail.kind == "device" && !source_address && detail.software.is_none(),
+        // Software and local-host devices are connector-scoped by their source; other devices
+        // are keyed by a reported hostname and may merge equal names across sources.
+        hostname_keyed: detail.kind == "device"
+            && !source_address
+            && detail.software.is_none()
+            && detail.connector_type != tally_observation_buffer::estate::LOCAL_HOST_CONNECTOR_TYPE,
     }
 }
 

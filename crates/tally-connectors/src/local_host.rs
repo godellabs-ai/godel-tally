@@ -529,7 +529,7 @@ fn software(
             format!(
                 "{} ({} extension)",
                 extension_name(signature_id),
-                host_label(*host)
+                host.label()
             ),
             version.clone(),
             Some(extension_id.clone()),
@@ -539,7 +539,7 @@ fn software(
         ),
         LocalHostRecord::ModelArtifact { store, model } => (
             format!("model:{store:?}:{model}"),
-            format!("{model} ({} model files)", store_label(*store)),
+            format!("{model} ({} model files)", store.label()),
             None,
             None,
             format!("model_artifact.{}", store_slug(*store)),
@@ -601,27 +601,6 @@ fn extension_name(signature_id: &str) -> String {
         .iter()
         .find(|rule| rule.id == signature_id)
         .map_or_else(|| signature_id.to_owned(), |rule| rule.name.clone())
-}
-
-fn host_label(host: ExtensionHost) -> &'static str {
-    match host {
-        ExtensionHost::Vscode => "VS Code",
-        ExtensionHost::Cursor => "Cursor",
-        ExtensionHost::Windsurf => "Windsurf",
-        ExtensionHost::Jetbrains => "JetBrains",
-        ExtensionHost::Chrome => "Chrome",
-        ExtensionHost::Edge => "Edge",
-        ExtensionHost::Brave => "Brave",
-        ExtensionHost::Firefox => "Firefox",
-    }
-}
-
-fn store_label(store: ModelStore) -> &'static str {
-    match store {
-        ModelStore::Ollama => "Ollama",
-        ModelStore::HuggingFace => "Hugging Face",
-        ModelStore::LmStudio => "LM Studio",
-    }
 }
 
 fn store_slug(store: ModelStore) -> &'static str {

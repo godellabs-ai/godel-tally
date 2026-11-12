@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add `tally scan` (also `tallyd cli scan`) and **Scan this computer** in the console to find AI on a macOS or Linux computer without configuring a connector: AI products used in the browser over the last 90 days, installed AI apps and editor extensions, running AI agents, local model servers and model files, and MCP configuration. Browser history is read in memory and reduced on the computer to registry products and active days; no URL, title or visit time leaves the computer, and browser use is stored as inventory only, never as events. Scanning asks once for consent, `--dry-run` shows the exact upload, and a private receipt of each upload is kept locally. See `docs/local-host-privacy.md`.
+- Add Running, Files on disk and Browser visit evidence and a Local models surface to the AI inventory. Only what a scan saw running (a process, a model server, or a model the server reports loaded) is Running, shown with a green badge and listed first; installed apps stay Installed, and model folders and models a server only lists are Files on disk.
 - Add passive MCP server/tool discovery, a dated catalog covering 100 packaged servers by Docker pulls plus 77 remote servers, dedicated MCP registry controls, inherited server decisions with tool overrides, and matching Authorization Queue filters and canvas nodes. Add Cloudflare MCP Portal, Kong and MCPX log adapters plus Docker configuration projections for file and continuous collector ingestion. Preserve content-free evidence and label fixtures separately from live gateway verification.
 
 ## [0.1.6] - 2026-10-27

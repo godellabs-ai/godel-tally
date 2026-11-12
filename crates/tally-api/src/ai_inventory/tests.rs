@@ -554,8 +554,8 @@ fn inventory_collection_steps_are_not_reported_as_actions() {
     );
 }
 
-#[test]
-fn a_local_host_scan_is_one_computer_and_only_what_ran_is_running() {
+/// One local-host scan of a laptop, normalized and projected as the server does on upload.
+fn local_host_rows(records: &serde_json::Value) -> Vec<model::Row> {
     let source = Uuid::from_u128(77);
     let snapshot = json!({
         "contract_version": "local-host/1",
@@ -566,15 +566,7 @@ fn a_local_host_scan_is_one_computer_and_only_what_ran_is_running() {
         "account": {"name": "jdoe", "kind": "person"},
         "signature_versions": {"registry": "2026.11.1", "software": "2026-10-28.1", "process": "x"},
         "collectors": [],
-        "records": [
-            {"type": "browser_ai_use", "product_id": "app.openai.chatgpt", "browser": "safari", "last_active_day": Utc::now().date_naive(), "active_days_30": 3},
-            {"type": "installed_application", "signature_id": "cursor", "name": "Cursor", "version": "2.1", "publisher": null, "bundle_id": "com.todesktop.230313mzl4w4u92"},
-            {"type": "running_process", "kind": "agent", "name": "Claude Code"},
-            {"type": "model_server", "fingerprint_id": "fingerprint.ollama.version_v1", "port": 11434, "models": ["llama3.1:8b", "qwen2.5:7b"], "loaded_models": ["qwen2.5:7b"]},
-            {"type": "model_artifact", "store": "hugging_face", "model": "org/one"},
-            {"type": "model_artifact", "store": "hugging_face", "model": "org/two"},
-            {"type": "mcp_server", "client": "cursor", "server_name": "files", "transport": "stdio", "package": "@modelcontextprotocol/server-filesystem", "remote_host": null}
-        ]
+        "records": records
     });
     let config = VendorImportConfig {
         installation_id: INSTALLATION,
@@ -594,7 +586,20 @@ fn a_local_host_scan_is_one_computer_and_only_what_ran_is_running() {
             &browser,
         ));
     }
-    let rows = model::group(&records);
+    model::group(&records)
+}
+
+#[test]
+fn a_local_host_scan_is_one_computer_and_only_what_ran_is_running() {
+    let rows = local_host_rows(&json!([
+        {"type": "browser_ai_use", "product_id": "app.openai.chatgpt", "browser": "safari", "last_active_day": Utc::now().date_naive(), "active_days_30": 3},
+        {"type": "installed_application", "signature_id": "cursor", "name": "Cursor", "version": "2.1", "publisher": null, "bundle_id": "com.todesktop.230313mzl4w4u92"},
+        {"type": "running_process", "kind": "agent", "name": "Claude Code"},
+        {"type": "model_server", "fingerprint_id": "fingerprint.ollama.version_v1", "port": 11434, "models": ["llama3.1:8b", "qwen2.5:7b"], "loaded_models": ["qwen2.5:7b"]},
+        {"type": "model_artifact", "store": "hugging_face", "model": "org/one"},
+        {"type": "model_artifact", "store": "hugging_face", "model": "org/two"},
+        {"type": "mcp_server", "client": "cursor", "server_name": "files", "transport": "stdio", "package": "@modelcontextprotocol/server-filesystem", "remote_host": null}
+    ]));
     let by_name = |name: &str| {
         rows.iter()
             .find(|r| r.name == name)
@@ -653,5 +658,10 @@ fn a_local_host_scan_is_one_computer_and_only_what_ran_is_running() {
         .filter_map(|r| r.location.as_ref().map(|l| (l.id, l.label.clone())))
         .collect();
     assert_eq!(locations.len(), 1, "one computer: {locations:?}");
+    assert!(
+        rows.iter()
+            .all(|r| !r.location.as_ref().unwrap().hostname_keyed),
+        "a scanned computer is keyed by its device key, not its hostname"
+    );
     assert_eq!(locations.iter().next().unwrap().1, "Build laptop");
 }

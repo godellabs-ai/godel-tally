@@ -68,8 +68,8 @@ lead the computer's related items.
 
 ## Phase 1: one-off scan of past AI use
 
-Status (2026-11-12): working end to end on Linux; macOS code paths are built and await a run
-on a Mac.
+Status (2026-11-12): working end to end on Linux and macOS. Both computers are scanned into
+the public preview (https://62.169.20.185) and shown with real data.
 
 - [x] Scanner crate `tally-host-sensor`: browser history (Chromium family, Firefox, Safari)
       read in memory with write-ahead-log replay; installed apps; editor and browser
@@ -86,7 +86,12 @@ on a Mac.
       `--json`, `--label`, a terminal summary and a private local receipt.
 - [x] Console: **Scan a computer** on the empty Overview and on Connectors, with one-click
       self-scan and the list of scanned computers.
-- [ ] Run on macOS (see "Handover: macOS" below).
+- [x] Run on macOS (see "Handover: macOS" below).
+- [x] Running, Installed and Files on disk are separate states. Only what the scanner saw
+      running (a process, a model server, a model the server reports loaded) is Running; it
+      has a green badge, sorts first and leads a computer's related items. Installed apps and
+      extensions stay Installed; model folders and models a server only lists are Files on
+      disk. Scanned computers are not described as hostname-matched.
 - [ ] Limit members to their own computers (today scanned computers follow existing
       inventory permissions).
 - [ ] Publish the `tally` client on its own, signed and notarized, so laptops do not need
@@ -94,18 +99,27 @@ on a Mac.
 - [ ] Browser extension catalog is small (Grammarly only); add verified extension IDs.
 - [ ] Commit the end-to-end browser test (today it is a scratch Playwright script: reset an
       empty install, press **Scan this computer**, expect a populated Overview).
-- [ ] CHANGELOG entry and a `tally scan` section in `docs/terminal.md`.
+- [x] CHANGELOG entry.
+- [ ] A `tally scan` section in `docs/terminal.md`.
 - [ ] The installer's final screen should point to **Scan this computer**.
 
 Verified on Linux: a fresh installation shows nine real AI items about one second after
 **Scan this computer** (browser use of ChatGPT, Claude, Gemini, Perplexity and Grok from
 Chromium history; Claude Code and Codex running; Ollama installed and serving a model).
 
+Verified on the preview (2026-11-12), Linux VM `vmi2805702` through **Scan this computer**:
+15 items. Running: Ollama server, Claude Code, Codex. Installed: Ollama, the Claude Code and
+Codex VS Code extensions. Files on disk: eight Hugging Face models and `hermes3:latest` in
+Ollama (listed, not loaded, which `ollama ps` confirmed).
+
 ## Handover: macOS
 
 **Verified on 2026-11-12** on an Apple silicon MacBook Pro (macOS 26.5.2), with the client
-cross-built on Linux (`scripts/build-macos-client.sh`) and run over SSH against a test server
-reached through an SSH reverse tunnel on `127.0.0.1`:
+cross-built on Linux (`scripts/build-macos-client.sh`) and run over SSH, first against a test
+server through an SSH reverse tunnel, then directly against the public preview over HTTPS.
+On the preview the Mac shows 31 items: four Running (ChatGPT desktop, Claude Desktop, Claude
+Code, Codex), six Installed, 18 Files on disk and three browser products (Perplexity, last
+used in August, is outside the 30-day activity window):
 
 - A 1.1-second scan uploaded 32 records: Chrome history (Claude on 17 of the last 30 days,
   Gemini 9, ChatGPT 10, Perplexity in August), ChatGPT, Claude and Codex apps from
@@ -138,6 +152,17 @@ not notarized, so a downloaded copy needs `xattr -d com.apple.quarantine`.
   fold them when they come from one local-host source.
 - Empty browser collectors (installed browsers without history) are listed as complete with
   `examined: 0`; omit them from the terminal summary's coverage line.
+- Browser visits are dated at noon of the last active day, so within one computer they sort
+  after Installed and Files on disk rows stamped with the scan time. Consider ordering a
+  computer's rows by state first.
+- Installed apps and running processes are matched by different signature sets, so the
+  installed Ollama app and the running Ollama server are separate rows.
+- An Ollama model only listed is Files on disk; LM Studio, vLLM and llama.cpp do not say
+  which listed models are loaded, so theirs are never Running. LM Studio's `/api/v0/models`
+  reports a `state` and could be used.
+- Inventory written by an earlier projection is not rewritten when the projection changes.
+  For the preview, this VM's old rows were removed in ClickHouse (backup table
+  `backup_local_host_vm_20261112`) and the computer rescanned.
 
 ## Phase 2: live mode by default
 

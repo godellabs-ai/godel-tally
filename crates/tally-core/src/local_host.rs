@@ -158,6 +158,33 @@ pub enum ModelStore {
     LmStudio,
 }
 
+impl ExtensionHost {
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Vscode => "VS Code",
+            Self::Cursor => "Cursor",
+            Self::Windsurf => "Windsurf",
+            Self::Jetbrains => "JetBrains",
+            Self::Chrome => "Chrome",
+            Self::Edge => "Edge",
+            Self::Brave => "Brave",
+            Self::Firefox => "Firefox",
+        }
+    }
+}
+
+impl ModelStore {
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Ollama => "Ollama",
+            Self::HuggingFace => "Hugging Face",
+            Self::LmStudio => "LM Studio",
+        }
+    }
+}
+
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema, ToSchema,
 )]

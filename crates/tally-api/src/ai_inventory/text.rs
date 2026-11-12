@@ -61,6 +61,15 @@ fn verb(state: EvidenceState) -> &'static str {
     }
 }
 
+/// Network activity comes from an address; a process or a browser visit is on the computer.
+fn preposition(state: EvidenceState) -> &'static str {
+    match state {
+        EvidenceState::Running | EvidenceState::BrowserVisit => "on",
+        _ if state.is_activity() => "from",
+        _ => "on",
+    }
+}
+
 /// Collapses source lifecycle states into the overview's vocabulary.
 #[must_use]
 pub fn lifecycle(state: Option<&str>) -> &'static str {
@@ -141,7 +150,7 @@ pub fn evidence_group_sentence(
         EvidenceState::ActivityReported | EvidenceState::Reported => "reports",
     };
     let place = location
-        .map(|l| format!(" {} {l}", if state.is_activity() { "from" } else { "on" }))
+        .map(|l| format!(" {} {l}", preposition(state)))
         .unwrap_or_default();
     format!(
         "{source} reports {count} {what}{place}. {}.",
@@ -207,7 +216,7 @@ pub fn evidence_sentence(
     outcome: Option<&str>,
 ) -> String {
     let place = location
-        .map(|l| format!(" {} {l}", if state.is_activity() { "from" } else { "on" }))
+        .map(|l| format!(" {} {l}", preposition(state)))
         .unwrap_or_default();
     let outcome = outcome
         .map(|o| format!("; latest reported action: {o}"))
@@ -500,6 +509,15 @@ mod tests {
         assert_eq!(
             evidence_sentence(EvidenceState::Installed, "Jamf", Some("MBP-017"), None),
             "Jamf reports this application installed on MBP-017. Execution unknown."
+        );
+        assert_eq!(
+            evidence_sentence(
+                EvidenceState::Running,
+                "MBP-017 · jdoe",
+                Some("MBP-017"),
+                None
+            ),
+            "MBP-017 · jdoe saw this running on MBP-017. Seen running when the computer was scanned, not proof of AI use."
         );
     }
 

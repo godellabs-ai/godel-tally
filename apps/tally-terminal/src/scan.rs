@@ -165,7 +165,7 @@ fn sections(
             )),
             LocalHostRecord::Extension {
                 host, extension_id, ..
-            } => apps.push(format!("{extension_id} ({host:?} extension)")),
+            } => apps.push(format!("{extension_id} ({} extension)", host.label())),
             LocalHostRecord::RunningProcess { name, .. } => running.push(name.clone()),
             LocalHostRecord::ModelServer {
                 fingerprint_id,
@@ -188,7 +188,7 @@ fn sections(
                 }
             }
             LocalHostRecord::ModelArtifact { store, model } => {
-                models.push(format!("{model} ({store:?} files)"));
+                models.push(format!("{model} ({} files)", store.label()));
             }
             LocalHostRecord::McpServer {
                 client,
