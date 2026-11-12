@@ -1,11 +1,11 @@
 "use client";
 import { useMemo, useState, type KeyboardEvent } from "react";
-import { Bot, Boxes, Building2, Cloud, Expand, KeyRound, Laptop, MapPin, Minus, Network, Plug, Plus, Server, TerminalSquare } from "lucide-react";
+import { Bot, Boxes, Building2, Cloud, Cpu, Expand, KeyRound, Laptop, MapPin, Minus, Network, Plug, Plus, Server, TerminalSquare } from "lucide-react";
 import type { InventoryGraph, InventoryGraphNode } from "../../lib/ai-inventory";
 import styles from "../agent-map/agent-map.module.css";
 import { aiLogo } from "./inventory-list";
 
-const surfaceIcons: Record<string, typeof Bot> = { device_app: Laptop, agent: TerminalSquare, network: Network, saas_app: Boxes, oauth_app: KeyRound, managed_agent: Bot, cloud_resource: Cloud, mcp: Plug };
+const surfaceIcons: Record<string, typeof Bot> = { device_app: Laptop, agent: TerminalSquare, network: Network, saas_app: Boxes, oauth_app: KeyRound, managed_agent: Bot, cloud_resource: Cloud, mcp: Plug, local_model: Cpu };
 const colors = { estate: "#6366f1", surface: "#059669", location: "#0f766e", item: "#334155" };
 const columns = ["AI ESTATE", "SURFACE", "DEVICE · TENANT · WORKLOAD", "AI"];
 const short = (value: string, max = 26) => value.length > max ? `${value.slice(0, max - 1)}…` : value;

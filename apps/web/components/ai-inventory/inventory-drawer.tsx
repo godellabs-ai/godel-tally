@@ -33,6 +33,17 @@ function authority(record: EstateRecord) {
   return estateReviewOptions(record).sanction ? "Review decision for this discovered resource only." : "Neutral inventory: no sanction decision applies here. You can flag it for review.";
 }
 
+/** What was running on the computer leads; installed apps and files on disk follow, never as running. */
+function RelatedAtLocation({ items, location, onOpen }: { items: InventoryDetail["related_items"]; location?: string; onOpen: (key: string) => void }) {
+  const running = items.filter(related => related.state_value === "running");
+  const rest = items.filter(related => related.state_value !== "running");
+  const list = (entries: typeof items) => <ul className="space-y-1">{entries.map(related => <li key={related.key}><button type="button" className="text-left text-primary hover:underline" onClick={() => onOpen(related.key)}>{related.name}</button> <span className="text-xs text-muted-foreground">· {related.surface} · {related.state}{related.same_product ? " · same product, not proven the same installation" : ""}</span></li>)}</ul>;
+  return <div className="space-y-3">
+    {running.length ? <div><p className="mb-2 text-xs font-semibold text-pass">Running at {location}</p>{list(running)}</div> : null}
+    {rest.length ? <div><p className="mb-2 text-xs font-semibold text-muted-foreground">Other AI at {location}</p>{list(rest)}</div> : null}
+  </div>;
+}
+
 function Review({ record, onChanged }: { record: EstateRecord; onChanged: () => void }) {
   const [saving, setSaving] = useState(false), [error, setError] = useState("");
   const options = estateReviewOptions(record);
@@ -71,7 +82,7 @@ export function InventoryDrawer({ itemKey, detail, preview, loading, error, onCl
           <div className="flex min-w-0 items-start gap-3"><AiMark name={item.name} surface={item.surface.value} className="size-10"/>
             <div className="min-w-0"><DrawerTitle>{item.name}</DrawerTitle><DrawerDescription>{item.surface.label} · {item.location?.display ?? "Location not reported"}</DrawerDescription></div>
           </div>
-          <div className="flex flex-wrap gap-1.5"><StateBadge state={item.state.label} activity={item.state.activity}/><LifecycleBadge lifecycle={item.lifecycle}/><span className="inline-flex items-center rounded-full border border-border px-2 py-0.5 text-[11px] font-semibold text-muted-foreground">{reviewLabel(item.review)}{item.review.flagged ? " · Flagged" : ""}</span></div>
+          <div className="flex flex-wrap gap-1.5"><StateBadge state={item.state.label} value={item.state.value} activity={item.state.activity}/><LifecycleBadge lifecycle={item.lifecycle}/><span className="inline-flex items-center rounded-full border border-border px-2 py-0.5 text-[11px] font-semibold text-muted-foreground">{reviewLabel(item.review)}{item.review.flagged ? " · Flagged" : ""}</span></div>
           <dl className="grid gap-2 rounded-lg border border-border bg-muted/30 p-3 text-sm sm:grid-cols-[110px_1fr]">
             <dt className="text-muted-foreground">Evidence</dt><dd>{item.state.summary}</dd>
             <dt className="text-muted-foreground">Where</dt><dd>{item.location?.display ?? "Location not reported"}{item.location?.hostname_keyed ? <span className="block text-xs text-muted-foreground">Device matched by the hostname the source reported.</span> : null}</dd>
@@ -84,7 +95,7 @@ export function InventoryDrawer({ itemKey, detail, preview, loading, error, onCl
         </div> : <>
         <Section title={detail.evidence_total && detail.evidence_total > detail.evidence.length ? `Evidence chain (${detail.evidence.length} ${detail.evidence.length === 1 ? "kind" : "kinds"} · ${detail.evidence_total} records)` : `Evidence chain (${detail.evidence.length})`}>
           <ol className="space-y-3">{detail.evidence.map(evidence => <li key={`${evidence.record_id}:${evidence.state.value}:${evidence.observation_id}`} className={`rounded-lg border border-border p-3 ${evidence.in_scope ? "" : "opacity-70"}`}>
-            <div className="flex flex-wrap items-center gap-1.5"><StateBadge state={evidence.state.label} activity={["request_observed", "network_contact", "browser_visit", "dns_lookup", "activity_reported", "process_start"].includes(evidence.state.value)}/>{(evidence.count ?? 1) > 1 ? <span className="text-[11px] font-semibold text-muted-foreground">{evidence.count} records</span> : null}{evidence.in_scope ? null : <span className="text-[11px] text-muted-foreground">Outside the {detail.scope.window_days}-day activity window</span>}</div>
+            <div className="flex flex-wrap items-center gap-1.5"><StateBadge state={evidence.state.label} value={evidence.state.value} activity={["request_observed", "running", "network_contact", "browser_visit", "dns_lookup", "activity_reported", "process_start"].includes(evidence.state.value)}/>{(evidence.count ?? 1) > 1 ? <span className="text-[11px] font-semibold text-muted-foreground">{evidence.count} records</span> : null}{evidence.in_scope ? null : <span className="text-[11px] text-muted-foreground">Outside the {detail.scope.window_days}-day activity window</span>}</div>
             <p className="mt-2 leading-relaxed">{evidence.sentence}</p>
             {evidence.related ? <p className="mt-1 text-xs text-muted-foreground">{entityKind(evidence.related.kind)}: <span className="break-all">{evidence.related.name}</span></p> : null}
             {evidence.mcp_evidence ? <p className="mt-1 text-xs text-muted-foreground">{mcpEvidenceLabel(evidence.mcp_evidence)}</p> : null}
@@ -121,7 +132,7 @@ export function InventoryDrawer({ itemKey, detail, preview, loading, error, onCl
             : <p className="text-muted-foreground">No review decision applies to this item.</p>}
         </Section>
         {detail.related_items.length || item.related_count ? <Section title="Related" open={false}>
-          {detail.related_items.length ? <div><p className="mb-2 text-xs font-semibold text-muted-foreground">Other AI at {item.location?.display}</p><ul className="space-y-1">{detail.related_items.map(related => <li key={related.key}><button type="button" className="text-left text-primary hover:underline" onClick={() => onOpen(related.key)}>{related.name}</button> <span className="text-xs text-muted-foreground">· {related.surface} · {related.state}{related.same_product ? " · same product, not proven the same installation" : ""}</span></li>)}</ul></div> : null}
+          {detail.related_items.length ? <RelatedAtLocation items={detail.related_items} location={item.location?.display} onOpen={onOpen}/> : null}
           {detail.records.filter(record => !item.ai_ids.includes(record.id)).length ? <div><p className="mb-2 mt-3 text-xs font-semibold text-muted-foreground">Destinations, tools and subjects</p><ul className="space-y-1 text-xs">{detail.records.filter(record => !item.ai_ids.includes(record.id)).map(record => <li key={record.id}><span className="break-all font-medium">{record.detail.name}</span> · {entityKind(record.detail.kind)}</li>)}</ul></div> : null}
         </Section> : null}
         <Section title="Technical details" open={false}>

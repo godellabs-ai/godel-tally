@@ -1,14 +1,15 @@
 "use client";
 import Link from "next/link";
-import { AlertTriangle, Bot, Boxes, ChevronLeft, ChevronRight, Cloud, KeyRound, Laptop, Network, Plug, TerminalSquare } from "lucide-react";
+import { AlertTriangle, Bot, Boxes, ChevronLeft, ChevronRight, Cloud, Cpu, KeyRound, Laptop, Network, Plug, TerminalSquare } from "lucide-react";
 import { serviceLogo } from "../../lib/service-logos";
 import { formatDateTime } from "../../lib/datetime";
 import { relativeTime, reviewLabel, type InventoryItem, type InventoryPage } from "../../lib/ai-inventory";
 import { Button } from "../ui/button";
 
-const surfaceIcons: Record<string, typeof Bot> = { device_app: Laptop, agent: TerminalSquare, network: Network, saas_app: Boxes, oauth_app: KeyRound, managed_agent: Bot, cloud_resource: Cloud, mcp: Plug };
+const surfaceIcons: Record<string, typeof Bot> = { device_app: Laptop, agent: TerminalSquare, network: Network, saas_app: Boxes, oauth_app: KeyRound, managed_agent: Bot, cloud_resource: Cloud, mcp: Plug, local_model: Cpu };
 const activityTone = "border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300";
 const inventoryTone = "border-border bg-muted text-foreground";
+const runningTone = "border-pass/40 bg-pass/10 text-pass";
 const lifecycleTone: Record<string, string> = { no_longer_reported: "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300", stale: "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300", incomplete: "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300", identification_changed: "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300" };
 
 /** Provider APIs are named "OpenAI API" etc.; their brand logo is the provider's. */
@@ -23,8 +24,10 @@ export function AiMark({ name, surface, className = "size-9" }: { name: string; 
   </span>;
 }
 
-export function StateBadge({ state, activity }: { state: string; activity: boolean }) {
-  return <span className={`inline-flex shrink-0 items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold ${activity ? activityTone : inventoryTone}`}>{state}</span>;
+/** Running is the one state that says the AI was live on the computer, so it stands out. */
+export function StateBadge({ state, value, activity }: { state: string; value?: string; activity: boolean }) {
+  const running = value === "running";
+  return <span className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${running ? runningTone : activity ? activityTone : inventoryTone}`}>{running ? <span aria-hidden="true" className="size-1.5 rounded-full bg-pass"/> : null}{state}</span>;
 }
 
 const decisionTone: Record<string, string> = { sanctioned: "border-pass/40 bg-pass/10 text-pass", unsanctioned: "border-destructive/40 bg-destructive/10 text-destructive", authorization_queue: "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300" };
@@ -52,7 +55,7 @@ function Row({ item, onOpen }: { item: InventoryItem; onOpen: (key: string) => v
     </div>
     <div className="min-w-0">
       <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground md:hidden">Evidence</p>
-      <div className="flex flex-wrap items-center gap-1.5"><StateBadge state={item.state.label} activity={item.state.activity}/><LifecycleBadge lifecycle={item.lifecycle}/><DecisionBadge review={item.review}/>{item.outcome ? <span className="text-[11px] font-medium text-muted-foreground">Action: {item.outcome}</span> : null}</div>
+      <div className="flex flex-wrap items-center gap-1.5"><StateBadge state={item.state.label} value={item.state.value} activity={item.state.activity}/><LifecycleBadge lifecycle={item.lifecycle}/><DecisionBadge review={item.review}/>{item.outcome ? <span className="text-[11px] font-medium text-muted-foreground">Action: {item.outcome}</span> : null}</div>
       <p className="mt-1 text-xs leading-relaxed text-muted-foreground line-clamp-2">{item.state.summary}<span className="block truncate" title={item.sources.map(source => source.name).join(", ")}>Reported by {item.sources.map(source => source.name).join(", ") || "an unnamed source"}</span></p>
     </div>
     <div className="min-w-0">

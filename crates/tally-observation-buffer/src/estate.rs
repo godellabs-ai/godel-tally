@@ -280,14 +280,21 @@ pub fn project(observation: &Observation) -> Vec<EstateRecord> {
         )
     });
     if let Some(software) = &observation.software {
+        // Model folders found by the local-host scanner are files, not an installed application.
+        let (kind, relationship) =
+            if local_host(observation) && software.match_basis == "model_artifact" {
+                ("model_files", "stores")
+            } else {
+                ("software", "has installed")
+            };
         let app = graph.node(
-            "software",
+            kind,
             &format!("{}:{}", observation.connector.instance_id, software.key),
             &software.name,
             None,
         );
         if let Some(device) = device {
-            graph.edge(device, app, "has installed");
+            graph.edge(device, app, relationship);
         }
     }
     let runtime = observation
@@ -370,7 +377,9 @@ pub fn project(observation: &Observation) -> Vec<EstateRecord> {
             graph.edge(
                 device,
                 runtime,
-                if observation.kind == tally_core::ObservationKind::ProcessStart {
+                if let Some(relationship) = local_host_runtime(observation) {
+                    relationship
+                } else if observation.kind == tally_core::ObservationKind::ProcessStart {
                     "reported start"
                 } else if agent.platform.as_deref() == Some("remote") {
                     "connects to"
@@ -479,6 +488,19 @@ fn local_host(o: &Observation) -> bool {
 }
 
 pub const LOCAL_HOST_CONNECTOR_TYPE: &str = "local_host_v1";
+
+/// The local-host scanner saw a process or loaded model itself (`is running`), or a model a
+/// local server only lists as available (`stores`). Other sources report starts and activity.
+fn local_host_runtime(o: &Observation) -> Option<&'static str> {
+    if !local_host(o) {
+        return None;
+    }
+    match o.agent.state.as_deref() {
+        Some("running") => Some("is running"),
+        Some("available") => Some("stores"),
+        _ => None,
+    }
+}
 
 /// Browser AI use from the local-host scanner: the computer, its account and the registry
 /// product, linked by `visited`. This is written to inventory only; the observation is never an

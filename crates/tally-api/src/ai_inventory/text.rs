@@ -9,6 +9,7 @@ use super::model::EvidenceState;
 pub fn state_label(state: EvidenceState) -> &'static str {
     match state {
         EvidenceState::RequestObserved => "Request observed",
+        EvidenceState::Running => "Running",
         EvidenceState::NetworkContact => "Network contact",
         EvidenceState::BrowserVisit => "Browser visit",
         EvidenceState::DnsLookup => "DNS lookup",
@@ -16,6 +17,7 @@ pub fn state_label(state: EvidenceState) -> &'static str {
         EvidenceState::ProcessStart => "Process start reported",
         EvidenceState::Configured => "Configured",
         EvidenceState::Installed => "Installed",
+        EvidenceState::FilesOnDisk => "Files on disk",
         EvidenceState::SeatAssigned => "Seat assigned",
         EvidenceState::AccessGranted => "Access granted",
         EvidenceState::Reported => "Reported",
@@ -25,6 +27,7 @@ pub fn state_label(state: EvidenceState) -> &'static str {
 fn caveat(state: EvidenceState) -> &'static str {
     match state {
         EvidenceState::RequestObserved => "a past request, not proof it is running now",
+        EvidenceState::Running => "seen running when the computer was scanned, not proof of AI use",
         EvidenceState::NetworkContact => "destination contact, not necessarily an AI request",
         EvidenceState::BrowserVisit => {
             "a page visit recorded by the browser, not a prompt or request"
@@ -33,6 +36,7 @@ fn caveat(state: EvidenceState) -> &'static str {
         EvidenceState::ActivityReported | EvidenceState::ProcessStart => "current liveness unknown",
         EvidenceState::Configured => "execution not established",
         EvidenceState::Installed => "execution unknown",
+        EvidenceState::FilesOnDisk => "not seen running; use not established",
         EvidenceState::SeatAssigned => "use not established",
         EvidenceState::AccessGranted => "device and use not established",
         EvidenceState::Reported => "activity not established",
@@ -42,6 +46,7 @@ fn caveat(state: EvidenceState) -> &'static str {
 fn verb(state: EvidenceState) -> &'static str {
     match state {
         EvidenceState::RequestObserved => "reported an AI request",
+        EvidenceState::Running => "saw this running",
         EvidenceState::NetworkContact => "reported destination contact",
         EvidenceState::BrowserVisit => "recorded browser visits",
         EvidenceState::DnsLookup => "reported a DNS lookup",
@@ -49,6 +54,7 @@ fn verb(state: EvidenceState) -> &'static str {
         EvidenceState::ProcessStart => "reported a process start",
         EvidenceState::Configured => "reports this as configured",
         EvidenceState::Installed => "reports this application installed",
+        EvidenceState::FilesOnDisk => "found these model files",
         EvidenceState::SeatAssigned => "reports a seat assignment",
         EvidenceState::AccessGranted => "reports granted access",
         EvidenceState::Reported => "reported this resource",
@@ -124,6 +130,8 @@ pub fn evidence_group_sentence(
         EvidenceState::AccessGranted => "user grants (consent to this app)",
         EvidenceState::SeatAssigned => "seat assignments",
         EvidenceState::Installed => "installations",
+        EvidenceState::FilesOnDisk => "model file records",
+        EvidenceState::Running => "running records",
         EvidenceState::Configured => "configuration records",
         EvidenceState::ProcessStart => "process starts",
         EvidenceState::NetworkContact => "network contacts",

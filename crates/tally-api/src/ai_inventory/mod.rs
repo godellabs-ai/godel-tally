@@ -531,9 +531,11 @@ fn matching<'a>(snapshot: &'a Snapshot, filter: &Filter) -> Vec<&'a Row> {
         .iter()
         .filter(|row| filter.admits(row, snapshot.review[&row.key], None))
         .collect();
+    // One scan reports everything at the same time; stronger evidence (running) leads.
     rows.sort_by(|a, b| {
         b.last_activity(filter.since)
             .cmp(&a.last_activity(filter.since))
+            .then_with(|| a.state(filter.since).cmp(&b.state(filter.since)))
             .then_with(|| a.key.cmp(&b.key))
     });
     rows
@@ -1269,17 +1271,27 @@ pub(super) async fn item(
         .as_ref()
         .and_then(|l| l.id)
         .map(|location| {
-            snapshot
+            let mut others: Vec<(EvidenceState, &Row)> = snapshot
                 .rows
                 .iter()
                 .filter(|other| {
                     other.key != row.key
                         && other.location.as_ref().and_then(|l| l.id) == Some(location)
                 })
-                .take(25)
                 .map(|other| {
-                    let state = other.state(filter.since).unwrap_or(EvidenceState::Reported);
-                    json!({"key": other.key, "name": other.name, "surface": other.surface.label(), "state": text::state_label(state), "same_product": other.product.is_some() && other.product == row.product})
+                    (
+                        other.state(filter.since).unwrap_or(EvidenceState::Reported),
+                        other,
+                    )
+                })
+                .collect();
+            // Running items first, so they are never cut off by installed or on-disk ones.
+            others.sort_by(|(a, x), (b, y)| a.cmp(b).then_with(|| x.name.cmp(&y.name)));
+            others
+                .into_iter()
+                .take(25)
+                .map(|(state, other)| {
+                    json!({"key": other.key, "name": other.name, "surface": other.surface.label(), "state": text::state_label(state), "state_value": state.as_str(), "same_product": other.product.is_some() && other.product == row.product})
                 })
                 .collect()
         })

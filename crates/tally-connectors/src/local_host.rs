@@ -240,14 +240,23 @@ pub fn import_local_host_json(
                 fingerprint_id,
                 port,
                 models,
+                loaded_models,
             } => {
                 let server = model_server_name(fingerprint_id, *port);
-                let names = if models.is_empty() {
-                    vec![None]
-                } else {
-                    models.iter().map(Some).collect()
-                };
-                for model in names {
+                // The server itself answered, so it is running. Each model it lists is only
+                // available, unless the server reported it loaded.
+                let entries =
+                    std::iter::once((None, "running")).chain(models.iter().map(|model| {
+                        (
+                            Some(model),
+                            if loaded_models.contains(model) {
+                                "running"
+                            } else {
+                                "available"
+                            },
+                        )
+                    }));
+                for (model, state) in entries {
                     let mut o = with_id(
                         &base,
                         ObservationKind::ScanFingerprint,
@@ -262,17 +271,32 @@ pub fn import_local_host_json(
                             model.map_or("", String::as_str)
                         ),
                     ));
-                    o.agent.kind = Some("model_server".into());
+                    o.agent.kind = Some(
+                        if model.is_some() {
+                            "local_model"
+                        } else {
+                            "model_server"
+                        }
+                        .into(),
+                    );
                     o.agent.name = Some(model.map_or_else(
-                        || format!("{server} (no models listed)"),
+                        || format!("{server} server"),
                         |model| format!("{model} · {server}"),
                     ));
                     o.agent.platform = Some(server.clone());
-                    o.agent.state = Some("serving".into());
+                    o.agent.state = Some(state.into());
                     o.agent.attribution_confidence = Some("source_reported".into());
-                    o.agent.attribution_basis = Some(format!(
-                        "{fingerprint_id}: a loopback server on port {port} listed this model at scan time; no prompt was sent"
-                    ));
+                    o.agent.attribution_basis = Some(match (model, state) {
+                        (None, _) => format!(
+                            "{fingerprint_id}: a server answered on loopback port {port} at scan time; no prompt was sent"
+                        ),
+                        (Some(_), "running") => format!(
+                            "{fingerprint_id}: the server on port {port} reported this model loaded in memory at scan time; no prompt was sent"
+                        ),
+                        (Some(_), _) => format!(
+                            "{fingerprint_id}: the server on port {port} lists this model as available; it was not loaded at scan time"
+                        ),
+                    });
                     o.service.declared_model_id = None;
                     observations.push(o);
                 }
@@ -656,7 +680,7 @@ mod tests {
                 {"type": "installed_application", "signature_id": "cursor", "name": "Cursor", "version": null, "publisher": null, "bundle_id": "cursor"},
                 {"type": "extension", "host": "vscode", "extension_id": "github.copilot", "version": "1.2.3", "signature_id": "extension.github.copilot"},
                 {"type": "running_process", "kind": "agent", "name": "Claude Code"},
-                {"type": "model_server", "fingerprint_id": "fingerprint.ollama.version_v1", "port": 11434, "models": ["llama3.1:8b", "qwen2.5:7b"]},
+                {"type": "model_server", "fingerprint_id": "fingerprint.ollama.version_v1", "port": 11434, "models": ["llama3.1:8b", "qwen2.5:7b"], "loaded_models": ["qwen2.5:7b"]},
                 {"type": "model_artifact", "store": "hugging_face", "model": "meta-llama/Llama-3.2-1B"},
                 {"type": "mcp_server", "client": "cursor", "server_name": "files", "transport": "stdio", "package": "@modelcontextprotocol/server-filesystem", "remote_host": null}
             ]
@@ -672,7 +696,7 @@ mod tests {
         assert_eq!(kinds(ObservationKind::NetworkMapping), 1);
         assert_eq!(kinds(ObservationKind::SoftwareInventory), 3);
         assert_eq!(kinds(ObservationKind::ProcessStart), 1);
-        assert_eq!(kinds(ObservationKind::ScanFingerprint), 2);
+        assert_eq!(kinds(ObservationKind::ScanFingerprint), 3);
         assert_eq!(kinds(ObservationKind::AgentActivity), 1);
         assert!(
             observations
@@ -685,11 +709,17 @@ mod tests {
         }
         let person = observations[0].actor.identity.as_ref().unwrap();
         assert_eq!(person.source_subject.as_deref(), Some("jdoe"));
-        assert!(
+        let state = |name: &str| {
             observations
                 .iter()
-                .any(|o| o.agent.name.as_deref() == Some("llama3.1:8b · Ollama"))
-        );
+                .find(|o| o.agent.name.as_deref() == Some(name))
+                .and_then(|o| o.agent.state.as_deref())
+        };
+        // Listed is only available; running needs the server to report the model loaded.
+        assert_eq!(state("llama3.1:8b · Ollama"), Some("available"));
+        assert_eq!(state("qwen2.5:7b · Ollama"), Some("running"));
+        assert_eq!(state("Ollama server"), Some("running"));
+        assert_eq!(state("Claude Code"), Some("running"));
 
         let parsed = parse_snapshot(&input, config().received_at).unwrap();
         let browser = browser_observations(&parsed, &config()).unwrap();

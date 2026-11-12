@@ -16,6 +16,8 @@ use uuid::Uuid;
 #[serde(rename_all = "snake_case")]
 pub enum EvidenceState {
     RequestObserved,
+    /// The local-host scanner saw the process, server or loaded model running at scan time.
+    Running,
     NetworkContact,
     /// A browser on this computer recorded visits to the product; not a request.
     BrowserVisit,
@@ -24,14 +26,17 @@ pub enum EvidenceState {
     ProcessStart,
     Configured,
     Installed,
+    /// Model files on disk; nothing showed them running.
+    FilesOnDisk,
     SeatAssigned,
     AccessGranted,
     Reported,
 }
 
 impl EvidenceState {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 13] = [
         Self::RequestObserved,
+        Self::Running,
         Self::NetworkContact,
         Self::BrowserVisit,
         Self::DnsLookup,
@@ -39,6 +44,7 @@ impl EvidenceState {
         Self::ProcessStart,
         Self::Configured,
         Self::Installed,
+        Self::FilesOnDisk,
         Self::SeatAssigned,
         Self::AccessGranted,
         Self::Reported,
@@ -49,6 +55,7 @@ impl EvidenceState {
         matches!(
             self,
             Self::RequestObserved
+                | Self::Running
                 | Self::NetworkContact
                 | Self::BrowserVisit
                 | Self::DnsLookup
@@ -60,6 +67,7 @@ impl EvidenceState {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::RequestObserved => "request_observed",
+            Self::Running => "running",
             Self::NetworkContact => "network_contact",
             Self::BrowserVisit => "browser_visit",
             Self::DnsLookup => "dns_lookup",
@@ -67,6 +75,7 @@ impl EvidenceState {
             Self::ProcessStart => "process_start",
             Self::Configured => "configured",
             Self::Installed => "installed",
+            Self::FilesOnDisk => "files_on_disk",
             Self::SeatAssigned => "seat_assigned",
             Self::AccessGranted => "access_granted",
             Self::Reported => "reported",
@@ -89,10 +98,11 @@ pub enum Surface {
     ManagedAgent,
     CloudResource,
     Mcp,
+    LocalModel,
 }
 
 impl Surface {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::DeviceApp,
         Self::Agent,
         Self::Network,
@@ -101,6 +111,7 @@ impl Surface {
         Self::ManagedAgent,
         Self::CloudResource,
         Self::Mcp,
+        Self::LocalModel,
     ];
     #[must_use]
     pub fn as_str(self) -> &'static str {
@@ -113,6 +124,7 @@ impl Surface {
             Self::ManagedAgent => "managed_agent",
             Self::CloudResource => "cloud_resource",
             Self::Mcp => "mcp",
+            Self::LocalModel => "local_model",
         }
     }
     #[must_use]
@@ -126,6 +138,7 @@ impl Surface {
             Self::ManagedAgent => "Managed agents",
             Self::CloudResource => "Cloud AI",
             Self::Mcp => "MCP",
+            Self::LocalModel => "Local models",
         }
     }
     #[must_use]
@@ -242,20 +255,26 @@ impl Row {
 /// `claude.exe` is deliberately absent: it can be Claude Desktop or Claude Code.
 const PROCESS_PRODUCTS: &[(&str, &str)] = &[("Cursor", "cursor"), ("Claude Desktop", "claude")];
 
-/// `model_server` and `model_runtime` come from the local-host scanner: a loopback server
-/// listing a model, and a model runtime process.
+/// `model_server`, `local_model`, `model_files` and `model_runtime` come from the local-host
+/// scanner: a loopback model server, a model it lists, model folders, and a runtime process.
 const RUNTIME_KINDS: &[&str] = &[
     "agent",
     "mcp_server",
     "mcp_config",
     "software",
     "model_server",
+    "local_model",
+    "model_files",
     "model_runtime",
 ];
 const TARGET_KINDS: &[&str] = &["endpoint", "model", "provider"];
 
 #[must_use]
 pub fn product(record: &EstateRecord) -> Option<String> {
+    // Every model folder shares one scanner signature; that is not one product.
+    if record.detail.kind == "model_files" {
+        return None;
+    }
     if let Some(software) = &record.detail.software {
         return Some(format!("software:{}", software.signature_id));
     }
@@ -284,6 +303,7 @@ fn surface_for(ai: &EstateRecord, relationship: &str) -> Surface {
     let detail = &ai.detail;
     match detail.kind.as_str() {
         "software" => Surface::DeviceApp,
+        "model_server" | "local_model" | "model_files" => Surface::LocalModel,
         "mcp_server" | "mcp_tool" | "mcp_config" => Surface::Mcp,
         "saas_application" | "saas_seat" => Surface::SaasApp,
         "managed_agent_inventory" => Surface::ManagedAgent,
@@ -319,6 +339,8 @@ fn mcp_state(ai: &EstateRecord) -> Option<EvidenceState> {
 fn state_for(relationship: &str, ai: &EstateRecord) -> EvidenceState {
     match relationship {
         "has installed" => EvidenceState::Installed,
+        "is running" => EvidenceState::Running,
+        "stores" => EvidenceState::FilesOnDisk,
         "reported start" => EvidenceState::ProcessStart,
         "declares" | "hosts" | "contains" | "configured to use" => EvidenceState::Configured,
         "connects to" | "observed connection" => EvidenceState::NetworkContact,
@@ -660,7 +682,7 @@ pub fn group(records: &[EstateRecord]) -> Vec<Row> {
         let located = matches!(source.detail.kind.as_str(), "device" | "workload");
         match relationship {
             "has installed" | "reported start" | "runs" | "declares" | "connects to" | "hosts"
-            | "contains"
+            | "contains" | "is running" | "stores"
                 if located && RUNTIME_KINDS.contains(&target.detail.kind.as_str()) =>
             {
                 let surface = if relationship == "reported start" && target.detail.kind == "agent" {

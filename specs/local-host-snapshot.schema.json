@@ -321,11 +321,17 @@
           ]
         },
         {
-          "description": "A loopback model server that answered a registry fingerprint, with the models it lists.",
+          "description": "A loopback model server that answered a registry fingerprint, with the models it lists.\nA listed model is only available to the server; `loaded_models` are the ones the server\nreported loaded in memory at collection time, a subset of `models`.",
           "type": "object",
           "properties": {
             "fingerprint_id": {
               "type": "string"
+            },
+            "loaded_models": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             },
             "models": {
               "type": "array",

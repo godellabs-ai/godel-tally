@@ -33,10 +33,13 @@ pub(crate) async fn servers(
                 continue;
             }
             if let Some(models) = probe(&client, signature).await {
+                let mut loaded_models = loaded(&client, signature).await;
+                loaded_models.retain(|model| models.contains(model));
                 records.push(LocalHostRecord::ModelServer {
                     fingerprint_id: signature.fingerprint_id.clone(),
                     port: signature.port,
                     models,
+                    loaded_models,
                 });
             }
         }
@@ -65,8 +68,27 @@ async fn probe(
         LocalHostModelProbe::OllamaTags => "/api/tags",
         LocalHostModelProbe::OpenaiModels => "/v1/models",
     };
+    models(signature.probe, &get(client, signature.port, path).await?)
+}
+
+/// Models the server reports loaded in memory. Only Ollama says (`GET /api/ps`); an
+/// OpenAI-compatible list does not distinguish loaded from available, so nothing is claimed.
+async fn loaded(
+    client: &reqwest::Client,
+    signature: &LocalHostModelServerSignature,
+) -> Vec<String> {
+    match signature.probe {
+        LocalHostModelProbe::OllamaTags => get(client, signature.port, "/api/ps")
+            .await
+            .and_then(|value| models(LocalHostModelProbe::OllamaTags, &value))
+            .unwrap_or_default(),
+        LocalHostModelProbe::OpenaiModels => Vec::new(),
+    }
+}
+
+async fn get(client: &reqwest::Client, port: u16, path: &str) -> Option<Value> {
     let response = client
-        .get(format!("http://127.0.0.1:{}{path}", signature.port))
+        .get(format!("http://127.0.0.1:{port}{path}"))
         .send()
         .await
         .ok()?;
@@ -77,7 +99,7 @@ async fn probe(
     if body.len() > MAX_RESPONSE_BYTES {
         return None;
     }
-    models(signature.probe, &serde_json::from_slice(&body).ok()?)
+    serde_json::from_slice(&body).ok()
 }
 
 /// The response must have the server's documented shape, so an unrelated service on the same

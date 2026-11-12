@@ -211,10 +211,14 @@ pub enum LocalHostRecord {
         name: String,
     },
     /// A loopback model server that answered a registry fingerprint, with the models it lists.
+    /// A listed model is only available to the server; `loaded_models` are the ones the server
+    /// reported loaded in memory at collection time, a subset of `models`.
     ModelServer {
         fingerprint_id: String,
         port: u16,
         models: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        loaded_models: Vec<String>,
     },
     ModelArtifact {
         store: ModelStore,
@@ -495,6 +499,7 @@ impl LocalHostRecord {
                 fingerprint_id,
                 port,
                 models,
+                loaded_models,
             } => {
                 if !registry_id(fingerprint_id) {
                     Err("fingerprint_id")
@@ -505,6 +510,10 @@ impl LocalHostRecord {
                     || models.iter().collect::<BTreeSet<_>>().len() != models.len()
                 {
                     Err("models")
+                } else if !loaded_models.iter().all(|model| models.contains(model))
+                    || loaded_models.iter().collect::<BTreeSet<_>>().len() != loaded_models.len()
+                {
+                    Err("loaded_models")
                 } else {
                     Ok(())
                 }
@@ -742,6 +751,7 @@ mod tests {
                 fingerprint_id: "fingerprint.ollama.version_v1".into(),
                 port: 11434,
                 models: vec!["llama3.1:8b".into(), "hf.co/org/model:Q4_K_M".into()],
+                loaded_models: vec!["llama3.1:8b".into()],
             },
             LocalHostRecord::ModelArtifact {
                 store: ModelStore::HuggingFace,
@@ -918,6 +928,19 @@ mod tests {
         assert_eq!(
             snapshot.validate(now()),
             Err(LocalHostContractError::InvalidDevice("label"))
+        );
+    }
+
+    #[test]
+    fn a_loaded_model_must_be_one_the_server_lists() {
+        assert_eq!(
+            record_error(LocalHostRecord::ModelServer {
+                fingerprint_id: "fingerprint.ollama.version_v1".into(),
+                port: 11434,
+                models: vec!["llama3.1:8b".into()],
+                loaded_models: vec!["mistral:7b".into()],
+            }),
+            "loaded_models"
         );
     }
 

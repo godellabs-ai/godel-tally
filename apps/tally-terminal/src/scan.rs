@@ -136,7 +136,7 @@ fn sections(
     };
     let mut browser = Vec::new();
     let mut apps = Vec::new();
-    let mut agents = Vec::new();
+    let mut running = Vec::new();
     let mut models = Vec::new();
     let mut mcp = Vec::new();
     for record in &snapshot.records {
@@ -166,19 +166,27 @@ fn sections(
             LocalHostRecord::Extension {
                 host, extension_id, ..
             } => apps.push(format!("{extension_id} ({host:?} extension)")),
-            LocalHostRecord::RunningProcess { name, .. } => {
-                agents.push(format!("{name} (running)"));
-            }
+            LocalHostRecord::RunningProcess { name, .. } => running.push(name.clone()),
             LocalHostRecord::ModelServer {
-                port, models: list, ..
-            } => models.push(format!(
-                "Server on 127.0.0.1:{port}: {}",
-                if list.is_empty() {
-                    "no models listed".into()
-                } else {
-                    list.join(", ")
+                fingerprint_id,
+                port,
+                models: list,
+                loaded_models,
+            } => {
+                let server = signatures
+                    .model_servers
+                    .iter()
+                    .find(|s| &s.fingerprint_id == fingerprint_id && s.port == *port)
+                    .map_or("Model server", |s| s.name.as_str());
+                running.push(format!("{server} server on 127.0.0.1:{port}"));
+                for model in list {
+                    if loaded_models.contains(model) {
+                        running.push(format!("{model} (loaded in {server})"));
+                    } else {
+                        models.push(format!("{model} (available in {server})"));
+                    }
                 }
-            )),
+            }
             LocalHostRecord::ModelArtifact { store, model } => {
                 models.push(format!("{model} ({store:?} files)"));
             }
@@ -198,11 +206,12 @@ fn sections(
             )),
         }
     }
+    // Only what was seen running is listed as running; installed apps and model files are not.
     [
+        ("Running now", running),
         ("AI in the browser (last 90 days)", browser),
-        ("AI apps and extensions", apps),
-        ("AI agents running now", agents),
-        ("Local models", models),
+        ("Installed AI apps and extensions", apps),
+        ("Models on disk", models),
         ("MCP servers configured", mcp),
     ]
 }

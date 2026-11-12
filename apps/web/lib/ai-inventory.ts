@@ -35,7 +35,7 @@ export interface InventoryEvidence {
 }
 export interface InventoryDetail {
   as_of: number; item: InventoryItem; evidence: InventoryEvidence[]; evidence_total?: number; meaning?: string | null; records: EstateRecord[]; records_total?: number;
-  related_items: Array<{ key: string; name: string; surface: string; state: string; same_product: boolean }>;
+  related_items: Array<{ key: string; name: string; surface: string; state: string; state_value: string; same_product: boolean }>;
   creator: { reported: false; label: string } | { reported: true; associations: InventoryAssociation[] };
   timeline: { first_observed: number; last_observed: number; last_activity_in_scope: number; notes: string[] };
   scope: InventoryScope;

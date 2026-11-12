@@ -48,7 +48,7 @@ Tally runs in a container, because a container is not the person's computer.
 | Installed apps | macOS: `Info.plist` of apps in `/Applications` and `~/Applications`. Linux: desktop entries and file names in standard application and `bin` folders | App data or documents; the `PATH` variable is not used |
 | Extensions | `package.json` identity and version for VS Code, Cursor and Windsurf extensions; Chromium extension folder names | Extension storage or settings |
 | Processes | Executable and process names of the scanning account's own processes | Command lines, arguments, environment, process IDs, other accounts' processes |
-| Model servers | `GET http://127.0.0.1:<port>` model lists on Ollama (11434), LM Studio (1234), vLLM (8000) and llama.cpp (8080) ports, proxies bypassed | Prompts or responses; no request leaves the computer |
+| Model servers | `GET http://127.0.0.1:<port>` model lists on Ollama (11434), LM Studio (1234), vLLM (8000) and llama.cpp (8080) ports, and Ollama's loaded models (`/api/ps`), proxies bypassed | Prompts or responses; no request leaves the computer |
 | Model files | Folder names under Ollama, Hugging Face cache and LM Studio model folders | Model weights or other file contents |
 | MCP configuration | Claude Desktop, Claude Code, Cursor, VS Code and Windsurf MCP files: server name, transport, package or command name, remote host | Arguments, environment variables, headers, tokens, URL paths and queries, Claude Code project paths |
 
@@ -75,7 +75,7 @@ in the schema; the server rejects unknown fields.
 | Installed app | signature `cursor`, name, version, bundle ID | |
 | Extension | host `vscode`, ID `github.copilot`, version | |
 | Running AI agent | `agent`, `Claude Code` | No process ID or command line. |
-| Model server | fingerprint, loopback port, model names | |
+| Model server | fingerprint, loopback port, model names, which of them are loaded | |
 | Model file | store `ollama`, model `llama3.1:8b` | |
 | MCP server | client `cursor`, name `github`, transport, package, remote host | |
 | Coverage | each collector and browser: complete, access denied, incomplete, not collected | Gaps are reported, never hidden. |

@@ -35,16 +35,24 @@ subnets. Its HTTP fingerprint code can be adapted for loopback model-server prob
   history, health and data deletion work unchanged.
 - **One source per computer and OS account**, keyed by the device key.
 
-Mapping to the existing model:
+Mapping to the existing model. Only what the scanner saw running is **Running**; installed
+apps are **Installed** and model files are **Files on disk**, never running:
 
 | Record | Observation kind | Evidence state | Surface |
 | --- | --- | --- | --- |
 | `installed_application`, `extension` | `software_inventory` | Installed | Device apps |
-| `running_process` | `process_start` | Process start | Local agents |
-| `model_server` | `scan_fingerprint` | Configured | Local agents |
-| `model_artifact` | `software_inventory` (`match_basis: model_artifact`) | Installed | Local agents |
+| `running_process` | `process_start` (`is running` edge) | Running | Local agents |
+| `model_server` (the server) | `scan_fingerprint` (`is running`) | Running | Local models |
+| `model_server` model in `loaded_models` | `scan_fingerprint` (`is running`) | Running | Local models |
+| `model_server` model only listed | `scan_fingerprint` (`stores`) | Files on disk | Local models |
+| `model_artifact` | `software_inventory` (`match_basis: model_artifact`, `stores`) | Files on disk | Local models |
 | `mcp_server` | MCP configuration, as in the Docker MCP projection | Configured | MCP |
-| `browser_ai_use` | New inventory snapshot, PostgreSQL only | New: `browser_visit` | Network / browser |
+| `browser_ai_use` | Inventory only, never an event | `browser_visit` | Network / browser |
+
+A listed model is only available. Only Ollama reports which models are loaded
+(`GET /api/ps`); OpenAI-compatible servers (LM Studio, vLLM, llama.cpp) list models without
+saying so, so their models are shown as on disk. Running items sort first in the inventory and
+lead the computer's related items.
 
 ## Phase 0: contracts and spikes
 
@@ -124,8 +132,8 @@ not notarized, so a downloaded copy needs `xattr -d com.apple.quarantine`.
 
 **Inventory UX found on the Mac:**
 
-- Many model files (18 here) crowd the list as separate Device apps rows. Group them per
-  store, or give local models their own surface.
+- [x] Local models have their own surface, and model files are Files on disk, not
+  installed apps. Still open: group many model files (18 here) per store into one row.
 - A running app and the same installed app (Claude Desktop, ChatGPT) are separate rows;
   fold them when they come from one local-host source.
 - Empty browser collectors (installed browsers without history) are listed as complete with

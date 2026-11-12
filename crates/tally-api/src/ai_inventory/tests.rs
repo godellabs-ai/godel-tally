@@ -555,7 +555,7 @@ fn inventory_collection_steps_are_not_reported_as_actions() {
 }
 
 #[test]
-fn a_local_host_scan_is_one_computer_with_browser_visits_kept_apart() {
+fn a_local_host_scan_is_one_computer_and_only_what_ran_is_running() {
     let source = Uuid::from_u128(77);
     let snapshot = json!({
         "contract_version": "local-host/1",
@@ -570,7 +570,9 @@ fn a_local_host_scan_is_one_computer_with_browser_visits_kept_apart() {
             {"type": "browser_ai_use", "product_id": "app.openai.chatgpt", "browser": "safari", "last_active_day": Utc::now().date_naive(), "active_days_30": 3},
             {"type": "installed_application", "signature_id": "cursor", "name": "Cursor", "version": "2.1", "publisher": null, "bundle_id": "com.todesktop.230313mzl4w4u92"},
             {"type": "running_process", "kind": "agent", "name": "Claude Code"},
-            {"type": "model_server", "fingerprint_id": "fingerprint.ollama.version_v1", "port": 11434, "models": ["llama3.1:8b"]},
+            {"type": "model_server", "fingerprint_id": "fingerprint.ollama.version_v1", "port": 11434, "models": ["llama3.1:8b", "qwen2.5:7b"], "loaded_models": ["qwen2.5:7b"]},
+            {"type": "model_artifact", "store": "hugging_face", "model": "org/one"},
+            {"type": "model_artifact", "store": "hugging_face", "model": "org/two"},
             {"type": "mcp_server", "client": "cursor", "server_name": "files", "transport": "stdio", "package": "@modelcontextprotocol/server-filesystem", "remote_host": null}
         ]
     });
@@ -607,11 +609,22 @@ fn a_local_host_scan_is_one_computer_with_browser_visits_kept_apart() {
     );
     let expectations = [
         ("Cursor", Surface::DeviceApp, EvidenceState::Installed),
-        ("Claude Code", Surface::Agent, EvidenceState::ProcessStart),
+        ("Claude Code", Surface::Agent, EvidenceState::Running),
+        ("Ollama server", Surface::LocalModel, EvidenceState::Running),
+        (
+            "qwen2.5:7b · Ollama",
+            Surface::LocalModel,
+            EvidenceState::Running,
+        ),
         (
             "llama3.1:8b · Ollama",
-            Surface::Agent,
-            EvidenceState::ActivityReported,
+            Surface::LocalModel,
+            EvidenceState::FilesOnDisk,
+        ),
+        (
+            "org/one (Hugging Face model files)",
+            Surface::LocalModel,
+            EvidenceState::FilesOnDisk,
         ),
         ("files", Surface::Mcp, EvidenceState::Configured),
     ];
@@ -623,6 +636,18 @@ fn a_local_host_scan_is_one_computer_with_browser_visits_kept_apart() {
             "{name}"
         );
     }
+    let running: Vec<_> = rows
+        .iter()
+        .filter(|r| r.state(0) == Some(EvidenceState::Running))
+        .map(|r| r.name.as_str())
+        .collect();
+    assert_eq!(
+        running.len(),
+        3,
+        "installed apps and files are never running: {running:?}"
+    );
+    let files = by_name("org/two (Hugging Face model files)");
+    assert_eq!(files.product, None, "model folders are not one product");
     let locations: std::collections::BTreeSet<_> = rows
         .iter()
         .filter_map(|r| r.location.as_ref().map(|l| (l.id, l.label.clone())))
