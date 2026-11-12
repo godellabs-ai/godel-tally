@@ -7,12 +7,34 @@ use url::Url;
 
 const MAX_RESPONSE: usize = 16 * 1024 * 1024;
 
+/// A request the server answered with an error status, kept so callers can react to it.
+#[derive(Debug)]
+pub(crate) struct ApiStatus {
+    pub status: StatusCode,
+    message: String,
+}
+
+impl std::fmt::Display for ApiStatus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for ApiStatus {}
+
+/// The status of a failed request, when the server answered.
+pub(crate) fn status_of(error: &anyhow::Error) -> Option<StatusCode> {
+    error.downcast_ref::<ApiStatus>().map(|e| e.status)
+}
+
 /// A client for one exact origin. Credentials never follow HTTP redirects.
 #[derive(Clone)]
 pub(crate) struct Api {
     pub origin: Url,
     http: reqwest::Client,
     cookie: Option<header::HeaderValue>,
+    /// A computer credential from `tally scan`; used instead of a login.
+    credential: Option<header::HeaderValue>,
 }
 
 impl std::fmt::Debug for Api {
@@ -20,6 +42,7 @@ impl std::fmt::Debug for Api {
         f.debug_struct("Api")
             .field("origin", &self.origin)
             .field("authenticated", &self.cookie.is_some())
+            .field("computer_credential", &self.credential.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -62,6 +85,7 @@ impl Api {
             origin,
             http: builder.build()?,
             cookie: None,
+            credential: None,
         })
     }
 
@@ -69,6 +93,16 @@ impl Api {
         let mut value = header::HeaderValue::from_str(cookie).context("Invalid session cookie")?;
         value.set_sensitive(true);
         self.cookie = Some(value);
+        Ok(())
+    }
+
+    /// Authenticates as this computer instead of a person, for the scan routes only.
+    pub fn set_credential(&mut self, token: &str) -> Result<()> {
+        let mut value =
+            header::HeaderValue::from_str(token).context("Invalid computer credential")?;
+        value.set_sensitive(true);
+        self.credential = Some(value);
+        self.cookie = None;
         Ok(())
     }
 
@@ -118,6 +152,9 @@ impl Api {
         if let Some(cookie) = &self.cookie {
             request = request.header(header::COOKIE, cookie.clone());
         }
+        if let Some(credential) = &self.credential {
+            request = request.header("x-tally-local-host-token", credential.clone());
+        }
         if let Some(body) = body {
             request = request.json(body);
         }
@@ -160,6 +197,9 @@ impl Api {
                 .unwrap_or("Request rejected");
             let detail = terminal_text(detail, 250);
             let hint = match status {
+                StatusCode::UNAUTHORIZED if self.credential.is_some() => {
+                    " This computer's scanning was stopped in Tally."
+                }
                 StatusCode::UNAUTHORIZED => " Sign in again with `tallyd cli login`.",
                 StatusCode::FORBIDDEN => {
                     " Your account or host policy does not permit this operation."
@@ -167,7 +207,11 @@ impl Api {
                 StatusCode::CONFLICT => " Refresh the current state before retrying.",
                 _ => "",
             };
-            bail!("HTTP {}: {detail}.{hint}", status.as_u16());
+            return Err(ApiStatus {
+                status,
+                message: format!("HTTP {}: {detail}.{hint}", status.as_u16()),
+            }
+            .into());
         }
         Ok((value, headers))
     }

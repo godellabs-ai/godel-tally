@@ -15,6 +15,7 @@ pub fn state_label(state: EvidenceState) -> &'static str {
         EvidenceState::DnsLookup => "DNS lookup",
         EvidenceState::ActivityReported => "Activity reported",
         EvidenceState::ProcessStart => "Process start reported",
+        EvidenceState::Stopped => "Not running now",
         EvidenceState::Configured => "Configured",
         EvidenceState::Installed => "Installed",
         EvidenceState::FilesOnDisk => "Files on disk",
@@ -34,6 +35,7 @@ fn caveat(state: EvidenceState) -> &'static str {
         }
         EvidenceState::DnsLookup => "a lookup only; no connection or request established",
         EvidenceState::ActivityReported | EvidenceState::ProcessStart => "current liveness unknown",
+        EvidenceState::Stopped => "seen running at an earlier scan, not at the latest one",
         EvidenceState::Configured => "execution not established",
         EvidenceState::Installed => "execution unknown",
         EvidenceState::FilesOnDisk => "not seen running; use not established",
@@ -52,6 +54,7 @@ fn verb(state: EvidenceState) -> &'static str {
         EvidenceState::DnsLookup => "reported a DNS lookup",
         EvidenceState::ActivityReported => "reported activity",
         EvidenceState::ProcessStart => "reported a process start",
+        EvidenceState::Stopped => "saw this running earlier",
         EvidenceState::Configured => "reports this as configured",
         EvidenceState::Installed => "reports this application installed",
         EvidenceState::FilesOnDisk => "found these model files",
@@ -64,7 +67,7 @@ fn verb(state: EvidenceState) -> &'static str {
 /// Network activity comes from an address; a process or a browser visit is on the computer.
 fn preposition(state: EvidenceState) -> &'static str {
     match state {
-        EvidenceState::Running | EvidenceState::BrowserVisit => "on",
+        EvidenceState::Running | EvidenceState::Stopped | EvidenceState::BrowserVisit => "on",
         _ if state.is_activity() => "from",
         _ => "on",
     }
@@ -141,6 +144,7 @@ pub fn evidence_group_sentence(
         EvidenceState::Installed => "installations",
         EvidenceState::FilesOnDisk => "model file records",
         EvidenceState::Running => "running records",
+        EvidenceState::Stopped => "earlier running records",
         EvidenceState::Configured => "configuration records",
         EvidenceState::ProcessStart => "process starts",
         EvidenceState::NetworkContact => "network contacts",

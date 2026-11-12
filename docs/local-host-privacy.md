@@ -109,6 +109,27 @@ the client keeps a private receipt of exactly what was sent in
 - **Signatures are checked.** Products, software, extension, process and fingerprint IDs must
   be ones this server issued.
 
+## Watching for changes
+
+After the first scan, `tally scan` keeps watching, and **Scan this computer** keeps the
+server's own computer watched, until scanning is stopped in the console.
+
+- **Only changes are sent.** Each round (every 60 seconds by default) scans again; a
+  snapshot is sent only when what was found changed. Otherwise a heartbeat carries only
+  the source ID; the server records the time it arrived. Rescans read the same sources and
+  send the same fields as the first scan.
+- **What the console shows.** An item seen running at an earlier scan but missing from the
+  computer's latest snapshot shows as *Not running now*. A computer is *Live* while its
+  watcher checks in; otherwise it shows when it was last seen.
+- **A credential per computer.** The watcher does not keep a person's login. At the first
+  scan the signed-in client obtains a credential bound to this computer's source. It can
+  only fetch scan signatures and send this computer's snapshots and heartbeats; any other
+  request or another computer's source is refused. The server stores only its SHA-256
+  hash; the client keeps it in a private file (mode 0600, owner-only directory). Obtaining
+  a new one revokes the previous one, and deleting the computer's data disables it.
+- **Stopping.** **Stop scanning** in the console revokes the credential. The watcher stops
+  at its next check and deletes its copy; what it found stays until deleted.
+
 ## Threat model
 
 | Threat | Mitigation |
@@ -120,11 +141,13 @@ the client keeps a private receipt of exactly what was sent in
 | The scanner is mistaken for an info-stealer by EDR | It never opens cookie, password or session files. The exact file list above can be used for EDR allowlisting. |
 | A shared computer mixes users | The scan runs as the signed-in OS account and reads only that account's files and processes. Each account is a separate source. |
 | Consent is assumed | Nothing is read before the person agrees. The agreement is stored privately on that computer (`local-host-consent.json`). |
+| A watcher's credential is stolen | It can only send scans for that one computer and read the public scan signatures; it cannot read the inventory or reach any other route. Revoke it with **Stop scanning**. |
 
 ## Not done yet
 
-- A per-computer, write-only upload credential (today `tally scan` uses the signed-in
-  user's 12-hour session) and live mode, both in Phase 2.
+- The OS keystore (macOS Keychain, Secret Service) for the computer credential; today it
+  is a private file, like the session.
+- OS connection-table and packet-level evidence (Phases 2 and 3).
 - Limiting members to their own computers. Today scanned computers follow the existing
   inventory permissions.
 - Signed and notarized client builds with published checksums.

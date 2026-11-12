@@ -1487,6 +1487,47 @@
         }
       }
     },
+    "/api/v1/tally/local-host/heartbeat": {
+      "post": {
+        "tags": [
+          "local_host"
+        ],
+        "summary": "A watching scanner whose findings have not changed reports that it is still running. The\ntime is the server's; nothing else is recorded.",
+        "operationId": "heartbeat",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LocalHostHeartbeatRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalHostHeartbeatResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/tally/local-host/self-scan": {
       "get": {
         "tags": [
@@ -5851,6 +5892,31 @@
           }
         },
         "additionalProperties": false
+      },
+      "LocalHostHeartbeatRequest": {
+        "type": "object",
+        "required": [
+          "source_id"
+        ],
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
+      "LocalHostHeartbeatResponse": {
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "`live`, or `paused` when an administrator paused this computer's scans."
+          }
+        }
       },
       "LocalHostHostMatcher": {
         "type": "object",

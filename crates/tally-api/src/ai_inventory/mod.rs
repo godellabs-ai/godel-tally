@@ -277,7 +277,16 @@ async fn build(state: &AppState, review_generation: u64) -> Result<Snapshot, Api
         .map_err(ApiError::dependency)?;
     let scan_limited = records.len() > MAX_ESTATE_RECORDS as usize;
     records.truncate(MAX_ESTATE_RECORDS as usize);
-    let rows = model::group(&records);
+    let mut rows = model::group(&records);
+    let latest_scans: HashMap<Uuid, i64> = state
+        .postgres
+        .local_host_liveness()
+        .await
+        .map_err(ApiError::dependency)?
+        .into_iter()
+        .filter_map(|(source, latest, _)| Some((source, latest?.timestamp_millis())))
+        .collect();
+    model::mark_stopped(&mut rows, &latest_scans);
     let records: HashMap<Uuid, EstateRecord> = records.into_iter().map(|r| (r.id, r)).collect();
     let mut rows = fold_confirmed(state, installation, rows).await?;
     let primaries: Vec<EstateRecord> = rows

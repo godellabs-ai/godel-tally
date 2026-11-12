@@ -180,6 +180,22 @@ pub async fn scan(
     })
 }
 
+/// The source this computer and account upload to, without scanning. A server that watches
+/// the computer it runs on uses this to check whether watching is enabled.
+///
+/// # Errors
+///
+/// Returns an error when the machine ID or account cannot be read, or the salt is not hex.
+pub fn source_id(signatures: &LocalHostSignatures) -> Result<Uuid, ScanError> {
+    let machine_id = machine_uid::get().map_err(|_| ScanError::MachineId)?;
+    let device_key = device_key(&machine_id, &signatures.device_salt)?;
+    Ok(local_host_source_id(
+        signatures.source_namespace,
+        &device_key,
+        &account()?.name,
+    ))
+}
+
 /// `lh1_` and the HMAC-SHA256 of the machine ID under the installation's salt. The machine ID
 /// itself never leaves the computer.
 ///

@@ -3035,6 +3035,54 @@ impl PostgresStore {
         .map_err(Into::into)
     }
 
+    /// Records a heartbeat from a watching local-host scanner whose content has not changed.
+    /// Returns the source's health (`paused` tells the watcher to stop sending), or `None` when
+    /// the source does not exist.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PostgresStoreError`] when the update fails.
+    pub async fn touch_local_host_source(
+        &self,
+        installation_id: Uuid,
+        source_id: Uuid,
+        at: DateTime<Utc>,
+    ) -> Result<Option<String>, PostgresStoreError> {
+        sqlx::query_scalar(
+            r"
+            UPDATE connector_states SET
+                last_poll_at = $3,
+                health = CASE WHEN health = 'paused' THEN health ELSE 'healthy' END,
+                updated_at = now()
+            WHERE connector_instance_id = $1 AND installation_id = $2
+              AND connector_type = 'local_host_v1'
+            RETURNING health
+            ",
+        )
+        .bind(source_id)
+        .bind(installation_id)
+        .bind(at)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(Into::into)
+    }
+
+    /// Each local-host source's latest snapshot time and latest contact (snapshot or heartbeat).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PostgresStoreError`] when the lookup fails.
+    pub async fn local_host_liveness(
+        &self,
+    ) -> Result<Vec<(Uuid, Option<DateTime<Utc>>, Option<DateTime<Utc>>)>, PostgresStoreError> {
+        sqlx::query_as(
+            "SELECT connector_instance_id, last_source_at, last_poll_at FROM connector_states WHERE connector_type = 'local_host_v1'",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(Into::into)
+    }
+
     /// Persists one completed connector attempt and advances cumulative health statistics.
     ///
     /// A run ID is unique, so retrying the same database write does not double-count totals.

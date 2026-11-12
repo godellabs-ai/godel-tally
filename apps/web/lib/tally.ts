@@ -1,4 +1,4 @@
-import { returnToSignIn } from "./session";
+import { authFetch, returnToSignIn } from "./session";
 export { returnToSignIn } from "./session";
 
 export interface TallyOverviewSummary {
@@ -286,6 +286,32 @@ export interface LocalHostSelfScanStatus { available: boolean; reason?: string }
 export interface LocalHostScanResult { source_id: string; run_id: string; status: string; accepted: number; browser_products: number; records: number }
 export function getLocalHostSelfScan() { return getTallyJson<LocalHostSelfScanStatus>("/local-host/self-scan"); }
 export function runLocalHostSelfScan() { return mutateTallyJson<LocalHostScanResult>("/local-host/self-scan", {}); }
+/** A computer whose `tally scan` is watching with its own credential. */
+export interface LocalHostCredential { source_id: string; created_by: string; created_at: string; last_used_at: string | null }
+/** Watching computers this user may stop; empty when the host has no standalone accounts. */
+export async function getLocalHostCredentials(): Promise<LocalHostCredential[]> {
+  try {
+    const response = await authFetch("local-host/credentials", { cache: "no-store", signal: AbortSignal.timeout(10_000) });
+    return response.ok ? (await response.json()) as LocalHostCredential[] : [];
+  } catch { return []; }
+}
+/** Keeps watching a computer that was just scanned. For the server's own computer this is the
+ * whole switch; the credential's token is not needed and is discarded here. */
+export async function startLocalHostWatching(sourceId: string): Promise<boolean> {
+  try {
+    const response = await authFetch("local-host/credentials", { method: "POST", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify({ source_id: sourceId }) });
+    return response.ok;
+  } catch { return false; }
+}
+/** Stops a computer's watcher at its next check. Its findings stay until deleted. */
+export async function stopLocalHostScanning(sourceId: string): Promise<TallyMutationResult<null>> {
+  try {
+    const response = await authFetch(`local-host/credentials/${encodeURIComponent(sourceId)}`, { method: "DELETE", cache: "no-store" });
+    return response.ok ? { ok: true, data: null } : { ok: false, error: await problemMessage(response) };
+  } catch { return { ok: false, error: "Could not reach Tally." }; }
+}
+/** A watcher checks in every minute by default; three missed checks means it is not live. */
+export const LOCAL_HOST_LIVE_MS = 3 * 60_000;
 export const LOCAL_HOST_CONNECTOR_TYPE = "local_host_v1";
 
 export function getSampleData() { return getTallyJson<SampleDataStatus>("/data/sample"); }

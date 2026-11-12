@@ -22,6 +22,7 @@ mod email;
 mod gate_rekey;
 mod host;
 mod runtime_control;
+mod self_watch;
 mod supervisor;
 mod throttle;
 mod ui;
@@ -178,7 +179,7 @@ async fn run(config: TallyConfig) -> Result<()> {
         )
         .merge(directory.layer(axum::middleware::from_fn(block_tally_writes_during_upgrade)))
         .merge(host_routes)
-        .fallback_service(ui::router(auth_state))
+        .fallback_service(ui::router(auth_state.clone()))
         .layer(tower_http::compression::CompressionLayer::new());
     let app = public_origin(app, config.http_bind)?;
     run_services(
@@ -187,6 +188,7 @@ async fn run(config: TallyConfig) -> Result<()> {
         host_listener,
         host_service.router,
         collector_state,
+        auth_state,
     )
     .await
 }
@@ -300,9 +302,11 @@ async fn run_services(
     host_listener: TcpListener,
     host_router: Router,
     collector_state: tally_api::AppState,
+    auth_state: std::sync::Arc<auth::AuthState>,
 ) -> Result<()> {
     let collector = async move {
         let owner = uuid::Uuid::now_v7();
+        let mut self_watch = self_watch::SelfWatch::default();
         loop {
             if upgrade_read_only() {
                 if runtime_control::writes_drained() {
@@ -313,6 +317,7 @@ async fn run_services(
                 tally_collector::run_due_connector_jobs(&collector_state, owner, 300)
                     .await
                     .context("run connector jobs")?;
+                self_watch.tick(&collector_state, &auth_state.pool).await;
             }
             tokio::time::sleep(std::time::Duration::from_secs(5)).await;
         }

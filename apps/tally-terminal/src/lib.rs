@@ -4,6 +4,7 @@ mod model;
 mod scan;
 mod session;
 mod tui;
+mod watch;
 
 use std::{
     ffi::OsString,
@@ -59,17 +60,33 @@ enum Command {
     },
     /// Revoke the current standalone session and remove the local credential.
     Logout,
-    /// Find AI on this computer and send it to Tally. Asks once before reading anything.
+    /// Find AI on this computer and send it to Tally, then keep watching for changes. Asks
+    /// once before reading anything.
     Scan {
         /// Print the exact request that would be sent, without sending it.
         #[arg(long)]
         dry_run: bool,
-        /// Print the snapshot and server response as JSON.
+        /// Print the snapshot and server response as JSON, then exit.
         #[arg(long)]
         json: bool,
         /// Name shown for this computer in Tally; defaults to the hostname.
         #[arg(long)]
         label: Option<String>,
+        /// Exit after the first scan instead of watching.
+        #[arg(long, conflicts_with_all = ["watch", "install"])]
+        once: bool,
+        /// Watch for changes (the default; kept for scripts and the background service).
+        #[arg(long, visible_alias = "live")]
+        watch: bool,
+        /// Seconds between scans while watching.
+        #[arg(long, default_value_t = 60, value_parser = clap::value_parser!(u64).range(15..=3600))]
+        interval: u64,
+        /// Keep watching in the background: a systemd user service or a macOS `LaunchAgent`.
+        #[arg(long, conflicts_with = "uninstall")]
+        install: bool,
+        /// Remove the background service. The credential stays until revoked in Tally.
+        #[arg(long)]
+        uninstall: bool,
     },
     /// Remove only the local credential; does not revoke a host browser session.
     SessionForget,
@@ -362,12 +379,47 @@ where
             session.save(&session_file)?;
             return print_json(&json!({"saved":true,"expires_at":session.expires_at}));
         }
+        Command::Scan {
+            dry_run,
+            json,
+            label,
+            once,
+            watch: _,
+            interval,
+            install,
+            uninstall,
+        } => {
+            let run = if uninstall {
+                scan::ScanRun::Uninstall
+            } else if dry_run {
+                scan::ScanRun::DryRun
+            } else if json {
+                scan::ScanRun::Json
+            } else if once {
+                scan::ScanRun::Once
+            } else if install {
+                scan::ScanRun::Install
+            } else {
+                scan::ScanRun::Watch
+            };
+            let args = scan::ScanArgs {
+                run,
+                label,
+                yes: cli.yes,
+                interval: std::time::Duration::from_secs(interval),
+                ca_cert: cli.ca_cert.clone(),
+            };
+            return scan::run(api, &origin_name, &session_file, args).await;
+        }
         _ => {}
     }
     let session = Session::load(&session_file, &origin_name)?;
     api.set_cookie(&session.cookie)?;
     let result = match command {
-        Command::Login { .. } | Command::SessionImport { .. } | Command::SessionForget => {
+        Command::Login { .. }
+        | Command::SessionImport { .. }
+        | Command::SessionForget
+        | Command::Scan { .. } => {
             unreachable!()
         }
         Command::Logout => {
@@ -376,19 +428,6 @@ where
             json!({"signed_out":true})
         }
         Command::Whoami => api.get("/api/v1/auth/status", &[]).await?,
-        Command::Scan {
-            dry_run,
-            json,
-            label,
-        } => {
-            let args = scan::ScanArgs {
-                dry_run,
-                json,
-                label,
-                yes: cli.yes,
-            };
-            return scan::run(&api, &origin_name, args).await;
-        }
         Command::Tui { refresh_seconds } => return tui::run(api, refresh_seconds).await,
         Command::Overview => api.get("/api/v1/tally/overview", &[]).await?,
         Command::Connectors => api.get("/api/v1/tally/connectors", &[]).await?,

@@ -5,7 +5,7 @@
 use std::{
     io::{IsTerminal, Write},
     path::{Path, PathBuf},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use anyhow::{Context, Result, ensure};
@@ -18,14 +18,37 @@ use tally_core::{
 };
 use tally_host_sensor::{ScanOptions, scan};
 
-use crate::client::Api;
+use crate::{
+    client::Api,
+    session::Session,
+    watch::{Credential, Watch},
+};
+
+/// What `tally scan` does after reading the computer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum ScanRun {
+    /// Print the request without sending it.
+    DryRun,
+    /// Send once and print JSON.
+    Json,
+    /// Send once.
+    Once,
+    /// Send, then keep watching (the default).
+    #[default]
+    Watch,
+    /// Send, then hand watching to a background service.
+    Install,
+    /// Remove the background service; nothing is read.
+    Uninstall,
+}
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ScanArgs {
-    pub dry_run: bool,
-    pub json: bool,
+    pub run: ScanRun,
     pub label: Option<String>,
     pub yes: bool,
+    pub interval: Duration,
+    pub ca_cert: Option<PathBuf>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -82,9 +105,26 @@ fn ensure_consent(args: &ScanArgs, dir: &Path) -> Result<()> {
     crate::session::write_private(&path, &serde_json::to_vec_pretty(&consent)?)
 }
 
-pub(crate) async fn run(api: &Api, origin: &str, args: ScanArgs) -> Result<()> {
+/// Scans, sends the result, then keeps watching unless `--once`. A computer that already has
+/// a credential for this server needs no login; otherwise the person's session is used once
+/// to send the first scan and obtain the credential.
+pub(crate) async fn run(
+    mut api: Api,
+    origin: &str,
+    session_file: &Path,
+    args: ScanArgs,
+) -> Result<()> {
+    if args.run == ScanRun::Uninstall {
+        println!("{}", crate::watch::uninstall()?);
+        return Ok(());
+    }
     let dir = state_dir()?;
     ensure_consent(&args, &dir)?;
+    let mut credential = Credential::load(origin)?;
+    match &credential {
+        Some(credential) => api.set_credential(&credential.token)?,
+        None => api.set_cookie(&Session::load(session_file, origin)?.cookie)?,
+    }
     let started = Instant::now();
     let signatures: LocalHostSignatures = serde_json::from_value(
         api.get("/api/v1/tally/local-host/signatures", &[])
@@ -96,34 +136,82 @@ pub(crate) async fn run(api: &Api, origin: &str, args: ScanArgs) -> Result<()> {
     options.device_label = args.label.clone();
     let output = scan(&options, &signatures).await?;
     let body = json!({"source_id": output.source_id, "snapshot": output.snapshot});
-    if args.dry_run {
+    if args.run == ScanRun::DryRun {
         // The exact request body; nothing has been sent.
         return crate::print_json(&body);
     }
-    let response = api
+    let watching = matches!(args.run, ScanRun::Watch | ScanRun::Install);
+    let sent = match api
         .post("/api/v1/tally/local-host/snapshots", Some(&body))
         .await
-        .context("Send scan results to Tally")?;
-    crate::session::write_private(
-        &dir.join("local-host-last-upload.json"),
-        &serde_json::to_vec_pretty(
-            &json!({"sent_at": Utc::now(), "origin": origin, "request": body, "response": response}),
-        )?,
-    )?;
-    if args.json {
-        return crate::print_json(&json!({"snapshot": output.snapshot, "response": response}));
+    {
+        Ok(response) => {
+            crate::session::write_private(
+                &dir.join("local-host-last-upload.json"),
+                &serde_json::to_vec_pretty(
+                    &json!({"sent_at": Utc::now(), "origin": origin, "request": body, "response": response}),
+                )?,
+            )?;
+            if args.run == ScanRun::Json {
+                return crate::print_json(
+                    &json!({"snapshot": output.snapshot, "response": response}),
+                );
+            }
+            print_summary(
+                &output.snapshot,
+                &signatures,
+                origin,
+                started.elapsed().as_secs_f32(),
+                &response,
+            )?;
+            Some(output.snapshot.clone())
+        }
+        // A watcher with a credential retries; anything else reports the failure.
+        Err(error)
+            if watching
+                && credential.is_some()
+                && crate::client::status_of(&error) != Some(reqwest::StatusCode::UNAUTHORIZED) =>
+        {
+            eprintln!("{error:#}; retrying in {}s", args.interval.as_secs());
+            None
+        }
+        Err(error) => return Err(error.context("Send scan results to Tally")),
+    };
+    if !watching {
+        return Ok(());
     }
-    print_summary(
-        &output.snapshot,
-        &signatures,
+    let credential = if let Some(credential) = credential.take() {
+        credential
+    } else {
+        let minted = Credential::mint(&api, origin, output.source_id, &output.snapshot).await?;
+        api.set_credential(&minted.token)?;
+        minted
+    };
+    if args.run == ScanRun::Install {
+        println!(
+            "{}",
+            crate::watch::install(origin, args.ca_cert.as_deref(), args.interval)?
+        );
+        return Ok(());
+    }
+    println!(
+        "Watching for changes every {}s; press Ctrl-C to stop. `tally scan --install` keeps watching in the background.",
+        args.interval.as_secs()
+    );
+    Watch {
+        api: &api,
         origin,
-        started.elapsed().as_secs_f32(),
-        &response,
-    )
+        options,
+        signatures,
+        interval: args.interval,
+        sent,
+    }
+    .run(credential.source_id)
+    .await
 }
 
 /// Findings grouped under the headings the summary prints, in order.
-fn sections(
+pub(crate) fn sections(
     snapshot: &LocalHostSnapshot,
     signatures: &LocalHostSignatures,
 ) -> [(&'static str, Vec<String>); 5] {

@@ -386,6 +386,19 @@ pub enum LocalHostContractError {
 }
 
 impl LocalHostSnapshot {
+    /// What the snapshot found and how complete it was. Equal keys mean nothing changed: the
+    /// run, the time and how many items each collector examined (processes come and go every
+    /// second) are left out.
+    #[must_use]
+    pub fn findings_key(&self) -> String {
+        let coverage: Vec<_> = self
+            .collectors
+            .iter()
+            .map(|c| (c.kind, &c.scope, c.status))
+            .collect();
+        serde_json::to_string(&(&self.records, coverage)).unwrap_or_default()
+    }
+
     /// Checks every bound the server enforces before admission.
     ///
     /// # Errors

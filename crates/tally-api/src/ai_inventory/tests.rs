@@ -665,3 +665,33 @@ fn a_local_host_scan_is_one_computer_and_only_what_ran_is_running() {
     );
     assert_eq!(locations.iter().next().unwrap().1, "Build laptop");
 }
+
+#[test]
+fn a_process_missing_from_the_latest_scan_is_no_longer_running() {
+    let mut rows = local_host_rows(&json!([
+        {"type": "installed_application", "signature_id": "cursor", "name": "Cursor", "version": "2.1", "publisher": null, "bundle_id": "com.todesktop.230313mzl4w4u92"},
+        {"type": "running_process", "kind": "agent", "name": "Claude Code"}
+    ]));
+    let source = rows[0].evidence[0].connector_id;
+    let scanned = rows
+        .iter()
+        .find(|r| r.name == "Claude Code")
+        .unwrap()
+        .evidence[0]
+        .last_seen;
+    let state =
+        |rows: &[model::Row], name: &str| rows.iter().find(|r| r.name == name).unwrap().state(0);
+    // The same scan is still the latest: Claude Code is running.
+    model::mark_stopped(
+        &mut rows,
+        &std::collections::HashMap::from([(source, scanned)]),
+    );
+    assert_eq!(state(&rows, "Claude Code"), Some(EvidenceState::Running));
+    // A later snapshot without it: it stopped. Installed software is unaffected.
+    model::mark_stopped(
+        &mut rows,
+        &std::collections::HashMap::from([(source, scanned + 60_000)]),
+    );
+    assert_eq!(state(&rows, "Claude Code"), Some(EvidenceState::Stopped));
+    assert_eq!(state(&rows, "Cursor"), Some(EvidenceState::Installed));
+}

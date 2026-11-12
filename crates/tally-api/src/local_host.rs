@@ -3,7 +3,7 @@
 //!
 //! Browser AI use is written to inventory only. It is never appended to the event store.
 use axum::{
-    Json, Router,
+    Extension, Json, Router,
     extract::{DefaultBodyLimit, State},
     http::StatusCode,
     routing::{get, post},
@@ -38,9 +38,29 @@ pub(crate) fn routes(max_upload_bytes: usize) -> Router<AppState> {
             "/api/v1/tally/local-host/snapshots",
             post(upload).layer(DefaultBodyLimit::max(max_upload_bytes)),
         )
+        .route("/api/v1/tally/local-host/heartbeat", post(heartbeat))
 }
 
-fn namespace(installation_id: Uuid) -> Uuid {
+/// Set by the server's authentication layer when a request carries a computer credential
+/// instead of a login: the one local-host source that credential may write to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LocalHostUploadScope(pub Uuid);
+
+fn check_scope(
+    scope: Option<Extension<LocalHostUploadScope>>,
+    source_id: Uuid,
+) -> Result<(), ApiError> {
+    match scope {
+        Some(Extension(LocalHostUploadScope(allowed))) if allowed != source_id => Err(
+            ApiError::new(StatusCode::FORBIDDEN, "local_host_credential_scope"),
+        ),
+        _ => Ok(()),
+    }
+}
+
+/// The UUID namespace for this installation's per-computer source IDs.
+#[must_use]
+pub fn source_namespace(installation_id: Uuid) -> Uuid {
     Uuid::new_v5(&installation_id, b"godel-tally:local-host-sources:v1")
 }
 
@@ -115,7 +135,7 @@ async fn issue_signatures(state: &AppState) -> Result<LocalHostSignatures, ApiEr
     Ok(LocalHostSignatures {
         contract_version: LOCAL_HOST_CONTRACT_VERSION.into(),
         device_salt: device_salt(&key),
-        source_namespace: namespace(identity.installation_id),
+        source_namespace: source_namespace(identity.installation_id),
         signature_versions: signature_versions(&registry),
         browser_products: browser_products(&registry),
         applications: tally_connectors::software_rules()
@@ -165,9 +185,57 @@ pub struct LocalHostUploadResponse {
 )]
 pub(crate) async fn upload(
     State(state): State<AppState>,
+    scope: Option<Extension<LocalHostUploadScope>>,
     Json(body): Json<LocalHostUploadRequest>,
 ) -> Result<Json<LocalHostUploadResponse>, ApiError> {
+    check_scope(scope, body.source_id)?;
     admit(&state, body.source_id, body.snapshot).await.map(Json)
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LocalHostHeartbeatRequest {
+    pub source_id: Uuid,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct LocalHostHeartbeatResponse {
+    /// `live`, or `paused` when an administrator paused this computer's scans.
+    pub status: &'static str,
+}
+
+/// A watching scanner whose findings have not changed reports that it is still running. The
+/// time is the server's; nothing else is recorded.
+#[utoipa::path(
+    post,
+    path = "/api/v1/tally/local-host/heartbeat",
+    request_body = LocalHostHeartbeatRequest,
+    responses(
+        (status = 200, body = LocalHostHeartbeatResponse),
+        (status = 404, body = crate::ProblemDetails)
+    )
+)]
+pub(crate) async fn heartbeat(
+    State(state): State<AppState>,
+    scope: Option<Extension<LocalHostUploadScope>>,
+    Json(body): Json<LocalHostHeartbeatRequest>,
+) -> Result<Json<LocalHostHeartbeatResponse>, ApiError> {
+    check_scope(scope, body.source_id)?;
+    let installation_id = state
+        .postgres
+        .get_or_create_installation_identity()
+        .await
+        .map_err(ApiError::dependency)?
+        .installation_id;
+    let health = state
+        .postgres
+        .touch_local_host_source(installation_id, body.source_id, Utc::now())
+        .await
+        .map_err(ApiError::dependency)?
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "local_host_source_unknown"))?;
+    Ok(Json(LocalHostHeartbeatResponse {
+        status: if health == "paused" { "paused" } else { "live" },
+    }))
 }
 
 async fn admit(
@@ -187,7 +255,7 @@ async fn admit(
         .map_err(ApiError::dependency)?;
     if source_id
         != local_host_source_id(
-            namespace(identity.installation_id),
+            source_namespace(identity.installation_id),
             &snapshot.device.device_key,
             &snapshot.account.name,
         )
@@ -318,6 +386,53 @@ pub(crate) async fn self_scan(
     admit(&state, output.source_id, output.snapshot)
         .await
         .map(Json)
+}
+
+/// This computer's local-host source, when the server can scan the computer it runs on.
+pub async fn self_source_id(state: &AppState) -> Option<Uuid> {
+    if self_scan_unavailable().is_some() {
+        return None;
+    }
+    let signatures = issue_signatures(state).await.ok()?;
+    tally_host_sensor::source_id(&signatures).ok()
+}
+
+/// One round of watching the computer this server runs on: scans, stores the snapshot when
+/// its findings differ from `last`, and otherwise records a heartbeat.
+///
+/// # Errors
+///
+/// Returns why the scan or its admission failed; `last` is then left unchanged so the next
+/// round sends again.
+pub async fn self_watch(state: &AppState, last: &mut Option<String>) -> Result<(), String> {
+    watch_round(state, last).await.map_err(|e| format!("{e:?}"))
+}
+
+async fn watch_round(state: &AppState, last: &mut Option<String>) -> Result<(), ApiError> {
+    let signatures = issue_signatures(state).await?;
+    let options = tally_host_sensor::ScanOptions::current(LocalHostScanMode::Live)
+        .map_err(|_| ApiError::new(StatusCode::CONFLICT, "local_host_unavailable"))?;
+    let output = tally_host_sensor::scan(&options, &signatures)
+        .await
+        .map_err(|_| ApiError::new(StatusCode::CONFLICT, "local_host_scan_failed"))?;
+    let key = output.snapshot.findings_key();
+    if last.as_deref() == Some(key.as_str()) {
+        let installation_id = state
+            .postgres
+            .get_or_create_installation_identity()
+            .await
+            .map_err(ApiError::dependency)?
+            .installation_id;
+        state
+            .postgres
+            .touch_local_host_source(installation_id, output.source_id, Utc::now())
+            .await
+            .map_err(ApiError::dependency)?;
+    } else {
+        admit(state, output.source_id, output.snapshot).await?;
+        *last = Some(key);
+    }
+    Ok(())
 }
 
 /// Every product, signature and fingerprint must be one this server issued.

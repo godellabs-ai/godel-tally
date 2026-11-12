@@ -24,6 +24,8 @@ pub enum EvidenceState {
     DnsLookup,
     ActivityReported,
     ProcessStart,
+    /// Running at an earlier local-host scan, absent from that computer's latest one.
+    Stopped,
     Configured,
     Installed,
     /// Model files on disk; nothing showed them running.
@@ -34,7 +36,7 @@ pub enum EvidenceState {
 }
 
 impl EvidenceState {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::RequestObserved,
         Self::Running,
         Self::NetworkContact,
@@ -42,6 +44,7 @@ impl EvidenceState {
         Self::DnsLookup,
         Self::ActivityReported,
         Self::ProcessStart,
+        Self::Stopped,
         Self::Configured,
         Self::Installed,
         Self::FilesOnDisk,
@@ -61,6 +64,7 @@ impl EvidenceState {
                 | Self::DnsLookup
                 | Self::ActivityReported
                 | Self::ProcessStart
+                | Self::Stopped
         )
     }
     #[must_use]
@@ -73,6 +77,7 @@ impl EvidenceState {
             Self::DnsLookup => "dns_lookup",
             Self::ActivityReported => "activity_reported",
             Self::ProcessStart => "process_start",
+            Self::Stopped => "stopped",
             Self::Configured => "configured",
             Self::Installed => "installed",
             Self::FilesOnDisk => "files_on_disk",
@@ -630,6 +635,21 @@ impl Builder {
             first_seen: i64::MAX,
             last_seen: i64::MIN,
         })
+    }
+}
+
+/// A watching local-host scanner sends a snapshot only when something changes, so running
+/// evidence older than its computer's latest snapshot was not running at that scan.
+/// `latest` maps each local-host source to its latest snapshot time in milliseconds.
+pub fn mark_stopped(rows: &mut [Row], latest: &std::collections::HashMap<Uuid, i64>) {
+    for evidence in rows.iter_mut().flat_map(|row| row.evidence.iter_mut()) {
+        if evidence.state == EvidenceState::Running
+            && latest
+                .get(&evidence.connector_id)
+                .is_some_and(|at| evidence.last_seen + 1_000 < *at)
+        {
+            evidence.state = EvidenceState::Stopped;
+        }
     }
 }
 

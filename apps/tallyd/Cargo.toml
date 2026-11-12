@@ -29,6 +29,7 @@ x509-cert = "0.2"
 anyhow.workspace = true
 argon2.workspace = true
 tally-api = { workspace = true, features = ["embedded-registry"] }
+tally-core.workspace = true
 tally-config.workspace = true
 tally-observation-buffer.workspace = true
 tally-registry-lib.workspace = true

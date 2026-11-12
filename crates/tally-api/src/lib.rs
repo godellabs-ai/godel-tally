@@ -8,7 +8,8 @@ mod data_preview;
 mod estate;
 mod event_stream;
 mod identity;
-mod local_host;
+pub mod local_host;
+pub use local_host::LocalHostUploadScope;
 mod mcp;
 mod sample_data;
 pub mod scim;
@@ -10465,6 +10466,7 @@ pub enum OverviewState {
         mcp::update,
         local_host::signatures,
         local_host::upload,
+        local_host::heartbeat,
         local_host::self_scan_status,
         local_host::self_scan,
         live,
@@ -11372,6 +11374,7 @@ mod tests {
             "/api/v1/tally/health/ready",
             "/api/v1/tally/imports",
             "/api/v1/tally/imports/preview",
+            "/api/v1/tally/local-host/heartbeat",
             "/api/v1/tally/local-host/self-scan",
             "/api/v1/tally/local-host/signatures",
             "/api/v1/tally/local-host/snapshots",

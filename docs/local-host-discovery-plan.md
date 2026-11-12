@@ -166,21 +166,51 @@ not notarized, so a downloaded copy needs `xattr -d com.apple.quarantine`.
 
 ## Phase 2: live mode by default
 
-1. `tally scan` continues watching after the first scan; `--once` exits; `--watch` or
-   `--live` starts watching directly. Native installs run the self-scan on the connector
-   scheduler every 30–60 seconds.
-2. Polled without administrator rights: AI processes starting and stopping, model servers
-   coming up or down, new browser history days, MCP configuration changes, and connections
-   of known AI apps from the OS connection table. A snapshot is sent only when its content
-   changes, plus a heartbeat for liveness.
-3. `tally scan --install` registers a background user service (systemd user unit or
-   LaunchAgent); `--uninstall` removes it.
-4. Per-computer upload credential minted at first scan, scoped to that source, write-only,
-   stored in the OS keystore, revocable from the console. Logins last 12 hours, so the
-   watcher cannot use one.
-5. Console and TUI: live indicator and "last seen live" per computer; pause and resume
-   honoured by the watcher; "Stop scanning this computer" revokes consent and the credential
-   and offers deletion.
+Status (2026-11-12): watching works end to end on Linux (client and native self-scan) and
+on macOS (client in the foreground). Verified against a test server: a test process named
+`aider` appeared as "+ Running now: Aider" within one 15-second round and, once it exited,
+as "- Running now: Aider" and **Not running now** in the inventory, on both the Linux VM and
+the Mac; unchanged rounds sent only heartbeats; **Stop scanning** stopped both the client
+watcher and the server's self-watch at their next round. Not yet verified: `--install` as a
+running service on either OS.
+
+- [x] `tally scan` keeps watching after the first scan; `--once` exits; `--watch` / `--live`
+      are accepted for scripts and the service. Each round (`--interval`, default 60 s,
+      15–3600) rescans and sends a snapshot only when `LocalHostSnapshot::findings_key`
+      changes (records plus collector coverage, not run ID, time or examined counts),
+      otherwise `POST /local-host/heartbeat`. The terminal prints what started and stopped.
+- [x] Per-computer credential (`tlh_` + 32 random bytes): minted by the signed-in client
+      after its first upload (`POST /api/v1/auth/local-host/credentials`), stored as a
+      SHA-256 hash in `tally_local_host_credentials` (tallyd auth migration 0004), one
+      active per source. It may only `GET /local-host/signatures` and `POST` snapshots and
+      heartbeats for its own source (`LocalHostUploadScope`); it stops working when revoked
+      or when the source is deleted. Audited as `local_host.credential_issued` / `_revoked`.
+- [x] Liveness: heartbeats set `last_poll_at`; snapshots set `last_source_at`. Running
+      evidence older than its source's latest snapshot is shown as **Not running now**
+      (`stopped`). The scanned-computers list shows **Live** (checked in within 3 minutes)
+      or "Last seen …", and **Stop scanning** (revoke) for computers being watched.
+- [x] Native self-scan: **Scan this computer** also records a credential for the server's
+      own computer; tallyd's job loop rescans it every 60 s while that credential is
+      active (`apps/tallyd/src/self_watch.rs`). Stop scanning ends it.
+- [x] `tally scan --install` / `--uninstall`: systemd user unit `tally-scan.service`
+      (`Restart=on-failure`) or LaunchAgent `ai.godel.tally-scan` (`KeepAlive` on failure
+      only). A revoked credential exits 0, so the service does not restart.
+- [ ] Run `--install` for real on Linux and macOS (blocked in this session: installing a
+      persistent service needs the user's approval).
+- [ ] Keep the credential in the OS keystore (Keychain, Secret Service) instead of a
+      private file.
+- [ ] Pause and resume: the heartbeat returns `paused` when the source's health is paused
+      and the watcher then stops sending snapshots, but the console has no pause control
+      for scanned computers yet.
+- [ ] Connections of known AI apps from the OS connection table (no administrator rights).
+- [ ] Show liveness in the TUI.
+- [ ] A computer that was not live for a long time still shows its last Running items as
+      Running; consider "Running at last scan" once a computer is no longer live.
+- [x] Members must prove the computer to mint its credential: the device key and account
+      sent with the request must hash to the source ID, as for uploads. Otherwise knowing a
+      source ID would let a member revoke another computer's credential and send heartbeats
+      for it. Administrators may mint for any scanned computer (the console does so for the
+      computer Tally runs on).
 
 ## Phase 3: opt-in packet capture (`--capture`)
 

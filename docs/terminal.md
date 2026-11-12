@@ -122,10 +122,38 @@ discards the paging cutoff and starts fresh.
 encrypted server storage. Keep a credential-bearing input file private and remove
 it when it is no longer needed. The TUI itself has no separate credential editor.
 
+## Scan a computer
+
+`tally scan` (or `tallyd cli scan`) finds AI on the macOS or Linux computer it runs on
+and sends it to Tally. It asks once before reading anything; see
+[local-host-privacy.md](local-host-privacy.md) for what it reads and sends.
+
+```sh
+tallyd cli --url https://tally.example login --email you@example.com
+tallyd cli --url https://tally.example scan             # scan, then keep watching
+tallyd cli --url https://tally.example scan --dry-run   # print the request; send nothing
+tallyd cli --url https://tally.example scan --once      # scan and exit
+tallyd cli --url https://tally.example scan --install   # keep watching in the background
+tallyd cli --url https://tally.example scan --uninstall
+```
+
+After the first scan the client obtains a credential for this computer and keeps
+watching: it rescans every `--interval` seconds (60 by default), sends a snapshot only
+when what it finds changes, and otherwise sends a heartbeat so the console shows the
+computer as live. The credential can only fetch scan signatures and send this
+computer's snapshots and heartbeats; it is stored like the session, in a private file
+under `$XDG_STATE_HOME/godel-tally`. **Stop scanning** in the console revokes it; the
+watcher stops at its next check and deletes its copy.
+
+`--install` hands watching to a systemd user service (`tally-scan.service`; run
+`loginctl enable-linger` to keep it running while logged out) or a macOS
+`LaunchAgent` (`ai.godel.tally-scan`, logs in `~/Library/Logs/tally-scan.log`).
+`--uninstall` removes it; the credential stays until revoked in the console.
+
 ## Sessions and embedding hosts
 
 Standalone login reuses the existing 12-hour session and account lockout rules.
-No new token type or authentication database is introduced. The origin-bound
+The only other credential is the per-computer scan credential described above. The origin-bound
 session is stored under `$XDG_STATE_HOME/godel-tally` or
 `$HOME/.local/state/godel-tally`. Linux/macOS storage requires an owned directory
 with mode 0700 and a regular file with mode 0600; symlink/hardlink session files and
@@ -151,8 +179,8 @@ route and payload. Gate's current API does not support clearing those decisions;
 the client reports that limit. Standalone server/tool override clearing remains
 available. Gate SSO automation and new scoped CLI tokens are not implemented.
 
-Active localhost/VPC/corporate scanning remains deferred. The terminal exposes the
-available passive discovery and job APIs; it does not resurrect the retired scanner.
+Active network scanning of other hosts (VPC or corporate ranges) remains deferred.
+`tally scan` reads only the computer and account it runs as.
 
 ## Verification
 

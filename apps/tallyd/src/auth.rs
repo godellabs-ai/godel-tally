@@ -35,6 +35,8 @@ pub struct AuthState {
     pub throttle: Arc<crate::throttle::Throttle>,
 }
 
+pub(crate) mod local_host;
+
 type ApiResult<T> = Result<T, (StatusCode, Json<serde_json::Value>)>;
 
 fn error(status: StatusCode, message: &str) -> (StatusCode, Json<serde_json::Value>) {
@@ -1405,6 +1407,25 @@ pub async fn require_session(
     ) {
         return next.run(request).await;
     }
+    if let Some(scope) =
+        local_host::authorize(&state, request.method(), path, request.headers()).await
+    {
+        // A computer credential, not a person: it may only report its own source.
+        let mut request = request;
+        return match scope {
+            Ok(source) => {
+                request
+                    .extensions_mut()
+                    .insert(tally_api::LocalHostUploadScope(source));
+                tally_store_postgres::with_audit_actor(
+                    format!("local-host:{source}"),
+                    next.run(request),
+                )
+                .await
+            }
+            Err(response) => response,
+        };
+    }
     if collector_import_authorized(
         request.method(),
         path,
@@ -1507,6 +1528,7 @@ fn auth_access(path: &str) -> AuthAccess {
         | "/api/v1/auth/password-reset/request"
         | "/api/v1/auth/password-reset/confirm" => AuthAccess::Public,
         "/api/v1/auth/me" | "/api/v1/auth/me/password" => AuthAccess::Session,
+        _ if path.starts_with("/api/v1/auth/local-host/credentials") => AuthAccess::Session,
         _ => AuthAccess::Admin,
     }
 }
@@ -1596,6 +1618,14 @@ pub fn router(state: Arc<AuthState>) -> Router {
         .route("/api/v1/auth/users/{id}/role", post(update_user_role))
         .route("/api/v1/auth/invitations", get(invitations).post(invite))
         .route("/api/v1/auth/invitations/{id}", delete(revoke_invitation))
+        .route(
+            "/api/v1/auth/local-host/credentials",
+            get(local_host::list).post(local_host::mint),
+        )
+        .route(
+            "/api/v1/auth/local-host/credentials/{source_id}",
+            delete(local_host::revoke),
+        )
         .with_state(state.clone())
         .layer(axum::middleware::from_fn_with_state(state, auth_gate))
 }

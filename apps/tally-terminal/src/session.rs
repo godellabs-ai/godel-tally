@@ -106,23 +106,28 @@ pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// Reads a private file written by [`write_private`]: no symlinks, owner-only, at most 16 KiB.
+pub(crate) fn read_private(path: &Path) -> Result<Vec<u8>> {
+    parent(path, false)?;
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(nix::libc::O_NOFOLLOW);
+    }
+    let mut file = options.open(path)?;
+    validate_metadata(&file.metadata()?, false)?;
+    let mut bytes = Vec::new();
+    (&mut file).take(16_385).read_to_end(&mut bytes)?;
+    ensure!(bytes.len() <= 16_384, "Private file is too large");
+    Ok(bytes)
+}
+
 impl Session {
     pub fn load(path: &Path, origin: &str) -> Result<Self> {
-        parent(path, false).context("No private session; run `tallyd cli login` first")?;
-        let mut options = std::fs::OpenOptions::new();
-        options.read(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.custom_flags(nix::libc::O_NOFOLLOW);
-        }
-        let mut file = options
-            .open(path)
-            .context("No usable session; run `tallyd cli login` first")?;
-        validate_metadata(&file.metadata()?, false)?;
-        let mut bytes = Vec::new();
-        (&mut file).take(16_385).read_to_end(&mut bytes)?;
-        ensure!(bytes.len() <= 16_384, "Session file is too large");
+        let bytes =
+            read_private(path).context("No usable session; run `tallyd cli login` first")?;
         let session: Self = serde_json::from_slice(&bytes).context("Invalid session file")?;
         session.validate(origin)?;
         Ok(session)
