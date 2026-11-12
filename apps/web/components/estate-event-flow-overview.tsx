@@ -11,7 +11,7 @@ export function EstateEventFlowOverview({ flow, onAuthorizationNodeClick, select
   flow: EstateEventFlow; onAuthorizationNodeClick?: (status: string) => void;
   selectionAction?: (ids: string[]) => ReactNode;
   lockedNodeIds?: string[]; onLockedNodeIdsChange?: (ids: string[]) => void; expandPaths?: boolean;
-} & Pick<EventFlowDiagramProps, "formatAgent" | "logoForNode" | "sourceIcon" | "showRuntimeColumns" | "onAuthorizationColumnClick">) {
+} & Pick<EventFlowDiagramProps, "formatAgent" | "prioritizePath" | "logoForNode" | "sourceIcon" | "showRuntimeColumns" | "onAuthorizationColumnClick">) {
   const { formatAgent } = presentation;
   const [localIds, setLocalIds] = useState<string[]>([]);
   const lockedNodeIds = controlledIds ?? localIds;

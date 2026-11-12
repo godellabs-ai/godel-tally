@@ -8,7 +8,7 @@ import { EstateEventFlowOverview } from "./estate-event-flow-overview";
 import type { EventFlowDiagramProps } from "./estate-event-flow-diagram";
 import { EstateRecordTable, type EstateReview } from "./estate-record-table";
 
-export interface EstateOverviewProps extends Pick<EventFlowDiagramProps, "formatAgent" | "logoForNode" | "sourceIcon" | "showRuntimeColumns" | "onAuthorizationNodeClick" | "onAuthorizationColumnClick"> {
+export interface EstateOverviewProps extends Pick<EventFlowDiagramProps, "formatAgent" | "prioritizePath" | "logoForNode" | "sourceIcon" | "showRuntimeColumns" | "onAuthorizationNodeClick" | "onAuthorizationColumnClick"> {
   flow: EstateEventFlow; records: EstateRecord[]; loading?: boolean; error?: ReactNode;
   refresh?: () => void; loadMore?: () => void; onReview?: EstateReview;
   /** Hosts can keep the graph without rendering an inventory section. */

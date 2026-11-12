@@ -17,6 +17,10 @@ wordmarks and favicons. Do not add feature-specific logo directories.
 
 ## Sources
 
+- Iru: official 96 px favicon from https://www.iru.com/hubfs/assets/favicons/favicon-96x96.png.
+- Addigy: official MDM app icon from https://addigy.com/wp-content/uploads/2025/11/addigy-mdm-app-icon-color.svg; added a viewBox for scaling.
+- Microsoft Intune: official product icon from https://enablement.microsoft.com/wp-content/uploads/2025/04/icon-intune.svg.
+- Jamf: symbol extracted without changing its paths or color from the official website's [brand logo](https://images.contentstack.io/v3/assets/blt623c91e46bf779e6/bltba833f16bdf04030/6a7105d96e62354303338c55/brand_logo.svg).
 - n8n, Dify, Anthropic, Meta and Ollama: Simple Icons 16.26 (CC0-1.0), rendered to PNG.
 - ServiceNow wordmark: https://commons.wikimedia.org/wiki/File:ServiceNow_logo.svg (public domain text logo; trademark rights retained), rendered to PNG.
 - Microsoft Copilot and LangGraph: existing curated product assets, rendered to PNG.

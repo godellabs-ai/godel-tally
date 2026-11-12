@@ -38,8 +38,16 @@ import deepseekLogo from "../public/logos/deepseek.svg";
 import anthropicLogo from "../public/logos/anthropic.png";
 import metaLogo from "../public/logos/meta.png";
 import ollamaLogo from "../public/logos/ollama.png";
+import iruLogo from "../public/logos/iru.png";
+import addigyLogo from "../public/logos/addigy.svg";
+import intuneLogo from "../public/logos/intune.svg";
+import jamfLogo from "../public/logos/jamf.svg";
 
 export type VendorType =
+  | "iru"
+  | "addigy"
+  | "intune"
+  | "jamf"
   | "cloudflare"
   | "aws"
   | "azure"
@@ -70,6 +78,10 @@ export type VendorType =
   | "other";
 
 export const vendorImageMap: Partial<Record<VendorType, StaticImageData>> = {
+  iru: iruLogo,
+  addigy: addigyLogo,
+  intune: intuneLogo,
+  jamf: jamfLogo,
   cloudflare: cloudflareLogo,
   aws: awsLogo,
   azure: azureLogo,
@@ -101,6 +113,11 @@ export const vendorImageMap: Partial<Record<VendorType, StaticImageData>> = {
 
 export function getVendorFromIdentifier(id: string): VendorType {
   const lower = (id || "").toLowerCase();
+  // Match inventory providers before broader Microsoft/Azure and model aliases.
+  if (/^(?:iru|kandji)(?:$|[_ -])/.test(lower)) return "iru";
+  if (/^addigy(?:$|[_ -])/.test(lower)) return "addigy";
+  if (/^(?:microsoft[_ -])?intune(?:$|[_ -])/.test(lower)) return "intune";
+  if (/^jamf(?:$|[_ -])/.test(lower)) return "jamf";
   if (lower.includes("rapid7")) return "rapid7";
   if (lower.includes("netskope")) return "netskope";
   if (lower.includes("servicenow")) return "servicenow";
@@ -322,6 +339,10 @@ export const vendorMetadata: Record<
   VendorType,
   { label: string; tone: string; description: string }
 > = {
+  iru: { label: "Iru", tone: "#171717", description: "Device and user inventory" },
+  addigy: { label: "Addigy", tone: "#2BB7C8", description: "Apple device and user inventory" },
+  intune: { label: "Microsoft Intune", tone: "#0078D4", description: "Managed device and user inventory" },
+  jamf: { label: "Jamf", tone: "#056AE6", description: "Jamf Platform device and user inventory" },
   cloudflare: {
     label: "Cloudflare",
     tone: "#F38020",
