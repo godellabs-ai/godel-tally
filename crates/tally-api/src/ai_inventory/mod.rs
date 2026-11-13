@@ -8,6 +8,7 @@ pub(crate) mod model;
 pub(crate) mod text;
 
 use std::{
+    cmp::Reverse,
     collections::{BTreeMap, HashMap},
     sync::{
         Arc, OnceLock,
@@ -540,13 +541,7 @@ fn matching<'a>(snapshot: &'a Snapshot, filter: &Filter) -> Vec<&'a Row> {
         .iter()
         .filter(|row| filter.admits(row, snapshot.review[&row.key], None))
         .collect();
-    // One scan reports everything at the same time; stronger evidence (running) leads.
-    rows.sort_by(|a, b| {
-        b.last_activity(filter.since)
-            .cmp(&a.last_activity(filter.since))
-            .then_with(|| a.state(filter.since).cmp(&b.state(filter.since)))
-            .then_with(|| a.key.cmp(&b.key))
-    });
+    rows.sort_by_cached_key(|row| (row.order(filter.since), row.key.clone()));
     rows
 }
 
@@ -582,8 +577,11 @@ fn facets(snapshot: &Snapshot, filter: &Filter) -> Value {
     })
 }
 
+/// The full sort key of the last row on the page, so the next page starts exactly after it.
 fn cursor_of(row: &Row, since: i64) -> String {
-    format!("{}~{}", row.last_activity(since), row.key)
+    let (inventory, Reverse(time), state) = row.order(since);
+    let state = state.map_or("-", EvidenceState::as_str);
+    format!("{}~{time}~{state}~{}", u8::from(inventory), row.key)
 }
 
 fn after_cursor<'a>(
@@ -594,16 +592,25 @@ fn after_cursor<'a>(
     let Some(cursor) = cursor.filter(|c| !c.is_empty()) else {
         return Ok(rows);
     };
-    let (time, key) = cursor
-        .split_once('~')
-        .and_then(|(t, k)| Some((t.parse::<i64>().ok()?, k)))
-        .ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "invalid_cursor"))?;
+    let mut parts = cursor.splitn(4, '~');
+    let (inventory, time, state, key) = (|| {
+        let inventory = match parts.next()? {
+            "0" => false,
+            "1" => true,
+            _ => return None,
+        };
+        let time = parts.next()?.parse::<i64>().ok()?;
+        let state = match parts.next()? {
+            "-" => None,
+            value => Some(EvidenceState::parse(value)?),
+        };
+        Some((inventory, time, state, parts.next()?))
+    })()
+    .ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "invalid_cursor"))?;
+    let after = ((inventory, Reverse(time), state), key);
     Ok(rows
         .into_iter()
-        .filter(|row| {
-            let last = row.last_activity(since);
-            last < time || (last == time && row.key.as_str() > key)
-        })
+        .filter(|row| (row.order(since), row.key.as_str()) > after)
         .collect())
 }
 

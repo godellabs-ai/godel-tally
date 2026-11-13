@@ -695,3 +695,44 @@ fn a_process_missing_from_the_latest_scan_is_no_longer_running() {
     assert_eq!(state(&rows, "Claude Code"), Some(EvidenceState::Stopped));
     assert_eq!(state(&rows, "Cursor"), Some(EvidenceState::Installed));
 }
+
+#[test]
+fn browser_use_lists_before_what_is_only_installed_and_pages_follow_the_same_order() {
+    let rows = local_host_rows(&json!([
+        {"type": "browser_ai_use", "product_id": "app.openai.chatgpt", "browser": "chrome", "last_active_day": (Utc::now() - Duration::days(3)).date_naive(), "active_days_30": 2},
+        {"type": "installed_application", "signature_id": "cursor", "name": "Cursor", "version": "2.1", "publisher": null, "bundle_id": "com.todesktop.230313mzl4w4u92"},
+        {"type": "running_process", "kind": "agent", "name": "Claude Code"},
+        {"type": "model_artifact", "store": "hugging_face", "model": "org/one"},
+        {"type": "model_artifact", "store": "hugging_face", "model": "org/two"},
+        {"type": "mcp_server", "client": "cursor", "server_name": "files", "transport": "stdio", "package": "@modelcontextprotocol/server-filesystem", "remote_host": null}
+    ]));
+    let since = (Utc::now() - Duration::days(30)).timestamp_millis();
+    let mut sorted: Vec<&model::Row> = rows.iter().collect();
+    sorted.sort_by_cached_key(|row| (row.order(since), row.key.clone()));
+    let states: Vec<_> = sorted.iter().map(|r| r.state(since).unwrap()).collect();
+    assert_eq!(
+        &states[..2],
+        [EvidenceState::Running, EvidenceState::BrowserVisit],
+        "the scan stamps installed items now, but browser use from days ago is still activity: {states:?}"
+    );
+    assert!(states[2..].iter().all(|s| !s.is_activity()), "{states:?}");
+
+    let mut paged = Vec::new();
+    let mut cursor = None;
+    loop {
+        let page: Vec<_> = super::after_cursor(sorted.clone(), cursor.as_deref(), since)
+            .unwrap()
+            .into_iter()
+            .take(2)
+            .collect();
+        let Some(last) = page.last() else { break };
+        cursor = Some(super::cursor_of(last, since));
+        paged.extend(page.iter().map(|r| r.key.clone()));
+    }
+    assert_eq!(
+        paged,
+        sorted.iter().map(|r| r.key.clone()).collect::<Vec<_>>(),
+        "pages neither skip nor repeat rows"
+    );
+    assert!(super::after_cursor(sorted, Some("1~not-a-time"), since).is_err());
+}

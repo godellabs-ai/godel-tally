@@ -152,9 +152,10 @@ not notarized, so a downloaded copy needs `xattr -d com.apple.quarantine`.
   fold them when they come from one local-host source.
 - Empty browser collectors (installed browsers without history) are listed as complete with
   `examined: 0`; omit them from the terminal summary's coverage line.
-- Browser visits are dated at noon of the last active day, so within one computer they sort
-  after Installed and Files on disk rows stamped with the scan time. Consider ordering a
-  computer's rows by state first.
+- Fixed (2026-11-13): browser visits are dated at noon of the last active day and sorted
+  after Installed and Files on disk rows stamped with the scan time. The inventory now lists
+  rows with activity in the window (running, browser, network, process) before rows that are
+  only installed, configured or on disk, newest first within each group.
 - Installed apps and running processes are matched by different signature sets, so the
   installed Ollama app and the running Ollama server are separate rows.
 - An Ollama model only listed is Files on disk; LM Studio, vLLM and llama.cpp do not say

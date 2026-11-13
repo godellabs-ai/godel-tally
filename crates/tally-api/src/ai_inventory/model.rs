@@ -4,6 +4,7 @@
 //! provider IDs and connector-scoped application keys). Names, hostnames and addresses never
 //! join rows here; cross-source device folding is confirmed separately by the identity resolver.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde::Serialize;
@@ -229,6 +230,19 @@ impl Row {
             .map(|e| e.last_seen)
             .max()
             .unwrap_or(self.last_seen)
+    }
+    /// List order, lowest first: rows with activity in the window before rows that are only
+    /// installed, configured or on disk; then latest evidence, newest first; then strongest state.
+    /// Without the first part, a computer scan's inventory (stamped at scan time) would bury
+    /// browser use, which is dated by day.
+    #[must_use]
+    pub fn order(&self, since: i64) -> (bool, Reverse<i64>, Option<EvidenceState>) {
+        let state = self.state(since);
+        (
+            !state.is_some_and(EvidenceState::is_activity),
+            Reverse(self.last_activity(since)),
+            state,
+        )
     }
     #[must_use]
     pub fn matches(&self, term: &str) -> bool {
