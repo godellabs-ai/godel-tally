@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Loader2 } from "lucide-react";
+import { Loader2, Rocket } from "lucide-react";
 import { upgradeApi, isTransientUpgradeError } from "@/lib/upgrade";
 import { formatDateTime } from "@/lib/datetime";
 import { authFetch } from "@/lib/session";
@@ -23,7 +23,13 @@ type UpgradePreview = {
   temporary_url: string; version: string; installer_sha256: string;
   expires_at: string | null; digest: string; effects: string[];
 };
-const field = "mt-2 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm";
+const howItWorks = [
+  ["Details", "Add your registration key, the final Gate URL and an empty install directory."],
+  ["Review", "See exactly what will be installed before anything starts."],
+  ["Check data", "Your data is copied into Gate. Sign in and look it over."],
+  ["Switch", "Gate takes over the final address and Tally stops."],
+] as const;
+const field = "mt-1.5 h-9 w-full rounded-lg border border-border bg-background px-3 text-sm";
 const button = "rounded-lg border border-border px-3 py-2 text-xs font-semibold disabled:opacity-50";
 const primary = `${button} border-primary bg-primary text-primary-foreground`;
 const upgradeStageLabels: Record<string, string> = {
@@ -269,16 +275,16 @@ export function GateUpgrade() {
   const running = Boolean(status && ["preflight", "staging", "copying", "verifying", "cutting_over"].includes(status.status));
   const locked = busy || Boolean(status?.busy);
   function changeDetails(update: () => void) { update(); setReview(null); setError(""); }
-  const detailsForm = <form aria-label="Upgrade details" className="space-y-5" onSubmit={event => { event.preventDefault(); void preview(); }}>
-    <fieldset disabled={locked} className="space-y-5 disabled:opacity-60">
-      <label className="block text-sm font-semibold">Registration key
+  const detailsForm = <form aria-label="Upgrade details" className="space-y-4" onSubmit={event => { event.preventDefault(); void preview(); }}>
+    <fieldset disabled={locked} className="space-y-4 disabled:opacity-60">
+      <label className="block text-xs font-semibold">Registration key
         <input required type="password" autoComplete="off" value={registrationKey} onChange={event => changeDetails(() => setRegistrationKey(event.target.value))} aria-label="Registration key" className={field} placeholder="gg_…" />
         <span className="mt-2 block text-xs font-normal text-muted-foreground">Get your key from <a href="https://portal.godel-labs.ai/account" target="_blank" rel="noopener noreferrer" className="text-primary underline">your portal account</a> or <button type="button" onClick={() => void openPortal()} className="text-primary underline">create an account</button>.</span>
       </label>
-      <label className="block text-sm font-semibold">Final Gate Console URL
+      <label className="block text-xs font-semibold">Final Gate Console URL
         <input required type="url" value={finalUrl} onChange={event => changeDetails(() => setFinalUrl(event.target.value))} className={field} placeholder="https://console.example.com" />
       </label>
-      <label className="block text-sm font-semibold">Gate install directory
+      <label className="block text-xs font-semibold">Gate install directory
         <input required value={gateDir} onChange={event => changeDetails(() => setGateDir(event.target.value))} aria-label="Gate install directory" className={field} placeholder="/path/to/godel-gate" />
         <span className="mt-2 block text-xs font-normal text-muted-foreground">Use an empty directory on this host.{status?.status === "failed" ? " You can reuse the previous directory; partial installation files will be archived." : ""}</span>
       </label>
@@ -294,9 +300,12 @@ export function GateUpgrade() {
     </section>}
   </form>;
 
-  return <div className="mx-auto max-w-2xl space-y-5">
-    <section className="space-y-5 rounded-xl border border-border bg-card p-6">
-      <div><h2 className="text-lg font-semibold">Upgrade to Gödel Gate</h2><p className="mt-2 text-sm text-muted-foreground">Enter your installation details to upgrade Tally. Docker and Docker Compose must be running on this host.</p></div>
+  return <div className="mx-auto max-w-2xl space-y-4">
+    <section className="space-y-4 rounded-xl border border-border bg-card p-5">
+      <div className="flex items-start gap-3.5"><span className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary"><Rocket aria-hidden="true" className="size-4.5" /></span><div><h2 className="text-base font-semibold">Upgrade to Gödel Gate</h2><p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">Enter your installation details to upgrade Tally. Docker and Docker Compose must be running on this host.</p></div></div>
+      <ol aria-label="How the upgrade works" className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+        {howItWorks.map(([title], index) => <li key={title} className="flex items-center gap-2"><span aria-hidden="true" className="grid size-4 place-items-center rounded-full bg-primary/10 text-[10px] font-bold text-primary">{index + 1}</span>{title}{index < howItWorks.length - 1 ? <span aria-hidden="true" className="text-border">—</span> : null}</li>)}
+      </ol>
       {isAdmin === null ? <p role="status" className="text-sm text-muted-foreground">Checking administrator access…</p>
         : !isAdmin ? <p role="status" className="text-sm text-muted-foreground">Sign in as a Tally administrator to upgrade this installation.</p>
         : status?.available === false ? <p role="status" className="text-sm">{status.unavailable_reason}</p>

@@ -33,18 +33,20 @@ export function Topbar() {
   if (isAuthPage(pathname)) return null;
 
   return (
-    <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-4 border-b border-border/10 bg-card/95 px-6 backdrop-blur transition-colors duration-300">
+    <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-4 bg-background px-6 transition-colors duration-300">
       <div className="flex min-w-0 items-center gap-3.5">
         <button type="button" aria-label={menuOpen ? "Close navigation" : "Open navigation"} onClick={() => setMenuOpen((open) => !open)} className="grid size-9 place-items-center rounded-lg border border-border md:hidden">{menuOpen ? <X className="size-4" /> : <Menu className="size-4" />}</button>
         <div className="md:hidden"><Brand /></div>
         <span className="hidden size-8 shrink-0 place-items-center rounded-md bg-primary/10 text-primary md:grid"><Icon className="size-4" /></span>
         <div className="min-w-0"><h1 className="truncate text-xl font-bold leading-tight tracking-tight md:text-2xl">{title}</h1><p className="mt-0.5 truncate text-[13px] leading-tight text-muted-foreground">{subtitle}</p></div>
       </div>
-      <div className="flex shrink-0 items-center gap-3">
+      <div className="flex shrink-0 items-center gap-2.5">
+        {/* Pages put their own status here (the Overview's latest evidence and refresh). */}
+        <div id="topbar-slot" className="flex items-center" />
         <ThemeToggle />
         <button type="button" onClick={async () => { await fetch("/api/v1/auth/logout", { method: "POST" }); router.replace("/signin"); router.refresh(); }} className="rounded-md border border-border px-3 py-1.5 text-xs font-semibold">Sign out</button>
       </div>
-      {menuOpen ? <div className="fixed inset-x-0 top-16 max-h-[calc(100dvh-4rem)] overflow-y-auto border-b border-border bg-card p-3 shadow-xl md:hidden">
+      {menuOpen ? <div className="fixed inset-x-0 top-14 max-h-[calc(100dvh-3.5rem)] overflow-y-auto border-b border-border bg-card p-3 shadow-xl md:hidden">
         <nav aria-label="Mobile navigation" className="grid gap-1">{menu.map(([href, label, , NavIcon]) => <Link key={href} href={href} onClick={() => setMenuOpen(false)} className={`flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm font-bold ${isActive(pathname, href) ? "bg-primary/10 text-foreground" : "text-muted-foreground hover:bg-accent"}`}><NavIcon className={`size-4 ${isActive(pathname, href) ? "text-primary" : ""}`} />{label}</Link>)}</nav>
         <div className="mt-3 border-t border-border/30 pt-2"><ResourceLinks onNavigate={() => setMenuOpen(false)} /></div>
       </div> : null}

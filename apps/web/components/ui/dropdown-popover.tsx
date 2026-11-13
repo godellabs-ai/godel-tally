@@ -15,11 +15,17 @@ export function DropdownPopover({
   triggerRef,
   onClose,
   className,
+  minWidth = 180,
+  container,
   children,
 }: {
   triggerRef: React.RefObject<HTMLElement | null>;
   onClose: () => void;
   className?: string;
+  /** Smallest menu width in px; the menu is never narrower than its trigger. */
+  minWidth?: number;
+  /** Where to mount the menu. Inside a modal dialog it must be that dialog, or the dialog treats it as outside. */
+  container?: HTMLElement | null;
   children: React.ReactNode;
 }) {
   const menuRef = useRef<HTMLDivElement>(null);
@@ -32,15 +38,21 @@ export function DropdownPopover({
       const menu = menuRef.current;
       if (!trigger || !menu) return;
       const rect = trigger.getBoundingClientRect();
+      // A transformed dialog becomes the containing block of fixed children, so measure from its corner.
+      let ox = 0, oy = 0;
+      if (container) {
+        const css = getComputedStyle(container);
+        if (css.transform !== "none" || (css.translate && css.translate !== "none") || css.filter !== "none") { const box = container.getBoundingClientRect(); ox = box.left; oy = box.top; }
+      }
       const menuHeight = menu.offsetHeight;
       const spaceBelow = window.innerHeight - rect.bottom;
       const up = spaceBelow < menuHeight + TRIGGER_GAP && rect.top > spaceBelow;
       setOpenUp(up);
       setStyle({
         position: "fixed",
-        left: rect.left,
-        width: Math.max(rect.width, 180),
-        top: up ? rect.top - menuHeight - TRIGGER_GAP : rect.bottom + TRIGGER_GAP,
+        left: rect.left - ox,
+        width: Math.max(rect.width, minWidth),
+        top: (up ? rect.top - menuHeight - TRIGGER_GAP : rect.bottom + TRIGGER_GAP) - oy,
       });
     };
     position();
@@ -53,7 +65,7 @@ export function DropdownPopover({
       window.removeEventListener("resize", position);
       observer.disconnect();
     };
-  }, [triggerRef]);
+  }, [triggerRef, minWidth, container]);
 
   useEffect(() => {
     const handleMouseDown = (event: MouseEvent) => {
@@ -78,6 +90,6 @@ export function DropdownPopover({
     >
       {children}
     </div>,
-    document.body
+    container ?? document.body
   );
 }

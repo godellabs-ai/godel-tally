@@ -1,5 +1,6 @@
 "use client";
 
+import { Select } from "@/components/ui/select";
 import { LoaderCircle, Mail, Send } from "lucide-react";
 import { useEffect, useState } from "react";
 
@@ -98,12 +99,11 @@ export function EmailSettings() {
       {!view.public_url_configured && <p className="rounded-md border border-amber-400/50 bg-amber-50 p-3 text-xs text-amber-900 dark:bg-amber-950/30 dark:text-amber-200">Tally doesn’t know its public URL (TALLY_URL), so it won’t email reset links yet. Restart Tally with TALLY_URL set to this console’s address.</p>}
       <label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" checked={enabled} onChange={e => setEnabled(e.target.checked)} className="size-4 accent-primary" />Send email from Tally</label>
       <div className="grid gap-4 sm:grid-cols-2">
-        <label className="text-xs font-semibold">Provider<select aria-label="Email provider" value={provider} onChange={e => { setProvider(e.target.value as Provider); setSecrets({}); }} className={`${select} mt-1`}>{providers.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
+        <Select label="Email provider" value={provider} onChange={value => { setProvider(value as Provider); setSecrets({}); }} options={providers.map(([id, label]) => ({ value: id, label }))}/>
         <label className="text-xs font-semibold">From email<Input required type="email" value={fromEmail} onChange={e => setFromEmail(e.target.value)} placeholder="tally@example.com" className="mt-1" /></label>
         <label className="text-xs font-semibold">From name<Input value={fromName} onChange={e => setFromName(e.target.value)} placeholder="Gödel Tally" className="mt-1" /></label>
-        {fields[provider].map(field => <label key={field.key} className="text-xs font-semibold">{field.label}
-          {field.options ? <select aria-label={field.label} value={settings[field.key] ?? field.options[0][0]} onChange={e => setSettings(s => ({ ...s, [field.key]: e.target.value }))} className={`${select} mt-1`}>{field.options.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>
-            : field.secret ? <Input type="password" autoComplete="new-password" value={secrets[field.key] ?? ""} onChange={e => setSecrets(s => ({ ...s, [field.key]: e.target.value }))} placeholder={saved(field.key) ? "Saved · leave blank to keep" : field.placeholder ?? ""} className="mt-1" />
+        {fields[provider].map(field => field.options ? <Select key={field.key} label={field.label} value={settings[field.key] ?? field.options[0][0]} onChange={value => setSettings(s => ({ ...s, [field.key]: value }))} options={field.options.map(([value, label]) => ({ value, label }))}/> : <label key={field.key} className="text-xs font-semibold">{field.label}
+          {field.secret ? <Input type="password" autoComplete="new-password" value={secrets[field.key] ?? ""} onChange={e => setSecrets(s => ({ ...s, [field.key]: e.target.value }))} placeholder={saved(field.key) ? "Saved · leave blank to keep" : field.placeholder ?? ""} className="mt-1" />
             : <Input value={settings[field.key] ?? ""} onChange={e => setSettings(s => ({ ...s, [field.key]: e.target.value }))} placeholder={field.placeholder} className="mt-1" />}
           {field.hint && <span className="mt-1 block font-normal text-muted-foreground">{field.hint}</span>}
         </label>)}

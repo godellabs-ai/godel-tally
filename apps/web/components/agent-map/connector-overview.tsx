@@ -1,5 +1,6 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 import { usePathname, useSearchParams } from "next/navigation";
 import { List, Network, ScrollText } from "lucide-react";
 import { defaultFilters, activeFilterCount, overviewSearch, readOverviewParams, type InventoryFilters, type InventoryGraphNode, type OverviewView } from "../../lib/ai-inventory";
@@ -13,7 +14,6 @@ import { InventoryToolbar } from "../ai-inventory/inventory-toolbar";
 import { InventoryList } from "../ai-inventory/inventory-list";
 import { InventoryDrawer } from "../ai-inventory/inventory-drawer";
 import { InventoryMap } from "../ai-inventory/inventory-map";
-import { ReviewStrip } from "../ai-inventory/review-strip";
 import { useInventoryGraph, useInventoryItem, useInventoryPage } from "../ai-inventory/use-ai-inventory";
 
 const views: Array<{ value: OverviewView; label: string; icon: typeof List }> = [
@@ -21,6 +21,8 @@ const views: Array<{ value: OverviewView; label: string; icon: typeof List }> = 
   { value: "list", label: "List", icon: List },
   { value: "events", label: "Events", icon: ScrollText },
 ];
+const subscribeNothing = () => () => {};
+const subscribeWide = (notify: () => void) => { const query = window.matchMedia("(min-width: 768px)"); query.addEventListener("change", notify); return () => query.removeEventListener("change", notify); };
 const currentHash = () => typeof window === "undefined" ? "" : window.location.hash;
 
 /** The overview: one backend-grouped AI inventory as a map (default) or list, and the raw event stream. */
@@ -91,31 +93,32 @@ export function ConnectorOverview() {
   const clear = () => { setFilters({ ...defaultFilters, window: filters.window }); setQuery(""); };
   const filtered = activeFilterCount(filters) > 0;
 
-  return <div className="min-w-0 space-y-4">
-    <header className="flex flex-wrap items-start justify-between gap-3">
-      <div className="min-w-0">
-        <h2 className="text-lg font-semibold">AI inventory</h2>
-        <p className="mt-0.5 max-w-3xl text-xs leading-relaxed text-muted-foreground">Which AI is present or observed, where, on what evidence, and which identities sources associate with it. {`Activity evidence from the last ${filters.window} days; installed and configured inventory uses current source membership.`}</p>
-      </div>
-      <div className="w-full sm:w-[22rem]"><OverviewDataStatus asOf={page.data?.as_of} latestActivity={page.data?.items[0]?.last_activity ?? null} loading={page.loading} revision={revision} onReload={reload}/></div>
-    </header>
+  const mapView = view === "map";
+  // The freshness status lives in the topbar beside the theme toggle; inline if the topbar slot is missing.
+  // Phones have no room beside the title, so there the status sits above the content instead.
+  const wide = useSyncExternalStore(subscribeWide, () => window.matchMedia("(min-width: 768px)").matches, () => false);
+  const slot = useSyncExternalStore(subscribeNothing, () => wide ? document.getElementById("topbar-slot") : null, () => null);
+  const tabs = <div role="group" aria-label="Overview view" className="inline-flex h-8 shrink-0 items-center rounded-lg border border-border bg-card p-0.5">
+    {views.map(option => <button key={option.value} type="button" aria-pressed={view === option.value} onClick={() => setView(option.value)} className={`inline-flex h-6 items-center gap-1.5 rounded-md px-2.5 text-xs font-semibold ${view === option.value ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}><option.icon aria-hidden="true" className="size-3.5"/>{option.label}</button>)}
+  </div>;
+  const statusNode = <OverviewDataStatus asOf={page.data?.as_of} latestActivity={page.data?.items[0]?.last_activity ?? null} loading={page.loading} revision={revision} onReload={reload} notes={page.data ? [page.data.scope.inventory, ...page.data.limits] : []}/>;
+
+  return <div className={mapView ? "flex h-[calc(100dvh-5rem)] min-h-[480px] min-w-0 flex-col gap-2" : "min-w-0 space-y-2"}>
     {user && !filtered && page.data?.total === 0 ? <LocalHostScan empty isAdmin={user.role === "admin"} onScanned={reload}/> : null}
     {user?.role === "admin" && !filtered && page.data?.total === 0 ? <SampleData onChanged={reload}/> : null}
     {page.data?.scan_limited ? <p role="status" className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs">The estate exceeds the overview&apos;s read limit. Totals and search cover the records read so far, not the whole estate. Narrow the view with filters.</p> : null}
-    {view !== "events" ? <ReviewStrip facets={facets?.review} review={filters.review} onChange={review => setFilters(old => ({ ...old, review }))}/> : null}
-    <div role="group" aria-label="Overview view" className="inline-flex rounded-lg border border-border bg-card p-0.5">
-      {views.map(option => <button key={option.value} type="button" aria-pressed={view === option.value} onClick={() => setView(option.value)} className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold ${view === option.value ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}><option.icon aria-hidden="true" className="size-3.5"/>{option.label}</button>)}
-    </div>
-    {view === "events" ? <section id="findings" tabIndex={-1} aria-label="Overview findings" className="min-w-0 scroll-mt-20 space-y-3">
-      <p className="text-xs text-muted-foreground">Raw retained events with authorization review. Use the inventory for the consolidated view; these rows are individual observations.</p>
-      <EventStream key={events.revision} initialQuery={events.query} refreshToken={revision} status={status} onStatusChange={setStatus} onReviewed={refetch} onReload={reload}/>
-    </section> : <>
-      <InventoryToolbar filters={filters} query={query} onQuery={setQuery} onChange={next => { setFilters(next); setQuery(next.q); }} surfaces={facets?.surface ?? []} evidence={facets?.evidence ?? []}/>
-      {view === "map"
-        ? <InventoryMap graph={graph.data} loading={graph.loading} error={graph.error} filtered={filtered} onOpen={openItem} onShowAll={showAll} onRetry={reload}/>
+    {view === "events" ? <>
+      <section id="findings" tabIndex={-1} aria-label="Overview findings" className="min-w-0 scroll-mt-20">
+        <EventStream key={events.revision} leading={tabs} initialQuery={events.query} refreshToken={revision} status={status} onStatusChange={setStatus} onReviewed={refetch} onReload={reload}/>
+      </section>
+    </> : <>
+      {view === "list" ? <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5"><h2 className="text-sm font-bold text-foreground">AI inventory</h2><p className="text-xs text-muted-foreground">Every AI item your connected sources report, with its evidence and associated identity.</p></div> : null}
+      <InventoryToolbar leading={tabs} reviewCounts={facets?.review} filters={filters} query={query} onQuery={setQuery} onChange={next => { setFilters(next); setQuery(next.q); }} surfaces={facets?.surface ?? []} evidence={facets?.evidence ?? []}/>
+      {mapView
+        ? <div className="relative min-h-0 flex-1"><InventoryMap graph={graph.data} facets={facets} surfaceFilter={filters.surface} onSurfaceFilter={surface => setFilters(old => ({ ...old, surface }))} loading={graph.loading} error={graph.error} filtered={filtered} onOpen={openItem} onShowAll={showAll} onRetry={reload}/></div>
         : <InventoryList page={page.data} loading={page.loading} error={page.error} filtered={filtered} pageNumber={page.page} pageSize={page.pageSize} onOpen={openItem} onNext={page.next} onPrevious={page.previous} onRetry={page.retry} onClear={clear}/>}
-      {page.data?.limits.length ? <details className="text-xs text-muted-foreground"><summary className="cursor-pointer">About this view</summary><ul className="mt-2 list-disc space-y-1 pl-5">{[page.data.scope.inventory, ...page.data.limits].map(limit => <li key={limit}>{limit}</li>)}</ul></details> : null}
     </>}
+    {slot ? createPortal(statusNode, slot) : <div className="flex justify-end">{statusNode}</div>}
     <InventoryDrawer itemKey={itemKey} detail={detail.data} preview={page.data?.items.find(row => row.key === itemKey)} loading={detail.loading} error={detail.error} onClose={() => setItemKey(null)} onOpen={setItemKey} onEvent={showEvent} onChanged={refetch} returnFocus={returnFocus}/>
   </div>;
 }

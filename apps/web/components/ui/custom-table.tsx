@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { EmptyState } from "@/components/ui/empty-state";
+import { Select } from "@/components/ui/select";
 
 export interface Column<T> {
   header: React.ReactNode;
@@ -293,18 +294,8 @@ export function CustomTable<T>({
                 {onPageSizeChange && pageSize && (
                   <div className="flex items-center gap-1.5 border-l border-border/60 pl-4">
                     <span>Show</span>
-                    <select
-                      value={pageSize}
-                      aria-label="Rows per page"
-                      onChange={(e) => onPageSizeChange(Number(e.target.value))}
-                      className="h-7 rounded-md border border-border bg-card px-2 py-0.5 text-xs font-semibold text-foreground outline-none focus:border-primary/50 transition-all cursor-pointer shadow-xs"
-                    >
-                      {pageSizeOptions.map((size) => (
-                        <option key={size} value={size}>
-                          {size}
-                        </option>
-                      ))}
-                    </select>
+                    <Select hideLabel compact label="Rows per page" menuWidth={96} value={String(pageSize)} onChange={value => onPageSizeChange(Number(value))}
+                      options={pageSizeOptions.map(size => ({ value: String(size), label: String(size) }))} className="w-[72px]"/>
                     <span>per page</span>
                   </div>
                 )}
