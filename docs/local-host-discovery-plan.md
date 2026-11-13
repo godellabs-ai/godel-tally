@@ -174,6 +174,13 @@ the Mac; unchanged rounds sent only heartbeats; **Stop scanning** stopped both t
 watcher and the server's self-watch at their next round. Not yet verified: `--install` as a
 running service on either OS.
 
+Verified on the public preview (2026-11-13, a8e32f3): the Linux VM and the Mac each minted a
+credential on their first upload and are listed as **Live** under Scanned computers. The
+`aider` test process was picked up by both watchers within 15 seconds and shown as Running;
+after it exited, both watchers reported it gone at their next round and the inventory showed
+**Not running now** about 25 seconds later, once the server had processed the snapshot. A
+watcher started with `nohup` on the Mac kept running after its SSH session closed.
+
 - [x] `tally scan` keeps watching after the first scan; `--once` exits; `--watch` / `--live`
       are accepted for scripts and the service. Each round (`--interval`, default 60 s,
       15–3600) rescans and sends a snapshot only when `LocalHostSnapshot::findings_key`
