@@ -333,6 +333,14 @@ class Deployment(unittest.TestCase):
         self.assertIn('image: ${TALLY_IMAGE_PREFIX:-quay.io/godellabs-ai}/godel-tally:${TALLY_IMAGE_TAG:-'+version+'}',compose)
         self.assertNotIn('build:',compose)
         self.assertIn('- tally-data:/data',compose)
+        # BUG-078: no host control in the default stack; the Docker socket is an explicit opt-in.
+        for forbidden in ['docker.sock','TALLY_DEPLOYMENT_ROOT','TALLY_UPGRADE_CONTAINER_EXECUTION','DOCKER_HOST']:
+            self.assertNotIn(forbidden,compose)
+        for hardening in ['read_only: true','cap_drop:','no-new-privileges:true']:
+            self.assertIn(hardening,compose)
+        gate=(ROOT/'docker-compose.gate-upgrade.yml').read_text()
+        for needed in ['docker.sock','TALLY_DEPLOYMENT_ROOT','TALLY_UPGRADE_CONTAINER_EXECUTION']:
+            self.assertIn(needed,gate)
         build=(ROOT/'docker-compose.build.yml').read_text()
         self.assertIn('dockerfile: deploy/compose/Dockerfile.tallyd',build)
         self.assertIn('- ./.local/docker-state:/data',build)

@@ -60,19 +60,29 @@ services:
       TALLY_SECRET_KEY: ${TALLY_SECRET_KEY:?Set TALLY_SECRET_KEY in .env}
       TALLY_URL: ${TALLY_URL:-https://localhost:2357}
       TALLY_MAINTENANCE_DIR: /data/maintenance
-      TALLY_UPGRADE_CONTAINER_EXECUTION: "1"
       TALLY_RUNTIME_MODE: combined-compose
-      TALLY_DEPLOYMENT_ROOT: ${TALLY_DEPLOYMENT_ROOT:-/var/lib/godel-tally/deploy}
-      DOCKER_HOST: unix:///var/run/docker.sock
-      TALLY_UPGRADE_GATE_PATH: ${TALLY_DEPLOYMENT_ROOT:-/var/lib/godel-tally/deploy}/godel-gate
       TALLY_UPGRADE_STATE_DIR: /data/upgrade
       TALLY_UPGRADE_WEB_ORIGIN: ${TALLY_URL:-https://localhost:2357}
     volumes:
       - tally-data:/data
-      - ${TALLY_DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
-      - ${TALLY_DEPLOYMENT_ROOT:-/var/lib/godel-tally/deploy}:${TALLY_DEPLOYMENT_ROOT:-/var/lib/godel-tally/deploy}
       # Put tally.crt and tally.key here for your own certificate; leave it empty for a self-signed one.
       - ${TALLY_TLS_DIR:-./tls}:/tls:ro
+    # The application container needs no host control: no Docker socket, a read-only root file
+    # system and no extra privileges. It starts as root only to read a supplied certificate and
+    # to own /data, then drops to UID 65532. In-console upgrades to Gödel Gate are opt-in, see
+    # docker-compose.gate-upgrade.yml.
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - SETGID
+      - SETUID
+    security_opt:
+      - no-new-privileges:true
     ports:
       - "${TALLY_PUBLISH_BIND:-127.0.0.1:2357}:2357"
     depends_on:

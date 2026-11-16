@@ -91,6 +91,7 @@ compose-check:
 	TALLY_SECRET_KEY=compose-validation-only TALLY_POSTGRES_PASSWORD=validation TALLY_CLICKHOUSE_PASSWORD=validation $(COMPOSE) -f "$(COMPOSE_FILE)" config --quiet
 	TALLY_SECRET_KEY=compose-validation-only TALLY_POSTGRES_PASSWORD=validation TALLY_CLICKHOUSE_PASSWORD=validation $(COMPOSE) -f "$(COMPOSE_FILE)" -f "$(DEV_COMPOSE_FILE)" config --quiet
 	TALLY_SECRET_KEY=compose-validation-only TALLY_POSTGRES_PASSWORD=validation TALLY_CLICKHOUSE_PASSWORD=validation TALLY_UID=1000 TALLY_GID=1000 $(COMPOSE) -f "$(COMPOSE_FILE)" -f "$(BUILD_COMPOSE_FILE)" config --quiet
+	TALLY_SECRET_KEY=compose-validation-only TALLY_POSTGRES_PASSWORD=validation TALLY_CLICKHOUSE_PASSWORD=validation TALLY_DEPLOYMENT_ROOT=/srv/tally-deploy $(COMPOSE) -f "$(COMPOSE_FILE)" -f docker-compose.gate-upgrade.yml config --quiet
 
 build: registry-build web-build
 	cargo build --locked --release -p tallyd --features embedded-ui

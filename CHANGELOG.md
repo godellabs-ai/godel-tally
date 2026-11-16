@@ -10,6 +10,7 @@
 - Fix the Tally command line and terminal UI being unable to reach a default install on macOS: the generated HTTPS certificate was valid for 10 years, which macOS's certificate verifier rejects. Generated certificates are now valid for 397 days and replaced automatically when Tally starts (30 days before they expire, or at once if an older 10-year self-signed one is found). Your browser asks you to accept the new certificate once. Certificates you supply yourself, or that your own CA issued, are never replaced.
 - Remove internal operating notes from the README and the internal local-host planning document from the repository, take real names and test keys out of fixtures, and add `make scrub-check` (part of `make check`) so they stay out. Contributor test commands now live in `CONTRIBUTING.md`.
 - Make `make audit` pass: update the zstd, rustix and quinn crates, document the three remaining Rust advisories in `deny.toml` and `.cargo/audit.toml` with reasons and a review date, allow BSD-2-Clause, and update the development-only minimatch dependency so `npm audit` reports nothing.
+- Stop mounting the Docker socket into the default Compose stack. Upgrading to Gödel Gate from the console is now opt-in through `docker-compose.gate-upgrade.yml`, and the application container runs with a read-only root file system, no extra privileges and a minimal capability set.
 
 ## [0.1.6] - 2026-10-27
 

@@ -1,0 +1,21 @@
+# Opt-in: lets the Tally console upgrade this installation to Gödel Gate.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.gate-upgrade.yml up -d
+#
+# WARNING: this mounts the host's Docker socket into the Tally container. Anyone who controls
+# the Tally application (an administrator session or a code-execution bug) then controls the
+# Docker engine, which is root-equivalent on the host. Use it only for the upgrade and drop the
+# override afterwards (run the first command above without the second -f). Set both variables in
+# .env first:
+#   TALLY_DEPLOYMENT_ROOT=/absolute/host/path/tally-deploy   (dedicated directory, writable by UID 65532)
+#   TALLY_DOCKER_SOCKET=/var/run/docker.sock                  (Docker Desktop/Colima/rootless differ)
+services:
+  tallyd:
+    environment:
+      TALLY_UPGRADE_CONTAINER_EXECUTION: "1"
+      TALLY_DEPLOYMENT_ROOT: ${TALLY_DEPLOYMENT_ROOT:?Set TALLY_DEPLOYMENT_ROOT in .env}
+      DOCKER_HOST: unix:///var/run/docker.sock
+      TALLY_UPGRADE_GATE_PATH: ${TALLY_DEPLOYMENT_ROOT:?Set TALLY_DEPLOYMENT_ROOT in .env}/godel-gate
+    volumes:
+      - ${TALLY_DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
+      - ${TALLY_DEPLOYMENT_ROOT:?Set TALLY_DEPLOYMENT_ROOT in .env}:${TALLY_DEPLOYMENT_ROOT:?Set TALLY_DEPLOYMENT_ROOT in .env}

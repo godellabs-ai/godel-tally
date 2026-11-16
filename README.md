@@ -124,6 +124,8 @@ EOF
 docker compose up -d --wait
 ```
 
+The application container runs with a read-only root file system, no Docker socket, no added privileges and only the capabilities it needs to drop to an unprivileged user. Upgrading to Gödel Gate from the console needs the opt-in override described under [Gate upgrade deployment contract](#gate-upgrade-deployment-contract).
+
 If Compose reports `unhealthy`, inspect both startup progress and the last probe errors:
 
 ```bash
@@ -439,9 +441,9 @@ Identity history defaults to 365 days (`TALLY_IDENTITY_HISTORY_RETENTION_DAYS`);
 
 ## Gate upgrade deployment contract
 
-The Compose upgrade path requires an accessible **local Docker Engine socket** and a writable host deployment root mounted at the **same absolute path** inside Tally. The UI launches a fixed-purpose same-image helper that shares source mounts, retains receipts in `/data/upgrade`, uses the source network and survives retiring Tally. Staging certificates and installer files live under the host deployment root so the host Docker daemon can mount them. PostgreSQL credentials and health checks use the appropriate container/network addresses.
+The default Compose stack does **not** mount the Docker socket: the application container has no control over the host. The in-console upgrade is opt-in through `docker-compose.gate-upgrade.yml`, which adds an accessible **local Docker Engine socket** and a writable host deployment root mounted at the **same absolute path** inside Tally. Download that file beside `docker-compose.yml`, set the two variables below, and start the stack with both files: `docker compose -f docker-compose.yml -f docker-compose.gate-upgrade.yml up -d`. Remove the override again after the upgrade. The UI launches a fixed-purpose same-image helper that shares source mounts, retains receipts in `/data/upgrade`, uses the source network and survives retiring Tally. Staging certificates and installer files live under the host deployment root so the host Docker daemon can mount them. PostgreSQL credentials and health checks use the appropriate container/network addresses.
 
-Set these in `.env` before adopting the new Compose configuration:
+Set these in `.env` before starting with the override:
 
 ```dotenv
 TALLY_DEPLOYMENT_ROOT=/absolute/host/path/tally-deploy
