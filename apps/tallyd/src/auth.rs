@@ -17,7 +17,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{delete, get, post},
 };
-use chrono::{Duration, Utc};
+use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::{PgPool, Row};
@@ -217,7 +217,18 @@ fn normalize_email(email: &str) -> ApiResult<String> {
     let (local, domain) = email
         .split_once('@')
         .ok_or_else(|| error(StatusCode::BAD_REQUEST, "Invalid email address"))?;
+    // The local part is limited to the RFC 5322 "atext" characters and dots, the domain to
+    // letters, digits, hyphens and dots, so markup such as `<script>@example.test` is refused.
+    let local_ok = local
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || ".!#$%&'*+/=?^_`{|}~-".contains(c));
+    let domain_ok = domain
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
+        && !domain.contains("..");
     if local.is_empty()
+        || !local_ok
+        || !domain_ok
         || domain.contains('@')
         || !domain.contains('.')
         || domain.starts_with('.')
@@ -1002,10 +1013,11 @@ async fn new_reset_token(
         .await
         .map_err(db_error)?;
     let token = random_token()?;
-    let expires_at = Utc::now() + Duration::hours(1);
-    sqlx::query("INSERT INTO tally_auth_password_resets (token_hash, user_id, expires_at) VALUES ($1,$2,$3)")
-        .bind(token_hash(&token)).bind(user).bind(expires_at)
-        .execute(&mut **tx).await.map_err(db_error)?;
+    // The database clock both sets and checks the expiry (as for invitations and sessions), so a
+    // skewed application host cannot make a reset link expire at once or live for hours.
+    let expires_at: chrono::DateTime<Utc> = sqlx::query_scalar("INSERT INTO tally_auth_password_resets (token_hash, user_id, expires_at) VALUES ($1,$2,NOW() + INTERVAL '1 hour') RETURNING expires_at")
+        .bind(token_hash(&token)).bind(user)
+        .fetch_one(&mut **tx).await.map_err(db_error)?;
     Ok((token, expires_at))
 }
 
@@ -1817,6 +1829,29 @@ mod tests {
         );
         headers.insert("sec-fetch-site", HeaderValue::from_static("cross-site"));
         assert!(!valid_request_origin(&headers));
+    }
+
+    #[test]
+    fn email_addresses_with_markup_or_odd_characters_are_refused() {
+        for good in [
+            "a@example.test",
+            "First.Last+tag@Sub.Example.test",
+            "o'brien@example.test",
+        ] {
+            assert!(normalize_email(good).is_ok(), "{good}");
+        }
+        for bad in [
+            "<script>@qa.test",
+            "a\"b@example.test",
+            "a(b)@example.test",
+            "a,b@example.test",
+            "a@exa_mple.test",
+            "a@example..test",
+            "a@exam<ple.test",
+            "a b@example.test",
+        ] {
+            assert!(normalize_email(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]
