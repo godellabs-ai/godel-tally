@@ -271,3 +271,25 @@
     transform: translateX(150%) skewX(12deg);
   }
 }
+
+/* Printing a page prints its content, not the application shell. */
+@media print {
+  body > div,
+  body > div > div {
+    display: block !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+  aside,
+  header,
+  nav,
+  a[href="#main-content"],
+  button {
+    display: none !important;
+  }
+  main {
+    overflow: visible !important;
+    height: auto !important;
+    padding: 0 !important;
+  }
+}

@@ -23,6 +23,8 @@
 - Make the database-backed tests runnable and gated: `make test-integration` runs the 54 runnable ignored tests against disposable PostgreSQL 18 and ClickHouse 26.9 containers, two stale assertions were repaired, the ClickHouse database variable of the software-inventory test is split (`TALLY_SOFTWARE_TEST_CLICKHOUSE_DATABASE`), and a GitHub Actions workflow (`.github/workflows/ci.yml`, actions pinned to commit SHAs) runs format, lint, tests, integration tests, the scrub check, deployment tests, the dependency audit and the secret scan.
 - Console accessibility: a "Skip to main content" link is the first tab stop, text colours of the violet, green and red tokens and the white-on-violet buttons and chips were darkened to meet 4.5:1 contrast, the in-text "What is read and sent" link is underlined, a failed sign-in moves focus to the error message, and members no longer see the invitation form on Users or the Upgrade item in the navigation.
 - Refuse invitation and sign-in email addresses that contain markup or characters outside the usual address set (for example `<script>@example.test`), and set the password-reset link expiry with the database clock that also checks it.
+- Print only a page's content: the sidebar, header, navigation and buttons are hidden and the page is no longer clipped to the window when printing.
+- Document the `/api/v1/tally/metrics` endpoint and its current limits in the README.
 
 ## [0.1.6] - 2026-10-27
 

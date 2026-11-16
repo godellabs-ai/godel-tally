@@ -495,6 +495,10 @@ issues. Report security vulnerabilities through [SECURITY.md](SECURITY.md).
 
 Licensed under [Apache 2.0](LICENSE).
 
+### Operational metrics
+
+`GET /api/v1/tally/metrics` returns OpenMetrics text with three gauges: process start time, uptime and build information. It requires a signed-in console session (a session cookie), so Prometheus cannot scrape it with a token today, and it reports no request, error or queue counters. Use `GET /api/v1/tally/health/ready` for liveness checks. Token-based scraping and richer metrics are not available yet.
+
 ### SCIM directory provisioning
 
 Administrators can configure SCIM in **Settings → Directory provisioning (SCIM)** to enrich observed users with current departments and groups. Provisioning is independent of SSO and does not grant console access. See [SCIM setup and supported operations](docs/scim.md).
