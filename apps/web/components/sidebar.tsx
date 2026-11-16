@@ -6,6 +6,7 @@ import {
   ClipboardClock,
   LayoutDashboard,
   PanelLeft,
+  Rocket,
   Settings,
   ArrowUpCircle,
   Users,
@@ -21,6 +22,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { cn } from "@/lib/utils";
 
 const primaryItems = [
+  ["Start", "/start", Rocket],
   ["Overview", "/", LayoutDashboard],
   ["Connectors", "/connectors", Cable],
   ["AI Registry", "/registry", Bot],

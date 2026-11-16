@@ -1,6 +1,6 @@
 "use client";
 
-import { Bot, Cable, ClipboardClock, LayoutDashboard, Menu, Settings, ArrowUpCircle, Users, X } from "lucide-react";
+import { Bot, Cable, ClipboardClock, LayoutDashboard, Menu, Rocket, Settings, ArrowUpCircle, Users, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useRouter } from "next/navigation";
@@ -12,6 +12,7 @@ import { ThemeToggle } from "@/components/theme-toggle";
 import { isAuthPage, useCurrentUser } from "@/lib/current-user";
 
 const routes = [
+  ["/start", "Start", "Set up Tally, learn how it works and find your way around.", Rocket],
   ["/", "Overview", "AI findings, authorization decisions and connections across your estate.", LayoutDashboard],
   ["/connectors", "Connectors", "Add and manage discovery sources.", Cable],
   ["/registry", "AI Registry", "Manage provider, model and MCP sanctions.", Bot],
