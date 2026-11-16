@@ -93,7 +93,7 @@ async fn audit_events_page_without_gaps_or_repeats_and_filter() {
         .await
         .unwrap()
         .0;
-    assert!(!windowed.is_empty());
+    assert!(windowed.len() > 1);
     assert!(
         windowed
             .iter()

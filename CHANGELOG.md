@@ -27,6 +27,7 @@
 - Document the `/api/v1/tally/metrics` endpoint and its current limits in the README.
 - An import whose connector is deleted while it commits now answers 409 `import_target_deleted` (retryable) instead of 503 `dependency_unavailable`.
 - Imports clamp observation times more than 10 minutes in the future to the import time, so a log line dated years ahead can no longer pin "last used" or outlive retention, and reject observation times before 2000 with `import_time_out_of_range`.
+- Update Next.js and eslint-config-next to 16.4.6, which fixes a published information-disclosure advisory (GHSA-mfr8-8qww) that made `npm audit` fail again and that the Next.js build reported.
 
 ## [0.1.6] - 2026-10-27
 
