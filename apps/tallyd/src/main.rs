@@ -325,6 +325,7 @@ async fn run_services(
     let collector = async move {
         let owner = uuid::Uuid::now_v7();
         let mut self_watch = self_watch::SelfWatch::default();
+        let mut backoff = CollectorBackoff::default();
         loop {
             if upgrade_read_only() {
                 if runtime_control::writes_drained() {
@@ -332,12 +333,24 @@ async fn run_services(
                 }
             } else {
                 let _ = tokio::fs::remove_file(runtime_control::marker("writers-drained")).await;
-                tally_collector::run_due_connector_jobs(&collector_state, owner, 300)
-                    .await
-                    .context("run connector jobs")?;
-                self_watch.tick(&collector_state, &auth_state.pool).await;
+                // A database outage must not take the process down (the API answers 503 and
+                // recovers by itself, as it does for ClickHouse): log it and retry with backoff.
+                match tally_collector::run_due_connector_jobs(&collector_state, owner, 300).await {
+                    Ok(_) => {
+                        backoff.succeeded();
+                        self_watch.tick(&collector_state, &auth_state.pool).await;
+                    }
+                    Err(error) => {
+                        backoff.failed();
+                        tracing::warn!(
+                            ?error,
+                            consecutive_failures = backoff.failures(),
+                            "connector jobs failed; retrying with backoff"
+                        );
+                    }
+                }
             }
-            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            tokio::time::sleep(backoff.delay()).await;
         }
         #[allow(unreachable_code)]
         Ok::<(), anyhow::Error>(())
@@ -349,6 +362,58 @@ async fn run_services(
     }
 
     Ok(())
+}
+
+/// How long the connector worker waits between rounds: 5 s normally, doubling after each
+/// consecutive failure up to one minute, back to 5 s after a success.
+#[derive(Default)]
+struct CollectorBackoff {
+    failures: u32,
+}
+
+impl CollectorBackoff {
+    const BASE: std::time::Duration = std::time::Duration::from_secs(5);
+    const MAX: std::time::Duration = std::time::Duration::from_mins(1);
+
+    fn failed(&mut self) {
+        self.failures = self.failures.saturating_add(1);
+    }
+
+    fn succeeded(&mut self) {
+        self.failures = 0;
+    }
+
+    fn failures(&self) -> u32 {
+        self.failures
+    }
+
+    fn delay(&self) -> std::time::Duration {
+        Self::BASE
+            .saturating_mul(1_u32 << self.failures.min(6))
+            .min(Self::MAX)
+    }
+}
+
+#[cfg(test)]
+mod backoff_tests {
+    use super::CollectorBackoff;
+    use std::time::Duration;
+
+    #[test]
+    fn waits_longer_after_each_failure_and_recovers_after_a_success() {
+        let mut backoff = CollectorBackoff::default();
+        assert_eq!(backoff.delay(), Duration::from_secs(5));
+        let delays = (0..8)
+            .map(|_| {
+                backoff.failed();
+                backoff.delay().as_secs()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(delays, [10, 20, 40, 60, 60, 60, 60, 60]);
+        backoff.succeeded();
+        assert_eq!(backoff.delay(), Duration::from_secs(5));
+        assert_eq!(backoff.failures(), 0);
+    }
 }
 
 // Compose supplies the password separately so reserved URL characters remain valid credentials.
