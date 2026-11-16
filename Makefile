@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
 
-.PHONY: help fmt lint test check audit secret-scan compose-check build web-install web-lint web-test web-typecheck web-build web-e2e run up down schemas schema-check registry-lint registry-build dev dev-api dev-web dev-collector data-up release-readiness package release-local publish-release push-image docker-up docker-down docker-health
+.PHONY: help fmt lint test check audit secret-scan scrub-check compose-check build web-install web-lint web-test web-typecheck web-build web-e2e run up down schemas schema-check registry-lint registry-build dev dev-api dev-web dev-collector data-up release-readiness package release-local publish-release push-image docker-up docker-down docker-health
 
 COMPOSE ?= $(shell docker compose version >/dev/null 2>&1 && echo "docker compose" || echo "docker-compose")
 COMPOSE_FILE ?= docker-compose.yml
@@ -74,10 +74,14 @@ check: registry-build web-build
 	npm --prefix apps/web run lint
 	npm --prefix apps/web test
 	npm --prefix apps/web run typecheck
+	$(MAKE) scrub-check
 
 audit:
 	cargo deny check advisories bans licenses sources
 	npm --prefix apps/web audit --audit-level=moderate
+
+scrub-check:
+	bash scripts/scrub-check.sh
 
 secret-scan:
 	@set -e; if [ -f .git ]; then abs_git_dir="$$(git rev-parse --absolute-git-dir)"; git_root="$${abs_git_dir%%/modules/*}"; git_suffix="$${abs_git_dir#$$git_root}"; docker run --rm -e GIT_DIR="/.git$$git_suffix" -e GIT_WORK_TREE=/repo -v "$(CURDIR):/repo:ro" -v "$$git_root:/.git:ro" $(GITLEAKS_IMAGE) git /repo --config=/repo/.gitleaks.toml --no-banner --no-color --redact; else docker run --rm -v "$(CURDIR):/repo:ro" $(GITLEAKS_IMAGE) git /repo --config=/repo/.gitleaks.toml --no-banner --no-color --redact; fi

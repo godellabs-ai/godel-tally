@@ -458,34 +458,6 @@ Tally-to-Gate upgrades continue regardless of whether the source database versio
 
 If a helper is interrupted, inspect `/data/upgrade/gate-upgrade` and the recorded attempt log, source backup and maintenance markers. Restarting Tally does not resume retired writers. Use the UI's safe retry/cancel/reset paths only when their recorded state permits them; otherwise restore the retained source following the upgrade recovery procedure. Never manually start source writers alongside Gate writers.
 
-### Team validation and development handoff
-
-This branch implements issues [#2](https://github.com/godellabs-ai/godel-tally/issues/2), [#3](https://github.com/godellabs-ai/godel-tally/issues/3) and [#4](https://github.com/godellabs-ai/godel-tally/issues/4). The remaining release acceptance work is live customer connector coverage and a compatible, registered Gate cutover across the platform matrix. Those results are explicitly pending in the capability registers.
-
-Run `make check`, `make compose-check`, `make secret-scan` and `bash scripts/test-deployment.sh`. To exercise the identity lifecycle against PostgreSQL, create a **fresh disposable database** and run:
-
-```bash
-TALLY_DISPOSABLE_POSTGRES_URL=postgres://USER:PASSWORD@HOST:PORT/FRESH_TEST_DB \
-  cargo test --workspace --all-features --test identity_inventory -- --ignored --nocapture
-```
-
-This test covers source association/revision conflicts, idempotent usage, no-MDM inventory, authoritative directory aliases, shared owner roles across repeated complete snapshots, process ID reuse, source retirement, installation isolation, replay/restart, correction/undo and deletion. MDM HTTP fixtures verify method, pagination/continuation boundaries and source projection; they are separate from live verification.
-
-For the Docker executor lifecycle test, build the runtime stage and run:
-
-```bash
-docker build --target runtime -f deploy/compose/Dockerfile.tallyd -t tally-upgrade-runtime-test .
-python3 scripts/test-upgrade-container-executor.py
-```
-
-The development lab uses isolated PostgreSQL on `15433`, ClickHouse on `18124`, LiteLLM on `14500` and Ollama on `11435`. Tally listens on HTTP loopback `127.0.0.1:12357` behind a managed HTTPS proxy on port 443. Use the current public URL in the ignored `.local/handoff-runtime/accounts.json`; the internal port is not a public URL. The host services are `tally-handoff.service` and `tally-handoff-proxy.service`, with proxy configuration in `/etc/tally-handoff-proxy/nginx.conf`. The trusted IP certificate is renewed by `tally-handoff-certificate.timer`; renewal reloads the proxy. Both administrator/member sign-in and external retrieval of the public sign-in page were verified.
-
-The lab contains actual completed local model calls, registered administrator/member accounts and source-reported identities. It contains no fabricated live EDR/MDM/proxy events. Machine-private runtime settings, generated account passwords, browser evidence and logs are under the ignored `.local/handoff-runtime/`; model/gateway settings and actual request receipts are under `.local/live-lab/`. Keep `tally.env` and its secret key stable when restarting. Restart only this lab instance with `sudo systemctl restart tally-handoff.service` (or its private `restart.py` helper). Credentials, certificates and databases are intentionally absent from Git.
-
-Before release, connect each source with a read-only customer account and validate initial sync, continuation, credential rotation, empty/partial sync, identity role/tenant boundaries, actual model versus alias, field coverage and paused/deleted sources. Verify the finding drawer against individual raw vendor record IDs. Exercise NAT/DHCP/IPv6/shared-device uncertainty and out-of-order evidence with the team's sanitized fixtures. Keep unknown process/model/actor fields unknown when the source cannot establish them.
-
-Dependency audit note (2026-10-24): npm audit is clean after the transitive Zod update. `cargo deny` flags **RUSTSEC-2026-0387** in the existing `crypto-bigint 0.5.5` dependency brought by AWS SigV4a/P-256. The published AWS signer still includes the affected legacy dependency; this branch adds no advisory waiver. Resolve the upstream dependency path before release. The secret scanner allowlist contains only known synthetic fixture values.
-
 ## Status and contributing
 
 **Alpha.** APIs, schemas, and operational behavior may change before 1.0. Live vendor behavior and
