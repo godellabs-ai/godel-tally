@@ -161,7 +161,7 @@ async fn run(config: TallyConfig) -> Result<()> {
     );
     let host_listener = TcpListener::bind(host_bind)
         .await
-        .context("bind Upgrade service listener")?;
+        .with_context(|| upgrade_listener_error(host_bind))?;
     let host_routes = host::router(auth_state.clone(), &host_service);
     let collector_state = state.clone();
     let directory = tally_api::scim::router(state.clone());
@@ -362,6 +362,27 @@ async fn run_services(
     }
 
     Ok(())
+}
+
+/// Startup error when the loopback upgrade listener cannot bind: name the port and the setting.
+fn upgrade_listener_error(bind: std::net::SocketAddr) -> String {
+    format!(
+        "bind the upgrade service listener on {bind}: the port is in use or unavailable. \
+         Tally listens there on loopback for console upgrades; set TALLY_UPGRADE_BIND to \
+         another free loopback address, for example 127.0.0.1:{}",
+        bind.port().wrapping_add(1).max(1024)
+    )
+}
+
+#[cfg(test)]
+mod upgrade_listener_tests {
+    #[test]
+    fn the_error_names_the_port_and_the_setting() {
+        let message = super::upgrade_listener_error("127.0.0.1:8789".parse().unwrap());
+        assert!(message.contains("127.0.0.1:8789"), "{message}");
+        assert!(message.contains("TALLY_UPGRADE_BIND"), "{message}");
+        assert!(message.contains("127.0.0.1:8790"), "{message}");
+    }
 }
 
 /// How long the connector worker waits between rounds: 5 s normally, doubling after each

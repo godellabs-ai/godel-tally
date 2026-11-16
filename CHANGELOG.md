@@ -16,6 +16,7 @@
 - Replace `script-src 'unsafe-inline'` in the Content-Security-Policy with the SHA-256 hashes of the console's inline scripts, computed from the embedded export at startup.
 - Keep Tally running when PostgreSQL becomes unreachable: the connector worker now logs the failure and retries with backoff (5 s doubling to 1 minute) instead of stopping the process, so the API answers 503 and recovers by itself when the database returns.
 - Give an installation in a custom `TALLY_HOME` its own service name (`TALLY_SERVICE_SUFFIX`), so installing a second copy no longer stops or replaces the service of the first; the installer and uninstaller read the saved name, and an existing installation keeps its names.
+- Document the loopback upgrade listener (`TALLY_UPGRADE_BIND`, default `127.0.0.1:8789`) with the other local ports, and make the startup error name the port and the setting when it cannot bind.
 
 ## [0.1.6] - 2026-10-27
 

@@ -217,6 +217,11 @@ If another service already uses either port, Tally reports the database and port
 and refuses startup before starting either database. It leaves that service alone
 and does not automatically select another port.
 
+Tally also listens on loopback `127.0.0.1:8789` for the console's upgrade service (the
+console reaches it through the application, so it is never exposed). Change it with
+`TALLY_UPGRADE_BIND` (a loopback `host:port`) when another program or a second Tally on
+the same computer uses that port; startup names this port and variable if it cannot bind.
+
 With `--no-service`, run `bash ~/.godel-tally/app/tally.sh` and stop with Ctrl+C.
 Private database logs are `~/.godel-tally/data/postgres.log` and `clickhouse.log`.
 See [service management](https://godel-labs.ai/docs/tally/operations) for details.
