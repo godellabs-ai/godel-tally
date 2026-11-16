@@ -17,6 +17,8 @@
 - Keep Tally running when PostgreSQL becomes unreachable: the connector worker now logs the failure and retries with backoff (5 s doubling to 1 minute) instead of stopping the process, so the API answers 503 and recovers by itself when the database returns.
 - Give an installation in a custom `TALLY_HOME` its own service name (`TALLY_SERVICE_SUFFIX`), so installing a second copy no longer stops or replaces the service of the first; the installer and uninstaller read the saved name, and an existing installation keeps its names.
 - Document the loopback upgrade listener (`TALLY_UPGRADE_BIND`, default `127.0.0.1:8789`) with the other local ports, and make the startup error name the port and the setting when it cannot bind.
+- Say which address to use when the console is opened at an address other than `TALLY_URL` ("Invalid request origin. Open Tally at https://localhost:2357 (this page is at ...)") instead of a bare "Invalid request origin".
+- Say that saved email settings cannot be decrypted when `TALLY_SECRET_KEY` has changed, and that a database written by a newer Tally needs that newer version, instead of generic errors.
 
 ## [0.1.6] - 2026-10-27
 

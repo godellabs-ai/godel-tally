@@ -120,7 +120,9 @@ async fn run(config: TallyConfig) -> Result<()> {
             .context("connect to PostgreSQL")?,
     );
     info!("applying PostgreSQL migrations");
-    postgres.migrate().await.context("migrate PostgreSQL")?;
+    postgres.migrate().await.map_err(|error| {
+        with_upgrade_hint(anyhow::Error::new(error).context("migrate PostgreSQL"))
+    })?;
     let secret_cipher = SecretCipher::from_env().context("load TALLY_SECRET_KEY")?;
     info!("loading Tally registry and runtime");
     let state = tally_api::state_from_store(postgres.clone(), secret_cipher.clone())
@@ -202,10 +204,11 @@ async fn init_auth(
         .context("connect standalone authentication database")?;
     let mut auth_migrator = sqlx::migrate!("./migrations");
     auth_migrator.dangerous_set_table_name("tally_auth_migrations");
-    auth_migrator
-        .run(&auth_pool)
-        .await
-        .context("migrate standalone authentication tables")?;
+    auth_migrator.run(&auth_pool).await.map_err(|error| {
+        with_upgrade_hint(
+            anyhow::Error::new(error).context("migrate standalone authentication tables"),
+        )
+    })?;
     Ok(Arc::new(auth::AuthState {
         pool: auth_pool,
         collector_import_token: secret_cipher.collector_import_token(),
@@ -362,6 +365,43 @@ async fn run_services(
     }
 
     Ok(())
+}
+
+/// A database written by a newer Tally has migrations this binary does not know. Say so, instead
+/// of leaving the bare sqlx error ("migration N was previously applied but is missing").
+fn with_upgrade_hint(error: anyhow::Error) -> anyhow::Error {
+    let newer = error.chain().any(|cause| {
+        matches!(
+            cause.downcast_ref::<sqlx::migrate::MigrateError>(),
+            Some(sqlx::migrate::MigrateError::VersionMissing(_))
+        )
+    });
+    if newer {
+        error.context(
+            "this database was last used by a newer version of Tally; install that version or a newer one \
+             (Tally never downgrades data); nothing was changed",
+        )
+    } else {
+        error
+    }
+}
+
+#[cfg(test)]
+mod migration_hint_tests {
+    use super::with_upgrade_hint;
+
+    #[test]
+    fn a_database_from_a_newer_tally_gets_an_upgrade_hint() {
+        let newer = anyhow::Error::new(sqlx::migrate::MigrateError::VersionMissing(25));
+        let message = format!("{:#}", with_upgrade_hint(newer));
+        assert!(message.contains("newer version of Tally"), "{message}");
+        assert!(message.contains("25"), "{message}");
+        let other = anyhow::anyhow!("connection refused");
+        assert_eq!(
+            format!("{:#}", with_upgrade_hint(other)),
+            "connection refused"
+        );
+    }
 }
 
 /// Startup error when the loopback upgrade listener cannot bind: name the port and the setting.

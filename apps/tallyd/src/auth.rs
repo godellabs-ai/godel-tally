@@ -165,6 +165,26 @@ fn valid_request_origin(headers: &HeaderMap) -> bool {
     })
 }
 
+/// The 403 for a browser request whose Origin is not the address Tally is configured for. Say
+/// which address to use instead of a bare "Invalid request origin" (first run on `127.0.0.1` or a
+/// LAN name while `TALLY_URL` says localhost is otherwise a dead end).
+fn invalid_origin(headers: &HeaderMap) -> (StatusCode, Json<serde_json::Value>) {
+    let seen = headers
+        .get(header::ORIGIN)
+        .and_then(|value| value.to_str().ok())
+        .filter(|value| value.len() <= 200 && value.chars().all(|c| c.is_ascii_graphic()));
+    let message = match (request_origin(headers), seen) {
+        (Ok(expected), Some(seen)) if seen != expected => format!(
+            "Invalid request origin. Open Tally at {expected} (this page is at {seen}), or set TALLY_URL to the address you use."
+        ),
+        (Ok(expected), None) => format!(
+            "Invalid request origin: the request has no Origin header. Open Tally in a browser at {expected}."
+        ),
+        _ => "Invalid request origin".to_owned(),
+    };
+    error(StatusCode::FORBIDDEN, &message)
+}
+
 #[allow(clippy::needless_pass_by_value)] // Used directly as a map_err callback.
 fn db_error(cause: sqlx::Error) -> (StatusCode, Json<serde_json::Value>) {
     tracing::error!(%cause, "standalone auth database operation failed");
@@ -1056,11 +1076,27 @@ async fn email_settings(
                 error = format!("{cause:#}"),
                 "could not read the email configuration"
             );
+            if is_secret_key_error(&cause) {
+                return error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Saved email settings cannot be decrypted with the current TALLY_SECRET_KEY. Start Tally with the key that was in use when they were saved, or enter the email credentials again.",
+                );
+            }
             error(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Email settings are unavailable",
             )
         })
+}
+
+/// Whether a stored secret could not be decrypted, which means `TALLY_SECRET_KEY` changed.
+fn is_secret_key_error(cause: &anyhow::Error) -> bool {
+    cause.chain().any(|source| {
+        matches!(
+            source.downcast_ref::<tally_config::ConfigError>(),
+            Some(tally_config::ConfigError::SecretCipher(_))
+        )
+    })
 }
 
 async fn save_email_settings(
@@ -1500,7 +1536,7 @@ pub async fn require_session(
         Method::GET | Method::HEAD | Method::OPTIONS
     ) && !valid_request_origin(request.headers())
     {
-        return error(StatusCode::FORBIDDEN, "Invalid request origin").into_response();
+        return invalid_origin(request.headers()).into_response();
     }
     let mut response = match current_user(&state, request.headers()).await {
         Ok(user) if user.role != "admin" && admin_only(request.method(), path) => {
@@ -1561,7 +1597,7 @@ pub(crate) async fn require_origin(request: axum::extract::Request, next: Next) 
         Method::GET | Method::HEAD | Method::OPTIONS
     ) && !valid_request_origin(request.headers())
     {
-        return error(StatusCode::FORBIDDEN, "Invalid request origin").into_response();
+        return invalid_origin(request.headers()).into_response();
     }
     let mut response = next.run(request).await;
     response
@@ -1616,7 +1652,7 @@ pub(crate) async fn auth_gate(
         Method::GET | Method::HEAD | Method::OPTIONS
     ) && !valid_request_origin(request.headers())
     {
-        return error(StatusCode::FORBIDDEN, "Invalid request origin").into_response();
+        return invalid_origin(request.headers()).into_response();
     }
     let client = client_ip(&request);
     if credential_route(request.method(), request.uri().path())
@@ -1781,6 +1817,46 @@ mod tests {
         );
         headers.insert("sec-fetch-site", HeaderValue::from_static("cross-site"));
         assert!(!valid_request_origin(&headers));
+    }
+
+    #[test]
+    fn a_changed_secret_key_is_recognised() {
+        let cause = anyhow::Error::new(tally_config::ConfigError::SecretCipher(
+            "decryption failed".into(),
+        ))
+        .context("decrypt the saved email settings");
+        assert!(is_secret_key_error(&cause));
+        assert!(!is_secret_key_error(&anyhow::anyhow!("connection refused")));
+    }
+
+    #[test]
+    fn invalid_origin_names_the_address_to_use() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "x-forwarded-host",
+            HeaderValue::from_static("localhost:2402"),
+        );
+        headers.insert("x-forwarded-proto", HeaderValue::from_static("https"));
+        headers.insert(
+            header::ORIGIN,
+            HeaderValue::from_static("https://127.0.0.1:2402"),
+        );
+        let (status, Json(body)) = invalid_origin(&headers);
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let message = body["error"].as_str().unwrap();
+        assert!(message.contains("https://localhost:2402"), "{message}");
+        assert!(message.contains("https://127.0.0.1:2402"), "{message}");
+        assert!(message.contains("TALLY_URL"), "{message}");
+        headers.remove(header::ORIGIN);
+        let (_, Json(body)) = invalid_origin(&headers);
+        assert!(body["error"].as_str().unwrap().contains("no Origin header"));
+        headers.insert(
+            header::ORIGIN,
+            HeaderValue::from_static("https://localhost:2402"),
+        );
+        headers.insert("x-forwarded-proto", HeaderValue::from_static("ftp"));
+        let (_, Json(body)) = invalid_origin(&headers);
+        assert_eq!(body["error"], "Invalid request origin");
     }
 
     #[test]
