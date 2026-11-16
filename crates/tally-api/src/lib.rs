@@ -97,7 +97,7 @@ use tally_store_postgres::{
 use tokio::sync::Mutex;
 use tower_http::trace::TraceLayer;
 use url::Url;
-use utoipa::{OpenApi, ToSchema};
+use utoipa::{IntoParams, OpenApi, ToSchema};
 
 #[derive(Debug, Clone)]
 pub struct AppState {
@@ -7976,21 +7976,42 @@ struct GovernanceFindingsResponse {
     unsanctioned: Vec<GovernanceFindingView>,
     authorization_queue: Vec<GovernanceFindingView>,
     sanctioned: Vec<GovernanceFindingView>,
+    /// Pass as `cursor` to fetch the next page; absent on the last page.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    next_cursor: Option<String>,
 }
 
-#[utoipa::path(get, path = "/api/v1/tally/findings", responses((status = 200, body = GovernanceFindingsResponse)))]
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct FindingsQuery {
+    /// Page size, 1 to 500 (default 500).
+    limit: Option<u16>,
+    /// `next_cursor` of the previous page.
+    cursor: Option<String>,
+}
+
+#[utoipa::path(get, path = "/api/v1/tally/findings", params(FindingsQuery), responses((status = 200, body = GovernanceFindingsResponse), (status = 400, description = "Invalid cursor")))]
 async fn findings(
     axum::extract::State(state): axum::extract::State<AppState>,
+    axum::extract::Query(query): axum::extract::Query<FindingsQuery>,
 ) -> Result<Json<GovernanceFindingsResponse>, ApiError> {
-    let items = state
+    let offset = match query.cursor.as_deref() {
+        Some(cursor) => cursor
+            .strip_prefix('o')
+            .and_then(|value| value.parse::<u32>().ok())
+            .ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "invalid_findings_cursor"))?,
+        None => 0,
+    };
+    let (items, next) = state
         .postgres
-        .list_governance_findings(500)
+        .list_governance_findings_page(query.limit.unwrap_or(500), offset)
         .await
         .map_err(ApiError::dependency)?;
     let mut response = GovernanceFindingsResponse {
         unsanctioned: Vec::new(),
         authorization_queue: Vec::new(),
         sanctioned: Vec::new(),
+        next_cursor: next.map(|offset| format!("o{offset}")),
     };
     for item in items {
         match item.status {
@@ -8004,19 +8025,69 @@ async fn findings(
     Ok(Json(response))
 }
 
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct AuditQuery {
+    /// Page size, 1 to 500 (default 500).
+    limit: Option<u16>,
+    /// `next_cursor` of the previous page.
+    cursor: Option<String>,
+    /// Exact actor (account email or system name).
+    actor: Option<String>,
+    /// Exact action, for example `auth.signed_in`.
+    action: Option<String>,
+    /// Only events at or after this time (RFC 3339).
+    since: Option<DateTime<Utc>>,
+    /// Only events before this time (RFC 3339).
+    until: Option<DateTime<Utc>>,
+}
+
+fn encode_audit_cursor(at: DateTime<Utc>, id: uuid::Uuid) -> String {
+    hex::encode(format!(
+        "{}~{id}",
+        at.to_rfc3339_opts(chrono::SecondsFormat::Micros, true)
+    ))
+}
+
+fn decode_audit_cursor(cursor: &str) -> Option<(DateTime<Utc>, uuid::Uuid)> {
+    let text = String::from_utf8(hex::decode(cursor).ok()?).ok()?;
+    let (at, id) = text.split_once('~')?;
+    Some((
+        DateTime::parse_from_rfc3339(at).ok()?.with_timezone(&Utc),
+        id.parse().ok()?,
+    ))
+}
+
 #[utoipa::path(
     get,
     path = "/api/v1/tally/audit",
-    responses((status = 200, body = AuditResponse))
+    params(AuditQuery),
+    responses((status = 200, body = AuditResponse), (status = 400, description = "Invalid cursor or filter"))
 )]
 async fn audit(
     axum::extract::State(state): axum::extract::State<AppState>,
+    axum::extract::Query(query): axum::extract::Query<AuditQuery>,
 ) -> Result<Json<AuditResponse>, ApiError> {
-    let items = state
+    let after = match query.cursor.as_deref() {
+        Some(cursor) => Some(
+            decode_audit_cursor(cursor)
+                .ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "invalid_audit_cursor"))?,
+        ),
+        None => None,
+    };
+    let (events, next) = state
         .postgres
-        .list_audit_events(500)
+        .list_audit_page(&tally_store_postgres::AuditFilter {
+            limit: query.limit.unwrap_or(500),
+            actor: query.actor.filter(|value| !value.is_empty()),
+            action: query.action.filter(|value| !value.is_empty()),
+            since: query.since,
+            until: query.until,
+            after,
+        })
         .await
-        .map_err(ApiError::dependency)?
+        .map_err(ApiError::dependency)?;
+    let items = events
         .into_iter()
         .map(|event| AuditEventResponse {
             audit_id: event.audit_id,
@@ -8028,7 +8099,10 @@ async fn audit(
             detail: event.detail,
         })
         .collect();
-    Ok(Json(AuditResponse { items }))
+    Ok(Json(AuditResponse {
+        items,
+        next_cursor: next.map(|(at, id)| encode_audit_cursor(at, id)),
+    }))
 }
 
 #[utoipa::path(get, path = "/api/v1/tally/data", responses((status = 200, body = DataInventory)))]
@@ -10047,6 +10121,9 @@ pub struct RiskFactorResponse {
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct AuditResponse {
     pub items: Vec<AuditEventResponse>,
+    /// Pass as `cursor` to fetch the next (older) page; absent on the last page.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -10581,6 +10658,26 @@ mod tests {
     };
 
     use super::*;
+
+    #[test]
+    fn audit_cursor_round_trips_and_rejects_garbage() {
+        let at = DateTime::parse_from_rfc3339("2026-11-17T10:20:30.123456Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let id = uuid::Uuid::now_v7();
+        assert_eq!(
+            decode_audit_cursor(&encode_audit_cursor(at, id)),
+            Some((at, id))
+        );
+        for bad in [
+            "",
+            "zz",
+            "6e6f2d7469646573",
+            &hex::encode("2026-11-17~not-a-uuid"),
+        ] {
+            assert_eq!(decode_audit_cursor(bad), None, "{bad}");
+        }
+    }
 
     fn governance_registry() -> RegistryBundle {
         let host_product =

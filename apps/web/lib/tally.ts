@@ -164,6 +164,8 @@ export interface ConnectorDeleteResponse { connector_instance_id: string; connec
 
 export interface AuditResponse {
   items: Array<{ audit_id: string; at: string; actor: string; action: string; entity_type: string; entity_id: string; detail: Record<string, unknown> }>;
+  /** Present while older events exist; pass it as `cursor` to fetch them. */
+  next_cursor?: string;
 }
 export type AuditEvent = AuditResponse["items"][number];
 
@@ -196,7 +198,7 @@ export function getProviderDomains(cookie?: string) { return getTallyJson<Record
 export function getRegistryModels(cookie?: string) { return getTallyJson<RegistryModel[]>("/registry/models", cookie); }
 export function getGovernanceFindings(cookie?: string) { return getTallyJson<GovernanceFindingsResponse>("/findings", cookie); }
 export function getTallyConnectors(cookie?: string) { return getTallyJson<ConnectorStatesResponse>("/connectors", cookie); }
-export function getTallyAudit(cookie?: string) { return getTallyJson<AuditResponse>("/audit", cookie); }
+export function getTallyAudit(cookie?: string, query = "") { return getTallyJson<AuditResponse>(`/audit${query}`, cookie); }
 export function getDataInventory(cookie?: string) { return getTallyJson<DataInventory>("/data", cookie); }
 export function getConnectorConfiguration(id: string) { return getTallyJson<ConnectorConfigurationResponse>(`/connectors/${encodeURIComponent(id)}/configuration`); }
 
