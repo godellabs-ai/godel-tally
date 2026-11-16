@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
 
-.PHONY: help fmt lint test check audit secret-scan scrub-check compose-check build web-install web-lint web-test web-typecheck web-build web-e2e run up down schemas schema-check registry-lint registry-build dev dev-api dev-web dev-collector data-up release-readiness package release-local publish-release push-image docker-up docker-down docker-health
+.PHONY: help fmt lint test check audit secret-scan scrub-check test-integration compose-check build web-install web-lint web-test web-typecheck web-build web-e2e run up down schemas schema-check registry-lint registry-build dev dev-api dev-web dev-collector data-up release-readiness package release-local publish-release push-image docker-up docker-down docker-health
 
 COMPOSE ?= $(shell docker compose version >/dev/null 2>&1 && echo "docker compose" || echo "docker-compose")
 COMPOSE_FILE ?= docker-compose.yml
@@ -34,6 +34,10 @@ lint: registry-build web-build
 
 test: registry-build web-build
 	cargo test --workspace --all-features
+
+# Needs Docker: runs the ignored database-backed tests against disposable PostgreSQL and ClickHouse.
+test-integration:
+	bash scripts/test-integration.sh
 
 web-install:
 	npm --prefix apps/web ci

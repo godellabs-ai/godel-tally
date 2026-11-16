@@ -103,7 +103,7 @@ async fn software_migration_preserves_alpha4_inventory() {
 }
 
 #[tokio::test]
-#[ignore = "requires disposable PostgreSQL and ClickHouse via TALLY_DISPOSABLE_POSTGRES_URL and TALLY_TEST_CLICKHOUSE_URL"]
+#[ignore = "requires disposable PostgreSQL and ClickHouse via TALLY_DISPOSABLE_POSTGRES_URL, TALLY_TEST_CLICKHOUSE_URL and TALLY_SOFTWARE_TEST_CLICKHOUSE_DATABASE (starting tally_enhancements_test)"]
 #[allow(clippy::too_many_lines)]
 async fn software_inventory_durable_admission_lifecycle_and_api() {
     let store = Arc::new(
@@ -121,7 +121,7 @@ async fn software_inventory_durable_admission_lifecycle_and_api() {
     .await
     .unwrap();
     let url = std::env::var("TALLY_TEST_CLICKHOUSE_URL").unwrap();
-    let database = std::env::var("TALLY_TEST_CLICKHOUSE_DATABASE").unwrap();
+    let database = std::env::var("TALLY_SOFTWARE_TEST_CLICKHOUSE_DATABASE").unwrap();
     assert!(database.starts_with("tally_enhancements_test"));
     let state = estate::with_clickhouse(state, &url, &database, 90, true)
         .await

@@ -20,6 +20,7 @@
 - Say which address to use when the console is opened at an address other than `TALLY_URL` ("Invalid request origin. Open Tally at https://localhost:2357 (this page is at ...)") instead of a bare "Invalid request origin".
 - Say that saved email settings cannot be decrypted when `TALLY_SECRET_KEY` has changed, and that a database written by a newer Tally needs that newer version, instead of generic errors.
 - Replace the outdated "no tagged releases" statement in `SECURITY.md` with a supported-versions table.
+- Make the database-backed tests runnable and gated: `make test-integration` runs the 54 runnable ignored tests against disposable PostgreSQL 18 and ClickHouse 26.9 containers, two stale assertions were repaired, the ClickHouse database variable of the software-inventory test is split (`TALLY_SOFTWARE_TEST_CLICKHOUSE_DATABASE`), and a GitHub Actions workflow (`.github/workflows/ci.yml`, actions pinned to commit SHAs) runs format, lint, tests, integration tests, the scrub check, deployment tests, the dependency audit and the secret scan.
 
 ## [0.1.6] - 2026-10-27
 
