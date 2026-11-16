@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Brand } from "@/components/brand";
@@ -30,6 +30,10 @@ export default function SignInPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [resumed, setResumed] = useState(false);
+  const alertRef = useRef<HTMLParagraphElement>(null);
+  // The submit button is disabled while the request runs, which drops focus to <body>; a failed
+  // attempt moves it to the error so keyboard and screen-reader users land on the message.
+  useEffect(() => { if (error) alertRef.current?.focus(); }, [error]);
 
   useEffect(() => {
     let active = true;
@@ -117,7 +121,7 @@ export default function SignInPage() {
           <label className="block text-sm font-medium">Email<input required type="email" value={email} onChange={e => setEmail(e.target.value)} className="mt-1 w-full rounded-md border border-border bg-background p-2" autoComplete="email" /></label>
           <PasswordField key={register ? "register" : "login"} label="Password" required minLength={register ? 12 : undefined} value={password} onChange={e => setPassword(e.target.value)} autoComplete={register ? "new-password" : "current-password"} />
           {!register && <p className="-mt-1 text-right text-sm"><Link href="/forgot-password" className="text-primary">Forgot password?</Link></p>}
-          {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+          {error && <p ref={alertRef} tabIndex={-1} role="alert" className="text-sm text-destructive outline-none">{error}</p>}
           <button disabled={busy || !status} className={`${button} bg-primary text-primary-foreground`}>{busy ? "Please wait…" : register ? "Create account" : "Sign in"}</button>
         </form>
         {!first && !invite && <button type="button" onClick={() => setRegister(!register)} className="mt-4 text-sm text-primary">{register ? "Return to sign in" : "Have an invitation?"}</button>}
