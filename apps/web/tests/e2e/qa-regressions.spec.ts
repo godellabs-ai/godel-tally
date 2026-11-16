@@ -244,7 +244,7 @@ test("mobile Users supports role invitations, revocation and promotion (006, 012
   await page.goto("/users");
   await expect(page.getByText("QA Admin", { exact: true })).toBeVisible();
   await page.getByLabel("Email address", { exact: true }).fill("teammate.with.a.long.email.address@example.test");
-  await page.getByRole("combobox", { name: /^Role/ }).selectOption("admin");
+  await page.getByRole("button", { name: "Role", exact: true }).click(); await page.getByRole("option", { name: "Administrator" }).click();
   await page.screenshot({ path: info.outputPath("mobile-invitation-role.png") });
   await page.getByRole("button", { name: "Create invitation", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Pending invitations" })).toBeVisible();

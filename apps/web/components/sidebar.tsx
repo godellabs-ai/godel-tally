@@ -37,7 +37,8 @@ export function Sidebar() {
   const pathname = usePathname();
   const [collapsed, setCollapsed] = useState(false);
   // Administration is hidden from members; Tally also refuses these APIs for them.
-  const admin = useCurrentUser()?.role === "admin";
+  const user = useCurrentUser();
+  const admin = user?.role === "admin";
 
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => {
@@ -60,15 +61,15 @@ export function Sidebar() {
     <TooltipProvider delayDuration={0}>
       <aside
         className={cn(
-          "group hidden h-dvh shrink-0 flex-col border-r border-border/10 bg-card transition-all duration-300 relative md:flex",
-          collapsed ? "w-16" : "w-52"
+          "group hidden h-dvh shrink-0 flex-col overflow-hidden border-r border-border bg-card transition-[width] duration-200 relative md:flex",
+          collapsed ? "w-[68px]" : "w-[232px]"
         )}
       >
       {/* Sidebar Header with Brand & Primary Collapse Button */}
       <div
         className={cn(
           "flex h-16 shrink-0 items-center",
-          collapsed ? "justify-center px-0" : "justify-between gap-2 px-4"
+          collapsed ? "justify-center px-0" : "justify-between gap-2 pl-5 pr-3.5"
         )}
       >
         {collapsed ? (
@@ -84,7 +85,7 @@ export function Sidebar() {
               type="button"
               onClick={toggleCollapsed}
               aria-label="Expand sidebar"
-              className="hidden size-8 items-center justify-center rounded-md bg-primary text-primary-foreground shadow-xs transition-colors hover:bg-primary/90 cursor-pointer group-hover:flex"
+              className="hidden size-[34px] items-center justify-center rounded-[9px] bg-primary text-primary-foreground transition-[filter] hover:brightness-110 cursor-pointer group-hover:flex"
             >
               <PanelLeft className="size-4" />
             </button>
@@ -102,7 +103,7 @@ export function Sidebar() {
               type="button"
               onClick={toggleCollapsed}
               aria-label="Collapse sidebar"
-              className="flex size-8 items-center justify-center rounded-md bg-primary text-primary-foreground shadow-xs transition-colors hover:bg-primary/90 cursor-pointer"
+              className="flex size-[34px] items-center justify-center rounded-[9px] bg-primary text-primary-foreground transition-[filter] hover:brightness-110 cursor-pointer"
             >
               <PanelLeft className="size-4" />
             </button>
@@ -110,7 +111,7 @@ export function Sidebar() {
         )}
       </div>
 
-      <nav className="flex flex-1 flex-col gap-1.5 overflow-y-auto px-3 py-1" aria-label="Primary navigation">
+      <nav className="flex flex-1 flex-col gap-0.5 overflow-y-auto px-2.5 py-1.5" aria-label="Primary navigation">
         {primaryItems.map(([label, href, Icon]) => (
           <NavItem
             key={href}
@@ -123,7 +124,7 @@ export function Sidebar() {
         ))}
 
         {admin && (!collapsed ? (
-          <div className="mt-4 px-3 pb-1 text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+          <div className="mx-3 mb-1.5 mt-4 text-[10.5px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">
             Admin
           </div>
         ) : (
@@ -141,8 +142,9 @@ export function Sidebar() {
           />
         ))}
       </nav>
-      <div className="shrink-0 border-t border-border/30 p-3">
-        <ResourceLinks collapsed={collapsed} />
+      <div className="shrink-0 border-t border-border">
+        {user ? <UserBlock name={user.display_name || user.email} role={user.role} collapsed={collapsed} /> : null}
+        <div className="px-3 pb-3 pt-1"><ResourceLinks collapsed={collapsed} /></div>
       </div>
     </aside>
   </TooltipProvider>
@@ -167,19 +169,16 @@ function NavItem({
       href={href}
       aria-current={active ? "page" : undefined}
       className={cn(
-        "group flex items-center rounded-lg text-sm font-medium transition-all w-full",
-        collapsed ? "justify-center py-2 px-0" : "gap-2.5 px-3 py-2",
+        "group flex h-[38px] w-full items-center rounded-[9px] text-[13.5px] font-medium transition-colors",
+        collapsed ? "justify-center px-0" : "gap-3 px-3",
         active
-          ? "bg-primary/10 text-foreground font-semibold"
-          : "text-muted-foreground hover:bg-accent hover:text-foreground"
+          ? "bg-primary/[0.14] font-semibold text-[#5b41cf] dark:text-[oklch(76%_0.17_284)]"
+          : "text-muted-foreground hover:bg-muted hover:text-foreground"
       )}
     >
       <Icon
-        className={cn(
-          "size-4 shrink-0",
-          active ? "text-primary" : "text-muted-foreground"
-        )}
-        strokeWidth={2.1}
+        className="size-[18px] shrink-0"
+        strokeWidth={1.8}
       />
       {!collapsed && <span>{label}</span>}
     </Link>
@@ -197,6 +196,28 @@ function NavItem({
   }
 
   return link;
+}
+
+function UserBlock({ name, role, collapsed }: { name: string; role: string; collapsed: boolean }) {
+  const initials = name.split(/[\s@._-]+/).filter(Boolean).slice(0, 2).map(part => part[0]!.toUpperCase()).join("") || "?";
+  const avatar = <span aria-hidden="true" className="grid size-8 shrink-0 place-items-center rounded-full bg-muted text-xs font-semibold">{initials}</span>;
+  if (collapsed) {
+    return (
+      <Tooltip>
+        <TooltipTrigger asChild><div className="flex justify-center py-3" aria-label={`${name}, ${role}`}>{avatar}</div></TooltipTrigger>
+        <TooltipContent side="right" className="font-medium">{name} · {role === "admin" ? "Admin" : "Member"}</TooltipContent>
+      </Tooltip>
+    );
+  }
+  return (
+    <div className="flex items-center gap-2.5 px-4 py-3">
+      {avatar}
+      <span className="flex min-w-0 flex-col text-[13px] font-semibold leading-tight">
+        <span className="truncate">{name}</span>
+        <small className="text-[11px] font-normal text-muted-foreground">{role === "admin" ? "Admin" : "Member"}</small>
+      </span>
+    </div>
+  );
 }
 
 function isActive(pathname: string, href: string) {

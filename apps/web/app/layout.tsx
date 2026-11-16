@@ -29,7 +29,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
           <div className="flex h-dvh overflow-hidden">
             <Suspense fallback={<div className="hidden h-dvh w-52 shrink-0 border-r border-border/40 bg-card md:block" />}><Sidebar /></Suspense>
             <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-              <Suspense fallback={<div className="h-16 border-b border-border/30 bg-card" />}><Topbar /></Suspense>
+              <Suspense fallback={<div className="h-14 bg-background" />}><Topbar /></Suspense>
               <WorkspaceContent>{children}</WorkspaceContent>
             </div>
           </div>

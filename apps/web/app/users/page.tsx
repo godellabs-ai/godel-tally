@@ -1,5 +1,6 @@
 "use client";
 
+import { Select } from "@/components/ui/select";
 import { useCallback, useEffect, useState } from "react";
 import { isTransientUsersError, loadInvitations, loadUsers, type Invitation, type User } from "@/lib/users";
 import { formatDateTime } from "@/lib/datetime";
@@ -155,7 +156,7 @@ export default function UsersPage() {
     <section className="rounded-xl border border-border bg-card p-5"><h3 className="font-semibold">Invite a user</h3>
       <form onSubmit={createInvite} className="mt-4 flex flex-wrap items-end gap-3">
         <label className="min-w-0 basis-64 flex-1 text-xs font-semibold">Email address<input required type="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="person@example.com" className={field} /></label>
-        <label className="text-xs font-semibold">Role<select value={inviteRole} onChange={e => setInviteRole(e.target.value === "admin" ? "admin" : "member")} className={field}><option value="member">Member</option><option value="admin">Administrator</option></select></label>
+        <Select label="Role" className="w-44" value={inviteRole} onChange={value => setInviteRole(value === "admin" ? "admin" : "member")} options={[{ value: "member", label: "Member" }, { value: "admin", label: "Administrator" }]}/>
         <button disabled={busy} className="rounded-md bg-primary px-4 py-2 text-primary-foreground">Create invitation</button>
       </form>
       <p className="mt-2 text-xs text-muted-foreground">Members review the estate and record decisions. Administrators also manage users, connectors, settings and data removal.</p>

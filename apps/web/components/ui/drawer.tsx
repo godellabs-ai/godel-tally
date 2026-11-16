@@ -6,6 +6,9 @@ import { X } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 
+/** Every drawer is this wide, so panels never change size from one screen to the next (the map panel matches it in CSS). */
+export const DRAWER_WIDTH = "min(720px, 100vw)";
+
 const Drawer = DialogPrimitive.Root;
 const DrawerTrigger = DialogPrimitive.Trigger;
 const DrawerClose = DialogPrimitive.Close;
@@ -34,7 +37,7 @@ function DrawerContent({
       />
       <DialogPrimitive.Content
         data-drawer-toc={showTOC ? "enabled" : undefined}
-        style={{ width: "clamp(760px, 60vw, 1080px)", maxWidth: "100vw" }}
+        style={{ width: DRAWER_WIDTH, maxWidth: "100vw" }}
         className={cn(
           "fixed inset-y-0 right-0 z-50 flex h-full flex-col overflow-hidden border-l border-border/80 bg-[#f7f7fb] text-foreground shadow-[0_22px_70px_rgba(28,24,44,0.22)] outline-none dark:bg-[#181821]",
           "data-[state=open]:animate-in data-[state=open]:slide-in-from-right data-[state=open]:duration-300",
@@ -44,7 +47,7 @@ function DrawerContent({
         {...props}
       >
         {children}
-        <DialogPrimitive.Close className="ring-offset-background focus:ring-ring absolute right-2.5 top-2.5 z-30 flex size-7 items-center justify-center rounded-md p-1 opacity-70 transition-opacity hover:bg-muted hover:opacity-100 focus:outline-none focus:ring-2">
+        <DialogPrimitive.Close className={cn("ring-offset-background focus:ring-ring absolute top-2.5 z-30 flex size-7 items-center justify-center rounded-md p-1 opacity-70 transition-opacity hover:bg-muted hover:opacity-100 focus:outline-none focus:ring-2", showTOC ? "right-[138px] max-[900px]:right-2.5" : "right-2.5")}>
           <X className="size-4" />
           <span className="sr-only">Close</span>
         </DialogPrimitive.Close>

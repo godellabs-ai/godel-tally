@@ -31,7 +31,8 @@ export async function loadRetainedEvent(page: Page, observationId: string, conne
   const filters = page.getByRole("form", { name: "Event filters" });
   const toggle = filters.getByRole("button", { name: "Filters", exact: true });
   if (await toggle.getAttribute("aria-expanded") !== "true") await toggle.click();
-  await filters.getByRole("combobox", { name: "Connector", exact: true }).selectOption(connectorId);
+  await filters.getByRole("button", { name: "Connector", exact: true }).click();
+  await page.locator(`[role="option"][data-value="${connectorId}"]`).click();
   const filtered = page.waitForResponse(r => {
     const url = new URL(r.url());
     return url.pathname === "/api/v1/tally/event-stream" && url.searchParams.get("connector_id") === connectorId && r.request().method() === "GET";

@@ -1,5 +1,6 @@
 "use client";
 
+import { Select } from "@/components/ui/select";
 import {
   AlertTriangle,
   Ban,
@@ -314,19 +315,8 @@ function FindingDecisionControl({ item, pending, onSanction }: { item: Governanc
       aria-label={`${name}: ${item.status === "authorization_queue" ? "Undecided" : item.status}. Change to ${item.status === "sanctioned" ? "unsanctioned" : "sanctioned"}`}
     />
     {item.status === "authorization_queue" ? (
-      <select
-        value=""
-        disabled={pending}
-        onChange={(event) => onSanction(event.target.value === "true")}
-        aria-label={`Decide ${name}`}
-        title="Choose a decision for this undecided provider and model"
-        style={{ width: 86 }}
-        className="cursor-pointer bg-transparent text-[10px] font-semibold text-amber-700 dark:text-amber-400"
-      >
-        <option value="" disabled>Undecided</option>
-        <option value="true">Sanctioned</option>
-        <option value="false">Unsanctioned</option>
-      </select>
+      <Select hideLabel compact label={`Decide ${name}`} placeholder="Undecided" value="" neutral="" menuWidth={140} className="w-[110px]" onChange={value => onSanction(value === "true")}
+        options={[{ value: "true", label: "Sanctioned" }, { value: "false", label: "Unsanctioned" }]}/>
     ) : <span className={`text-[10px] font-semibold ${item.status === "sanctioned" ? "text-emerald-700 dark:text-emerald-400" : "text-destructive"}`}>{item.status === "sanctioned" ? "Sanctioned" : "Unsanctioned"}</span>}
   </div>;
 }

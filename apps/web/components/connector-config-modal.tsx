@@ -1,3 +1,4 @@
+import { Select } from "@/components/ui/select";
 import * as React from "react";
 import {
   Dialog,
@@ -1153,7 +1154,7 @@ export function ConnectorConfigModal({
                         )}
                       </label>
                       <div className="relative">
-                        {field.type === "select" ? <select id={`connector-field-${field.name}`} value={formData[field.name] ?? ""} disabled={formDisabled} required={!field.optional} onChange={event => handleFieldChange(field.name, event.target.value, "text")} className="h-9 w-full rounded-md border border-input bg-card px-3 text-xs">{field.options?.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select> : field.type === "boolean" ? <input id={`connector-field-${field.name}`} type="checkbox" checked={formData[field.name] === "true"} disabled={formDisabled} onChange={event => handleFieldChange(field.name, String(event.target.checked), "text")}/> : isCredentialFile ? (
+                        {field.type === "select" ? <Select hideLabel label={field.label} className="w-full" disabled={formDisabled} value={String(formData[field.name] ?? "")} onChange={value => handleFieldChange(field.name, value, "text")} options={(field.options ?? []).map(option => ({ value: option.value, label: option.label }))}/> : field.type === "boolean" ? <input id={`connector-field-${field.name}`} type="checkbox" checked={formData[field.name] === "true"} disabled={formDisabled} onChange={event => handleFieldChange(field.name, String(event.target.checked), "text")}/> : isCredentialFile ? (
                           <Input
                             id={`connector-field-${field.name}`}
                             type="file"

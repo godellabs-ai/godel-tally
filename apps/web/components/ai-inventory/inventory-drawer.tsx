@@ -3,6 +3,7 @@ import { useState, type ReactNode } from "react";
 import { ExternalLink } from "lucide-react";
 import { Drawer, DrawerContent, DrawerDescription, DrawerTitle } from "../ui/drawer";
 import { Button } from "../ui/button";
+import { TocRail, useSectionSpy, type TocSection } from "../ui/toc-rail";
 import { formatDateTime } from "../../lib/datetime";
 import { mcpEvidenceLabel } from "../../lib/mcp";
 import { eventLabel } from "../../lib/event-stream";
@@ -15,8 +16,8 @@ import { SaasInventoryDetails } from "../saas-inventory-details";
 import { SoftwareDetails } from "../estate-record-table";
 import { AiMark, LifecycleBadge, StateBadge } from "./inventory-list";
 
-function Section({ title, children, open = true }: { title: string; children: ReactNode; open?: boolean }) {
-  return <details open={open} className="group border-t border-border px-5 py-4">
+function Section({ id, title, children, open = true }: { id: string; title: string; children: ReactNode; open?: boolean }) {
+  return <details data-sec={id} open={open} className="group border-t border-border px-5 py-4">
     <summary className="cursor-pointer list-none text-sm font-semibold outline-primary [&::-webkit-details-marker]:hidden"><span className="mr-1 inline-block text-muted-foreground transition-transform group-open:rotate-90" aria-hidden="true">›</span>{title}</summary>
     <div className="mt-3 space-y-3 text-sm">{children}</div>
   </details>;
@@ -72,13 +73,20 @@ export function InventoryDrawer({ itemKey, detail, preview, loading, error, onCl
   const item = detail?.item ?? (preview?.key === itemKey ? preview : undefined);
   const primary = detail?.records.find(record => record.id === item?.ai_ids[0]);
   const reviewable = detail?.records.filter(record => item?.ai_ids.includes(record.id) || ["provider", "model", "mcp_tool"].includes(record.detail.kind)) ?? [];
+  const hasRelated = Boolean(detail && (detail.related_items.length || item?.related_count));
+  const sections: TocSection[] = item ? [{ id: "overview", title: "Overview" }, ...(detail ? [
+    { id: "evidence", title: "Evidence" }, { id: "identities", title: "Identities" }, { id: "timeline", title: "Timeline" }, { id: "creator", title: "Created by" }, { id: "review", title: "Review" },
+    ...(hasRelated ? [{ id: "related", title: "Related" }] : []), { id: "technical", title: "Technical" },
+  ] : [])] : [];
+  const { scroller, active: activeSection, pad, go, scrollProps } = useSectionSpy(sections.map(section => section.id));
   return <Drawer open={Boolean(itemKey)} onOpenChange={open => { if (!open) onClose(); }}>
-    <DrawerContent aria-describedby={undefined} onCloseAutoFocus={event => { event.preventDefault(); returnFocus(); }} style={{ width: "min(720px, 100vw)", maxWidth: "100vw" }}>
+    <DrawerContent showTOC aria-describedby={undefined} onCloseAutoFocus={event => { event.preventDefault(); returnFocus(); }}>
       {!item ? <div className="p-6 pr-12">
         <DrawerTitle>{error ? "AI item unavailable" : "Loading AI item…"}</DrawerTitle>
         {error ? <p role="alert" className="mt-3 text-sm text-destructive">{error}</p> : <p role="status" className="mt-3 text-sm text-muted-foreground">{loading ? "Loading evidence and identity context…" : null}</p>}
-      </div> : <div className="min-w-0 overflow-y-auto">
-        <header className="space-y-3 px-5 py-4 pr-12">
+      </div> : <div className="flex min-h-0 flex-1">
+      <div ref={scroller} {...scrollProps} className="relative min-w-0 flex-1 overflow-y-auto">
+        <header data-sec="overview" className="space-y-3 px-5 py-4 pr-12">
           <div className="flex min-w-0 items-start gap-3"><AiMark name={item.name} surface={item.surface.value} className="size-10"/>
             <div className="min-w-0"><DrawerTitle>{item.name}</DrawerTitle><DrawerDescription>{item.surface.label} · {item.location?.display ?? "Location not reported"}</DrawerDescription></div>
           </div>
@@ -93,7 +101,7 @@ export function InventoryDrawer({ itemKey, detail, preview, loading, error, onCl
         {!detail ? <div className="border-t border-border px-5 py-4">
           {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : <p role="status" className="text-sm text-muted-foreground">Loading evidence and identity context…</p>}
         </div> : <>
-        <Section title={detail.evidence_total && detail.evidence_total > detail.evidence.length ? `Evidence chain (${detail.evidence.length} ${detail.evidence.length === 1 ? "kind" : "kinds"} · ${detail.evidence_total} records)` : `Evidence chain (${detail.evidence.length})`}>
+        <Section id="evidence" title={detail.evidence_total && detail.evidence_total > detail.evidence.length ? `Evidence chain (${detail.evidence.length} ${detail.evidence.length === 1 ? "kind" : "kinds"} · ${detail.evidence_total} records)` : `Evidence chain (${detail.evidence.length})`}>
           <ol className="space-y-3">{detail.evidence.map(evidence => <li key={`${evidence.record_id}:${evidence.state.value}:${evidence.observation_id}`} className={`rounded-lg border border-border p-3 ${evidence.in_scope ? "" : "opacity-70"}`}>
             <div className="flex flex-wrap items-center gap-1.5"><StateBadge state={evidence.state.label} value={evidence.state.value} activity={["request_observed", "running", "network_contact", "browser_visit", "dns_lookup", "activity_reported", "process_start", "stopped"].includes(evidence.state.value)}/>{(evidence.count ?? 1) > 1 ? <span className="text-[11px] font-semibold text-muted-foreground">{evidence.count} records</span> : null}{evidence.in_scope ? null : <span className="text-[11px] text-muted-foreground">Outside the {detail.scope.window_days}-day activity window</span>}</div>
             <p className="mt-2 leading-relaxed">{evidence.sentence}</p>
@@ -103,7 +111,7 @@ export function InventoryDrawer({ itemKey, detail, preview, loading, error, onCl
             <Button size="xs" variant="link" className="mt-1 h-auto px-0" onClick={() => onEvent(evidence.observation_id)}><ExternalLink/>{(evidence.count ?? 1) > 1 ? "Show newest source event" : "Show source event"}</Button>
           </li>)}</ol>
         </Section>
-        <Section title={(item.identity.total ?? 0) > 1 ? `Associated identities (${item.identity.total})` : "Associated identities"}>
+        <Section id="identities" title={(item.identity.total ?? 0) > 1 ? `Associated identities (${item.identity.total})` : "Associated identities"}>
           {item.identity.roles && item.identity.roles.length && (item.identity.total ?? 0) > item.identity.associations.length
             ? <><p className="text-sm">{item.identity.roles.map(role => `${role.count} ${role.role_label}`).join(" · ")}</p><IdentityList itemKey={item.key} total={item.identity.total ?? 0}/></>
             : item.identity.associations.length ? <ul className="space-y-2">{item.identity.associations.map((association, index) => <li key={`${association.label}:${association.role}:${index}`} className="rounded-lg border border-border p-3">
@@ -115,7 +123,7 @@ export function InventoryDrawer({ itemKey, detail, preview, loading, error, onCl
           {item.identity.expired_evidence ? <p className="text-xs text-muted-foreground">{item.identity.expired_evidence} supporting observation(s) passed event retention; their identity context is unavailable.</p> : null}
           <p className="text-xs text-muted-foreground">An owner, a user who consented or a seat assignee is an association, not proof that the person used this AI. Tally never infers a request actor.</p>
         </Section>
-        <Section title="Timeline">
+        <Section id="timeline" title="Timeline">
           <dl className="grid gap-2 sm:grid-cols-[180px_1fr]">
             <dt className="text-muted-foreground">First observed</dt><dd>{time(detail.timeline.first_observed)}</dd>
             <dt className="text-muted-foreground">Last observed</dt><dd>{time(detail.timeline.last_observed)}</dd>
@@ -124,18 +132,18 @@ export function InventoryDrawer({ itemKey, detail, preview, loading, error, onCl
           </dl>
           <ul className="list-disc space-y-1 pl-5 text-xs text-muted-foreground">{detail.timeline.notes.map(note => <li key={note}>{note}</li>)}</ul>
         </Section>
-        <Section title="Created or provisioned by" open={false}>
+        <Section id="creator" title="Created or provisioned by" open={false}>
           {detail.creator.reported ? <ul className="space-y-1">{detail.creator.associations.map((creator, index) => <li key={index}>{creator.label ?? "Identity not reported"} <span className="text-xs text-muted-foreground">· {creator.basis}</span></li>)}</ul> : <p className="text-muted-foreground">Not reported by any connected source.</p>}
         </Section>
-        <Section title="Review and governance">
+        <Section id="review" title="Review and governance">
           {reviewable.length ? reviewable.map(record => <div key={record.id} className="space-y-1"><p className="font-medium">{record.detail.name} <span className="text-xs font-normal text-muted-foreground">· {entityKind(record.detail.kind)}</span></p><Review record={record} onChanged={onChanged}/></div>)
             : <p className="text-muted-foreground">No review decision applies to this item.</p>}
         </Section>
-        {detail.related_items.length || item.related_count ? <Section title="Related" open={false}>
+        {detail.related_items.length || item.related_count ? <Section id="related" title="Related" open={false}>
           {detail.related_items.length ? <RelatedAtLocation items={detail.related_items} location={item.location?.display} onOpen={onOpen}/> : null}
           {detail.records.filter(record => !item.ai_ids.includes(record.id)).length ? <div><p className="mb-2 mt-3 text-xs font-semibold text-muted-foreground">Destinations, tools and subjects</p><ul className="space-y-1 text-xs">{detail.records.filter(record => !item.ai_ids.includes(record.id)).map(record => <li key={record.id}><span className="break-all font-medium">{record.detail.name}</span> · {entityKind(record.detail.kind)}</li>)}</ul></div> : null}
         </Section> : null}
-        <Section title="Technical details" open={false}>
+        <Section id="technical" title="Technical details" open={false}>
           <dl className="grid gap-2 text-xs sm:grid-cols-[140px_1fr]">
             <dt className="text-muted-foreground">Inventory key</dt><dd className="break-all font-mono">{item.key}</dd>
             <dt className="text-muted-foreground">Records</dt><dd className="break-all font-mono">{item.ai_ids.join(", ")}</dd>
@@ -153,6 +161,9 @@ export function InventoryDrawer({ itemKey, detail, preview, loading, error, onCl
           {primary ? null : <p className="text-xs text-muted-foreground">The primary inventory record is no longer retained.</p>}
         </Section>
         </>}
+        <div aria-hidden="true" style={{ height: pad }}/>
+      </div>
+      <TocRail sections={sections} active={activeSection} onGo={go}/>
       </div>}
     </DrawerContent>
   </Drawer>;

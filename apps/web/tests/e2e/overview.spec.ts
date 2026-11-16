@@ -116,10 +116,13 @@ test("search and filters are server queries, visible as chips and kept in the UR
   await page.getByRole("textbox", { name: "Search AI inventory" }).fill("alice");
   await expect(inventory(page).getByRole("status")).toHaveText("Showing 1–1 of 1 AI item");
   expect(requests.at(-1)?.get("q")).toBe("alice");
-  await page.getByRole("group", { name: "Surface" }).getByRole("button", { name: /Network \/ browser/ }).click();
-  await expect.poll(() => requests.at(-1)?.get("surface")).toBe("network");
   await page.getByRole("button", { name: /^Filters/ }).click();
-  await page.getByRole("group", { name: "More filters" }).getByRole("combobox", { name: "Activity window" }).selectOption("7");
+  const more = page.getByRole("group", { name: "More filters" });
+  await more.getByRole("button", { name: "Surface", exact: true }).click();
+  await page.getByRole("option", { name: /Network \/ browser/ }).click();
+  await expect.poll(() => requests.at(-1)?.get("surface")).toBe("network");
+  await more.getByRole("button", { name: "Activity window" }).click();
+  await page.getByRole("option", { name: "Last 7 days" }).click();
   await expect.poll(() => requests.at(-1)?.get("window_days")).toBe("7");
   await expect(page.getByLabel("Active filters")).toContainText("Search: alice");
   await expect(page.getByLabel("Active filters")).toContainText("Activity: last 7 days");
@@ -149,33 +152,125 @@ test("the map is the default view, shows the estate top-down from backend counts
   await expect(page.getByRole("group", { name: "Overview view" }).getByRole("button", { name: "Map" })).toHaveAttribute("aria-pressed", "true");
   await expect(inventory(page)).toHaveCount(0);
   await map.getByRole("button", { name: "Expand all branches" }).click();
-  await map.getByRole("button", { name: /^Cursor\. Process start reported\. Open details/ }).click();
+  await map.getByRole("button", { name: /^Cursor\. Process start reported/ }).click();
+  await map.getByRole("button", { name: "Details for Cursor" }).click();
   await expect(page.getByRole("dialog").getByRole("heading", { name: "Cursor" })).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(map.getByRole("button", { name: /^OpenAI API\. Network contact · Awaiting decision\. Open details/ })).toBeVisible();
+  await expect(map.getByRole("button", { name: /^OpenAI API\. Network contact · Awaiting decision/ })).toBeVisible();
   await page.getByRole("group", { name: "Overview view" }).getByRole("button", { name: "List" }).click();
   await expect(inventory(page).getByRole("status")).toHaveText("Showing 1–10 of 10 AI items");
   await expect(page).toHaveURL(/layout=list/);
 });
 
-test("sanctioned, unsanctioned and authorization queue counts filter the map and list", async ({ page }) => {
+test("long map branches show five cards and a search card that brings any other onto the map", async ({ page }) => {
+  await setup(page, { items: [...inventoryItems(), ...fillerItems(14)] }); await page.goto("/");
+  const map = page.getByRole("region", { name: "AI estate map" });
+  await map.getByRole("button", { name: "Expand all branches" }).click();
+  await expect(map.getByRole("button", { name: /^DEV-000\./ })).toBeVisible();
+  await expect(map.getByRole("button", { name: /^DEV-012\./ })).toHaveCount(0);
+  await map.getByRole("button", { name: /^Search all \d+ locations/ }).click();
+  const finder = page.getByRole("dialog", { name: "Search locations" });
+  await finder.getByRole("textbox").fill("DEV-012");
+  await finder.getByRole("button", { name: /DEV-012/ }).click();
+  await expect(map.getByRole("button", { name: /^DEV-012\./ })).toBeVisible();
+});
+
+test("the map keeps surfaces in its map overview drawer instead of a chip row, and they filter", async ({ page }) => {
   const requests = await setup(page); await page.goto("/");
-  const strip = page.getByRole("group", { name: "Authorization status" });
-  await expect(strip.getByRole("button", { name: /^All AI 10/ })).toHaveAttribute("aria-pressed", "true");
-  await expect(strip.getByRole("button", { name: /^Sanctioned 0/ })).toBeVisible();
-  await expect(strip.getByRole("button", { name: /^Unsanctioned 1/ })).toBeVisible();
-  await strip.getByRole("button", { name: /^Authorization queue 1/ }).click();
+  await expect(page.getByRole("group", { name: "Surface", exact: true })).toHaveCount(0);
+  const map = page.getByRole("region", { name: "AI estate map" });
+  await map.getByRole("button", { name: "Show map overview" }).focus();
+  const surfaces = map.getByRole("group", { name: "Surfaces" });
+  await expect(surfaces.getByRole("button", { name: /^All surfaces/ })).toHaveAttribute("aria-pressed", "true");
+  await surfaces.getByRole("button", { name: /^Network \/ browser/ }).click();
+  await expect.poll(() => requests.at(-1)?.get("surface")).toBe("network");
+  await expect(surfaces.getByRole("button", { name: /^Network \/ browser/ })).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("group", { name: "Overview view" }).getByRole("button", { name: "List" }).click();
+  await page.getByRole("button", { name: /^Filters/ }).click();
+  await expect(page.getByRole("group", { name: "More filters" }).getByRole("button", { name: "Surface", exact: true })).toContainText("Network / browser");
+});
+
+test("the map overview fits the screen on arrival: compact one-row top, no page scroll", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 800 });
+  await setup(page); await page.goto("/");
+  const map = page.getByRole("region", { name: "AI estate map" });
+  await expect(map).toBeVisible();
+  await expect(page.getByText(/^Which AI is detected/)).toHaveCount(0);
+  const box = await map.boundingBox();
+  expect(box!.y + box!.height).toBeLessThanOrEqual(800);
+  expect(box!.height).toBeGreaterThan(500);
+  expect(await page.evaluate(() => { const main = document.querySelector("main")!; return main.scrollHeight <= main.clientHeight + 1; })).toBe(true);
+  const top = await page.getByRole("group", { name: "Overview view" }).boundingBox();
+  expect(top!.y + top!.height).toBeLessThan(box!.y);
+  expect(box!.y).toBeLessThan(170);
+});
+
+test("a map branch opens a details panel with its breakdown and a contents rail", async ({ page }) => {
+  await setup(page); await page.goto("/");
+  const map = page.getByRole("region", { name: "AI estate map" });
+  await map.getByRole("button", { name: /^AI estate\./ }).click();
+  await map.getByRole("button", { name: /^AI estate\./ }).click();
+  await map.getByRole("button", { name: "Details for AI estate" }).click();
+  const panel = page.getByRole("dialog", { name: "AI estate details" });
+  await expect(panel.getByRole("heading", { name: "Decisions" })).toBeVisible();
+  await expect(panel.getByRole("heading", { name: "By surface" })).toBeVisible();
+  const rail = panel.getByRole("navigation", { name: "Sections" });
+  await rail.getByRole("button", { name: "Evidence" }).click();
+  await expect(rail.getByRole("button", { name: "Evidence" })).toHaveAttribute("aria-current", "true");
+  await panel.getByRole("button", { name: /^Cursor/ }).click();
+  await expect(page.getByRole("dialog").getByRole("heading", { name: "Cursor" })).toBeVisible();
+});
+
+test("an AI node follows the same select-then-Details pattern, and both panels share a width and a reliable contents rail", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await setup(page); await page.goto("/");
+  const map = page.getByRole("region", { name: "AI estate map" });
+  await map.getByRole("button", { name: "Expand all branches" }).click();
+  await map.getByRole("button", { name: /^Cursor\. Process start reported/ }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await map.getByRole("button", { name: "Details for Cursor" }).click();
+  const drawer = page.getByRole("dialog");
+  await expect(drawer.getByRole("heading", { name: "Cursor" })).toBeVisible();
+  await page.waitForTimeout(500);
+  const itemWidth = (await drawer.boundingBox())!.width;
+  const rail = drawer.getByRole("navigation", { name: "Sections" });
+  await expect(rail).toBeVisible();
+  // Even the last, shortest section can be chosen and stays highlighted once the scroll settles.
+  for (const title of ["Technical", "Timeline", "Review"]) {
+    await rail.getByRole("button", { name: title, exact: true }).click();
+    await page.waitForTimeout(1200);
+    await expect(rail.getByRole("button", { name: title, exact: true })).toHaveAttribute("aria-current", "true");
+  }
+  await drawer.getByRole("heading", { name: "Cursor" }).hover();
+  await page.mouse.wheel(0, -3000); await page.waitForTimeout(600);
+  await expect(rail.getByRole("button", { name: "Overview", exact: true })).toHaveAttribute("aria-current", "true");
+  await page.keyboard.press("Escape");
+  await map.getByRole("button", { name: /^AI estate\./ }).click();
+  await map.getByRole("button", { name: /^AI estate\./ }).click();
+  await map.getByRole("button", { name: "Details for AI estate" }).click();
+  await page.waitForTimeout(500);
+  expect(Math.abs((await page.getByRole("dialog", { name: "AI estate details" }).boundingBox())!.width - itemWidth)).toBeLessThan(2);
+});
+
+test("the show chips filter the map and list by authorization status", async ({ page }) => {
+  const requests = await setup(page); await page.goto("/");
+  const map = page.getByRole("region", { name: "AI estate map" });
+  const chips = page.getByRole("group", { name: "Authorization status" });
+  await expect(chips.getByRole("button", { name: /^All 10/ })).toHaveAttribute("aria-pressed", "true");
+  await expect(chips.getByRole("button", { name: /^Sanctioned 0/ })).toBeVisible();
+  await expect(chips.getByRole("button", { name: /^Unsanctioned 1/ })).toBeVisible();
+  await chips.getByRole("button", { name: /^Awaiting decision 1/ }).click();
   await expect.poll(() => requests.at(-1)?.get("review")).toBe("authorization_queue");
   await expect(page).toHaveURL(/review=authorization_queue/);
-  await expect(page.getByRole("region", { name: "AI estate map" }).getByRole("button", { name: /^AI estate\. 1 AI item/ })).toBeVisible();
+  await expect(map.getByRole("button", { name: /^AI estate\. 1 AI item/ })).toBeVisible();
   await page.getByRole("group", { name: "Overview view" }).getByRole("button", { name: "List" }).click();
   await expect(row(page, "openai-lap042")).toContainText("Awaiting decision");
   await expect(inventory(page).getByRole("status")).toHaveText("Showing 1–1 of 1 AI item");
   // Neutral inventory takes no decision, so it is never shown as awaiting one or as unsanctioned.
-  await strip.getByRole("button", { name: /^Authorization queue/ }).click();
+  await chips.getByRole("button", { name: /^Awaiting decision/ }).click();
   await expect(row(page, "claude-mbp017")).not.toContainText(/Awaiting decision|Unsanctioned/);
   await page.goto("/?view=authorization");
-  await expect(strip.getByRole("button", { name: /^Authorization queue/ })).toHaveAttribute("aria-pressed", "true");
+  await expect(chips.getByRole("button", { name: /^Awaiting decision/ })).toHaveAttribute("aria-pressed", "true");
 });
 
 test("phones keep the inventory readable without horizontal scrolling", async ({ page }) => {
