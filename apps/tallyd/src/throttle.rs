@@ -23,10 +23,23 @@ const FAILURE_WINDOW: Duration = Duration::from_mins(15);
 /// Bounds memory if many distinct addresses or emails are seen.
 const MAX_ENTRIES: usize = 50_000;
 const PRUNE_INTERVAL: Duration = Duration::from_secs(60);
+/// One audit entry per kind, client address and email in this long, however many attempts follow.
+const AUDIT_REPEAT: Duration = Duration::from_mins(5);
+/// Audit entries this limiter admits per minute across all clients, so guessing cannot flood the log.
+const AUDIT_PER_MINUTE: u32 = 60;
+const AUDIT_MAX_KEYS: usize = 10_000;
 
 #[derive(Default)]
 pub struct Throttle {
     inner: Mutex<State>,
+    audit: Mutex<AuditWindow>,
+}
+
+#[derive(Default)]
+struct AuditWindow {
+    seen: HashMap<String, Instant>,
+    minute_started: Option<Instant>,
+    in_minute: u32,
 }
 
 #[derive(Default)]
@@ -148,6 +161,45 @@ impl Throttle {
         state.pairs.entry(key).or_default().bump(now);
     }
 
+    /// Whether an audit entry for this throttling or failure event may be written now: at most
+    /// one per `kind` + client + email every five minutes and [`AUDIT_PER_MINUTE`] overall.
+    pub fn audit_slot(&self, kind: &str, client: IpAddr, email: &str) -> bool {
+        let now = Instant::now();
+        let mut window = self
+            .audit
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if window
+            .minute_started
+            .is_none_or(|start| now.duration_since(start) >= Duration::from_mins(1))
+        {
+            window.minute_started = Some(now);
+            window.in_minute = 0;
+        }
+        if window.in_minute >= AUDIT_PER_MINUTE {
+            return false;
+        }
+        let key = format!("{kind}|{client}|{email}");
+        if window
+            .seen
+            .get(&key)
+            .is_some_and(|last| now.duration_since(*last) < AUDIT_REPEAT)
+        {
+            return false;
+        }
+        if window.seen.len() >= AUDIT_MAX_KEYS {
+            window
+                .seen
+                .retain(|_, last| now.duration_since(*last) < AUDIT_REPEAT);
+            if window.seen.len() >= AUDIT_MAX_KEYS {
+                return false;
+            }
+        }
+        window.seen.insert(key, now);
+        window.in_minute += 1;
+        true
+    }
+
     pub fn record_success(&self, client: IpAddr, email: &str) {
         self.lock().pairs.remove(&(client, email.to_owned()));
     }
@@ -211,6 +263,31 @@ mod tests {
         assert!(throttle.sign_in_paused(A, "admin@example.test").is_some());
         assert_eq!(throttle.sign_in_paused(B, "admin@example.test"), None);
         assert_eq!(throttle.sign_in_paused(A, "other@example.test"), None);
+    }
+
+    #[test]
+    fn audit_entries_are_rate_limited_per_event_and_overall() {
+        let throttle = Throttle::default();
+        assert!(throttle.audit_slot("failed", A, "a@example.test"));
+        assert!(
+            !throttle.audit_slot("failed", A, "a@example.test"),
+            "repeat"
+        );
+        assert!(
+            throttle.audit_slot("throttled", A, "a@example.test"),
+            "other kind"
+        );
+        assert!(
+            throttle.audit_slot("failed", B, "a@example.test"),
+            "other client"
+        );
+        for i in 0..AUDIT_PER_MINUTE {
+            let _ = throttle.audit_slot("failed", A, &format!("spray{i}@example.test"));
+        }
+        assert!(
+            !throttle.audit_slot("failed", A, "fresh@example.test"),
+            "overall cap"
+        );
     }
 
     #[test]

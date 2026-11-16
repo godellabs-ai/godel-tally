@@ -58,10 +58,54 @@ fn client_ip(request: &axum::extract::Request) -> IpAddr {
 fn too_many_attempts(wait: std::time::Duration) -> (StatusCode, Json<serde_json::Value>) {
     let minutes = wait.as_secs().div_ceil(60).max(1);
     let unit = if minutes == 1 { "minute" } else { "minutes" };
-    error(
+    let (status, Json(mut body)) = error(
         StatusCode::TOO_MANY_REQUESTS,
         &format!("Too many attempts. Try again in {minutes} {unit}."),
-    )
+    );
+    // Turned into the Retry-After header by `with_retry_after`.
+    body["retry_after_seconds"] = serde_json::json!(wait.as_secs().max(1));
+    (status, Json(body))
+}
+
+/// Short, non-reversible tag for an email address in audit entries about failed sign-ins.
+fn email_tag(email: &str) -> String {
+    hex::encode(&Sha256::digest(email.as_bytes())[..8])
+}
+
+/// Records a failed or throttled sign-in (rate limited; the address and an email hash, never
+/// the email or any password material).
+async fn audit_sign_in_event(
+    state: &AuthState,
+    action: &str,
+    client: IpAddr,
+    email: &str,
+    detail: serde_json::Value,
+) {
+    if !state.throttle.audit_slot(action, client, email) {
+        return;
+    }
+    let tag = email_tag(email);
+    let mut detail = detail;
+    detail["client"] = serde_json::json!(client.to_string());
+    detail["email_hash"] = serde_json::json!(tag);
+    if let Err(error) = audit(&state.pool, "system", action, &tag, detail).await {
+        tracing::warn!(?error, "could not audit {action}");
+    }
+}
+
+/// Adds `Retry-After` (RFC 9110) to a 429 built by [`too_many_attempts`].
+fn with_retry_after((status, body): (StatusCode, Json<serde_json::Value>)) -> Response {
+    let seconds = body
+        .0
+        .get("retry_after_seconds")
+        .and_then(serde_json::Value::as_u64);
+    let mut response = (status, body).into_response();
+    if let Some(seconds) = seconds {
+        response
+            .headers_mut()
+            .insert(header::RETRY_AFTER, HeaderValue::from(seconds));
+    }
+    response
 }
 
 /// Records an account or access-control change in the audit log shown on the Audit page.
@@ -510,7 +554,7 @@ async fn replacing_session(
     match attempt.await {
         Ok(response) => response,
         Err(e) => {
-            let mut response = e.into_response();
+            let mut response = with_retry_after(e);
             if ended {
                 clear_session_cookie(&mut response);
             }
@@ -624,6 +668,14 @@ async fn login(
 async fn sign_in(state: &AuthState, client: IpAddr, input: LoginInput) -> ApiResult<Response> {
     let email = normalize_email(&input.email)?;
     if let Some(wait) = state.throttle.sign_in_paused(client, &email) {
+        audit_sign_in_event(
+            state,
+            "auth.sign_in_throttled",
+            client,
+            &email,
+            serde_json::json!({ "retry_after_seconds": wait.as_secs().max(1) }),
+        )
+        .await;
         return Err(too_many_attempts(wait));
     }
     let user = load_user(&state.pool, &email).await?;
@@ -642,6 +694,14 @@ async fn sign_in(state: &AuthState, client: IpAddr, input: LoginInput) -> ApiRes
     .await;
     if !(verified && stored_hash.is_some()) {
         state.throttle.record_failure(client, &email);
+        audit_sign_in_event(
+            state,
+            "auth.sign_in_failed",
+            client,
+            &email,
+            serde_json::json!({ "reason": "invalid_credentials" }),
+        )
+        .await;
         if let Some(record) = user {
             let locked: Option<bool> = sqlx::query_scalar(RECORD_FAILED_ATTEMPT)
                 .bind(record.view.id)
@@ -1562,11 +1622,15 @@ pub(crate) async fn auth_gate(
     if credential_route(request.method(), request.uri().path())
         && let Err(wait) = state.throttle.admit(client)
     {
-        let mut response = too_many_attempts(wait).into_response();
-        if let Ok(value) = HeaderValue::from_str(&wait.as_secs().to_string()) {
-            response.headers_mut().insert(header::RETRY_AFTER, value);
-        }
-        return response;
+        audit_sign_in_event(
+            &state,
+            "auth.request_throttled",
+            client,
+            "",
+            serde_json::json!({ "path": request.uri().path(), "retry_after_seconds": wait.as_secs().max(1) }),
+        )
+        .await;
+        return with_retry_after(too_many_attempts(wait));
     }
     let access = auth_access(request.uri().path());
     if access != AuthAccess::Public {
