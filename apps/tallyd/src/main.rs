@@ -120,7 +120,9 @@ async fn run(config: TallyConfig) -> Result<()> {
             .context("connect to PostgreSQL")?,
     );
     info!("applying PostgreSQL migrations");
-    postgres.migrate().await.context("migrate PostgreSQL")?;
+    postgres.migrate().await.map_err(|error| {
+        with_upgrade_hint(anyhow::Error::new(error).context("migrate PostgreSQL"))
+    })?;
     let secret_cipher = SecretCipher::from_env().context("load TALLY_SECRET_KEY")?;
     info!("loading Tally registry and runtime");
     let state = tally_api::state_from_store(postgres.clone(), secret_cipher.clone())
@@ -161,7 +163,7 @@ async fn run(config: TallyConfig) -> Result<()> {
     );
     let host_listener = TcpListener::bind(host_bind)
         .await
-        .context("bind Upgrade service listener")?;
+        .with_context(|| upgrade_listener_error(host_bind))?;
     let host_routes = host::router(auth_state.clone(), &host_service);
     let collector_state = state.clone();
     let directory = tally_api::scim::router(state.clone());
@@ -202,10 +204,11 @@ async fn init_auth(
         .context("connect standalone authentication database")?;
     let mut auth_migrator = sqlx::migrate!("./migrations");
     auth_migrator.dangerous_set_table_name("tally_auth_migrations");
-    auth_migrator
-        .run(&auth_pool)
-        .await
-        .context("migrate standalone authentication tables")?;
+    auth_migrator.run(&auth_pool).await.map_err(|error| {
+        with_upgrade_hint(
+            anyhow::Error::new(error).context("migrate standalone authentication tables"),
+        )
+    })?;
     Ok(Arc::new(auth::AuthState {
         pool: auth_pool,
         collector_import_token: secret_cipher.collector_import_token(),
@@ -264,16 +267,34 @@ fn public_origin_at(app: Router, public_url: &str) -> Result<Router> {
 }
 
 /// The console is a static export served from this origin. Next.js inlines its bootstrap
-/// scripts and React sets inline styles, so those need 'unsafe-inline'; everything else is
-/// limited to this origin and the console can never be framed.
-const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; script-src 'self' 'unsafe-inline'; \
-    style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; \
-    connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; \
-    frame-ancestors 'none'";
+/// scripts, so each of them is allowed by its SHA-256 hash instead of 'unsafe-inline'; React sets
+/// inline styles, so styles still need 'unsafe-inline'. Everything else is limited to this origin
+/// and the console can never be framed.
+fn content_security_policy() -> &'static str {
+    static POLICY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    POLICY.get_or_init(|| {
+        let hashes = ui::inline_script_sources();
+        let hashes = if hashes.is_empty() {
+            String::new()
+        } else {
+            format!(" {}", hashes.join(" "))
+        };
+        format!(
+            "default-src 'self'; script-src 'self'{hashes}; \
+            style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; \
+            connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; \
+            frame-ancestors 'none'"
+        )
+    })
+}
 
 fn add_security_headers(headers: &mut axum::http::HeaderMap, hsts: bool) {
+    if !headers.contains_key("content-security-policy")
+        && let Ok(policy) = HeaderValue::from_str(content_security_policy())
+    {
+        headers.insert("content-security-policy", policy);
+    }
     let defaults = [
-        ("content-security-policy", CONTENT_SECURITY_POLICY),
         ("x-frame-options", "DENY"),
         ("x-content-type-options", "nosniff"),
         ("referrer-policy", "no-referrer"),
@@ -307,6 +328,7 @@ async fn run_services(
     let collector = async move {
         let owner = uuid::Uuid::now_v7();
         let mut self_watch = self_watch::SelfWatch::default();
+        let mut backoff = CollectorBackoff::default();
         loop {
             if upgrade_read_only() {
                 if runtime_control::writes_drained() {
@@ -314,12 +336,24 @@ async fn run_services(
                 }
             } else {
                 let _ = tokio::fs::remove_file(runtime_control::marker("writers-drained")).await;
-                tally_collector::run_due_connector_jobs(&collector_state, owner, 300)
-                    .await
-                    .context("run connector jobs")?;
-                self_watch.tick(&collector_state, &auth_state.pool).await;
+                // A database outage must not take the process down (the API answers 503 and
+                // recovers by itself, as it does for ClickHouse): log it and retry with backoff.
+                match tally_collector::run_due_connector_jobs(&collector_state, owner, 300).await {
+                    Ok(_) => {
+                        backoff.succeeded();
+                        self_watch.tick(&collector_state, &auth_state.pool).await;
+                    }
+                    Err(error) => {
+                        backoff.failed();
+                        tracing::warn!(
+                            ?error,
+                            consecutive_failures = backoff.failures(),
+                            "connector jobs failed; retrying with backoff"
+                        );
+                    }
+                }
             }
-            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            tokio::time::sleep(backoff.delay()).await;
         }
         #[allow(unreachable_code)]
         Ok::<(), anyhow::Error>(())
@@ -331,6 +365,116 @@ async fn run_services(
     }
 
     Ok(())
+}
+
+/// A database written by a newer Tally has migrations this binary does not know. Say so, instead
+/// of leaving the bare sqlx error ("migration N was previously applied but is missing").
+fn with_upgrade_hint(error: anyhow::Error) -> anyhow::Error {
+    let newer = error.chain().any(|cause| {
+        matches!(
+            cause.downcast_ref::<sqlx::migrate::MigrateError>(),
+            Some(sqlx::migrate::MigrateError::VersionMissing(_))
+        )
+    });
+    if newer {
+        error.context(
+            "this database was last used by a newer version of Tally; install that version or a newer one \
+             (Tally never downgrades data); nothing was changed",
+        )
+    } else {
+        error
+    }
+}
+
+#[cfg(test)]
+mod migration_hint_tests {
+    use super::with_upgrade_hint;
+
+    #[test]
+    fn a_database_from_a_newer_tally_gets_an_upgrade_hint() {
+        let newer = anyhow::Error::new(sqlx::migrate::MigrateError::VersionMissing(25));
+        let message = format!("{:#}", with_upgrade_hint(newer));
+        assert!(message.contains("newer version of Tally"), "{message}");
+        assert!(message.contains("25"), "{message}");
+        let other = anyhow::anyhow!("connection refused");
+        assert_eq!(
+            format!("{:#}", with_upgrade_hint(other)),
+            "connection refused"
+        );
+    }
+}
+
+/// Startup error when the loopback upgrade listener cannot bind: name the port and the setting.
+fn upgrade_listener_error(bind: std::net::SocketAddr) -> String {
+    format!(
+        "bind the upgrade service listener on {bind}: the port is in use or unavailable. \
+         Tally listens there on loopback for console upgrades; set TALLY_UPGRADE_BIND to \
+         another free loopback address, for example 127.0.0.1:{}",
+        bind.port().wrapping_add(1).max(1024)
+    )
+}
+
+#[cfg(test)]
+mod upgrade_listener_tests {
+    #[test]
+    fn the_error_names_the_port_and_the_setting() {
+        let message = super::upgrade_listener_error("127.0.0.1:8789".parse().unwrap());
+        assert!(message.contains("127.0.0.1:8789"), "{message}");
+        assert!(message.contains("TALLY_UPGRADE_BIND"), "{message}");
+        assert!(message.contains("127.0.0.1:8790"), "{message}");
+    }
+}
+
+/// How long the connector worker waits between rounds: 5 s normally, doubling after each
+/// consecutive failure up to one minute, back to 5 s after a success.
+#[derive(Default)]
+struct CollectorBackoff {
+    failures: u32,
+}
+
+impl CollectorBackoff {
+    const BASE: std::time::Duration = std::time::Duration::from_secs(5);
+    const MAX: std::time::Duration = std::time::Duration::from_mins(1);
+
+    fn failed(&mut self) {
+        self.failures = self.failures.saturating_add(1);
+    }
+
+    fn succeeded(&mut self) {
+        self.failures = 0;
+    }
+
+    fn failures(&self) -> u32 {
+        self.failures
+    }
+
+    fn delay(&self) -> std::time::Duration {
+        Self::BASE
+            .saturating_mul(1_u32 << self.failures.min(6))
+            .min(Self::MAX)
+    }
+}
+
+#[cfg(test)]
+mod backoff_tests {
+    use super::CollectorBackoff;
+    use std::time::Duration;
+
+    #[test]
+    fn waits_longer_after_each_failure_and_recovers_after_a_success() {
+        let mut backoff = CollectorBackoff::default();
+        assert_eq!(backoff.delay(), Duration::from_secs(5));
+        let delays = (0..8)
+            .map(|_| {
+                backoff.failed();
+                backoff.delay().as_secs()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(delays, [10, 20, 40, 60, 60, 60, 60, 60]);
+        backoff.succeeded();
+        assert_eq!(backoff.delay(), Duration::from_secs(5));
+        assert_eq!(backoff.failures(), 0);
+    }
 }
 
 // Compose supplies the password separately so reserved URL characters remain valid credentials.

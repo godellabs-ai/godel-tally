@@ -1,6 +1,13 @@
 [advisories]
 version = 2
 yanked = "deny"
+# Every exception states why it does not apply and when to look at it again. Review all of them
+# by 2027-02-16 and remove each as soon as its dependency can move.
+ignore = [
+  { id = "RUSTSEC-2026-0387", reason = "crypto-bigint 0.5.5 reaches us only through aws-sigv4's SigV4a (ECDSA P-256) code. Tally's AWS connectors sign with ordinary SigV4 (HMAC) and never reference SigV4a. The fix needs p256 0.14 / crypto-bigint 0.7.6 from the AWS SDK; no 0.5.x patch exists. Revisit when aws-sigv4 moves." },
+  { id = "RUSTSEC-2026-0441", reason = "pin-utils is archived, not vulnerable; it is a macro-only dependency of aws-smithy-http. Revisit when the AWS SDK drops it." },
+  { id = "RUSTSEC-2026-0459", reason = "SQLite before 3.54.0 can leak page-cache memory when a database is opened next to a -wal file with a different page size. Tally's only SQLite use (tally-host-sensor reading browser history) copies the file into memory and deserialises it, so no sibling -wal file is ever opened. rusqlite 0.41 (patched libsqlite3-sys) cannot be adopted yet because sqlx 0.9 pins libsqlite3-sys below 0.38 (one native 'links' per build). Revisit when sqlx allows libsqlite3-sys 0.39." },
+]
 
 [licenses]
 version = 2
@@ -9,6 +16,7 @@ allow = [
   "0BSD",
   "Apache-2.0",
   "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
   "BSD-3-Clause",
   "CDLA-Permissive-2.0",
   "ISC",

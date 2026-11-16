@@ -1,1 +1,0 @@
-`okta-test-only.pem` is a deliberately public RSA key generated solely for local HTTP authentication fixtures. It is not registered with Okta or any other service. Never use it as an operational credential. Tests verify RS256 signatures and client assertion claims without invoking a crypto executable or contacting Okta.

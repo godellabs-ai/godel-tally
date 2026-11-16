@@ -131,8 +131,12 @@ mod tests {
         let url = std::env::var("TALLY_DISPOSABLE_POSTGRES_URL").unwrap();
         let store = Arc::new(PostgresStore::connect(&url).await.unwrap());
         store.migrate().await.unwrap();
+        // Migrating again changes nothing; the head moves with every new migration, so it is not
+        // pinned to a number here.
+        let head = store.migration_head().await.unwrap();
         store.migrate().await.unwrap();
-        assert_eq!(store.migration_head().await.unwrap(), 12);
+        assert_eq!(store.migration_head().await.unwrap(), head);
+        assert!(head >= 12, "{head}");
         let state = state_from_store(store.clone(), SecretCipher::from_bytes([7; 32]))
             .await
             .unwrap();

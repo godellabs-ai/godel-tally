@@ -130,8 +130,10 @@ exit 99
         assert "CA:FALSE" in extensions and "TLS Web Server Authentication" in extensions
         assert key.stat().st_mode & 0o777 == 0o600
         assert cert.stat().st_mode & 0o777 == 0o644
-        run("openssl", "x509", "-in", str(cert), "-noout", "-checkend", str(3649 * 86400))
-        print("PASS: self-signed server leaf, loopback SANs, permissions and stable reuse")
+        # macOS' platform verifier (used by the CLI) rejects server certificates valid for more than 398 days.
+        run("openssl", "x509", "-in", str(cert), "-noout", "-checkend", str(396 * 86400))
+        run("openssl", "x509", "-in", str(cert), "-noout", "-checkend", str(398 * 86400), success=False)
+        print("PASS: self-signed server leaf, loopback SANs, permissions, 397-day validity and stable reuse")
 
         key.write_text("invalid private key")
         ensure()
@@ -238,6 +240,39 @@ subjectAltName = DNS:localhost,IP:127.0.0.1,IP:::1
         assert cert.read_bytes() == issued.read_bytes(), "existing valid CA-signed certificate rotated"
         assert cert.stat().st_ino == inode
         print("PASS: valid CA-signed certificate reused independently of certificate tools")
+
+        # An operator's own CA decides the validity of its certificates; Tally's own old 10-year
+        # self-signed default is replaced because macOS and the Tally CLI reject it.
+        san = "subjectAltName=DNS:localhost,IP:127.0.0.1,IP:::1"
+        long_ext = root / "long.ext"
+        long_ext.write_text(san + "\nbasicConstraints=critical,CA:FALSE\nextendedKeyUsage=serverAuth\n")
+        long_issued = root / "long-issued.crt"
+        run("openssl", "x509", "-req", "-in", str(csr), "-CA", str(ca), "-CAkey", str(ca_key),
+            "-CAcreateserial", "-days", "3650", "-extfile", str(long_ext), "-out", str(long_issued))
+        cert.write_bytes(long_issued.read_bytes())
+        ensure()
+        assert cert.read_bytes() == long_issued.read_bytes(), "long-lived certificate from the operator's CA rotated"
+        long_self_signed = root / "long-self-signed.crt"
+        run("openssl", "req", "-x509", "-new", "-key", str(key), "-sha256", "-days", "3650",
+            "-subj", "/CN=localhost", "-addext", san, "-out", str(long_self_signed))
+        cert.write_bytes(long_self_signed.read_bytes())
+        result = ensure()
+        assert cert.read_bytes() != long_self_signed.read_bytes(), "10-year self-signed certificate kept"
+        assert "more than 398 days" in result.stdout and "accept the new certificate once" in result.stdout, result.stdout
+        run("openssl", "x509", "-in", str(cert), "-noout", "-checkend", str(396 * 86400))
+        run("openssl", "x509", "-in", str(cert), "-noout", "-checkend", str(398 * 86400), success=False)
+        print("PASS: 10-year self-signed certificate replaced by a 397-day one; operator CA certificates kept")
+
+        # A certificate Tally issued is renewed ahead of expiry; an unmarked one is kept until it expires.
+        near_marked = root / "near-marked.crt"
+        run("openssl", "req", "-x509", "-new", "-key", str(key), "-sha256", "-days", "10",
+            "-subj", "/CN=localhost/O=Godel Tally local certificate", "-addext", san, "-out", str(near_marked))
+        cert.write_bytes(near_marked.read_bytes())
+        result = ensure()
+        assert cert.read_bytes() != near_marked.read_bytes(), "Tally certificate close to expiry kept"
+        assert "expires within 30 days" in result.stdout, result.stdout
+        run("openssl", "x509", "-in", str(cert), "-noout", "-checkend", str(396 * 86400))
+        print("PASS: generated certificate renewed 30 days before it expires")
 
         env["TALLY_URL"] = "https://shared.example.test"
         ensure()

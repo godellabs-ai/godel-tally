@@ -38,6 +38,12 @@ lock_dir="$TALLY_CONFIG_DIR/.install-lock"
 mkdir "$lock_dir" 2>/dev/null || fail "Another installation may be running. Wait for it to finish; after an interrupted installation, remove $lock_dir and retry."
 install_lock_dir="$lock_dir"
 load_env "$TALLY_ENV_FILE"
+# A new installation in a custom TALLY_HOME gets its own service names; an existing one keeps the
+# names it already registered (empty suffix when its tally.env predates TALLY_SERVICE_SUFFIX).
+if [ -z "${TALLY_SERVICE_SUFFIX+x}" ]; then
+    if [ -f "$TALLY_ENV_FILE" ]; then TALLY_SERVICE_SUFFIX=; else TALLY_SERVICE_SUFFIX="$(service_suffix_for_home "$TALLY_HOME")"; fi
+fi
+export TALLY_SERVICE_SUFFIX
 export TALLY_INSTALL_DIR="${TALLY_INSTALL_DIR:-$TALLY_HOME/app}"
 export TALLY_DATA_DIR="${TALLY_DATA_DIR:-$TALLY_HOME/data}"
 export TALLY_RUNTIME_DIR="${TALLY_RUNTIME_DIR:-$TALLY_HOME/runtime}"
@@ -84,14 +90,14 @@ for db in server postgres clickhouse; do
     [ "$selected" = native ] || continue
     if [ "$db" = server ]; then wrapper="$TALLY_INSTALL_DIR/tally.sh"; else wrapper="$TALLY_INSTALL_DIR/$db.sh"; fi
     if [ "$(uname -s)" = Darwin ]; then
-        unit="$HOME/Library/LaunchAgents/ai.godel.tally.$db.plist"
+        unit="$HOME/Library/LaunchAgents/ai.godel.tally.$(service_id "$db").plist"
         expected="<string>$(xml_escape "$wrapper")</string>"
     else
-        unit="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/tally-$db.service"
+        unit="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/tally-$(service_id "$db").service"
         wrapper="${wrapper//\\/\\\\}"; wrapper="${wrapper//\"/\\\"}"; wrapper="${wrapper//%/%%}"; wrapper="${wrapper//\$/\$\$}"
         expected="ExecStart=/bin/bash \"$wrapper\""
     fi
-    [ ! -e "$unit" ] || { [ ! -L "$unit" ] && grep -Fq "$expected" "$unit"; } || fail "Database service belongs to another installation: $unit"
+    [ ! -e "$unit" ] || { [ ! -L "$unit" ] && grep -Fq "$expected" "$unit"; } || fail "This service name belongs to another installation, so this one will not replace it: $unit. Install into a new TALLY_HOME (it gets its own service name) or uninstall the other installation first."
     [ ! -e "$unit" ] || [ "$db" = server ] || legacy_units+=("$db")
 done
 install_hint='Download the release again. If the application check still fails, share this error and your operating system with your administrator.'
@@ -153,6 +159,7 @@ if [ ! -f "$TALLY_ENV_FILE" ]; then
       TALLY_CLICKHOUSE_URL TALLY_CLICKHOUSE_DATABASE TALLY_URL TALLY_HTTP_BIND TALLY_UPGRADE_STATE_DIR \
       TALLY_UPGRADE_WEB_ORIGIN TALLY_UPGRADE_TALLY_ROOT TALLY_RUNTIME_MODE TALLY_BINARY TALLY_MAINTENANCE_DIR TALLY_TLS_DIR > "$TALLY_ENV_FILE"
 fi
+grep -q '^TALLY_SERVICE_SUFFIX=' "$TALLY_ENV_FILE" || write_env TALLY_SERVICE_SUFFIX >> "$TALLY_ENV_FILE"
 # Preserve every other setting and secret when changing the application port.
 if [ -n "$selected_port" ]; then
     updated="$(mktemp "$TALLY_CONFIG_DIR/.tally.env.XXXXXX")"
@@ -228,16 +235,16 @@ mv "$updated" "$TALLY_ENV_FILE"
 if [ "${#legacy_units[@]}" -gt 0 ]; then
     notice 'Switching this installation from separate database services to one supervised Tally service.'
     if [ "$(uname -s)" = Darwin ]; then
-        launchctl bootout "gui/$(id -u)/ai.godel.tally.server" >/dev/null 2>&1 || true
+        launchctl bootout "gui/$(id -u)/ai.godel.tally.$(service_id server)" >/dev/null 2>&1 || true
         wait_for_launchd_removal server || fail 'The running Tally service did not stop within two minutes.'
-    else systemctl --user stop tally-server.service; fi
+    else systemctl --user stop "tally-$(service_id server).service"; fi
     for db in "${legacy_units[@]}"; do
         if [ "$(uname -s)" = Darwin ]; then
-            if launchctl print "gui/$(id -u)/ai.godel.tally.$db" >/dev/null 2>&1; then launchctl bootout "gui/$(id -u)/ai.godel.tally.$db"; fi
-            rm -f "$HOME/Library/LaunchAgents/ai.godel.tally.$db.plist"
+            if launchctl print "gui/$(id -u)/ai.godel.tally.$(service_id "$db")" >/dev/null 2>&1; then launchctl bootout "gui/$(id -u)/ai.godel.tally.$(service_id "$db")"; fi
+            rm -f "$HOME/Library/LaunchAgents/ai.godel.tally.$(service_id "$db").plist"
         else
-            systemctl --user disable --now "tally-$db.service"
-            rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/tally-$db.service"
+            systemctl --user disable --now "tally-$(service_id "$db").service"
+            rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/tally-$(service_id "$db").service"
         fi
     done
 fi
@@ -255,6 +262,9 @@ if ! grep -q '^TALLY_TLS_CERT_FILE=' "$TALLY_ENV_FILE"; then write_env TALLY_TLS
     printf 'export PATH=%q\nexport TALLY_ENV_FILE=%q\n' "$PATH" "$TALLY_ENV_FILE"
     printf 'source %q\nload_env "$TALLY_ENV_FILE"\n' "$TALLY_INSTALL_DIR/scripts/runtime-common.sh"
     printf '[ ! -f "$TALLY_MAINTENANCE_DIR/retired" ] || exit 0\n'
+    # Renew the certificate Tally generated (they are valid for 397 days) every time the service starts.
+    printf 'if [ "${TALLY_TLS_CERT_FILE:-}" = "${TALLY_TLS_DIR:-}/tally.crt" ]; then\n'
+    printf '    env -u TALLY_TLS_CERT_FILE -u TALLY_TLS_KEY_FILE bash %q || echo "Tally could not check its HTTPS certificate; continuing with the current one." >&2\nfi\n' "$TALLY_INSTALL_DIR/scripts/ensure-tally-tls.sh"
     printf 'bash %q up\n' "$TALLY_INSTALL_DIR/scripts/data-services.sh"
     printf 'cd %q\n' "$TALLY_DATA_DIR"
     if [ "$pg_mode" = native ] || [ "$ch_mode" = native ]; then
@@ -274,9 +284,9 @@ if [ "$no_service" = 0 ]; then
         progress 'Starting Tally and checking that it can use your databases...'
         notice 'The first start prepares your data. This can take a few minutes.'
         if [ "$(uname -s)" = Darwin ]; then
-            launchctl bootout "gui/$(id -u)/ai.godel.tally.server" >/dev/null 2>&1 || true
+            launchctl bootout "gui/$(id -u)/ai.godel.tally.$(service_id server)" >/dev/null 2>&1 || true
             wait_for_launchd_removal server || fail 'The running Tally service did not stop within two minutes.'
-        else systemctl --user stop tally-server.service >/dev/null 2>&1 || true; fi
+        else systemctl --user stop "tally-$(service_id server).service" >/dev/null 2>&1 || true; fi
         installer_run 'Start Tally service' start_service server
         ready=0
         for attempt in $(seq 1 120); do

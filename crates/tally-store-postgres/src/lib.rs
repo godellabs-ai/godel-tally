@@ -159,7 +159,7 @@ const GOVERNANCE_FINDINGS_SQL: &str = r"
                      WHEN p.sanctioned IS NULL OR (f.model_id IS NOT NULL AND m.sanctioned IS NULL) THEN 1
                      ELSE 2 END,
                 f.last_used_at DESC, f.finding_id
-            LIMIT $1
+            LIMIT $1 OFFSET $2
             ";
 
 // Keep the migration bundle embedded so a native binary can upgrade an existing data service.
@@ -5503,6 +5503,33 @@ impl PostgresStore {
         &self,
         limit: u16,
     ) -> Result<Vec<AuditEventView>, PostgresStoreError> {
+        Ok(self
+            .list_audit_page(&AuditFilter {
+                limit,
+                ..AuditFilter::default()
+            })
+            .await?
+            .0)
+    }
+
+    /// Lists audit events newest first with optional filters and keyset paging.
+    ///
+    /// Returns the events and, when more match, the position to pass as
+    /// [`AuditFilter::after`] for the next page.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PostgresStoreError`] when audit rows cannot be read or decoded.
+    pub async fn list_audit_page(
+        &self,
+        filter: &AuditFilter,
+    ) -> Result<(Vec<AuditEventView>, Option<(DateTime<Utc>, Uuid)>), PostgresStoreError> {
+        let limit = i64::from(if filter.limit == 0 {
+            500
+        } else {
+            filter.limit.clamp(1, 500)
+        });
+        let (after_at, after_id) = filter.after.unzip();
         let values = sqlx::query_scalar::<_, serde_json::Value>(
             r"
             SELECT jsonb_build_object(
@@ -5515,18 +5542,35 @@ impl PostgresStore {
                 'detail', detail
             )
             FROM audit_log
+            WHERE ($2::text IS NULL OR actor = $2)
+              AND ($3::text IS NULL OR action = $3)
+              AND ($4::timestamptz IS NULL OR at >= $4)
+              AND ($5::timestamptz IS NULL OR at < $5)
+              AND ($6::timestamptz IS NULL OR (at, audit_id) < ($6, $7::uuid))
             ORDER BY at DESC, audit_id DESC
             LIMIT $1
             ",
         )
-        .bind(i64::from(limit.clamp(1, 500)))
+        .bind(limit + 1)
+        .bind(filter.actor.as_deref())
+        .bind(filter.action.as_deref())
+        .bind(filter.since)
+        .bind(filter.until)
+        .bind(after_at)
+        .bind(after_id)
         .fetch_all(&self.pool)
         .await?;
-        values
+        let mut events = values
             .into_iter()
             .map(serde_json::from_value)
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(Into::into)
+            .collect::<Result<Vec<AuditEventView>, _>>()?;
+        let page_size = usize::try_from(limit).unwrap_or(500);
+        let more = events.len() > page_size;
+        events.truncate(page_size);
+        let next = more
+            .then(|| events.last().map(|event| (event.at, event.audit_id)))
+            .flatten();
+        Ok((events, next))
     }
 
     /// Claims a content-addressed ingestion batch before immutable observations are appended.
@@ -6502,15 +6546,33 @@ impl PostgresStore {
         &self,
         limit: u16,
     ) -> Result<Vec<GovernanceFindingView>, PostgresStoreError> {
+        Ok(self.list_governance_findings_page(limit, 0).await?.0)
+    }
+
+    /// Lists findings in the same order as [`Self::list_governance_findings`], starting at
+    /// `offset`. The second value is the offset of the next page when more findings exist.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PostgresStoreError`] when the finding query fails.
+    pub async fn list_governance_findings_page(
+        &self,
+        limit: u16,
+        offset: u32,
+    ) -> Result<(Vec<GovernanceFindingView>, Option<u32>), PostgresStoreError> {
+        let limit = limit.clamp(1, 500);
         let values = sqlx::query_scalar::<_, serde_json::Value>(GOVERNANCE_FINDINGS_SQL)
-            .bind(i64::from(limit.clamp(1, 500)))
+            .bind(i64::from(limit) + 1)
+            .bind(i64::from(offset))
             .fetch_all(&self.pool)
             .await?;
-        values
+        let mut findings = values
             .into_iter()
             .map(serde_json::from_value)
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(Into::into)
+            .collect::<Result<Vec<GovernanceFindingView>, _>>()?;
+        let more = findings.len() > usize::from(limit);
+        findings.truncate(usize::from(limit));
+        Ok((findings, more.then(|| offset + u32::from(limit))))
     }
 
     /// Returns the compact operational summary for the overview screen.
@@ -8532,6 +8594,21 @@ pub struct AuthorizationTransitionView {
 pub struct AuthorizationTransitionResult {
     pub replayed: bool,
     pub transition: AuthorizationTransitionView,
+}
+
+/// Filters and the page position for [`PostgresStore::list_audit_page`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AuditFilter {
+    /// Page size, clamped to 1..=500 (0 means 500).
+    pub limit: u16,
+    pub actor: Option<String>,
+    pub action: Option<String>,
+    /// Inclusive lower bound on the event time.
+    pub since: Option<DateTime<Utc>>,
+    /// Exclusive upper bound on the event time.
+    pub until: Option<DateTime<Utc>>,
+    /// Continue after this (time, id) position, as returned for the previous page.
+    pub after: Option<(DateTime<Utc>, Uuid)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

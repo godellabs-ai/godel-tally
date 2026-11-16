@@ -206,7 +206,7 @@ async fn inventory_pages_search_and_details_are_backend_grouped_and_honest() {
 
     for bad in [
         "/api/v1/tally/ai-inventory?surface=nope",
-        "/api/v1/tally/ai-inventory?evidence=running",
+        "/api/v1/tally/ai-inventory?evidence=nope",
         "/api/v1/tally/ai-inventory?cursor=garbage",
         "/api/v1/tally/ai-inventory?review=maybe",
     ] {

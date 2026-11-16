@@ -226,3 +226,89 @@ mod tests {
         );
     }
 }
+
+/// `'sha256-...'` source expressions for every inline `<script>` in the exported console, so the
+/// Content-Security-Policy can allow exactly the scripts Next.js inlined and nothing injected.
+pub fn inline_script_sources() -> Vec<String> {
+    use base64::Engine as _;
+    use sha2::{Digest, Sha256};
+    let mut sources = std::collections::BTreeSet::new();
+    for (name, bytes) in ASSETS {
+        if !std::path::Path::new(name)
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("html"))
+        {
+            continue;
+        }
+        let Ok(html) = std::str::from_utf8(bytes) else {
+            continue;
+        };
+        for body in inline_scripts(html) {
+            sources.insert(format!(
+                "'sha256-{}'",
+                base64::engine::general_purpose::STANDARD.encode(Sha256::digest(body.as_bytes()))
+            ));
+        }
+    }
+    sources.into_iter().collect()
+}
+
+/// The text of every `<script>` element that has no `src` attribute.
+fn inline_scripts(html: &str) -> Vec<&str> {
+    let mut found = Vec::new();
+    let mut rest = html;
+    while let Some(start) = rest.find("<script") {
+        rest = &rest[start + "<script".len()..];
+        // Skip look-alikes such as `<scripts>`.
+        if !rest.starts_with(|c: char| c.is_ascii_whitespace() || c == '>') {
+            continue;
+        }
+        let Some(open_end) = rest.find('>') else {
+            break;
+        };
+        let attributes = &rest[..open_end];
+        let Some(close) = rest[open_end + 1..].find("</script>") else {
+            break;
+        };
+        if !attributes
+            .split_ascii_whitespace()
+            .any(|a| a.starts_with("src="))
+        {
+            found.push(&rest[open_end + 1..open_end + 1 + close]);
+        }
+        rest = &rest[open_end + 1 + close + "</script>".len()..];
+    }
+    found
+}
+
+#[cfg(test)]
+mod csp_tests {
+    use super::*;
+
+    #[test]
+    fn finds_only_inline_scripts() {
+        let html = r#"<script src="/a.js" async></script><script>one()</script>
+            <scripts>no</scripts><script id="x" type="application/json">{"a":1}</script>"#;
+        assert_eq!(inline_scripts(html), vec!["one()", r#"{"a":1}"#]);
+    }
+
+    #[cfg(feature = "embedded-ui")]
+    #[test]
+    fn every_inline_script_of_the_embedded_console_is_allowed_by_hash() {
+        let policy = crate::content_security_policy();
+        assert!(
+            !policy.contains("script-src 'self' 'unsafe-inline'"),
+            "{policy}"
+        );
+        let script_src = policy
+            .split(';')
+            .find(|directive| directive.trim_start().starts_with("script-src"))
+            .unwrap();
+        assert!(!script_src.contains("unsafe-inline"), "{script_src}");
+        let sources = inline_script_sources();
+        assert!(!sources.is_empty(), "the export has inline scripts");
+        for source in sources {
+            assert!(script_src.contains(&source), "{source} missing");
+        }
+    }
+}

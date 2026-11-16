@@ -55,7 +55,7 @@ export function LocalHostScan({ empty = false, isAdmin, onScanned }: { empty?: b
       <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary"><ScanSearch className="size-4.5" /></span>
       <div className="min-w-0 flex-1 basis-72">
         <h2 className="text-sm font-semibold">{empty ? "See the AI on your own computer in seconds" : "Find AI on a computer"}</h2>
-        <p className="text-xs leading-relaxed text-muted-foreground">Finds AI used in the browser (90 days), apps and extensions, running agents, local models and MCP servers. No connector or credentials needed. <a className="text-primary underline-offset-2 hover:underline" href={PRIVACY_URL} target="_blank" rel="noreferrer">What is read and sent</a></p>
+        <p className="text-xs leading-relaxed text-muted-foreground">Finds AI used in the browser (90 days), apps and extensions, running agents, local models and MCP servers. No connector or credentials needed. <a className="text-primary underline underline-offset-2" href={PRIVACY_URL} target="_blank" rel="noreferrer">What is read and sent</a></p>
       </div>
       <div className="flex shrink-0 items-center gap-2">
         {selfScan ? <Button size="sm" onClick={() => void scan()} disabled={pending}>{pending ? <LoaderCircle className="size-3.5 animate-spin" /> : <Laptop className="size-3.5" />}{pending ? "Scanning this computer…" : "Scan this computer"}</Button> : null}

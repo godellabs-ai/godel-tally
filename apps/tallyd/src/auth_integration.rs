@@ -606,17 +606,42 @@ async fn auth_integration() {
     }
     // Five failures pause this client for this email only; the account itself is not locked,
     // so a stranger guessing wrong cannot keep the real user out.
-    assert_eq!(
-        api.call(
+    let paused = api
+        .call(
             "POST",
             "/api/v1/auth/login",
             "",
-            json!({"email":"member@example.test","password":"initial-password-123"})
+            json!({"email":"member@example.test","password":"initial-password-123"}),
         )
-        .await
-        .status(),
-        429
-    );
+        .await;
+    assert_eq!(paused.status(), 429);
+    // BUG-038: clients and the console need to know when to retry (RFC 9110).
+    let retry_after = paused.headers()["retry-after"]
+        .to_str()
+        .unwrap()
+        .parse::<u64>()
+        .unwrap();
+    assert!((1..=15 * 60).contains(&retry_after), "{retry_after}");
+    // BUG-063: failures and the pause are audited once each (rate limited), with an address and
+    // an email hash but never the email or a password.
+    for action in ["auth.sign_in_failed", "auth.sign_in_throttled"] {
+        let rows: Vec<serde_json::Value> =
+            sqlx::query_scalar("SELECT detail FROM audit_log WHERE action = $1")
+                .bind(action)
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(rows.len(), 1, "{action}: {rows:?}");
+        let text = rows[0].to_string();
+        assert!(
+            rows[0]["client"].is_string() && rows[0]["email_hash"].is_string(),
+            "{text}"
+        );
+        assert!(
+            !text.contains("member@example.test") && !text.contains("incorrect"),
+            "{text}"
+        );
+    }
     let locked: Option<chrono::DateTime<chrono::Utc>> = sqlx::query_scalar(
         "SELECT locked_until FROM tally_auth_users WHERE email = 'member@example.test'",
     )

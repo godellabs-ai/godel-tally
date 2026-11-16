@@ -114,7 +114,7 @@ export function Sidebar() {
       </div>
 
       <nav className="flex flex-1 flex-col gap-0.5 overflow-y-auto px-2.5 py-1.5" aria-label="Primary navigation">
-        {primaryItems.map(([label, href, Icon]) => (
+        {primaryItems.filter(([, href]) => admin || href !== "/upgrade").map(([label, href, Icon]) => (
           <NavItem
             key={href}
             label={label}

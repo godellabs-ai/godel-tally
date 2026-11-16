@@ -14,7 +14,7 @@ regexes = [
 ]
 
 [[allowlists]]
-description = "Exact, deliberately public RSA key used only by the local Okta HTTP test fixture"
+description = "Exact, deliberately public RSA key that older commits carry for the Okta HTTP test fixture (tests now generate their own key); drop this entry once history is rewritten"
 regexTarget = "secret"
 regexes = [
   '''(?s)^\-\-\-\-\-BEGIN\ PRIVATE\ KEY\-\-\-\-\-

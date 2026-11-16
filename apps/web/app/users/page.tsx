@@ -149,6 +149,10 @@ export default function UsersPage() {
   }
 
   const field = "mt-1 w-full rounded-md border border-border bg-background p-2 text-sm";
+  // Members get the same forbidden state as /settings and /audit, not the invite form and a Retry that cannot succeed.
+  if (error === "Administrator access is required.") {
+    return <p role="alert" className="rounded-xl border border-border bg-card p-5 text-sm text-muted-foreground">Administrator access is required to manage console users.</p>;
+  }
   return <div className="space-y-8">
     <div><h2 className="text-xl font-bold">Console users</h2><p className="text-sm text-muted-foreground">The first user is an administrator. Other people join through an invitation, as a member or an administrator. Tally always keeps at least one enabled administrator.</p></div>
     {error && <div role="alert" className="flex items-center justify-between gap-3 rounded-md bg-destructive/10 p-3 text-sm text-destructive"><span>{error}</span><button type="button" disabled={loading} onClick={() => setLoadAttempt(attempt => attempt + 1)} className="shrink-0 rounded-md border px-3 py-1 disabled:opacity-50">Retry</button></div>}

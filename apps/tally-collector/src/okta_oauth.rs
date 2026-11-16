@@ -396,7 +396,37 @@ pub(crate) mod tests {
     };
     use ring::signature::KeyPair;
     use tally_core::OAuthEvidence;
-    const KEY: &str = include_str!("../tests/fixtures/okta-test-only.pem");
+
+    /// A throw-away RSA key, generated once per test run. No private key is committed.
+    fn test_key() -> &'static str {
+        static KEY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        KEY.get_or_init(|| {
+            rcgen::KeyPair::generate_for(&rcgen::PKCS_RSA_SHA256)
+                .expect("generate RSA test key")
+                .serialize_pem()
+        })
+    }
+
+    #[test]
+    fn generated_test_key_is_a_usable_rsa_signing_key() {
+        let pem = pem::parse(test_key()).unwrap();
+        assert_eq!(pem.tag(), "PRIVATE KEY");
+        let key = ring::signature::RsaKeyPair::from_pkcs8(pem.contents()).unwrap();
+        let mut signature = vec![0; key.public().modulus_len()];
+        key.sign(
+            &ring::signature::RSA_PKCS1_SHA256,
+            &ring::rand::SystemRandom::new(),
+            b"header.claims",
+            &mut signature,
+        )
+        .unwrap();
+        ring::signature::UnparsedPublicKey::new(
+            &ring::signature::RSA_PKCS1_2048_8192_SHA256,
+            key.public_key().as_ref(),
+        )
+        .verify(b"header.claims", &signature)
+        .unwrap();
+    }
 
     #[allow(clippy::too_many_lines)] // One local server exercises the source HTTP contract.
     pub(crate) async fn fixture(mode: &'static str) -> (String, tokio::task::JoinHandle<()>) {
@@ -440,9 +470,10 @@ pub(crate) mod tests {
                     300
                 );
                 assert!(uuid::Uuid::parse_str(claims["jti"].as_str().unwrap()).is_ok());
-                let key =
-                    ring::signature::RsaKeyPair::from_pkcs8(pem::parse(KEY).unwrap().contents())
-                        .unwrap();
+                let key = ring::signature::RsaKeyPair::from_pkcs8(
+                    pem::parse(test_key()).unwrap().contents(),
+                )
+                .unwrap();
                 ring::signature::UnparsedPublicKey::new(
                     &ring::signature::RSA_PKCS1_2048_8192_SHA256,
                     key.public_key().as_ref(),
@@ -607,7 +638,7 @@ pub(crate) mod tests {
             &origin,
             "fixture-client",
             "fixture-key",
-            KEY,
+            test_key(),
             Utc::now(),
         )
         .await

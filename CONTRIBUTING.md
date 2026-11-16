@@ -26,6 +26,45 @@ make check
 Use a topic branch and keep a pull request focused on one coherent change. Do not commit `.env`,
 credentials, source exports, customer data, build output, or editor state.
 
+## Checks to run
+
+| Command | When |
+| --- | --- |
+| `make check` | Always: formatting, lint, tests, schema and registry checks, web lint/tests/typecheck |
+| `make compose-check` | Compose or container changes |
+| `make secret-scan` | Before every pull request |
+| `make audit` | Dependency, release or security-sensitive changes |
+| `bash scripts/test-deployment.sh` | Installer, upgrade or deployment script changes |
+
+To exercise the identity lifecycle against PostgreSQL, create a **fresh disposable database**
+(never a database that holds real data) and run:
+
+```bash
+TALLY_DISPOSABLE_POSTGRES_URL=postgres://USER:PASSWORD@HOST:PORT/FRESH_TEST_DB \
+  cargo test --workspace --all-features --test identity_inventory -- --ignored --nocapture
+```
+
+This covers source association and revision conflicts, idempotent usage, inventory without MDM,
+directory aliases, shared owner roles across repeated complete snapshots, process ID reuse, source
+retirement, installation isolation, replay and restart, correction and undo, and deletion. The MDM
+HTTP fixtures verify method, pagination and projection; they are not live verification.
+
+For the Docker executor lifecycle test, build the runtime stage and run:
+
+```bash
+docker build --target runtime -f deploy/compose/Dockerfile.tallyd -t tally-upgrade-runtime-test .
+python3 scripts/test-upgrade-container-executor.py
+```
+
+## Validating a connector against a real tenant
+
+Before relying on a connector, connect it with a read-only account and check initial sync,
+continuation, credential rotation, empty and partial syncs, identity role and tenant boundaries,
+the actual model versus its alias, field coverage, and paused or deleted sources. Verify the finding
+drawer against individual raw vendor record IDs. Exercise NAT, DHCP, IPv6, shared-device and
+out-of-order evidence with sanitized fixtures, and keep process, model and actor fields unknown when
+the source cannot establish them.
+
 ## Engineering contracts
 
 Contributions must preserve these boundaries:
