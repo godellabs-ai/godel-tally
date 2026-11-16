@@ -25,6 +25,8 @@
 - Refuse invitation and sign-in email addresses that contain markup or characters outside the usual address set (for example `<script>@example.test`), and set the password-reset link expiry with the database clock that also checks it.
 - Print only a page's content: the sidebar, header, navigation and buttons are hidden and the page is no longer clipped to the window when printing.
 - Document the `/api/v1/tally/metrics` endpoint and its current limits in the README.
+- An import whose connector is deleted while it commits now answers 409 `import_target_deleted` (retryable) instead of 503 `dependency_unavailable`.
+- Imports clamp observation times more than 10 minutes in the future to the import time, so a log line dated years ahead can no longer pin "last used" or outlive retention, and reject observation times before 2000 with `import_time_out_of_range`.
 
 ## [0.1.6] - 2026-10-27
 

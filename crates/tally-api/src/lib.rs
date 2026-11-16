@@ -5490,7 +5490,7 @@ async fn commit_admitted_import(
         .postgres
         .get_or_create_installation_identity()
         .await
-        .map_err(ApiError::dependency)?;
+        .map_err(ApiError::import_store)?;
     let (descriptor, outcome) = normalize_import(&body.preview, &identity)?;
     if outcome.batch.receipt.canonical_digest != body.confirm_canonical_digest {
         return Err(ApiError::new(
@@ -5506,7 +5506,7 @@ async fn commit_admitted_import(
         .postgres
         .connector_cursor(receipt.connector_instance_id)
         .await
-        .map_err(ApiError::dependency)?
+        .map_err(ApiError::import_store)?
         .unwrap_or_default();
     state
         .postgres
@@ -5517,15 +5517,15 @@ async fn commit_admitted_import(
             body.preview.friendly_name.as_deref(),
         )
         .await
-        .map_err(ApiError::dependency)?;
+        .map_err(ApiError::import_store)?;
     let admission = state
         .postgres
         .begin_ingestion(receipt)
         .await
-        .map_err(ApiError::dependency)?;
+        .map_err(ApiError::import_store)?;
     let run_id = uuid::Uuid::now_v7();
     let redaction_digest = hex::encode(Sha256::digest(
-        serde_json::to_vec(&outcome.redaction).map_err(ApiError::dependency)?,
+        serde_json::to_vec(&outcome.redaction).map_err(ApiError::import_store)?,
     ));
     let (status, accepted, deduplicated, findings_updated) = match admission.disposition {
         BatchDisposition::Accepted | BatchDisposition::Retry => {
@@ -5541,7 +5541,7 @@ async fn commit_admitted_import(
                     .postgres
                     .fail_ingestion(admission.batch_id, "observations_append_failed")
                     .await
-                    .map_err(ApiError::dependency)?;
+                    .map_err(ApiError::import_store)?;
                 let failed = import_run_record(
                     run_id,
                     started_at,
@@ -5558,7 +5558,7 @@ async fn commit_admitted_import(
                     .postgres
                     .record_connector_run(&failed)
                     .await
-                    .map_err(ApiError::dependency)?;
+                    .map_err(ApiError::import_store)?;
                 return Err(ApiError::dependency_message("observations_append_failed"));
             }
             let resolved = match state
@@ -5578,7 +5578,7 @@ async fn commit_admitted_import(
                         .postgres
                         .fail_ingestion(admission.batch_id, "finding_persist_failed")
                         .await
-                        .map_err(ApiError::dependency)?;
+                        .map_err(ApiError::import_store)?;
                     let failed = import_run_record(
                         run_id,
                         started_at,
@@ -5595,7 +5595,7 @@ async fn commit_admitted_import(
                         .postgres
                         .record_connector_run(&failed)
                         .await
-                        .map_err(ApiError::dependency)?;
+                        .map_err(ApiError::import_store)?;
                     return Err(ApiError::dependency_message("finding_persist_failed"));
                 }
             };
@@ -5653,7 +5653,7 @@ async fn commit_admitted_import(
         .postgres
         .record_connector_run(&run)
         .await
-        .map_err(ApiError::dependency)?;
+        .map_err(ApiError::import_store)?;
     Ok(Json(ImportCommitResponse {
         saas_checkpoint: tally_connectors::saas_inventory::import_checkpoint(
             &outcome.batch.observations,
@@ -5671,6 +5671,36 @@ async fn commit_admitted_import(
 }
 
 #[allow(clippy::too_many_lines)]
+/// How far past the receive time an observation may claim to be (clock skew between a source and
+/// this server).
+const FUTURE_SKEW_MINUTES: i64 = 10;
+
+/// Imports come from outside: a log line dated years ahead would pin "last used" there for good and
+/// outlive retention, and one from 1970 would be treated as ancient history. Times in the future are
+/// clamped to now; times before 2000 reject the import.
+fn clamp_observation_times(
+    observations: &mut [tally_core::Observation],
+    now: DateTime<Utc>,
+) -> Result<(), ApiError> {
+    let earliest = DateTime::parse_from_rfc3339("2000-01-01T00:00:00Z")
+        .map(|time| time.with_timezone(&Utc))
+        .expect("constant timestamp");
+    let latest = now + chrono::Duration::minutes(FUTURE_SKEW_MINUTES);
+    for observation in observations {
+        if observation.observed_at < earliest {
+            return Err(ApiError::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "import_time_out_of_range",
+            ));
+        }
+        if observation.observed_at > latest {
+            observation.observed_at = now;
+        }
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_lines)] // One branch per adapter family, then the shared time clamp.
 fn normalize_import(
     request: &ImportPreviewRequest,
     identity: &tally_store_postgres::InstallationIdentity,
@@ -5727,7 +5757,7 @@ fn normalize_import(
     let checkpoint = Cursor(request.checkpoint.clone());
     let pseudonymization_key = PseudonymizationKey::new(identity.pseudonymization_key())
         .map_err(|_| ApiError::dependency_message("installation_key_invalid"))?;
-    let outcome = if request.adapter.is_managed_cloud() {
+    let mut outcome = if request.adapter.is_managed_cloud() {
         if request.casb_account_id.is_some() {
             return Err(ApiError::new(
                 StatusCode::UNPROCESSABLE_ENTITY,
@@ -5809,6 +5839,7 @@ fn normalize_import(
             .adapter
             .normalize_vendor(request.data.as_bytes(), &config)?
     };
+    clamp_observation_times(&mut outcome.batch.observations, Utc::now())?;
     Ok((descriptor, outcome))
 }
 
@@ -10386,6 +10417,26 @@ impl ApiError {
         Self::dependency_message("dependency_unavailable")
     }
 
+    /// Like [`Self::dependency`] for an import, except that a foreign-key violation (the
+    /// connector or its runs were deleted while the import was committing) is a retryable 409
+    /// instead of an apparent outage.
+    fn import_store<E: std::error::Error + 'static>(error: E) -> Self {
+        let deleted = (&error as &(dyn std::error::Error + 'static))
+            .downcast_ref::<PostgresStoreError>()
+            .is_some_and(|error| {
+                matches!(
+                    error,
+                    PostgresStoreError::Sql(sqlx::Error::Database(database))
+                        if database.code().as_deref() == Some("23503")
+                )
+            });
+        if deleted {
+            tracing::warn!(%error, "import target was deleted while the import was committing");
+            return Self::new(StatusCode::CONFLICT, "import_target_deleted");
+        }
+        Self::dependency(error)
+    }
+
     const fn dependency_message(code: &'static str) -> Self {
         Self::new(StatusCode::SERVICE_UNAVAILABLE, code)
     }
@@ -10658,6 +10709,77 @@ mod tests {
     };
 
     use super::*;
+
+    #[test]
+    fn import_times_are_clamped_to_now_and_pre_2000_is_refused() {
+        let now = Utc::now();
+        let mut record = tests::usage_observation(tally_core::ObservationKind::HttpMetadata);
+        record.observed_at = now + chrono::Duration::days(365 * 73);
+        let mut skewed = record.clone();
+        skewed.observed_at = now + chrono::Duration::minutes(5);
+        let mut recent = record.clone();
+        recent.observed_at = now - chrono::Duration::days(3);
+        let mut batch = vec![record, skewed.clone(), recent.clone()];
+        clamp_observation_times(&mut batch, now).unwrap();
+        assert_eq!(batch[0].observed_at, now, "far future is clamped");
+        assert_eq!(
+            batch[1].observed_at, skewed.observed_at,
+            "small skew is kept"
+        );
+        assert_eq!(batch[2].observed_at, recent.observed_at);
+        let mut ancient = recent;
+        ancient.observed_at = DateTime::from_timestamp(0, 0).unwrap();
+        let error = clamp_observation_times(&mut [ancient], now).unwrap_err();
+        assert_eq!(error.code, "import_time_out_of_range");
+    }
+
+    #[derive(Debug)]
+    struct FakeDatabaseError(&'static str);
+    impl std::fmt::Display for FakeDatabaseError {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(f, "database error {}", self.0)
+        }
+    }
+    impl std::error::Error for FakeDatabaseError {}
+    impl sqlx::error::DatabaseError for FakeDatabaseError {
+        #[allow(clippy::unnecessary_literal_bound)] // The trait fixes the signature.
+        fn message(&self) -> &str {
+            "fake"
+        }
+        fn code(&self) -> Option<std::borrow::Cow<'_, str>> {
+            Some(self.0.into())
+        }
+        fn as_error(&self) -> &(dyn std::error::Error + Send + Sync + 'static) {
+            self
+        }
+        fn as_error_mut(&mut self) -> &mut (dyn std::error::Error + Send + Sync + 'static) {
+            self
+        }
+        fn into_error(self: Box<Self>) -> Box<dyn std::error::Error + Send + Sync + 'static> {
+            self
+        }
+        fn kind(&self) -> sqlx::error::ErrorKind {
+            sqlx::error::ErrorKind::Other
+        }
+    }
+
+    #[test]
+    fn an_import_that_loses_its_connector_is_a_conflict_not_an_outage() {
+        let deleted =
+            PostgresStoreError::Sql(sqlx::Error::Database(Box::new(FakeDatabaseError("23503"))));
+        let error = ApiError::import_store(deleted);
+        assert_eq!(
+            (error.status, error.code),
+            (StatusCode::CONFLICT, "import_target_deleted")
+        );
+        let other =
+            PostgresStoreError::Sql(sqlx::Error::Database(Box::new(FakeDatabaseError("40001"))));
+        let error = ApiError::import_store(other);
+        assert_eq!(
+            (error.status, error.code),
+            (StatusCode::SERVICE_UNAVAILABLE, "dependency_unavailable")
+        );
+    }
 
     #[test]
     fn audit_cursor_round_trips_and_rejects_garbage() {
