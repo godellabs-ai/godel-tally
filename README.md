@@ -81,7 +81,7 @@ manual startup. See the [installation guide](https://godel-labs.ai/docs/tally/in
 Fresh installations live under `~/.godel-tally`: `app/` holds Tally, `runtime/` holds
 versioned database binaries, `config/` holds settings and credentials, and `data/`
 holds persistent database data, logs, and certificates. Set `TALLY_HOME` before installing
-to choose another root. Legacy installations keep their saved paths and settings.
+to choose another root; an installation in another root gets its own service name (`ai.godel.tally.server-h<hash>` on macOS, `tally-server-h<hash>.service` on Linux, saved as `TALLY_SERVICE_SUFFIX` in `tally.env`) so it never replaces the one in `~/.godel-tally`. Legacy installations keep their saved paths, settings and service names.
 OS service registration files and Linux journal entries use the operating system's standard locations.
 
 ```text
