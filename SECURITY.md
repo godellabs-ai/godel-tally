@@ -23,8 +23,15 @@ reporter. Please allow a reasonable remediation window before public disclosure.
 
 ## Supported versions
 
-Tally is pre-1.0 and has no tagged releases yet. Security fixes are made on `main`. A supported
-version policy will be published with the first tagged release.
+Tally is pre-1.0 (Alpha). Security fixes are made on `main` and released in the next version.
+
+| Version | Supported |
+| --- | --- |
+| Latest release (currently 0.1.6) | Yes: receives security fixes |
+| Older 0.1.x releases | No: upgrade to the latest release |
+| `main` | Yes: fixes land here first; not a stable release |
+
+A fuller support policy (how long each minor version is maintained) will be published with 1.0.
 
 ## Deployment boundary
 

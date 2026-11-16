@@ -19,6 +19,7 @@
 - Document the loopback upgrade listener (`TALLY_UPGRADE_BIND`, default `127.0.0.1:8789`) with the other local ports, and make the startup error name the port and the setting when it cannot bind.
 - Say which address to use when the console is opened at an address other than `TALLY_URL` ("Invalid request origin. Open Tally at https://localhost:2357 (this page is at ...)") instead of a bare "Invalid request origin".
 - Say that saved email settings cannot be decrypted when `TALLY_SECRET_KEY` has changed, and that a database written by a newer Tally needs that newer version, instead of generic errors.
+- Replace the outdated "no tagged releases" statement in `SECURITY.md` with a supported-versions table.
 
 ## [0.1.6] - 2026-10-27
 
