@@ -9,7 +9,6 @@ from the code, the schema and the tests.
 - Upload contract: `crates/tally-core/src/local_host.rs`, published as
   [`specs/local-host-snapshot.schema.json`](../specs/local-host-snapshot.schema.json).
 - Server: `crates/tally-connectors/src/local_host.rs` and `crates/tally-api/src/local_host.rs`.
-- Plan and status: [local-host-discovery-plan.md](local-host-discovery-plan.md).
 
 ## How to run it
 

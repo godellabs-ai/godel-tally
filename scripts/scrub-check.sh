@@ -15,5 +15,12 @@ fail() {
 }
 fail 'tally-handoff|handoff-runtime|Team validation and development handoff' \
     'README must not contain the internal team handoff section' README.md
+# Patterns are assembled so that this script does not contain the values it looks for.
+preview_ip='62\.169\.20\.1''85'
+vm_name='vmi28''05702'
+fail "$preview_ip|$vm_name" 'a live preview server address or its VM name is in the tree'
+fail '[Rr]aman''an' 'a real person'"'"'s first name is used in a fixture'
+fail 'BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY' 'a private key file is tracked (generate test keys at test time)' \
+    ':(glob)**/*.pem' ':(glob)**/*.key'
 [ "$status" = 0 ] && echo "scrub-check: ok"
 exit "$status"

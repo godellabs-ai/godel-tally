@@ -811,7 +811,7 @@ mod tests {
                 "InitiatingProcessFileName":"microsoft edge helper", "InitiatingProcessParentFileName":"Microsoft Edge",
                 "InitiatingProcessId":42, "InitiatingProcessUniqueId":unique,
                 "InitiatingProcessCreationTime":"2026-10-24T12:43:00Z", "LocalIP":ip,
-                "InitiatingProcessAccountUpn":"", "InitiatingProcessAccountName":"ramanan",
+                "InitiatingProcessAccountUpn":"", "InitiatingProcessAccountName":"alex",
                 "InitiatingProcessCommandLine":"must-not-persist --secret canary"
             }}]});
             let result =
@@ -838,7 +838,7 @@ mod tests {
             );
             assert_eq!(
                 o.actor.identity.as_ref().unwrap().source_subject.as_deref(),
-                Some("macbook\\ramanan")
+                Some("macbook\\alex")
             );
             assert_eq!(
                 o.service.vendor_application_id.as_deref(),

@@ -48,4 +48,5 @@ tower.workspace = true
 workspace = true
 
 [dev-dependencies]
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
 sqlx.workspace = true
