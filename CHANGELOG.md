@@ -13,6 +13,7 @@
 - Stop mounting the Docker socket into the default Compose stack. Upgrading to Gödel Gate from the console is now opt-in through `docker-compose.gate-upgrade.yml`, and the application container runs with a read-only root file system, no extra privileges and a minimal capability set.
 - Send `Retry-After` on every sign-in 429 (the per-account pause had none), and record failed sign-ins and throttling in the audit log (`auth.sign_in_failed`, `auth.sign_in_throttled`, `auth.request_throttled`) with the client address and an email hash, never the email or a password, at most one entry per kind, address and email every five minutes.
 - Page the audit log and the findings list: `GET /api/v1/tally/audit` accepts `limit`, `cursor`, `actor`, `action`, `since` and `until` and returns `next_cursor`; `GET /api/v1/tally/findings` accepts `limit` and `cursor`. The Audit page has a Load older events button.
+- Replace `script-src 'unsafe-inline'` in the Content-Security-Policy with the SHA-256 hashes of the console's inline scripts, computed from the embedded export at startup.
 
 ## [0.1.6] - 2026-10-27
 

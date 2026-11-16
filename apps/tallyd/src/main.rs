@@ -264,16 +264,34 @@ fn public_origin_at(app: Router, public_url: &str) -> Result<Router> {
 }
 
 /// The console is a static export served from this origin. Next.js inlines its bootstrap
-/// scripts and React sets inline styles, so those need 'unsafe-inline'; everything else is
-/// limited to this origin and the console can never be framed.
-const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; script-src 'self' 'unsafe-inline'; \
-    style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; \
-    connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; \
-    frame-ancestors 'none'";
+/// scripts, so each of them is allowed by its SHA-256 hash instead of 'unsafe-inline'; React sets
+/// inline styles, so styles still need 'unsafe-inline'. Everything else is limited to this origin
+/// and the console can never be framed.
+fn content_security_policy() -> &'static str {
+    static POLICY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    POLICY.get_or_init(|| {
+        let hashes = ui::inline_script_sources();
+        let hashes = if hashes.is_empty() {
+            String::new()
+        } else {
+            format!(" {}", hashes.join(" "))
+        };
+        format!(
+            "default-src 'self'; script-src 'self'{hashes}; \
+            style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; \
+            connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; \
+            frame-ancestors 'none'"
+        )
+    })
+}
 
 fn add_security_headers(headers: &mut axum::http::HeaderMap, hsts: bool) {
+    if !headers.contains_key("content-security-policy")
+        && let Ok(policy) = HeaderValue::from_str(content_security_policy())
+    {
+        headers.insert("content-security-policy", policy);
+    }
     let defaults = [
-        ("content-security-policy", CONTENT_SECURITY_POLICY),
         ("x-frame-options", "DENY"),
         ("x-content-type-options", "nosniff"),
         ("referrer-policy", "no-referrer"),
