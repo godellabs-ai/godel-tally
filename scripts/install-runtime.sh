@@ -255,6 +255,9 @@ if ! grep -q '^TALLY_TLS_CERT_FILE=' "$TALLY_ENV_FILE"; then write_env TALLY_TLS
     printf 'export PATH=%q\nexport TALLY_ENV_FILE=%q\n' "$PATH" "$TALLY_ENV_FILE"
     printf 'source %q\nload_env "$TALLY_ENV_FILE"\n' "$TALLY_INSTALL_DIR/scripts/runtime-common.sh"
     printf '[ ! -f "$TALLY_MAINTENANCE_DIR/retired" ] || exit 0\n'
+    # Renew the certificate Tally generated (they are valid for 397 days) every time the service starts.
+    printf 'if [ "${TALLY_TLS_CERT_FILE:-}" = "${TALLY_TLS_DIR:-}/tally.crt" ]; then\n'
+    printf '    env -u TALLY_TLS_CERT_FILE -u TALLY_TLS_KEY_FILE bash %q || echo "Tally could not check its HTTPS certificate; continuing with the current one." >&2\nfi\n' "$TALLY_INSTALL_DIR/scripts/ensure-tally-tls.sh"
     printf 'bash %q up\n' "$TALLY_INSTALL_DIR/scripts/data-services.sh"
     printf 'cd %q\n' "$TALLY_DATA_DIR"
     if [ "$pg_mode" = native ] || [ "$ch_mode" = native ]; then

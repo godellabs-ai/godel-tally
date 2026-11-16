@@ -590,6 +590,9 @@ class Deployment(unittest.TestCase):
         self.assertFalse((self.home/'.config/systemd/user/tally-clickhouse.service').exists())
         self.assertEqual(config.read_bytes(),saved)
         self.assertIn('supervise', (Path(self.env['TALLY_INSTALL_DIR'])/'tally.sh').read_text())
+        wrapper=(Path(self.env['TALLY_INSTALL_DIR'])/'tally.sh').read_text()
+        self.assertIn('ensure-tally-tls.sh', wrapper, 'generated HTTPS certificate must be renewed on every start (BUG-049)')
+        self.assertLess(wrapper.index('ensure-tally-tls.sh'), wrapper.index('supervise'))
     def test_private_clickhouse_dns_setting_is_added_on_upgrade(self):
         self.install('--no-service')
         config = Path(self.env['TALLY_CONFIG_DIR'])/'clickhouse.xml'
