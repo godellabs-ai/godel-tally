@@ -531,7 +531,37 @@ impl ClickHouse {
             last_seen: i64,
             detail: String,
         }
-        self.rows::<Row>(&format!("SELECT id, record_type, min(first_seen) AS first_seen, max(last_seen) AS last_seen, argMaxMerge(detail) AS detail FROM tally_estate WHERE {} GROUP BY record_type, id ORDER BY id LIMIT {}", self.scope(), limit.max(1))).await?.into_iter().map(|r| Ok(EstateRecord { id:r.id, record_type:r.record_type, first_seen:r.first_seen, last_seen:r.last_seen, detail:serde_json::from_str(&r.detail)? })).collect()
+        // Page on the table's sort key (installation, record_type, id): each page reads only its
+        // own granules and aggregates in key order, so memory and response size stay bounded
+        // however large the estate is. (A single `ORDER BY id LIMIT n` aggregated the whole
+        // table and returned it in one response.)
+        const PAGE: u32 = 10_000;
+        let limit = limit.max(1) as usize;
+        let mut records: Vec<EstateRecord> = Vec::new();
+        let mut after = String::new();
+        while records.len() < limit {
+            let page = PAGE.min(u32::try_from(limit - records.len()).unwrap_or(PAGE));
+            let rows = self.rows::<Row>(&format!("SELECT id, record_type, min(first_seen) AS first_seen, max(last_seen) AS last_seen, argMaxMerge(detail) AS detail FROM tally_estate WHERE {}{after} GROUP BY record_type, id ORDER BY record_type, id LIMIT {page} SETTINGS optimize_aggregation_in_order = 1, max_threads = 4", self.scope())).await?;
+            let full = rows.len() == page as usize;
+            if let Some(last) = rows.last() {
+                let record_type = last.record_type.replace('\\', "\\\\").replace('\'', "\\'");
+                after = format!(" AND (record_type, id) > ('{record_type}', '{}')", last.id);
+            }
+            for r in rows {
+                records.push(EstateRecord {
+                    id: r.id,
+                    record_type: r.record_type,
+                    first_seen: r.first_seen,
+                    last_seen: r.last_seen,
+                    detail: serde_json::from_str(&r.detail)?,
+                });
+            }
+            if !full {
+                break;
+            }
+        }
+        records.sort_by_key(|r| r.id);
+        Ok(records)
     }
     pub async fn snapshot(
         &self,
@@ -626,6 +656,54 @@ mod tests {
                 assert!(migration.verify(checksum).is_err());
             }
         }
+    }
+
+    /// BUG-072: reading the estate must not depend on one response holding every record. 80,000
+    /// records of about 1 KB exceed the 64 MiB response cap if fetched in a single query.
+    #[tokio::test]
+    #[ignore = "requires a disposable TALLY_TEST_CLICKHOUSE_URL and TALLY_TEST_CLICKHOUSE_DATABASE"]
+    async fn estate_scan_pages_so_a_large_estate_fits_the_response_cap() {
+        let url = std::env::var("TALLY_TEST_CLICKHOUSE_URL").unwrap();
+        let database = std::env::var("TALLY_TEST_CLICKHOUSE_DATABASE").unwrap();
+        assert!(
+            database.starts_with("tally_estate_test_"),
+            "requires a disposable database"
+        );
+        const RECORDS: usize = 80_000;
+        let installation = Uuid::now_v7();
+        let store = ClickHouse::new(&url, &database, installation, 90).unwrap();
+        store.migrate().await.unwrap();
+        let detail = serde_json::to_string(&crate::estate::EstateDetail {
+            kind: "device".into(),
+            name: "x".repeat(1000),
+            confidence: "observed".into(),
+            basis: "test".into(),
+            ..Default::default()
+        })
+        .unwrap();
+        store
+            .execute(&format!(
+                "INSERT INTO tally_estate SELECT '{installation}', id, record_type, toInt64(1), \
+                 toInt64(2), argMaxState('{detail}', toInt64(1)) \
+                 FROM (SELECT generateUUIDv4() AS id, if(number % 2 = 0, 'ai', 'device') AS record_type \
+                 FROM numbers({RECORDS})) GROUP BY id, record_type"
+            ))
+            .await
+            .unwrap();
+        let records = store.estate_scan(200_001).await.unwrap();
+        assert_eq!(records.len(), RECORDS);
+        let mut ids: Vec<_> = records
+            .iter()
+            .map(|r| (r.record_type.clone(), r.id))
+            .collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), RECORDS, "pages neither overlap nor drop records");
+        assert_eq!(
+            store.estate_scan(1_000).await.unwrap().len(),
+            1_000,
+            "the limit holds"
+        );
     }
 
     /// BUG-075: a point lookup by observation id must not scan the whole installation. The table
