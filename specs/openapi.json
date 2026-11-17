@@ -7967,6 +7967,13 @@
           "code": {
             "type": "string"
           },
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Human-readable explanation when the code alone is not enough (for example the failing\nimport row). Never contains source content."
+          },
           "status": {
             "type": "integer",
             "format": "int32",

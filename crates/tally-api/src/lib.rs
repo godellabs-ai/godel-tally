@@ -5812,7 +5812,7 @@ fn normalize_import(
             }
             _ => unreachable!("CASB branch accepts only CASB adapters"),
         }
-        .map_err(|_| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "import_invalid"))?
+        .map_err(ApiError::import_invalid)?
     } else {
         if request.cloud_scope.is_some() || request.observed_at.is_some() {
             return Err(ApiError::new(
@@ -5918,7 +5918,7 @@ fn normalize_managed_cloud(
             ));
         }
     }
-    .map_err(|_| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "import_invalid"))?;
+    .map_err(ApiError::import_invalid)?;
     Ok(outcome.into())
 }
 
@@ -7680,7 +7680,7 @@ impl ImportAdapterInput {
                 ));
             }
         }
-        .map_err(|_| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "import_invalid"))?;
+        .map_err(ApiError::import_invalid)?;
         Ok(outcome)
     }
 }
@@ -10292,6 +10292,10 @@ pub struct ProblemDetails {
     pub title: String,
     pub status: u16,
     pub code: String,
+    /// Human-readable explanation when the code alone is not enough (for example the failing
+    /// import row). Never contains source content.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
 }
 
 impl From<tally_store_postgres::ConnectorStateView> for ConnectorStateResponse {
@@ -10404,11 +10408,32 @@ fn parse_etag_revision(value: &str) -> Option<i64> {
 struct ApiError {
     status: StatusCode,
     code: &'static str,
+    detail: Option<String>,
 }
 
 impl ApiError {
     const fn new(status: StatusCode, code: &'static str) -> Self {
-        Self { status, code }
+        Self {
+            status,
+            code,
+            detail: None,
+        }
+    }
+
+    /// A rejected import: the importer's message names the failing row or field (it never
+    /// echoes source content), so operators can fix the file without guessing.
+    fn import_invalid<E: std::fmt::Display>(error: E) -> Self {
+        let detail: String = error
+            .to_string()
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(240)
+            .collect();
+        Self {
+            status: StatusCode::UNPROCESSABLE_ENTITY,
+            code: "import_invalid",
+            detail: Some(detail),
+        }
     }
 
     fn dependency<T: std::fmt::Display>(error: T) -> Self {
@@ -10558,6 +10583,7 @@ impl IntoResponse for ApiError {
                 title,
                 status: self.status.as_u16(),
                 code: self.code.to_owned(),
+                detail: self.detail,
             }),
         )
             .into_response()
@@ -10947,6 +10973,22 @@ mod tests {
             tally_store_postgres::FindingObservationContext::from(&usage).request_client,
             usage.request_client
         );
+    }
+
+    #[test]
+    fn rejected_import_names_the_failing_row_without_echoing_content() {
+        // BUG-068: the repo's own CSV fixture is not the JSON the web adapter expects; the
+        // operator used to get a bare `import_invalid`.
+        let csv = include_bytes!("../../../testdata/connectors/generic-dns/v1/input.csv");
+        let error = ImportAdapterInput::GenericDns
+            .normalize_vendor(csv, &connector_import_config())
+            .expect_err("CSV is not an accepted web import format");
+        assert_eq!(error.code, "import_invalid");
+        let detail = error.detail.as_deref().expect("detail names the problem");
+        assert!(detail.contains("record 1"), "{detail}");
+        assert!(!detail.contains("api.openai.com"), "{detail}");
+        let response = error.into_response();
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
     }
 
     fn connector_import_config() -> VendorImportConfig {

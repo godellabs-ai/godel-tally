@@ -136,3 +136,4 @@ Tally is alpha software. APIs, schemas, and operational behavior may change befo
 [0.1.5]: https://github.com/godellabs-ai/godel-tally/releases/tag/v0.1.5
 
 [0.1.6]: https://github.com/godellabs-ai/godel-tally/releases/tag/v0.1.6
+- A rejected import now says why: the 422 `import_invalid` response carries a `detail` such as "DNS import record 3 is malformed" (row or field only, never the content), and `docs/passive-network.md` states that the web import takes JSON or NDJSON records (not CSV) with `timestamp`, `producer` and `event_id`.
