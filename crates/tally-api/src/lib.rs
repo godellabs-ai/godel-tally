@@ -11,6 +11,7 @@ mod identity;
 pub mod local_host;
 pub use local_host::LocalHostUploadScope;
 mod mcp;
+mod openapi_completion;
 mod read_limit;
 mod sample_data;
 pub mod scim;
@@ -10728,6 +10729,7 @@ pub struct ApiDoc;
 pub fn openapi() -> utoipa::openapi::OpenApi {
     let mut document = ApiDoc::openapi();
     document.merge(scim::openapi());
+    openapi_completion::complete(&mut document);
     document
 }
 
@@ -11629,6 +11631,27 @@ mod tests {
             "/api/v1/tally/scim/v2/Users/{id}",
             "/api/v1/tally/scim/v2/Groups",
             "/api/v1/tally/scim/v2/Groups/{id}",
+            "/api/upgrade/{path}",
+            "/api/v1/auth/email",
+            "/api/v1/auth/email/test",
+            "/api/v1/auth/invitations",
+            "/api/v1/auth/invitations/{id}",
+            "/api/v1/auth/local-host/credentials",
+            "/api/v1/auth/local-host/credentials/{source_id}",
+            "/api/v1/auth/login",
+            "/api/v1/auth/logout",
+            "/api/v1/auth/me",
+            "/api/v1/auth/me/password",
+            "/api/v1/auth/password-reset/confirm",
+            "/api/v1/auth/password-reset/request",
+            "/api/v1/auth/register",
+            "/api/v1/auth/status",
+            "/api/v1/auth/users",
+            "/api/v1/auth/users/{id}",
+            "/api/v1/auth/users/{id}/name",
+            "/api/v1/auth/users/{id}/password-reset",
+            "/api/v1/auth/users/{id}/role",
+            "/api/v1/tally/metrics",
             "/api/v1/tally/findings/{finding_id}",
             "/api/v1/tally/findings/{finding_id}/activity",
             "/api/v1/tally/connectors/capabilities",
