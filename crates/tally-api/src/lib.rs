@@ -13,6 +13,7 @@ pub use local_host::LocalHostUploadScope;
 mod mcp;
 mod openapi_completion;
 mod read_limit;
+mod rejections;
 mod sample_data;
 pub mod scim;
 pub use estate::{read_inventory as estate_inventory, retain_ai_observations, with_clickhouse};
@@ -410,14 +411,18 @@ pub fn routes(state: AppState) -> Router {
             read_limit::ReadLimiter::new(read_limit::MAX_CONCURRENT, read_limit::MAX_WAIT),
             read_limit::limit,
         ))
+        .layer(axum::middleware::from_fn(rejections::as_problem))
 }
+
+pub use rejections::as_problem as problem_for_rejections;
 
 /// Standalone Tally router, served through the console's same-origin API proxy.
 pub fn router(state: AppState) -> Router {
     let mcp_registry = Router::new()
         .route("/api/v1/tally/registry/mcp", get(mcp::registry))
         .route("/api/v1/tally/registry/mcp/sanctions", post(mcp::update))
-        .with_state(state.clone());
+        .with_state(state.clone())
+        .layer(axum::middleware::from_fn(rejections::as_problem));
     routes(state)
         .merge(mcp_registry)
         .layer(TraceLayer::new_for_http())
@@ -8035,7 +8040,8 @@ async fn findings(
     axum::extract::State(state): axum::extract::State<AppState>,
     axum::extract::Query(query): axum::extract::Query<FindingsQuery>,
 ) -> Result<Json<GovernanceFindingsResponse>, ApiError> {
-    let offset = match query.cursor.as_deref() {
+    // An empty `cursor=` is the same as none.
+    let offset = match query.cursor.as_deref().filter(|cursor| !cursor.is_empty()) {
         Some(cursor) => cursor
             .strip_prefix('o')
             .and_then(|value| value.parse::<u32>().ok())
@@ -8124,7 +8130,7 @@ async fn audit(
     axum::extract::State(state): axum::extract::State<AppState>,
     axum::extract::Query(query): axum::extract::Query<AuditQuery>,
 ) -> Result<Json<AuditResponse>, ApiError> {
-    let after = match query.cursor.as_deref() {
+    let after = match query.cursor.as_deref().filter(|cursor| !cursor.is_empty()) {
         Some(cursor) => Some(
             decode_audit_cursor(cursor)
                 .ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "invalid_audit_cursor"))?,

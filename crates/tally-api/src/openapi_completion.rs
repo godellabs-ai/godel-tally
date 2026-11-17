@@ -11,7 +11,9 @@ use utoipa::openapi::{
         PathItemBuilder,
     },
     request_body::RequestBodyBuilder,
-    schema::{ObjectBuilder, Type},
+    schema::{
+        ArrayBuilder, KnownFormat, ObjectBuilder, OneOfBuilder, SchemaFormat, SchemaType, Type,
+    },
 };
 
 /// Routes served by the standalone host rather than the annotated handlers:
@@ -180,6 +182,79 @@ const HOST_OPERATIONS: &[(&str, &str, &str, bool, bool)] = &[
     ),
 ];
 
+/// JSON request bodies of the host routes: `(path, method, fields)`; a trailing `?` makes a
+/// field optional and `:uuid`, `:bool` or `:email` sets its type.
+const BODIES: &[(&str, &str, &[&str])] = &[
+    ("/api/v1/auth/login", "post", &["email:email", "password"]),
+    (
+        "/api/v1/auth/register",
+        "post",
+        &[
+            "email:email",
+            "first_name",
+            "last_name",
+            "password",
+            "invitation_token?",
+        ],
+    ),
+    ("/api/v1/auth/me", "post", &["first_name", "last_name"]),
+    (
+        "/api/v1/auth/me/password",
+        "post",
+        &["current_password", "new_password"],
+    ),
+    (
+        "/api/v1/auth/password-reset/request",
+        "post",
+        &["email:email"],
+    ),
+    ("/api/v1/auth/users/{id}", "post", &["disabled:bool"]),
+    (
+        "/api/v1/auth/users/{id}/name",
+        "post",
+        &["first_name", "last_name"],
+    ),
+    ("/api/v1/auth/users/{id}/role", "post", &["role"]),
+    (
+        "/api/v1/auth/invitations",
+        "post",
+        &["email:email", "role?"],
+    ),
+    (
+        "/api/v1/auth/local-host/credentials",
+        "post",
+        &["source_id:uuid"],
+    ),
+];
+
+fn body_schema(fields: &[&str]) -> utoipa::openapi::Schema {
+    let mut object = object();
+    for field in fields {
+        let (name, optional) = field
+            .strip_suffix('?')
+            .map_or((*field, false), |name| (name, true));
+        let (name, kind) = name.split_once(':').unwrap_or((name, "string"));
+        let property = match kind {
+            "bool" => ObjectBuilder::new().schema_type(Type::Boolean),
+            "uuid" => ObjectBuilder::new()
+                .schema_type(Type::String)
+                .format(Some(SchemaFormat::KnownFormat(KnownFormat::Uuid))),
+            "email" => ObjectBuilder::new()
+                .schema_type(Type::String)
+                .format(Some(SchemaFormat::Custom("email".to_owned()))),
+            _ if optional => {
+                ObjectBuilder::new().schema_type(SchemaType::from_iter([Type::String, Type::Null]))
+            }
+            _ => ObjectBuilder::new().schema_type(Type::String),
+        };
+        object = object.property(name, property);
+        if !optional {
+            object = object.required(name);
+        }
+    }
+    object.build().into()
+}
+
 fn object() -> ObjectBuilder {
     ObjectBuilder::new().schema_type(Type::Object)
 }
@@ -188,13 +263,31 @@ fn json_content(schema: impl Into<RefOr<utoipa::openapi::Schema>>) -> utoipa::op
     ContentBuilder::new().schema(Some(schema)).build()
 }
 
-fn problem(description: &str) -> RefOr<Response> {
+/// The error body documented for `path`: the API's `ProblemDetails`; for the account routes also
+/// the `{"error": "..."}` body those handlers send; for the directory routes, which answer in
+/// SCIM's own shape, any JSON object.
+fn problem(path: &str, description: &str) -> RefOr<Response> {
+    let schema: RefOr<utoipa::openapi::Schema> = if path.contains("/directory/") {
+        object().build().into()
+    } else if path.starts_with("/api/v1/auth/") {
+        utoipa::openapi::Schema::OneOf(
+            OneOfBuilder::new()
+                .item(Ref::from_schema_name("ProblemDetails"))
+                .item(
+                    object()
+                        .property("error", ObjectBuilder::new().schema_type(Type::String))
+                        .required("error")
+                        .build(),
+                )
+                .build(),
+        )
+        .into()
+    } else {
+        Ref::from_schema_name("ProblemDetails").into()
+    };
     ResponseBuilder::new()
         .description(description)
-        .content(
-            "application/json",
-            json_content(Ref::from_schema_name("ProblemDetails")),
-        )
+        .content("application/json", json_content(schema))
         .build()
         .into()
 }
@@ -207,10 +300,14 @@ fn operation(path: &str, summary: &str, body: bool, method: &str) -> Operation {
             path.trim_matches('/').replace(['/', '{', '}', '-'], "_")
         )))
         .response(
-            "200",
-            ResponseBuilder::new()
-                .description("Success")
-                .content("application/json", json_content(object().build())),
+            if method == "delete" { "204" } else { "200" },
+            if method == "delete" {
+                ResponseBuilder::new().description("Done")
+            } else {
+                ResponseBuilder::new()
+                    .description("Success")
+                    .content("application/json", json_content(object().build()))
+            },
         );
     for name in path
         .split('{')
@@ -222,14 +319,27 @@ fn operation(path: &str, summary: &str, body: bool, method: &str) -> Operation {
                 .name(name)
                 .parameter_in(ParameterIn::Path)
                 .required(Required::True)
-                .schema(Some(ObjectBuilder::new().schema_type(Type::String).build())),
+                .schema(Some(if name == "path" {
+                    ObjectBuilder::new().schema_type(Type::String)
+                } else {
+                    ObjectBuilder::new()
+                        .schema_type(Type::String)
+                        .format(Some(SchemaFormat::KnownFormat(KnownFormat::Uuid)))
+                })),
         );
     }
     if body {
+        let schema = BODIES
+            .iter()
+            .find(|(body_path, body_method, _)| *body_path == path && *body_method == method)
+            .map_or_else(
+                || object().build().into(),
+                |(_, _, fields)| body_schema(fields),
+            );
         builder = builder.request_body(Some(
             RequestBodyBuilder::new()
                 .required(Some(Required::True))
-                .content("application/json", json_content(object().build()))
+                .content("application/json", json_content(schema))
                 .build(),
         ));
     }
@@ -270,12 +380,35 @@ pub(crate) fn complete(document: &mut OpenApi) {
                                 json_content(
                                     ObjectBuilder::new().schema_type(Type::String).build(),
                                 ),
+                            )
+                            .content(
+                                "application/openmetrics-text",
+                                json_content(
+                                    ObjectBuilder::new().schema_type(Type::String).build(),
+                                ),
                             ),
                     )
                     .build(),
             )
             .build(),
     );
+    // The credential list is a JSON array, not an object.
+    if let Some(list) = paths
+        .get_mut("/api/v1/auth/local-host/credentials")
+        .and_then(|item| item.get.as_mut())
+    {
+        list.responses.responses.insert(
+            "200".to_owned(),
+            ResponseBuilder::new()
+                .description("Credentials of scanned computers")
+                .content(
+                    "application/json",
+                    json_content(ArrayBuilder::new().items(object().build()).build()),
+                )
+                .build()
+                .into(),
+        );
+    }
     let upgrade = |method: &str| {
         let mut op = operation(
             "/api/upgrade/{path}",
@@ -306,7 +439,30 @@ pub(crate) fn complete(document: &mut OpenApi) {
         .collect();
     for (path, item) in paths.iter_mut() {
         if path.contains("/scim/") {
-            continue; // SCIM answers in its own error format.
+            // SCIM answers in its own error format; the bearer token is required.
+            for operation in [
+                &mut item.get,
+                &mut item.post,
+                &mut item.put,
+                &mut item.patch,
+                &mut item.delete,
+            ]
+            .into_iter()
+            .flatten()
+            {
+                operation
+                    .responses
+                    .responses
+                    .entry("401".to_owned())
+                    .or_insert_with(|| {
+                        ResponseBuilder::new()
+                            .description("A valid SCIM directory bearer token is required")
+                            .content("application/scim+json", json_content(object().build()))
+                            .build()
+                            .into()
+                    });
+            }
+            continue;
         }
         for operation in [
             &mut item.get,
@@ -329,7 +485,7 @@ pub(crate) fn complete(document: &mut OpenApi) {
                 add.push((401, "Sign in first"));
                 add.push((403, "The account's role does not permit this"));
             }
-            if path.contains('{') {
+            if path.contains('{') || has_input {
                 add.push((404, "No such item"));
             }
             if has_body {
@@ -349,7 +505,7 @@ pub(crate) fn complete(document: &mut OpenApi) {
                     .responses
                     .responses
                     .entry(code.to_string())
-                    .or_insert_with(|| problem(description));
+                    .or_insert_with(|| problem(path, description));
             }
         }
     }

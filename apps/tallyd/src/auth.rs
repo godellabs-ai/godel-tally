@@ -1740,6 +1740,7 @@ pub fn router(state: Arc<AuthState>) -> Router {
         )
         .with_state(state.clone())
         .layer(axum::middleware::from_fn_with_state(state, auth_gate))
+        .layer(axum::middleware::from_fn(tally_api::problem_for_rejections))
 }
 
 #[cfg(test)]
