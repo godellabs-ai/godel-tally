@@ -46,6 +46,10 @@ const MIGRATIONS: &[Migration] = &[
         version: "0003_endpoint_coverage",
         sql: include_str!("../../../migrations/clickhouse/0003_endpoint_coverage.sql"),
     },
+    Migration {
+        version: "0004_event_lookup_index",
+        sql: include_str!("../../../migrations/clickhouse/0004_event_lookup_index.sql"),
+    },
 ];
 #[derive(Deserialize)]
 struct AppliedMigration {
@@ -622,6 +626,66 @@ mod tests {
                 assert!(migration.verify(checksum).is_err());
             }
         }
+    }
+
+    /// BUG-075: a point lookup by observation id must not scan the whole installation. The table
+    /// sorts by `(installation, observed_at, observation_id)`, so only a skip index can help.
+    #[tokio::test]
+    #[ignore = "requires a disposable TALLY_TEST_CLICKHOUSE_URL and TALLY_TEST_CLICKHOUSE_DATABASE"]
+    async fn point_lookup_by_observation_id_reads_a_few_granules() {
+        let url = std::env::var("TALLY_TEST_CLICKHOUSE_URL").unwrap();
+        let database = std::env::var("TALLY_TEST_CLICKHOUSE_DATABASE").unwrap();
+        assert!(
+            database.starts_with("tally_estate_test_"),
+            "requires a disposable database"
+        );
+        const ROWS: u64 = 300_000;
+        let installation = Uuid::now_v7();
+        let store = ClickHouse::new(&url, &database, installation, 90).unwrap();
+        store.migrate().await.unwrap();
+        let payload = serde_json::to_string(&observation(installation, Utc::now())).unwrap();
+        let payload = payload.replace('\\', "\\\\").replace('\'', "\\'");
+        store
+            .execute(&format!(
+                "INSERT INTO tally_ai_events SELECT '{installation}', generateUUIDv4(), \
+                 1760000000000 + number * 1000, 1760000000000 + number * 1000, generateUUIDv4(), \
+                 'defender_stream', '{payload}', now() + INTERVAL 30 DAY FROM numbers({ROWS})"
+            ))
+            .await
+            .unwrap();
+        #[derive(Deserialize)]
+        struct Id {
+            observation_id: Uuid,
+        }
+        let ids: Vec<Id> = store
+            .rows(&format!(
+                "SELECT observation_id FROM tally_ai_events WHERE {} LIMIT 1 OFFSET {}",
+                store.scope(),
+                ROWS / 2
+            ))
+            .await
+            .unwrap();
+        let id = ids[0].observation_id;
+        assert!(store.get(id).await.unwrap().is_some());
+        store.execute("SYSTEM FLUSH LOGS").await.unwrap();
+        #[derive(Deserialize)]
+        struct Read {
+            read_rows: u64,
+        }
+        let reads: Vec<Read> = store
+            .rows(&format!(
+                "SELECT read_rows FROM system.query_log WHERE type = 'QueryFinish' \
+                 AND query LIKE '%{id}%' \
+                 AND query LIKE 'SELECT payload FROM tally_ai_events FINAL%' \
+                 ORDER BY event_time DESC LIMIT 1"
+            ))
+            .await
+            .unwrap();
+        let read = reads.first().expect("lookup is in the query log").read_rows;
+        assert!(
+            read < ROWS / 8,
+            "lookup read {read} of {ROWS} rows; it must use a skip index"
+        );
     }
 
     #[tokio::test]
