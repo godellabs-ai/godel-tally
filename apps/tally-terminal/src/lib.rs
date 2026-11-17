@@ -25,8 +25,9 @@ use session::Session;
 #[derive(Debug, Parser)]
 #[command(
     name = "tally",
+    bin_name = "tallyd cli",
     version,
-    about = "Operate Tally through its existing authenticated API"
+    about = "Operate Tally through its existing authenticated API. Output is JSON."
 )]
 struct Cli {
     #[arg(
@@ -95,14 +96,18 @@ enum Command {
         #[arg(long, default_value_t=1, value_parser=clap::value_parser!(u16).range(1..=12))]
         hours: u16,
     },
+    /// Show the signed-in account and role.
     Whoami,
     /// Interactive console. Tab switches views; ? shows controls.
     Tui {
         #[arg(long, default_value_t=15, value_parser=clap::value_parser!(u64).range(5..=3600))]
         refresh_seconds: u64,
     },
+    /// Summarize sources, findings and evidence freshness.
     Overview,
+    /// List configured connectors and their current state.
     Connectors,
+    /// List the connector types this Tally can run.
     Capabilities,
     /// Show completed ingestion receipts; the connector view separately shows the current job.
     History {
@@ -112,6 +117,7 @@ enum Command {
         #[arg(long)]
         before: Option<Uuid>,
     },
+    /// Search retained AI activity events.
     Events(EventArgs),
     /// Backend-grouped AI inventory: one row per AI item and location, exact totals.
     AiInventory(AiInventoryArgs),
@@ -128,23 +134,23 @@ enum Command {
         #[arg(long)]
         after: Option<Uuid>,
     },
+    /// List findings with their evidence.
     Findings,
+    /// List providers, models or discovered MCP servers and their decisions.
     Registry {
         #[arg(value_enum)]
         kind: RegistryKind,
     },
+    /// Run a connector now, or every connector with --all.
     Sync {
         connector: Option<Uuid>,
         #[arg(long, conflicts_with = "connector")]
         all: bool,
     },
     /// Pause an unleased schedule and cancel its unfinished paged acquisition.
-    Pause {
-        connector: Uuid,
-    },
-    Resume {
-        connector: Uuid,
-    },
+    Pause { connector: Uuid },
+    /// Resume a paused connector schedule.
+    Resume { connector: Uuid },
     /// Create/update a connector using the same JSON schema as POST /connectors/schedules.
     Configure {
         #[arg(long)]
@@ -154,7 +160,8 @@ enum Command {
     Decide {
         #[arg(value_enum)]
         kind: DecisionKind,
-        id: Uuid,
+        /// Registry key (for example `openai`), exact name, or UUID.
+        id: String,
         #[arg(value_enum)]
         decision: Decision,
     },
@@ -303,7 +310,8 @@ where
             error.print()?;
             return Ok(());
         }
-        Err(error) => return Err(error.into()),
+        // Usage errors print clap's own message and exit 2, the convention for bad invocations.
+        Err(error) => error.exit(),
     };
     let origin = client::origin(&cli.url)?;
     let origin_name = origin.origin().ascii_serialization();
@@ -524,7 +532,11 @@ where
         }
         Command::Decide { kind, id, decision } => {
             let allowed = matches!(decision, Decision::Allow);
-            confirm(cli.yes, &format!("Record {decision:?} for {kind:?} {id}?"))?;
+            let (id, label) = resolve_registry_id(&api, kind, &id).await?;
+            confirm(
+                cli.yes,
+                &format!("Record {decision:?} for {kind:?} {label}?"),
+            )?;
             api.post("/api/v1/tally/registry/sanctions",Some(&json!({"provider_ids":if matches!(kind,DecisionKind::Provider){vec![id]}else{vec![]},"model_ids":if matches!(kind,DecisionKind::Model){vec![id]}else{vec![]},"sanctioned":allowed}))).await?
         }
         Command::McpDecide {
@@ -569,6 +581,54 @@ where
         }
     };
     print_json(&result)
+}
+
+/// Resolve a registry key or name to its UUID so operators need not copy identifiers.
+async fn resolve_registry_id(
+    api: &Api,
+    kind: DecisionKind,
+    wanted: &str,
+) -> Result<(Uuid, String)> {
+    if let Ok(id) = Uuid::parse_str(wanted) {
+        return Ok((id, id.to_string()));
+    }
+    let (noun, path, id_field) = match kind {
+        DecisionKind::Provider => (
+            "provider",
+            "/api/v1/tally/registry/providers",
+            "provider_id",
+        ),
+        DecisionKind::Model => ("model", "/api/v1/tally/registry/models", "model_id"),
+    };
+    let list = api.get(path, &[]).await?;
+    let matches: Vec<(Uuid, String)> = list
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|item| {
+            ["key", "name"].iter().any(|field| {
+                item.get(field)
+                    .and_then(Value::as_str)
+                    .is_some_and(|value| value.eq_ignore_ascii_case(wanted))
+            })
+        })
+        .filter_map(|item| {
+            let id = item.get(id_field)?.as_str()?.parse().ok()?;
+            let name = item.get("name").and_then(Value::as_str).unwrap_or(wanted);
+            Some((id, client::terminal_text(name, 80)))
+        })
+        .collect();
+    match matches.as_slice() {
+        [(id, name)] => Ok((*id, format!("{name} ({id})"))),
+        [] => anyhow::bail!(
+            "No {noun} matches \"{}\". List them with `tallyd cli registry {noun}s`.",
+            client::terminal_text(wanted, 80)
+        ),
+        _ => anyhow::bail!(
+            "More than one {noun} matches \"{}\"; use its UUID from `tallyd cli registry {noun}s`.",
+            client::terminal_text(wanted, 80)
+        ),
+    }
 }
 
 fn print_json(value: &Value) -> Result<()> {
