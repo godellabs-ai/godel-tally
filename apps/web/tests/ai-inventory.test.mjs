@@ -42,9 +42,9 @@ test('unknown review status is never shown as unsanctioned', () => {
 
 test('the items no decision applies to are counted so the status chips add up to All (BUG-053)', () => {
  const { inventoryOnlyCount } = sourceModule('lib/ai-inventory.ts');
- const facets = [{ value: '', label: 'All AI', count: 21 }, { value: 'sanctioned', label: 'Sanctioned', count: 4 }, { value: 'unsanctioned', label: 'Unsanctioned', count: 3 }, { value: 'authorization_queue', label: 'Awaiting', count: 2 }, { value: 'not_applicable', label: 'No decision applies', count: 12 }, { value: 'flagged', label: 'Flagged', count: 1 }];
- assert.equal(inventoryOnlyCount(facets), 12);
- assert.equal(4 + 3 + 2 + inventoryOnlyCount(facets), 21);
+ const facets = [{ value: '', label: 'All AI', count: 310 }, { value: 'sanctioned', label: 'Sanctioned', count: 110 }, { value: 'unsanctioned', label: 'Unsanctioned', count: 53 }, { value: 'authorization_queue', label: 'Authorization queue', count: 128 }, { value: 'flagged', label: 'Flagged', count: 1 }];
+ assert.equal(inventoryOnlyCount(facets), 19);
+ assert.equal(110 + 53 + 128 + inventoryOnlyCount(facets), 310);
  assert.equal(inventoryOnlyCount(undefined), 0);
- assert.equal(inventoryOnlyCount([{ value: '', label: 'All AI', count: 5 }]), 0);
+ assert.equal(inventoryOnlyCount([{ value: '', label: 'All AI', count: 5 }, { value: 'sanctioned', label: 'Sanctioned', count: 5 }]), 0);
 });
