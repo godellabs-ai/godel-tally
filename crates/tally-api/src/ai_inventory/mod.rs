@@ -141,6 +141,8 @@ struct Snapshot {
     review: HashMap<String, Review>,
     /// The decision generation `review` reflects.
     review_generation: u64,
+    /// The estate generation the rows were grouped under.
+    estate_generation: u64,
     scan_limited: bool,
 }
 
@@ -149,6 +151,19 @@ static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
 /// Bumped by every review decision; a snapshot whose review is older refreshes it on next read.
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 static REFRESHING: AtomicBool = AtomicBool::new(false);
+/// Bumped when the estate itself changes (sample data, imports, scans, deletions); a snapshot
+/// built before the change is rebuilt on the next read instead of served until it expires.
+static ESTATE_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// Held by a handler that changes the estate. Dropping it, on success or on an error part-way
+/// through, marks every grouped snapshot stale.
+pub(crate) struct EstateChange;
+
+impl Drop for EstateChange {
+    fn drop(&mut self) {
+        ESTATE_GENERATION.fetch_add(1, Ordering::SeqCst);
+    }
+}
 
 /// Marks review state stale after a decision. Decisions change who is sanctioned, not what the
 /// estate holds, so the next read recomputes review state and reuses the grouped rows.
@@ -213,6 +228,7 @@ async fn snapshot(state: &AppState, fresh: bool) -> Result<Arc<Snapshot>, ApiErr
     // A fresh read is satisfied by a rebuild that finished after it was asked for, so the list
     // and map refreshing together share one rebuild.
     if let Some(existing) = guard.get(&key).cloned()
+        && existing.estate_generation == ESTATE_GENERATION.load(Ordering::SeqCst)
         && (if fresh {
             existing.built >= requested
         } else {
@@ -230,6 +246,7 @@ async fn snapshot(state: &AppState, fresh: bool) -> Result<Arc<Snapshot>, ApiErr
                 records: existing.records.clone(),
                 review: reviews(state, &existing.rows, &existing.records).await?,
                 review_generation: generation,
+                estate_generation: existing.estate_generation,
                 scan_limited: existing.scan_limited,
             });
             guard.insert(key, refreshed.clone());
@@ -262,6 +279,8 @@ async fn snapshot(state: &AppState, fresh: bool) -> Result<Arc<Snapshot>, ApiErr
 }
 
 async fn build(state: &AppState, review_generation: u64) -> Result<Snapshot, ApiError> {
+    // Read before grouping: a change during the build leaves this snapshot stale on purpose.
+    let estate_generation = ESTATE_GENERATION.load(Ordering::SeqCst);
     let installation = state
         .postgres
         .get_or_create_installation_identity()
@@ -343,6 +362,7 @@ async fn build(state: &AppState, review_generation: u64) -> Result<Snapshot, Api
         records: Arc::new(records),
         review,
         review_generation,
+        estate_generation,
         scan_limited,
     })
 }

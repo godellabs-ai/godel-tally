@@ -189,6 +189,7 @@ pub(crate) async fn upload(
     Json(body): Json<LocalHostUploadRequest>,
 ) -> Result<Json<LocalHostUploadResponse>, ApiError> {
     check_scope(scope, body.source_id)?;
+    let _estate_change = crate::ai_inventory::EstateChange;
     admit(&state, body.source_id, body.snapshot).await.map(Json)
 }
 

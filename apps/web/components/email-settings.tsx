@@ -51,13 +51,18 @@ async function call<T>(path: string, body?: unknown): Promise<T> {
 }
 
 /** Outbound email for password reset links. */
-export function EmailSettings() {
-  const [view, setView] = useState<EmailView | null>(null);
-  const [enabled, setEnabled] = useState(true);
-  const [provider, setProvider] = useState<Provider>("smtp");
-  const [fromEmail, setFromEmail] = useState("");
-  const [fromName, setFromName] = useState("");
-  const [settings, setSettings] = useState<Record<string, string>>({});
+/** Loaded with the page so the card renders at its final size; `null` on any failure. */
+export async function loadEmailView(): Promise<EmailView | null> {
+  try { return await call<EmailView>("email"); } catch { return null; }
+}
+export type EmailSettingsView = EmailView;
+export function EmailSettings({ initial = null }: { initial?: EmailView | null }) {
+  const [view, setView] = useState<EmailView | null>(initial);
+  const [enabled, setEnabled] = useState(initial ? initial.source === null || initial.enabled : true);
+  const [provider, setProvider] = useState<Provider>(initial?.provider ?? "smtp");
+  const [fromEmail, setFromEmail] = useState(initial?.from_email ?? "");
+  const [fromName, setFromName] = useState(initial?.from_name ?? "");
+  const [settings, setSettings] = useState<Record<string, string>>(initial?.settings ?? {});
   const [secrets, setSecrets] = useState<Record<string, string>>({});
   const [testTo, setTestTo] = useState("");
   const [busy, setBusy] = useState(false);
@@ -67,7 +72,7 @@ export function EmailSettings() {
     setView(next); setEnabled(next.source === null || next.enabled); setProvider(next.provider);
     setFromEmail(next.from_email); setFromName(next.from_name ?? ""); setSettings(next.settings); setSecrets({});
   }
-  useEffect(() => { void call<EmailView>("email").then(apply, (e: Error) => setMessage({ ok: false, text: e.message })); }, []);
+  useEffect(() => { if (initial) return; void call<EmailView>("email").then(apply, (e: Error) => setMessage({ ok: false, text: e.message })); }, [initial]);
 
   async function save(event: React.FormEvent) {
     event.preventDefault(); setBusy(true); setMessage(null);

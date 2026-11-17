@@ -195,7 +195,7 @@ impl Api {
                 .or_else(|| value.get("error"))
                 .and_then(Value::as_str)
                 .unwrap_or("Request rejected");
-            let detail = terminal_text(detail, 250);
+            let detail = terminal_text(friendly_code(detail).unwrap_or(detail), 250);
             let hint = match status {
                 StatusCode::UNAUTHORIZED if self.credential.is_some() => {
                     " This computer's scanning was stopped in Tally."
@@ -215,6 +215,20 @@ impl Api {
         }
         Ok((value, headers))
     }
+}
+
+/// A sentence for the API codes an operator is most likely to hit from the CLI.
+fn friendly_code(code: &str) -> Option<&'static str> {
+    Some(match code {
+        "mcp_entity_not_discovered" => {
+            "That MCP server or tool has not been discovered yet; list what Tally has seen with `tallyd cli registry mcp`"
+        }
+        "invalid_credentials" => "The email or password is wrong",
+        "provider_not_found" | "model_not_found" => {
+            "That registry entry does not exist; list entries with `tallyd cli registry providers` or `registry models`"
+        }
+        _ => return None,
+    })
 }
 
 /// Source metadata is untrusted terminal text; never interpret escape/control sequences.

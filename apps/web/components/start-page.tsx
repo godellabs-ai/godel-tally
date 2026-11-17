@@ -3,19 +3,19 @@ import { useEffect, useState, type ComponentType } from "react";
 import Link from "next/link";
 import { ArrowRight, BookOpen, Bot, Cable, Check, ExternalLink, Laptop, LayoutDashboard, MessagesSquare, Newspaper, ShieldCheck } from "lucide-react";
 import { useCurrentUser } from "@/lib/current-user";
-import { getTallyConnectors } from "@/lib/tally";
+import { getOverviewSummary, getTallyConnectors, tallyFetch } from "@/lib/tally";
+import { startSteps, type StartFacts } from "@/lib/start-progress";
 import { cn } from "@/lib/utils";
 
 type Icon = ComponentType<{ className?: string }>;
-const STORE = "godel_tally_start_done";
 
-interface Step { id: string; title: string; text: string; href: string; icon: Icon; tint: string; admin?: boolean }
-const steps: Step[] = [
-  { id: "connect", title: "Connect a discovery source", text: "Okta, Microsoft, Google, your network or an MDM.", href: "/connectors", icon: Cable, tint: "from-violet-500 to-indigo-500" },
-  { id: "scan", title: "Find AI on a computer", text: "One command lists installed AI apps and models.", href: "/connectors", icon: Laptop, tint: "from-sky-500 to-cyan-500" },
-  { id: "review", title: "Review findings", text: "The map, list and events for your AI estate.", href: "/", icon: LayoutDashboard, tint: "from-emerald-500 to-teal-500" },
-  { id: "decide", title: "Decide what is sanctioned", text: "Approve providers and models. Flag the rest.", href: "/registry", icon: Bot, tint: "from-amber-500 to-orange-500" },
-];
+/** Look and icon of each step; what the steps say and when they are done lives in `lib/start-progress`. */
+const looks: Record<string, { icon: Icon; tint: string }> = {
+  connect: { icon: Cable, tint: "from-violet-500 to-indigo-500" },
+  scan: { icon: Laptop, tint: "from-sky-500 to-cyan-500" },
+  review: { icon: LayoutDashboard, tint: "from-emerald-500 to-teal-500" },
+  decide: { icon: Bot, tint: "from-amber-500 to-orange-500" },
+};
 
 const resources: Array<{ label: string; text: string; href: string; icon: Icon }> = [
   { label: "Documentation", text: "Install and configure Tally", href: "https://godel-labs.ai/docs/tally/installation", icon: BookOpen },
@@ -61,31 +61,25 @@ function Ring({ value, label }: { value: number; label: string }) {
 export function StartPage() {
   const user = useCurrentUser();
   const admin = user?.role === "admin";
-  const [connected, setConnected] = useState<number | null>(null);
-  const [done, setDone] = useState<string[]>([]);
+  const [facts, setFacts] = useState<Omit<StartFacts, "admin">>({ connectors: null, inventoryTotal: null, decided: null });
 
+  // Progress is read from the server on every visit; nothing is tracked in the browser.
   useEffect(() => {
     let active = true;
-    void getTallyConnectors().then(data => { if (active) setConnected(data ? data.items.filter(item => !item.sample).length : 0); }).catch(() => { if (active) setConnected(0); });
-    const frame = window.requestAnimationFrame(() => {
-      try { const saved = JSON.parse(localStorage.getItem(STORE) ?? "[]"); if (Array.isArray(saved)) setDone(saved.filter(item => typeof item === "string")); } catch { /* storage unavailable */ }
-    });
-    return () => { active = false; window.cancelAnimationFrame(frame); };
+    const set = (patch: Partial<typeof facts>) => { if (active) setFacts(current => ({ ...current, ...patch })); };
+    void getTallyConnectors().then(data => set({ connectors: data?.items ?? [] })).catch(() => {});
+    void getOverviewSummary().then(data => set({ decided: data ? data.sanctioned + data.unsanctioned : null })).catch(() => {});
+    void tallyFetch("/ai-inventory?limit=1", { cache: "no-store" })
+      .then(async response => set({ inventoryTotal: response.ok ? ((await response.json()) as { total?: number }).total ?? 0 : null })).catch(() => {});
+    return () => { active = false; };
   }, []);
 
-  const markDone = (id: string) => setDone(current => {
-    if (current.includes(id)) return current;
-    const next = [...current, id];
-    try { localStorage.setItem(STORE, JSON.stringify(next)); } catch { /* storage unavailable */ }
-    return next;
-  });
-
-  const visible = steps.filter(step => !step.admin || admin);
-  const auto = (connected ?? 0) > 0;
-  const isDone = (step: Step) => (step.id === "connect" && auto) || done.includes(step.id);
+  const visible = startSteps({ ...facts, admin });
+  const connected = facts.connectors?.filter(item => !item.sample).length ?? 0;
+  const isDone = (step: { done: boolean }) => step.done;
   const finished = visible.filter(isDone).length;
   const percent = Math.round(finished / visible.length * 100);
-  const next = visible.find(step => !isDone(step));
+  const next = visible.find(step => !step.done);
   const name = user?.display_name?.split(" ")[0] || "";
 
   return <div className="mx-auto w-full max-w-[1120px] min-w-0 space-y-3.5 pb-0">
@@ -114,16 +108,17 @@ export function StartPage() {
       </div>
       <ol className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {visible.map((step, index) => {
-          const complete = isDone(step);
+          const complete = step.done;
+          const look = looks[step.id];
           const current = next?.id === step.id;
           return <li key={step.id} className={cn("group relative flex flex-col rounded-2xl border bg-card p-3 transition hover:-translate-y-0.5 hover:shadow-md", current ? "border-primary/50 shadow-sm shadow-primary/10" : "border-border")}>
             <div className="flex items-start justify-between">
-              <span className={cn("grid size-10 place-items-center rounded-xl bg-gradient-to-br text-white shadow-sm", step.tint)}><step.icon aria-hidden="true" className="size-5"/></span>
+              <span className={cn("grid size-10 place-items-center rounded-xl bg-gradient-to-br text-white shadow-sm", look.tint)}><look.icon aria-hidden="true" className="size-5"/></span>
               <span aria-hidden="true" className={cn("grid size-6 place-items-center rounded-full border transition", complete ? "border-primary bg-primary text-primary-foreground" : "border-border text-transparent")}><Check className="size-3.5"/></span>
             </div>
             <p className="mt-3 text-[11px] font-bold uppercase tracking-[0.14em] text-muted-foreground">Step {index + 1}{complete ? " · Done" : ""}</p>
-            <h4 className="mt-1 text-[15px] font-bold leading-snug"><Link href={step.href} onClick={() => markDone(step.id)} className="outline-none after:absolute after:inset-0 after:rounded-2xl focus-visible:after:ring-2 focus-visible:after:ring-primary">{step.title}</Link></h4>
-            <p className="mt-1.5 text-[13px] leading-relaxed text-muted-foreground">{step.id === "connect" && auto ? `${connected} connected. ` : ""}{step.text}</p>
+            <h4 className="mt-1 text-[15px] font-bold leading-snug"><Link href={step.href} className="outline-none after:absolute after:inset-0 after:rounded-2xl focus-visible:after:ring-2 focus-visible:after:ring-primary">{step.title}</Link></h4>
+            <p className="mt-1.5 text-[13px] leading-relaxed text-muted-foreground">{step.id === "connect" && complete ? `${connected} connected. ` : ""}{step.text}</p>
           </li>;
         })}
       </ol>

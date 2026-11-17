@@ -64,6 +64,9 @@ Project existing logs into these contracts with your existing forwarder/exporter
 This is not an arbitrary parser/template execution facility. Unknown fields fail
 closed. Each record requires an RFC3339 `timestamp`, a stable `producer` label and
 an original stable `event_id`. Do not replace event IDs or timestamps on retries.
+The console and API import take JSON or NDJSON records, not CSV. A rejected file returns
+`422 import_invalid` with a `detail` naming the first failing record, for example
+`record 1 is malformed`; fix that record and upload again.
 Producer/event/device/scope IDs are bounded identifiers (letters, digits and
 `-_.:/`); raw identifiers are not retained. Equal event IDs from different
 producers remain separate. Device IDs are likewise scoped by producer.

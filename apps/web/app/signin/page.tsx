@@ -69,6 +69,8 @@ export default function SignInPage() {
         body: JSON.stringify(register ? { email, first_name: firstName.trim(), last_name: lastName.trim(), password, invitation_token: invite || undefined } : { email, password }),
         signal: AbortSignal.timeout(10000),
       });
+      // The first administrator has nothing set up yet, so they start on the setup page.
+      const firstAdmin = register && status?.first_user_registration_open === true;
       // Any earlier session ended with this attempt, whether or not it succeeded.
       setSignedIn(null);
       if (!response.ok) throw new Error((await response.json()).error || "Sign in failed");
@@ -80,7 +82,8 @@ export default function SignInPage() {
       if (!session.ok) throw new Error(register
         ? "Your account was created, but Tally could not confirm your session. Try signing in."
         : "Tally could not confirm your session. Please try signing in again.");
-      router.replace(safeNext()); router.refresh();
+      const target = safeNext();
+      router.replace(firstAdmin && target === "/" ? "/start" : target); router.refresh();
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Sign in failed"); }
     finally { setBusy(false); }
   }

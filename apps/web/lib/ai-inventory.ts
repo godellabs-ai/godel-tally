@@ -111,6 +111,12 @@ export function activeFilterCount(filters: InventoryFilters) {
   return (filters.q ? 1 : 0) + filters.surface.length + filters.evidence.length + (filters.review ? 1 : 0) + (filters.window !== 30 ? 1 : 0);
 }
 
+/** Items no decision applies to (neutral inventory): All minus the three decision chips. */
+export function inventoryOnlyCount(reviewCounts?: InventoryFacet[]): number {
+  const count = (value: string) => reviewCounts?.find((facet) => facet.value === value)?.count ?? 0;
+  const decided = count("sanctioned") + count("unsanctioned") + count("authorization_queue");
+  return Math.max(0, count("") - decided);
+}
 export const reviewLabels: Record<Exclude<InventoryReview, "">, string> = { sanctioned: "Sanctioned", unsanctioned: "Unsanctioned", authorization_queue: "Authorization queue", unreviewed: "No decision", flagged: "Flagged" };
 /** Unknown review status is not unsanctioned. Neutral inventory has no decision at all. */
 export function reviewLabel(review: Pick<InventoryItem["review"], "sanctioned"> & { status?: ReviewStatus }) {

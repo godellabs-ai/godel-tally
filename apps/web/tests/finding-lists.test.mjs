@@ -1,0 +1,19 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { sourceModule } from "./source-module.mjs";
+
+const { findingListsTruncated, findingEndpointCount, findingUserCount } = sourceModule("lib/finding-lists.ts");
+const base = { endpoints: [1, 2], users: [1], destinations: [], connectors: [], workloads: [], clients: [] };
+
+test("a finding page is truncated only when a total exceeds the list it carries", () => {
+  assert.equal(findingListsTruncated(base), false);
+  assert.equal(findingListsTruncated({ ...base, endpoints_total: 2, users_total: 1 }), false);
+  assert.equal(findingListsTruncated({ ...base, endpoints_total: 60 }), true);
+  assert.equal(findingListsTruncated({ ...base, clients_total: 3 }), true);
+});
+
+test("counts come from the totals and fall back to the list for older servers", () => {
+  assert.equal(findingEndpointCount({ ...base, endpoints_total: 60 }), 60);
+  assert.equal(findingEndpointCount(base), 2);
+  assert.equal(findingUserCount({ ...base, users_total: 9 }), 9);
+});

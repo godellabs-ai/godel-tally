@@ -155,3 +155,134 @@ async fn cli_uses_session_origin_and_paging_without_leaking_or_forwarding_creden
     server.abort();
     sink_task.abort();
 }
+
+/// BUG-058: usage errors exit 2 without a doubled prefix, `decide` accepts a registry key,
+/// and a rejected request reads as a sentence instead of a raw code.
+#[tokio::test]
+#[allow(clippy::too_many_lines)] // One CLI process lifecycle against one mock server.
+async fn cli_ergonomics_usage_exit_code_name_lookup_and_friendly_errors() {
+    async fn login() -> impl IntoResponse {
+        (
+            [(
+                "set-cookie",
+                "tally_session=ergonomics-canary; HttpOnly; Secure; SameSite=Lax",
+            )],
+            Json(json!({"user":{"role":"admin"}})),
+        )
+    }
+    let posted: Arc<std::sync::Mutex<Vec<Value>>> = Arc::default();
+    let sink = posted.clone();
+    let app = Router::new()
+        .route("/api/v1/auth/login", post(login))
+        .route(
+            "/api/v1/tally/registry/providers",
+            get(|| async {
+                Json(json!([
+                    {"provider_id":"6d46aaaa-0000-4000-8000-000000000001","key":"openai","name":"OpenAI"},
+                    {"provider_id":"6d46aaaa-0000-4000-8000-000000000002","key":"ai21","name":"AI21 Labs"}
+                ]))
+            }),
+        )
+        .route(
+            "/api/v1/tally/registry/sanctions",
+            post(move |Json(body): Json<Value>| {
+                let sink = sink.clone();
+                async move {
+                    sink.lock().unwrap().push(body);
+                    Json(json!({"ok":true}))
+                }
+            }),
+        )
+        .route(
+            "/api/v1/tally/registry/mcp",
+            get(|| async { Json(json!({"catalog_version":"1"})) }),
+        )
+        .route(
+            "/api/v1/tally/registry/mcp/sanctions",
+            post(|| async {
+                (
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    Json(json!({"code":"mcp_entity_not_discovered"})),
+                )
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let directory = tempfile::tempdir().unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let login = execute(
+        &origin,
+        directory.path(),
+        &[
+            "login",
+            "--email",
+            "operator@example.test",
+            "--password-stdin",
+        ],
+        Some("pw\n"),
+    )
+    .await;
+    assert!(login.status.success());
+
+    let usage = execute(&origin, directory.path(), &["bogus"], None).await;
+    assert_eq!(usage.status.code(), Some(2), "usage errors exit 2");
+    let stderr = String::from_utf8_lossy(&usage.stderr);
+    assert!(
+        stderr.starts_with("error: unrecognized subcommand"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("Error: error:"), "{stderr}");
+
+    let decided = execute(
+        &origin,
+        directory.path(),
+        &["decide", "provider", "openai", "deny", "--yes"],
+        None,
+    )
+    .await;
+    assert!(
+        decided.status.success(),
+        "{}",
+        String::from_utf8_lossy(&decided.stderr)
+    );
+    assert_eq!(
+        posted.lock().unwrap()[0]["provider_ids"][0],
+        "6d46aaaa-0000-4000-8000-000000000001"
+    );
+    let unknown = execute(
+        &origin,
+        directory.path(),
+        &["decide", "provider", "nope", "deny", "--yes"],
+        None,
+    )
+    .await;
+    assert!(!unknown.status.success());
+    assert!(String::from_utf8_lossy(&unknown.stderr).contains("No provider matches \"nope\""));
+
+    let mcp = execute(
+        &origin,
+        directory.path(),
+        &["mcp-decide", "missing", "deny", "--yes"],
+        None,
+    )
+    .await;
+    let stderr = String::from_utf8_lossy(&mcp.stderr);
+    assert!(stderr.contains("has not been discovered"), "{stderr}");
+    assert!(stderr.contains("tallyd cli registry mcp"), "{stderr}");
+
+    let help = execute(&origin, directory.path(), &["--help"], None).await;
+    let help = String::from_utf8_lossy(&help.stdout);
+    for line in help
+        .lines()
+        .filter(|l| l.starts_with("  ") && !l.starts_with("   "))
+    {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        assert!(words.len() > 1, "subcommand without help text: {line}");
+    }
+    server.abort();
+}

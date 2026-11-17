@@ -44,7 +44,7 @@ fn main() -> Result<()> {
 
 async fn async_main(args: Vec<String>) -> Result<()> {
     if args.first().is_some_and(|arg| arg == "cli" || arg == "tui") {
-        let mut terminal_args = vec!["tally".to_owned()];
+        let mut terminal_args = vec!["tallyd cli".to_owned()];
         if args[0] == "tui" {
             terminal_args.push("tui".to_owned());
         }

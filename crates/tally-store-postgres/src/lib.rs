@@ -55,6 +55,9 @@ pub fn audit_actor() -> String {
         .unwrap_or_else(|_| "local_operator".to_owned())
 }
 
+/// Nested lists in a findings page are capped at [`FINDING_LIST_ITEMS`] rows; `*_total` carry the
+/// full counts and [`PostgresStore::governance_finding`] returns the full lists for one finding.
+/// Parameters: $1 limit, $2 offset, $3 optional finding id, $4 rows per nested list.
 const GOVERNANCE_FINDINGS_SQL: &str = r"
             SELECT jsonb_build_object(
                 'finding_id', f.finding_id,
@@ -91,69 +94,88 @@ const GOVERNANCE_FINDINGS_SQL: &str = r"
                 'first_used_at', f.first_used_at,
                 'last_used_at', f.last_used_at,
                 'usage_count', f.usage_count,
+                'endpoints_total', (SELECT count(*) FROM finding_hosts t WHERE t.finding_id = f.finding_id),
                 'endpoints', COALESCE((
-                    SELECT jsonb_agg(jsonb_build_object(
+                    SELECT jsonb_agg(x.j ORDER BY x.o)
+                    FROM (SELECT jsonb_build_object(
                         'endpoint_host_id', h.endpoint_host_id, 'kind', h.kind, 'value', h.value,
                         'role', fh.role, 'port', NULLIF(fh.port, 0),
                         'first_seen', fh.first_seen, 'last_seen', fh.last_seen
-                    ) ORDER BY fh.role, h.value, fh.port)
+                    ) AS j, ROW(fh.role, h.value, fh.port) AS o
                     FROM finding_hosts fh JOIN endpoint_hosts h USING (endpoint_host_id)
                     WHERE fh.finding_id = f.finding_id
+                    ORDER BY fh.role, h.value, fh.port LIMIT $4) x
                 ), '[]'),
+                'destinations_total', (SELECT count(*) FROM finding_destinations t WHERE t.finding_id = f.finding_id),
                 'destinations', COALESCE((
-                    SELECT jsonb_agg(jsonb_build_object(
+                    SELECT jsonb_agg(x.j ORDER BY x.o)
+                    FROM (SELECT jsonb_build_object(
                         'destination_host_id', d.destination_host_id,
                         'kind', d.kind, 'value', d.value,
                         'port', NULLIF(fd.port, 0),
                         'first_seen', fd.first_seen, 'last_seen', fd.last_seen
-                    ) ORDER BY d.value, fd.port)
+                    ) AS j, ROW(d.value, fd.port) AS o
                     FROM finding_destinations fd
                     JOIN destination_hosts d USING (destination_host_id)
                     WHERE fd.finding_id = f.finding_id
+                    ORDER BY d.value, fd.port LIMIT $4) x
                 ), '[]'),
+                'users_total', (SELECT count(*) FROM finding_users t WHERE t.finding_id = f.finding_id),
                 'users', COALESCE((
-                    SELECT jsonb_agg(jsonb_build_object(
+                    SELECT jsonb_agg(x.j ORDER BY x.o)
+                    FROM (SELECT jsonb_build_object(
                         'endpoint_user_id', u.endpoint_user_id, 'kind', u.kind,
                         'value', u.value, 'email', u.email,
                         'first_seen', fu.first_seen, 'last_seen', fu.last_seen
-                    ) ORDER BY u.kind, u.value)
+                    ) AS j, ROW(u.kind, u.value) AS o
                     FROM finding_users fu JOIN endpoint_users u USING (endpoint_user_id)
                     WHERE fu.finding_id = f.finding_id
+                    ORDER BY u.kind, u.value LIMIT $4) x
                 ), '[]'),
+                'connectors_total', (SELECT count(*) FROM finding_connectors t WHERE t.finding_id = f.finding_id),
                 'connectors', COALESCE((
-                    SELECT jsonb_agg(jsonb_build_object(
+                    SELECT jsonb_agg(x.j ORDER BY x.o)
+                    FROM (SELECT jsonb_build_object(
                         'connector_instance_id', c.connector_instance_id,
                         'name', COALESCE(NULLIF(c.friendly_name, ''), c.display_name),
                         'connector_type', c.connector_type,
                         'first_seen', fc.first_seen, 'last_seen', fc.last_seen
-                    ) ORDER BY COALESCE(NULLIF(c.friendly_name, ''), c.display_name), c.connector_instance_id)
+                    ) AS j, ROW(COALESCE(NULLIF(c.friendly_name, ''), c.display_name), c.connector_instance_id) AS o
                     FROM finding_connectors fc JOIN connector_states c USING (connector_instance_id)
                     WHERE fc.finding_id = f.finding_id
+                    ORDER BY COALESCE(NULLIF(c.friendly_name, ''), c.display_name), c.connector_instance_id LIMIT $4) x
                 ), '[]'),
+                'clients_total', (SELECT count(*) FROM finding_clients t WHERE t.finding_id = f.finding_id),
                 'clients', COALESCE((
-                    SELECT jsonb_agg(jsonb_build_object(
+                    SELECT jsonb_agg(x.j ORDER BY x.o)
+                    FROM (SELECT jsonb_build_object(
                         'name', NULLIF(cl.client_name, ''), 'agent_id', NULLIF(cl.agent_id, ''),
                         'connector_instance_id', cl.connector_instance_id,
                         'first_seen', cl.first_seen, 'last_seen', cl.last_seen
-                    ) ORDER BY cl.client_name, cl.agent_id, cl.connector_instance_id)
+                    ) AS j, ROW(cl.client_name, cl.agent_id, cl.connector_instance_id) AS o
                     FROM finding_clients cl WHERE cl.finding_id = f.finding_id
+                    ORDER BY cl.client_name, cl.agent_id, cl.connector_instance_id LIMIT $4) x
                 ), '[]'),
+                'workloads_total', (SELECT count(*) FROM finding_workloads t WHERE t.finding_id = f.finding_id),
                 'workloads', COALESCE((
-                    SELECT jsonb_agg(jsonb_build_object(
+                    SELECT jsonb_agg(x.j ORDER BY x.o)
+                    FROM (SELECT jsonb_build_object(
                         'namespace_name', fw.namespace_name,
                         'workload_name', fw.workload_name,
                         'workload_kind', fw.workload_kind,
                         'runtime_image', NULLIF(fw.runtime_image, ''),
                         'first_seen', fw.first_seen,
                         'last_seen', fw.last_seen
-                    ) ORDER BY fw.namespace_name, fw.workload_name, fw.workload_kind, fw.runtime_image)
+                    ) AS j, ROW(fw.namespace_name, fw.workload_name, fw.workload_kind, fw.runtime_image) AS o
                     FROM finding_workloads fw
                     WHERE fw.finding_id = f.finding_id
+                    ORDER BY fw.namespace_name, fw.workload_name, fw.workload_kind, fw.runtime_image LIMIT $4) x
                 ), '[]')
             )
             FROM findings f
             JOIN ai_providers p ON p.provider_id = f.provider_id
             LEFT JOIN ai_models m ON m.model_id = f.model_id
+            WHERE ($3::uuid IS NULL OR f.finding_id = $3)
             ORDER BY
                 CASE WHEN p.sanctioned = FALSE OR m.sanctioned = FALSE THEN 0
                      WHEN p.sanctioned IS NULL OR (f.model_id IS NOT NULL AND m.sanctioned IS NULL) THEN 1
@@ -161,6 +183,9 @@ const GOVERNANCE_FINDINGS_SQL: &str = r"
                 f.last_used_at DESC, f.finding_id
             LIMIT $1 OFFSET $2
             ";
+
+/// Rows per nested evidence list in a findings page.
+const FINDING_LIST_ITEMS: i64 = 25;
 
 // Keep the migration bundle embedded so a native binary can upgrade an existing data service.
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations/postgres");
@@ -5977,6 +6002,19 @@ pub struct GovernanceFindingView {
     pub workloads: Vec<FindingWorkloadView>,
     #[serde(default)]
     pub clients: Vec<FindingClientView>,
+    /// Full row counts; the lists above hold at most the first 25 in a page.
+    #[serde(default)]
+    pub endpoints_total: u64,
+    #[serde(default)]
+    pub destinations_total: u64,
+    #[serde(default)]
+    pub users_total: u64,
+    #[serde(default)]
+    pub connectors_total: u64,
+    #[serde(default)]
+    pub workloads_total: u64,
+    #[serde(default)]
+    pub clients_total: u64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -6564,6 +6602,8 @@ impl PostgresStore {
         let values = sqlx::query_scalar::<_, serde_json::Value>(GOVERNANCE_FINDINGS_SQL)
             .bind(i64::from(limit) + 1)
             .bind(i64::from(offset))
+            .bind(None::<Uuid>)
+            .bind(FINDING_LIST_ITEMS)
             .fetch_all(&self.pool)
             .await?;
         let mut findings = values
@@ -6573,6 +6613,28 @@ impl PostgresStore {
         let more = findings.len() > usize::from(limit);
         findings.truncate(usize::from(limit));
         Ok((findings, more.then(|| offset + u32::from(limit))))
+    }
+
+    /// Returns one finding with its full evidence lists (at most 5,000 rows each).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PostgresStoreError`] when the query fails.
+    pub async fn governance_finding(
+        &self,
+        finding_id: Uuid,
+    ) -> Result<Option<GovernanceFindingView>, PostgresStoreError> {
+        let value = sqlx::query_scalar::<_, serde_json::Value>(GOVERNANCE_FINDINGS_SQL)
+            .bind(1_i64)
+            .bind(0_i64)
+            .bind(Some(finding_id))
+            .bind(5_000_i64)
+            .fetch_optional(&self.pool)
+            .await?;
+        value
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(Into::into)
     }
 
     /// Returns the compact operational summary for the overview screen.

@@ -11,6 +11,9 @@ mod identity;
 pub mod local_host;
 pub use local_host::LocalHostUploadScope;
 mod mcp;
+mod openapi_completion;
+mod read_limit;
+mod rejections;
 mod sample_data;
 pub mod scim;
 pub use estate::{read_inventory as estate_inventory, retain_ai_observations, with_clickhouse};
@@ -301,6 +304,7 @@ pub fn embedded_registry() -> anyhow::Result<(RegistryBundle, RegistryManifest)>
 /// Embedding products mount this router inside their own authentication and middleware stack.
 /// MCP registry administration belongs to the host. Standalone Tally adds its own MCP registry
 /// in [`router`]; exposing it here would collide with Gate's existing registry and decision store.
+#[allow(clippy::too_many_lines)] // The route table.
 pub fn routes(state: AppState) -> Router {
     const MAX_IMPORT_REQUEST_BYTES: usize = MAX_IMPORT_BYTES * 2 + 65_536;
     Router::new()
@@ -333,6 +337,7 @@ pub fn routes(state: AppState) -> Router {
         .route("/api/v1/tally/registry/models", get(registry_models))
         .route("/api/v1/tally/registry/sanctions", post(registry_sanction))
         .route("/api/v1/tally/findings", get(findings))
+        .route("/api/v1/tally/findings/{finding_id}", get(finding_detail))
         .route(
             "/api/v1/tally/findings/{finding_id}/activity",
             get(identity::activity),
@@ -402,14 +407,22 @@ pub fn routes(state: AppState) -> Router {
         .route("/api/v1/tally/data/delete", post(delete_data))
         .route("/api/v1/tally/metrics", get(metrics))
         .with_state(state)
+        .layer(axum::middleware::from_fn_with_state(
+            read_limit::ReadLimiter::new(read_limit::MAX_CONCURRENT, read_limit::MAX_WAIT),
+            read_limit::limit,
+        ))
+        .layer(axum::middleware::from_fn(rejections::as_problem))
 }
+
+pub use rejections::as_problem as problem_for_rejections;
 
 /// Standalone Tally router, served through the console's same-origin API proxy.
 pub fn router(state: AppState) -> Router {
     let mcp_registry = Router::new()
         .route("/api/v1/tally/registry/mcp", get(mcp::registry))
         .route("/api/v1/tally/registry/mcp/sanctions", post(mcp::update))
-        .with_state(state.clone());
+        .with_state(state.clone())
+        .layer(axum::middleware::from_fn(rejections::as_problem));
     routes(state)
         .merge(mcp_registry)
         .layer(TraceLayer::new_for_http())
@@ -5485,6 +5498,7 @@ async fn commit_admitted_import(
     state: AppState,
     body: ImportCommitRequest,
 ) -> Result<Json<ImportCommitResponse>, ApiError> {
+    let _estate_change = ai_inventory::EstateChange;
     let started_at = Utc::now();
     let identity = state
         .postgres
@@ -5812,7 +5826,7 @@ fn normalize_import(
             }
             _ => unreachable!("CASB branch accepts only CASB adapters"),
         }
-        .map_err(|_| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "import_invalid"))?
+        .map_err(ApiError::import_invalid)?
     } else {
         if request.cloud_scope.is_some() || request.observed_at.is_some() {
             return Err(ApiError::new(
@@ -5918,7 +5932,7 @@ fn normalize_managed_cloud(
             ));
         }
     }
-    .map_err(|_| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "import_invalid"))?;
+    .map_err(ApiError::import_invalid)?;
     Ok(outcome.into())
 }
 
@@ -7680,7 +7694,7 @@ impl ImportAdapterInput {
                 ));
             }
         }
-        .map_err(|_| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "import_invalid"))?;
+        .map_err(ApiError::import_invalid)?;
         Ok(outcome)
     }
 }
@@ -8026,7 +8040,8 @@ async fn findings(
     axum::extract::State(state): axum::extract::State<AppState>,
     axum::extract::Query(query): axum::extract::Query<FindingsQuery>,
 ) -> Result<Json<GovernanceFindingsResponse>, ApiError> {
-    let offset = match query.cursor.as_deref() {
+    // An empty `cursor=` is the same as none.
+    let offset = match query.cursor.as_deref().filter(|cursor| !cursor.is_empty()) {
         Some(cursor) => cursor
             .strip_prefix('o')
             .and_then(|value| value.parse::<u32>().ok())
@@ -8054,6 +8069,22 @@ async fn findings(
         }
     }
     Ok(Json(response))
+}
+
+/// One finding with its complete evidence lists (the list endpoint returns the first 25 of each
+/// and the full counts in `*_total`).
+#[utoipa::path(get, path = "/api/v1/tally/findings/{finding_id}", params(("finding_id" = uuid::Uuid, Path)), responses((status = 200, body = tally_store_postgres::GovernanceFindingView), (status = 404, description = "No such finding")))]
+async fn finding_detail(
+    axum::extract::State(state): axum::extract::State<AppState>,
+    axum::extract::Path(finding_id): axum::extract::Path<uuid::Uuid>,
+) -> Result<Json<tally_store_postgres::GovernanceFindingView>, ApiError> {
+    state
+        .postgres
+        .governance_finding(finding_id)
+        .await
+        .map_err(ApiError::dependency)?
+        .map(Json)
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "finding_not_found"))
 }
 
 #[derive(Debug, Default, Deserialize, IntoParams)]
@@ -8099,7 +8130,7 @@ async fn audit(
     axum::extract::State(state): axum::extract::State<AppState>,
     axum::extract::Query(query): axum::extract::Query<AuditQuery>,
 ) -> Result<Json<AuditResponse>, ApiError> {
-    let after = match query.cursor.as_deref() {
+    let after = match query.cursor.as_deref().filter(|cursor| !cursor.is_empty()) {
         Some(cursor) => Some(
             decode_audit_cursor(cursor)
                 .ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "invalid_audit_cursor"))?,
@@ -8209,6 +8240,7 @@ async fn delete_data(
             "data_delete_request_invalid",
         ));
     }
+    let _estate_change = ai_inventory::EstateChange;
     let _guard = state.purge_lock.lock().await;
     let installation = state
         .postgres
@@ -10292,6 +10324,10 @@ pub struct ProblemDetails {
     pub title: String,
     pub status: u16,
     pub code: String,
+    /// Human-readable explanation when the code alone is not enough (for example the failing
+    /// import row). Never contains source content.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
 }
 
 impl From<tally_store_postgres::ConnectorStateView> for ConnectorStateResponse {
@@ -10404,11 +10440,32 @@ fn parse_etag_revision(value: &str) -> Option<i64> {
 struct ApiError {
     status: StatusCode,
     code: &'static str,
+    detail: Option<String>,
 }
 
 impl ApiError {
     const fn new(status: StatusCode, code: &'static str) -> Self {
-        Self { status, code }
+        Self {
+            status,
+            code,
+            detail: None,
+        }
+    }
+
+    /// A rejected import: the importer's message names the failing row or field (it never
+    /// echoes source content), so operators can fix the file without guessing.
+    fn import_invalid<E: std::fmt::Display>(error: E) -> Self {
+        let detail: String = error
+            .to_string()
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(240)
+            .collect();
+        Self {
+            status: StatusCode::UNPROCESSABLE_ENTITY,
+            code: "import_invalid",
+            detail: Some(detail),
+        }
     }
 
     fn dependency<T: std::fmt::Display>(error: T) -> Self {
@@ -10558,6 +10615,7 @@ impl IntoResponse for ApiError {
                 title,
                 status: self.status.as_u16(),
                 code: self.code.to_owned(),
+                detail: self.detail,
             }),
         )
             .into_response()
@@ -10605,7 +10663,7 @@ pub enum OverviewState {
         registry_provider_domains,
         registry_models,
         registry_sanction,
-        findings,
+        findings, finding_detail,
         connectors,
         connector_operations::history,
         connector_operations::schedule_state,
@@ -10677,6 +10735,7 @@ pub struct ApiDoc;
 pub fn openapi() -> utoipa::openapi::OpenApi {
     let mut document = ApiDoc::openapi();
     document.merge(scim::openapi());
+    openapi_completion::complete(&mut document);
     document
 }
 
@@ -10947,6 +11006,22 @@ mod tests {
             tally_store_postgres::FindingObservationContext::from(&usage).request_client,
             usage.request_client
         );
+    }
+
+    #[test]
+    fn rejected_import_names_the_failing_row_without_echoing_content() {
+        // BUG-068: the repo's own CSV fixture is not the JSON the web adapter expects; the
+        // operator used to get a bare `import_invalid`.
+        let csv = include_bytes!("../../../testdata/connectors/generic-dns/v1/input.csv");
+        let error = ImportAdapterInput::GenericDns
+            .normalize_vendor(csv, &connector_import_config())
+            .expect_err("CSV is not an accepted web import format");
+        assert_eq!(error.code, "import_invalid");
+        let detail = error.detail.as_deref().expect("detail names the problem");
+        assert!(detail.contains("record 1"), "{detail}");
+        assert!(!detail.contains("api.openai.com"), "{detail}");
+        let response = error.into_response();
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
     }
 
     fn connector_import_config() -> VendorImportConfig {
@@ -11562,6 +11637,28 @@ mod tests {
             "/api/v1/tally/scim/v2/Users/{id}",
             "/api/v1/tally/scim/v2/Groups",
             "/api/v1/tally/scim/v2/Groups/{id}",
+            "/api/upgrade/{path}",
+            "/api/v1/auth/email",
+            "/api/v1/auth/email/test",
+            "/api/v1/auth/invitations",
+            "/api/v1/auth/invitations/{id}",
+            "/api/v1/auth/local-host/credentials",
+            "/api/v1/auth/local-host/credentials/{source_id}",
+            "/api/v1/auth/login",
+            "/api/v1/auth/logout",
+            "/api/v1/auth/me",
+            "/api/v1/auth/me/password",
+            "/api/v1/auth/password-reset/confirm",
+            "/api/v1/auth/password-reset/request",
+            "/api/v1/auth/register",
+            "/api/v1/auth/status",
+            "/api/v1/auth/users",
+            "/api/v1/auth/users/{id}",
+            "/api/v1/auth/users/{id}/name",
+            "/api/v1/auth/users/{id}/password-reset",
+            "/api/v1/auth/users/{id}/role",
+            "/api/v1/tally/metrics",
+            "/api/v1/tally/findings/{finding_id}",
             "/api/v1/tally/findings/{finding_id}/activity",
             "/api/v1/tally/connectors/capabilities",
             "/api/v1/tally/estate",

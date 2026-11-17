@@ -17,16 +17,21 @@ async function call<T>(path = "", method = "GET", body?: unknown): Promise<T> {
   if (!response.ok) throw new Error(data?.detail ?? data?.error ?? "Directory settings are unavailable.");
   return data as T;
 }
-export function DirectorySettings() {
-  const [view, setView] = useState<View | null>(null);
+/** Loaded with the page so the card renders at its final size; `null` on any failure. */
+export async function loadDirectoryView(): Promise<View | null> {
+  try { return await call<View>(); } catch { return null; }
+}
+export type DirectorySettingsView = View;
+export function DirectorySettings({ initial = null }: { initial?: View | null }) {
+  const [view, setView] = useState<View | null>(initial);
   const [name, setName] = useState("");
   const [issued, setIssued] = useState<Issued | null>(null);
   const [showToken, setShowToken] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
-  const [origin, setOrigin] = useState("");
-  useEffect(() => { let active = true; void call<View>().then(value => { if (active) { setView(value); setOrigin(window.location.origin); } }, e => { if (active) setError(e.message); }); return () => { active = false; }; }, []);
+  const [origin, setOrigin] = useState(() => initial && typeof window !== "undefined" ? window.location.origin : "");
+  useEffect(() => { if (initial) return; let active = true; void call<View>().then(value => { if (active) { setView(value); setOrigin(window.location.origin); } }, e => { if (active) setError(e.message); }); return () => { active = false; }; }, [initial]);
   async function action(path: string, method: string, body?: unknown) {
     setBusy(true); setError(""); setMessage("");
     try {

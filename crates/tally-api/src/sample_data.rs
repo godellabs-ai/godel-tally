@@ -1158,6 +1158,7 @@ async fn insert_records(
 pub(crate) async fn add(
     axum::extract::State(state): axum::extract::State<AppState>,
 ) -> Result<Json<SampleDataStatus>, ApiError> {
+    let _estate_change = crate::ai_inventory::EstateChange;
     let _guard = state.purge_lock.lock().await;
     let installation = installation(&state).await?;
     let mut connection = lock_workspace(&state, installation).await?;
@@ -1215,6 +1216,7 @@ pub(crate) async fn remove(
             "sample_confirmation_invalid",
         ));
     }
+    let _estate_change = crate::ai_inventory::EstateChange;
     let _guard = state.purge_lock.lock().await;
     let installation = installation(&state).await?;
     let mut connection = lock_workspace(&state, installation).await?;

@@ -50,7 +50,7 @@ export function LocalHostScan({ empty = false, isAdmin, onScanned }: { empty?: b
   }
   const selfScan = isAdmin && status?.available;
   const [another, setAnother] = useState(false);
-  return <Card className={`gap-0 p-0 ${empty ? "border-primary/25" : ""}`} aria-label="Scan a computer">
+  return <Card id="scan-this-computer" className={`gap-0 p-0 scroll-mt-4 ${empty ? "border-primary/25" : ""}`} aria-label="Scan a computer">
     <div className="flex flex-wrap items-center gap-x-4 gap-y-3 px-4 py-3">
       <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary"><ScanSearch className="size-4.5" /></span>
       <div className="min-w-0 flex-1 basis-72">
