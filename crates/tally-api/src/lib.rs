@@ -11,6 +11,7 @@ mod identity;
 pub mod local_host;
 pub use local_host::LocalHostUploadScope;
 mod mcp;
+mod read_limit;
 mod sample_data;
 pub mod scim;
 pub use estate::{read_inventory as estate_inventory, retain_ai_observations, with_clickhouse};
@@ -404,6 +405,10 @@ pub fn routes(state: AppState) -> Router {
         .route("/api/v1/tally/data/delete", post(delete_data))
         .route("/api/v1/tally/metrics", get(metrics))
         .with_state(state)
+        .layer(axum::middleware::from_fn_with_state(
+            read_limit::ReadLimiter::new(read_limit::MAX_CONCURRENT, read_limit::MAX_WAIT),
+            read_limit::limit,
+        ))
 }
 
 /// Standalone Tally router, served through the console's same-origin API proxy.
