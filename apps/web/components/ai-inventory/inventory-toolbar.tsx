@@ -46,7 +46,8 @@ export function InventoryToolbar({ filters, query, onQuery, onChange, surfaces, 
       <span aria-hidden="true" className="mx-1 hidden h-5 w-px bg-border sm:block"/>
       <StatusChips label="Authorization status" value={filters.review} onChange={value => onChange({ ...filters, review: filters.review === value ? "" : value as InventoryReview })}
         options={SHOW.map(option => ({ ...option, count: total(option.value) ?? null }))}/>
-      {inventoryOnlyCount(reviewCounts) > 0 ? <span className="text-xs text-muted-foreground" title="Inventory items no authorization decision applies to; they are part of All.">+ {inventoryOnlyCount(reviewCounts)} inventory only</span> : null}
+      {/* Always takes its width, so the filters beside it do not move when the counts arrive. */}
+      <span className="inline-block min-w-[7.5rem] text-xs text-muted-foreground" title="Inventory items no authorization decision applies to; they are part of All.">{inventoryOnlyCount(reviewCounts) > 0 ? `+ ${inventoryOnlyCount(reviewCounts)} inventory only` : "\u00a0"}</span>
       <FilterPopover count={count} panelId="inventory-filters">{close => <>
         <Select multiple label="Surface" placeholder="All surfaces" options={surfaceOptions} value={filters.surface} onChange={surface => onChange({ ...filters, surface })}/>
         <Select multiple label="Evidence" placeholder="Any evidence" options={evidence.map(facet => ({ value: facet.value, label: facet.label, count: facet.count }))} value={filters.evidence} onChange={next => onChange({ ...filters, evidence: next })}/>

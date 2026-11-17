@@ -236,7 +236,11 @@ export function ConnectorsHub({
         </div>
       )}
 
-      {!embedded && user ? <LocalHostScan isAdmin={user.role === "admin"} onScanned={() => void refreshNow()} /> : null}
+      {/* Reserve the scan card's height (administrators see its action) until the account and the
+          card's own data have loaded, so the catalog below does not jump. */}
+      {!embedded ? <div className={!user || user.role === "admin" ? "min-h-[345px] md:min-h-[190px]" : undefined}>
+        {user ? <LocalHostScan isAdmin={user.role === "admin"} onScanned={() => void refreshNow()} /> : null}
+      </div> : null}
 
       {/* Available integrations */}
       <div id="integration-catalog" className="space-y-4">
