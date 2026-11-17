@@ -5487,6 +5487,7 @@ async fn commit_admitted_import(
     state: AppState,
     body: ImportCommitRequest,
 ) -> Result<Json<ImportCommitResponse>, ApiError> {
+    let _estate_change = ai_inventory::EstateChange;
     let started_at = Utc::now();
     let identity = state
         .postgres
@@ -8227,6 +8228,7 @@ async fn delete_data(
             "data_delete_request_invalid",
         ));
     }
+    let _estate_change = ai_inventory::EstateChange;
     let _guard = state.purge_lock.lock().await;
     let installation = state
         .postgres

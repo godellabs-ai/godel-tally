@@ -213,3 +213,68 @@ async fn inventory_pages_search_and_details_are_backend_grouped_and_honest() {
         assert_eq!(get(&app, bad).await.0, 400, "{bad}");
     }
 }
+
+async fn post(app: &axum::Router, uri: &str, body: &str) -> axum::http::StatusCode {
+    app.clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(uri)
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_owned()))
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+        .status()
+}
+
+/// BUG-053: adding or removing the evaluation workspace changes the estate, so the next plain
+/// inventory read (no `fresh`) must show it instead of the previously grouped rows.
+#[tokio::test]
+#[ignore = "requires disposable TALLY_AI_INVENTORY_TEST_POSTGRES_URL ending in tally_ai_inventory_test"]
+async fn inventory_shows_evaluation_data_without_a_forced_refresh() {
+    let url = std::env::var("TALLY_AI_INVENTORY_TEST_POSTGRES_URL").unwrap();
+    assert!(url.ends_with("/tally_ai_inventory_test"));
+    let store = Arc::new(PostgresStore::connect(&url).await.unwrap());
+    store.migrate().await.unwrap();
+    let installation = store
+        .get_or_create_installation_identity()
+        .await
+        .unwrap()
+        .installation_id;
+    let state = crate::state_from_store(store, SecretCipher::from_hex(&"22".repeat(32)).unwrap())
+        .await
+        .unwrap();
+    state
+        .observations
+        .append_observations(&observations(installation), &"cd".repeat(32))
+        .await
+        .unwrap();
+    let app = crate::routes(state);
+
+    let (_, before) = get(&app, "/api/v1/tally/ai-inventory?limit=5").await;
+    let before = before["total"].as_u64().unwrap();
+    assert_eq!(before, 4);
+    assert_eq!(post(&app, "/api/v1/tally/data/sample", "{}").await, 200);
+    let (_, added) = get(&app, "/api/v1/tally/ai-inventory?limit=5").await;
+    assert!(
+        added["total"].as_u64().unwrap() > before,
+        "evaluation data must appear on the next read: {}",
+        added["total"]
+    );
+    assert_eq!(
+        post(
+            &app,
+            "/api/v1/tally/data/sample/delete",
+            r#"{"confirmation":"delete evaluation data"}"#
+        )
+        .await,
+        200
+    );
+    let (_, removed) = get(&app, "/api/v1/tally/ai-inventory?limit=5").await;
+    assert_eq!(
+        removed["total"], before,
+        "removal must show on the next read"
+    );
+}

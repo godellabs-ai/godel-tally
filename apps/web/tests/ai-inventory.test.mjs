@@ -39,3 +39,12 @@ test('unknown review status is never shown as unsanctioned', () => {
  assert.equal(reviewLabel({sanctioned:null,status:'authorization_queue'}),'Awaiting decision');
  assert.equal(reviewLabel({sanctioned:false,flagged:false}),'Unsanctioned');
 });
+
+test('the items no decision applies to are counted so the status chips add up to All (BUG-053)', () => {
+ const { inventoryOnlyCount } = sourceModule('lib/ai-inventory.ts');
+ const facets = [{ value: '', label: 'All AI', count: 21 }, { value: 'sanctioned', label: 'Sanctioned', count: 4 }, { value: 'unsanctioned', label: 'Unsanctioned', count: 3 }, { value: 'authorization_queue', label: 'Awaiting', count: 2 }, { value: 'not_applicable', label: 'No decision applies', count: 12 }, { value: 'flagged', label: 'Flagged', count: 1 }];
+ assert.equal(inventoryOnlyCount(facets), 12);
+ assert.equal(4 + 3 + 2 + inventoryOnlyCount(facets), 21);
+ assert.equal(inventoryOnlyCount(undefined), 0);
+ assert.equal(inventoryOnlyCount([{ value: '', label: 'All AI', count: 5 }]), 0);
+});
