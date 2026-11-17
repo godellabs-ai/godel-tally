@@ -14,7 +14,7 @@ import {
   Search,
   UserRound,
 } from "lucide-react";
-import { useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -31,6 +31,8 @@ import {
 } from "../lib/tally";
 import { FindingActivity } from "./finding-activity";
 import { formatDateTime } from "../lib/datetime";
+import { findingEndpointCount, findingListsTruncated, findingUserCount } from "../lib/finding-lists";
+import { tallyFetch } from "../lib/tally";
 
 export type FindingsView = "unsanctioned" | "authorization" | "sanctioned";
 
@@ -271,7 +273,7 @@ export function FindingsWorkspace({
 
 function FindingRow({ item, actionable, showUserIdentity, selected, pending, onSelect, onOpen, onSanction }: { item: GovernanceFinding; actionable: boolean; showUserIdentity: boolean; selected: boolean; pending: boolean; onSelect: () => void; onOpen: () => void; onSanction: (sanctioned: boolean) => void }) {
   const provider = providerPresentation(item);
-  const endpointCount = item.endpoints.length;
+  const endpointCount = findingEndpointCount(item);
   const user = findingUserPresentation(item);
   return (
     <div
@@ -285,7 +287,7 @@ function FindingRow({ item, actionable, showUserIdentity, selected, pending, onS
         {item.connectors.length ? item.connectors.map((connector) => (
           <span key={connector.connector_instance_id} className="block truncate text-sm font-semibold" title={connector.name}>{connector.name}</span>
         )) : <span className="block truncate text-sm font-semibold">Unknown source</span>}
-        <span className="block text-[10px] text-muted-foreground">{item.users.length} users · {endpointCount} endpoints</span>
+        <span className="block text-[10px] text-muted-foreground">{findingUserCount(item)} users · {endpointCount} endpoints</span>
         {(item.clients ?? []).length ? <span className="block truncate text-[10px] text-muted-foreground">{[...new Set(item.clients?.map((client) => clientLabel(client.name)))].join(" · ")}</span> : null}
       </button>
       {showUserIdentity ? (
@@ -298,7 +300,7 @@ function FindingRow({ item, actionable, showUserIdentity, selected, pending, onS
       <div className="flex flex-col items-end gap-1">
         {actionable && <FindingDecisionControl item={item} pending={pending} onSanction={onSanction} />}
         <button type="button" onClick={onOpen} className="text-[11px] font-semibold text-primary hover:underline">
-          {item.users.length} users · {endpointCount} hosts
+          {findingUserCount(item)} users · {endpointCount} hosts
         </button>
       </div>
     </div>
@@ -329,14 +331,25 @@ function findingUserPresentation(item: GovernanceFinding) {
   return {
     primary: first.email ?? first.value,
     secondary: remaining.length
-      ? `${first.kind.replaceAll("_", " ")} · +${remaining.length} more`
+      ? `${first.kind.replaceAll("_", " ")} · +${Math.max(remaining.length, findingUserCount(item) - 1)} more`
       : first.kind.replaceAll("_", " "),
   };
 }
 
 function FindingDetails({ item, open, showNavigation, canWrite, pending, decisionError, onSanction, onOpenChange }: { item: GovernanceFinding | null; open: boolean; showNavigation: boolean; canWrite: boolean; pending: boolean; decisionError: string | null; onSanction: (sanctioned: boolean) => void; onOpenChange: (open: boolean) => void }) {
   const [current, setCurrent] = useState<GovernanceFinding | null>(item);
-  if (item && item !== current) setCurrent(item);
+  const [shownItem, setShownItem] = useState<GovernanceFinding | null>(item);
+  if (item !== shownItem) { setShownItem(item); if (item) setCurrent(item); }
+  // The findings page carries only the first rows of each evidence list; load the whole finding.
+  useEffect(() => {
+    if (!item || !findingListsTruncated(item)) return;
+    const abort = new AbortController();
+    tallyFetch(`/findings/${encodeURIComponent(item.finding_id)}`, { signal: abort.signal })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((full: GovernanceFinding | null) => { if (full && !abort.signal.aborted) setCurrent(full); })
+      .catch(() => {});
+    return () => abort.abort();
+  }, [item]);
 
   const provider = current ? providerPresentation(current) : null;
   if (!current || !provider) return <Drawer open={open} onOpenChange={onOpenChange} />;

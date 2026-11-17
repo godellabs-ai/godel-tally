@@ -1423,6 +1423,39 @@
         }
       }
     },
+    "/api/v1/tally/findings/{finding_id}": {
+      "get": {
+        "tags": [],
+        "summary": "One finding with its complete evidence lists (the list endpoint returns the first 25 of each\nand the full counts in `*_total`).",
+        "operationId": "finding_detail",
+        "parameters": [
+          {
+            "name": "finding_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GovernanceFindingView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such finding"
+          }
+        }
+      }
+    },
     "/api/v1/tally/findings/{finding_id}/activity": {
       "get": {
         "tags": [
@@ -5020,11 +5053,21 @@
               "$ref": "#/components/schemas/FindingClientView"
             }
           },
+          "clients_total": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
           "connectors": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/FindingConnectorView"
             }
+          },
+          "connectors_total": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
           },
           "destinations": {
             "type": "array",
@@ -5032,11 +5075,22 @@
               "$ref": "#/components/schemas/FindingDestinationView"
             }
           },
+          "destinations_total": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
           "endpoints": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/FindingEndpointView"
             }
+          },
+          "endpoints_total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Full row counts; the lists above hold at most the first 25 in a page.",
+            "minimum": 0
           },
           "evidence_kind": {
             "type": "string",
@@ -5087,6 +5141,11 @@
               "$ref": "#/components/schemas/FindingUserView"
             }
           },
+          "users_total": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
           "violation_reasons": {
             "type": "array",
             "items": {
@@ -5098,6 +5157,11 @@
             "items": {
               "$ref": "#/components/schemas/FindingWorkloadView"
             }
+          },
+          "workloads_total": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
           }
         }
       },

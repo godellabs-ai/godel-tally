@@ -301,6 +301,7 @@ pub fn embedded_registry() -> anyhow::Result<(RegistryBundle, RegistryManifest)>
 /// Embedding products mount this router inside their own authentication and middleware stack.
 /// MCP registry administration belongs to the host. Standalone Tally adds its own MCP registry
 /// in [`router`]; exposing it here would collide with Gate's existing registry and decision store.
+#[allow(clippy::too_many_lines)] // The route table.
 pub fn routes(state: AppState) -> Router {
     const MAX_IMPORT_REQUEST_BYTES: usize = MAX_IMPORT_BYTES * 2 + 65_536;
     Router::new()
@@ -333,6 +334,7 @@ pub fn routes(state: AppState) -> Router {
         .route("/api/v1/tally/registry/models", get(registry_models))
         .route("/api/v1/tally/registry/sanctions", post(registry_sanction))
         .route("/api/v1/tally/findings", get(findings))
+        .route("/api/v1/tally/findings/{finding_id}", get(finding_detail))
         .route(
             "/api/v1/tally/findings/{finding_id}/activity",
             get(identity::activity),
@@ -8056,6 +8058,22 @@ async fn findings(
     Ok(Json(response))
 }
 
+/// One finding with its complete evidence lists (the list endpoint returns the first 25 of each
+/// and the full counts in `*_total`).
+#[utoipa::path(get, path = "/api/v1/tally/findings/{finding_id}", params(("finding_id" = uuid::Uuid, Path)), responses((status = 200, body = tally_store_postgres::GovernanceFindingView), (status = 404, description = "No such finding")))]
+async fn finding_detail(
+    axum::extract::State(state): axum::extract::State<AppState>,
+    axum::extract::Path(finding_id): axum::extract::Path<uuid::Uuid>,
+) -> Result<Json<tally_store_postgres::GovernanceFindingView>, ApiError> {
+    state
+        .postgres
+        .governance_finding(finding_id)
+        .await
+        .map_err(ApiError::dependency)?
+        .map(Json)
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "finding_not_found"))
+}
+
 #[derive(Debug, Default, Deserialize, IntoParams)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct AuditQuery {
@@ -10631,7 +10649,7 @@ pub enum OverviewState {
         registry_provider_domains,
         registry_models,
         registry_sanction,
-        findings,
+        findings, finding_detail,
         connectors,
         connector_operations::history,
         connector_operations::schedule_state,
@@ -11604,6 +11622,7 @@ mod tests {
             "/api/v1/tally/scim/v2/Users/{id}",
             "/api/v1/tally/scim/v2/Groups",
             "/api/v1/tally/scim/v2/Groups/{id}",
+            "/api/v1/tally/findings/{finding_id}",
             "/api/v1/tally/findings/{finding_id}/activity",
             "/api/v1/tally/connectors/capabilities",
             "/api/v1/tally/estate",

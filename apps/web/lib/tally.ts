@@ -100,6 +100,13 @@ export interface GovernanceFinding {
     first_seen: string;
     last_seen: string;
   }>;
+  /** Full row counts; a findings page carries at most the first 25 rows of each list. */
+  endpoints_total?: number;
+  destinations_total?: number;
+  users_total?: number;
+  connectors_total?: number;
+  workloads_total?: number;
+  clients_total?: number;
 }
 
 export interface GovernanceFindingsResponse {
