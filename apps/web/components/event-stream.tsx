@@ -85,10 +85,9 @@ export function EventStream({ refreshToken = 0, status, onStatusChange, initialQ
   ];
   const filterCount = [draft.window !== "all", Boolean(draft.kind), Boolean(draft.connector_id), Boolean(draft.outcome), request.sort !== "newest"].filter(Boolean).length;
   const reset = () => { onStatusChange("all"); setDraft(defaults); apply(defaults); };
-  const toolbar = <form aria-label="Event filters" onSubmit={event => { event.preventDefault(); apply(draft); }} className="min-w-0 space-y-1.5">
-    <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5"><h2 className="text-sm font-bold text-foreground">Findings</h2><p className="text-xs text-muted-foreground">Investigate AI activity by person, endpoint, and service.</p></div>
+  const toolbar = <form aria-label="Event filters" onSubmit={event => { event.preventDefault(); apply(draft); }} className="min-w-0 space-y-3">
     {status === "authorization_queue" ? <p className="text-xs leading-relaxed text-muted-foreground">Authorization Queue includes undecided providers, models, MCP servers and tools, plus events with no linked decision. Open a row’s <strong>Review</strong> action to inspect the evidence and record a decision.</p> : null}
-    <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-3">
       {leading}
       {leading ? <span aria-hidden="true" className="mx-1 hidden h-5 w-px bg-border sm:block"/> : null}
       <StatusChips label="Authorization status" options={statusChips} value={status} onChange={value => onStatusChange(value as EventAuthorizationStatus)}/>
@@ -118,7 +117,7 @@ export function EventStream({ refreshToken = 0, status, onStatusChange, initialQ
   </form>;
   return <div className="min-w-0 space-y-2">
     {toolbar}
-    <CustomTable<EventRow> className="relative min-w-0" tableClassName="min-w-[860px] table-fixed [&_td]:px-3 [&_td]:py-2.5 [&_th]:px-3 [&_th]:py-2.5"
+    <CustomTable<EventRow> title="Findings" subtitle="Investigate AI activity by person, endpoint, and service." className="relative min-w-0 !rounded-xl !shadow-none [&>div:first-child]:border-b [&>div:first-child]:border-border [&>div:first-child]:!px-4 [&>div:first-child]:!py-3 [&>div:last-child:not(:first-child)]:!px-5 [&>div:last-child:not(:first-child)]:!py-3 [&>div:last-child:not(:first-child)]:border-border [&>div:last-child:not(:first-child)]:!bg-transparent [&>div:last-child:not(:first-child)]:text-xs" tableClassName="min-w-[860px] table-fixed [&_td]:px-5 [&_td]:py-4 [&_td]:align-top [&_th]:px-5 [&_th]:py-3 [&_th]:text-[11px] [&_th]:font-semibold [&_th]:tracking-wide [&_thead]:border-border [&_thead]:bg-muted/40"
       data={loading || error ? [] : rows} columns={columns} keyExtractor={row => row.event.observation_id}
       onRowClick={setDetail} rowClassName={row => detail?.event.observation_id === row.event.observation_id ? "bg-primary/5" : undefined}
       sortKey="observed_at" sortDir={request.sort === "oldest" ? "asc" : "desc"} onSort={() => setRequest(old => ({ ...old, sort: old.sort === "newest" ? "oldest" : "newest", page: 1 }))}

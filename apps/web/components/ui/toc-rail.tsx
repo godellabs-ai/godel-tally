@@ -87,10 +87,11 @@ export function TocRail({ sections, active, onGo, className }: { sections: TocSe
  * lets short last sections reach the top, and the rail, wired together. Each section's `body` is wrapped
  * in an element the rail scrolls to.
  */
-export function SectionedPanel({ sections, className }: { sections: Array<TocSection & { body: ReactNode }>; className?: string }) {
+export function SectionedPanel({ sections, className, header }: { sections: Array<TocSection & { body: ReactNode }>; className?: string; header?: ReactNode }) {
   const { scroller, active, pad, go, scrollProps } = useSectionSpy(sections.map(section => section.id));
   return <div className="flex min-h-0 flex-1">
     <div ref={scroller} {...scrollProps} className={cn("custom-scrollbar relative min-w-0 flex-1 overflow-y-auto", className)}>
+      {header}
       {sections.map(section => <div key={section.id} data-sec={section.id} className="scroll-mt-4">{section.body}</div>)}
       <div aria-hidden="true" style={{ height: pad }}/>
     </div>

@@ -40,14 +40,14 @@ export function InventoryToolbar({ filters, query, onQuery, onChange, surfaces, 
     return () => document.removeEventListener("keydown", slash);
   }, []);
   const total = (value: string) => reviewCounts?.find(facet => facet.value === value)?.count;
-  return <div className="min-w-0 space-y-1.5">
+  return <div className="min-w-0 space-y-2">
     <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
       {leading}
       <span aria-hidden="true" className="mx-1 hidden h-5 w-px bg-border sm:block"/>
       <StatusChips label="Authorization status" value={filters.review} onChange={value => onChange({ ...filters, review: filters.review === value ? "" : value as InventoryReview })}
         options={SHOW.map(option => ({ ...option, count: total(option.value) ?? null }))}/>
       {/* Always takes its width, so the filters beside it do not move when the counts arrive. */}
-      <span className="inline-block min-w-[7.5rem] text-xs text-muted-foreground" title="Inventory items no authorization decision applies to; they are part of All.">{inventoryOnlyCount(reviewCounts) > 0 ? `+ ${inventoryOnlyCount(reviewCounts)} inventory only` : "\u00a0"}</span>
+      <span className="hidden min-w-[6.5rem] whitespace-nowrap text-xs text-muted-foreground 2xl:inline-block" title="Inventory items no authorization decision applies to; they are part of All.">{inventoryOnlyCount(reviewCounts) > 0 ? `+ ${inventoryOnlyCount(reviewCounts)} inventory only` : "\u00a0"}</span>
       <FilterPopover count={count} panelId="inventory-filters">{close => <>
         <Select multiple label="Surface" placeholder="All surfaces" options={surfaceOptions} value={filters.surface} onChange={surface => onChange({ ...filters, surface })}/>
         <Select multiple label="Evidence" placeholder="Any evidence" options={evidence.map(facet => ({ value: facet.value, label: facet.label, count: facet.count }))} value={filters.evidence} onChange={next => onChange({ ...filters, evidence: next })}/>
@@ -61,7 +61,7 @@ export function InventoryToolbar({ filters, query, onQuery, onChange, surfaces, 
           <button type="button" onClick={close} className="h-7 rounded-md bg-primary px-3 text-xs font-semibold text-primary-foreground hover:brightness-110">Done</button>
         </div>
       </>}</FilterPopover>
-      <label className="relative ml-auto min-w-0 flex-1 basis-44 sm:max-w-[300px]">
+      <label className="relative ml-auto min-w-[160px] flex-1 basis-40 sm:max-w-[260px]">
         <Search aria-hidden="true" className="absolute left-2.5 top-2 size-4 text-muted-foreground"/>
         <input ref={searchBox} aria-label="Search AI inventory" maxLength={256} value={query} onChange={event => onQuery(event.target.value)} placeholder="Find AI, device, user…" className="h-8 w-full rounded-full border border-border bg-card pl-8 pr-9 text-[13px] outline-none placeholder:text-muted-foreground focus-visible:border-primary"/>
         <kbd aria-hidden="true" className="absolute right-2 top-1.5 grid h-5 min-w-5 place-items-center rounded border border-border px-1 font-mono text-[11px] text-muted-foreground">/</kbd>

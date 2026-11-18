@@ -5,7 +5,7 @@ import { SaasInventoryDetails } from "./saas-inventory-details";
 import { FindingActivity } from "./finding-activity";
 import Link from "next/link";
 import { useState, type ReactNode } from "react";
-import { ArrowRight, Bot, Check, ChevronDown, Copy, Globe, Laptop, Plug, ShieldCheck, ShieldQuestion, ShieldX, UserRound } from "lucide-react";
+import { ArrowRight, Bot, Check, Copy, Globe, Laptop, Plug, ShieldCheck, ShieldQuestion, ShieldX, UserRound } from "lucide-react";
 import { Drawer, DrawerContent, DrawerDescription, DrawerTitle } from "@/components/ui/drawer";
 import { Button } from "@/components/ui/button";
 import { SectionedPanel, type TocSection } from "@/components/ui/toc-rail";
@@ -60,7 +60,7 @@ function EventDetailsBody({ row, onInvestigate, onReviewed }: { row: EventRow; o
   </div> : null;
   const sections: Array<TocSection & { body: ReactNode }> = [];
   const add = (title: string, body: ReactNode) => { sections.push({ id: title.toLowerCase().replace(/[^a-z0-9]+/g, "-"), title, body }); };
-  add("Overview", <section data-drawer-section="Overview" className="grid gap-3 sm:grid-cols-2" aria-label="Activity overview">
+  add("Overview", <section data-drawer-section="Overview" className="grid gap-3 px-5 pb-4 sm:grid-cols-2" aria-label="Activity overview">
     {e.saas_inventory ? <Summary icon={UserRound} label={saasSubject ? "Associated subject" : "Evidence"} value={saasSubject ? `${eventLabel(saasSubject.kind)} · ${saasSubject.identity?.email ?? saasSubject.identity?.display_label ?? saasSubject.source_id}` : eventActivity(row)} secondary={saasSubject ? "Not a request actor" : "Inventory only"}/> : <Summary icon={UserRound} label={e.oauth ? e.oauth.evidence.type === "grant" ? "Consent subject" : e.oauth.evidence.type === "sign_in" ? "Sign-in principal" : e.oauth.evidence.type === "token_metadata" ? "Token subject" : "Evidence" : e.inventory?.user_role ? eventLabel(e.inventory.user_role) : "Source identity"} value={e.oauth ? oauthPrincipal ? `${eventLabel(oauthPrincipal.kind)} · ${oauthPrincipal.identity?.email ?? oauthPrincipal.source_id}` : eventActivity(row) : person ?? "Not identified"} secondary={e.oauth?.evidence.type === "grant" || e.oauth?.evidence.type === "token_metadata" ? "Not a request actor" : e.actor?.identity?.source_subject_kind === "source_user_id" && !e.actor.identity.email ? "Source user ID" : undefined}/>}
     {e.saas_inventory ? <Summary icon={Plug} label="Dataset" value={eventLabel(e.saas_inventory.dataset)} secondary={eventLabel(saasCollection)}/> : e.oauth ? <Summary icon={Plug} label="Dataset" value={eventLabel(e.oauth.dataset)} secondary={eventLabel(row.oauth?.collection_status ?? "not_collected")}/> : <Summary icon={Laptop} label="Endpoint" value={e.actor?.hostname ?? ips[0] ?? "Not reported"} secondary={e.actor?.hostname ? ips.join(" · ") : undefined}/>}
     <Summary icon={Bot} label={e.saas_inventory ? "Inventory application" : e.kind === "process_start" ? "Process candidate" : e.oauth ? e.oauth.application?.client_id === null ? "Identity application" : "OAuth application" : e.software ? "Installed application" : e.mcp ? "MCP server / tool" : "AI provider / model"} value={e.kind === "process_start" ? e.agent?.name ?? e.process?.executable ?? "Not identified" : providers.join(", ") || "Provider not identified"} secondary={e.saas_inventory ? "Inventory only" : e.kind === "process_start" ? "Start reported · current liveness unknown" : e.oauth ? "Source-reported candidate" : e.software ? e.software.version ?? "Version not reported" : e.mcp ? e.mcp.tool_name ?? "Tool not reported" : models.join(", ") || "Model not reported"}/>
@@ -102,12 +102,12 @@ function EventDetailsBody({ row, onInvestigate, onReviewed }: { row: EventRow; o
   </Section>);
   if (!e.saas_inventory && (e.cloud || workload?.workload_name || e.saas)) add("Cloud & workload", <Section title="Cloud & workload"><dl>{field("Cloud provider", e.cloud?.provider ? eventLabel(e.cloud.provider) : undefined)}{field("Cloud service", e.cloud?.provider_service ? eventLabel(e.cloud.provider_service) : undefined)}{field("Region", e.cloud?.region)}{field("Resource type", e.cloud?.resource_kind ? eventLabel(e.cloud.resource_kind) : undefined)}{field("Resource state", e.cloud?.lifecycle_state ? eventLabel(e.cloud.lifecycle_state) : undefined)}{field("Namespace", workload?.namespace_name, true)}{field("Workload", workload?.workload_name, true)}{field("Workload type", workload?.workload_kind ? eventLabel(workload.workload_kind) : undefined)}{field("Runtime image", workload?.runtime_image, true)}{field("Capability state", e.saas?.capability_state ? eventLabel(e.saas.capability_state) : undefined)}</dl></Section>);
   add("Source references", <Section title="Source references"><dl>{field("Event ID", e.observation_id, true)}{field("Source record ID", e.source?.source_record_id, true)}{field("Connector ID", e.connector.instance_id, true)}{field("Probe ID", e.source?.probe_id, true)}</dl></Section>);
-  return <>
-    <div className="shrink-0 border-b border-border/80 bg-card/95 py-4 pl-5 pr-12">
+  const header = <header className="px-5 py-4 pr-12">
       <DrawerTitle className="flex flex-wrap items-center gap-2.5"><span className="flex size-8 items-center justify-center rounded-lg border border-border bg-primary/10 text-primary"><Bot className="size-4"/></span><span className="text-sm font-bold">{providers[0] ?? destination ?? "AI activity"}{providers.length > 1 ? ` +${providers.length - 1}` : ""}</span><EventStatusBadge status={status}/></DrawerTitle>
       <DrawerDescription className="mt-2 text-xs">{eventActivity(row)} · {formatDateTime(e.observed_at)}</DrawerDescription>
-    </div>
-    <SectionedPanel sections={sections} className="space-y-5 px-5 py-5"/>
+    </header>;
+  return <>
+    <SectionedPanel header={header} sections={sections}/>
     <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-border/80 bg-card px-5 py-3">
       <p role="status" className="text-xs text-muted-foreground">{copyState}</p>
       <Button size="sm" onClick={() => void copy(eventHandoff(row), "Investigation details")}>{copyState === "Investigation details copied" ? <Check className="size-3.5"/> : <Copy className="size-3.5"/>}Copy investigation details</Button>
@@ -162,7 +162,7 @@ function Summary({ icon: Icon, label, value, secondary }: { icon: typeof Globe; 
   return <div className="flex min-w-0 items-start gap-3 rounded-xl border border-border/60 bg-card p-3.5 shadow-xs"><span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border/45 bg-primary/5 text-primary"><Icon className="size-4"/></span><div className="min-w-0"><p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">{label}</p><p className="mt-1 break-words text-xs font-semibold [overflow-wrap:anywhere]">{value}</p>{secondary ? <p className="mt-1 break-words text-[11px] text-muted-foreground [overflow-wrap:anywhere]">{secondary}</p> : null}</div></div>;
 }
 function Section({ title, children }: { title: string; children: ReactNode }) {
-  return <details open data-drawer-section={title} className="group rounded-xl border border-border/60 bg-card/70 p-4 shadow-xs"><summary className="flex cursor-pointer items-center justify-between gap-2 text-[10px] font-bold uppercase tracking-wider text-muted-foreground"><span>{title}</span><ChevronDown className="size-3.5 transition-transform group-open:rotate-180"/></summary><div className="pt-3">{children}</div></details>;
+  return <details open data-drawer-section={title} className="group border-t border-border px-5 py-4"><summary className="cursor-pointer list-none text-sm font-semibold outline-primary [&::-webkit-details-marker]:hidden"><span className="mr-1 inline-block text-muted-foreground transition-transform group-open:rotate-90" aria-hidden="true">›</span>{title}</summary><div className="mt-3 text-sm">{children}</div></details>;
 }
 function Pivot({ label, value, onInvestigate }: { label: string; value: string; onInvestigate: (query: string) => void }) {
   return <button type="button" onClick={() => onInvestigate(value)} className="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1.5 text-xs font-medium text-primary hover:bg-muted">{label}<ArrowRight className="size-3"/></button>;

@@ -23,11 +23,11 @@ export function ResourceLinks({ collapsed = false, inline = false, onNavigate }:
             rel="noopener noreferrer"
             onClick={onNavigate}
             className={cn(
-              "flex items-center rounded-lg text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
-              collapsed ? "justify-center px-0 py-2.5" : inline ? "gap-1.5 py-2" : "gap-2.5 px-3 py-2.5"
+              "flex items-center text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
+              inline ? "gap-1.5 rounded-lg py-2 text-xs font-medium" : "h-[38px] rounded-[9px] text-[13.5px] font-medium " + (collapsed ? "justify-center px-0" : "gap-3 px-3")
             )}
           >
-            <Icon aria-hidden="true" className="size-4 shrink-0" />
+            <Icon aria-hidden="true" strokeWidth={inline ? 2 : 1.8} className={inline ? "size-4 shrink-0" : "size-[18px] shrink-0"} />
             {collapsed ? <span className="sr-only">{label}</span> : <span>{label}</span>}
             <span className="sr-only"> (opens in a new tab)</span>
             {!collapsed && !inline && <ExternalLink aria-hidden="true" className="ml-auto size-3 shrink-0 opacity-60" />}

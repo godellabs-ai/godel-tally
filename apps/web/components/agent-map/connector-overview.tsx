@@ -103,7 +103,7 @@ export function ConnectorOverview() {
   </div>;
   const statusNode = <OverviewDataStatus asOf={page.data?.as_of} latestActivity={page.data?.items[0]?.last_activity ?? null} loading={page.loading} revision={revision} onReload={reload} notes={page.data ? [page.data.scope.inventory, ...page.data.limits] : []}/>;
 
-  return <div className={mapView ? "flex h-[calc(100dvh-5rem)] min-h-[480px] min-w-0 flex-col gap-2" : "min-w-0 space-y-2"}>
+  return <div className={mapView ? "flex h-[calc(100dvh-5rem)] min-h-[480px] min-w-0 flex-col gap-1.5" : "min-w-0 space-y-3"}>
     {user && !filtered && page.data?.total === 0 ? <LocalHostScan empty isAdmin={user.role === "admin"} onScanned={reload}/> : null}
     {user?.role === "admin" && !filtered && page.data?.total === 0 ? <SampleData onChanged={reload}/> : null}
     {page.data?.scan_limited ? <p role="status" className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs">The estate exceeds the overview&apos;s read limit. Totals and search cover the records read so far, not the whole estate. Narrow the view with filters.</p> : null}
@@ -112,7 +112,6 @@ export function ConnectorOverview() {
         <EventStream key={events.revision} leading={tabs} initialQuery={events.query} refreshToken={revision} status={status} onStatusChange={setStatus} onReviewed={refetch} onReload={reload}/>
       </section>
     </> : <>
-      {view === "list" ? <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5"><h2 className="text-sm font-bold text-foreground">AI inventory</h2><p className="text-xs text-muted-foreground">Every AI item your connected sources report, with its evidence and associated identity.</p></div> : null}
       <InventoryToolbar leading={tabs} reviewCounts={facets?.review} filters={filters} query={query} onQuery={setQuery} onChange={next => { setFilters(next); setQuery(next.q); }} surfaces={facets?.surface ?? []} evidence={facets?.evidence ?? []}/>
       {mapView
         ? <div className="relative min-h-0 flex-1"><InventoryMap graph={graph.data} facets={facets} surfaceFilter={filters.surface} onSurfaceFilter={surface => setFilters(old => ({ ...old, surface }))} loading={graph.loading} error={graph.error} filtered={filtered} onOpen={openItem} onShowAll={showAll} onRetry={reload}/></div>

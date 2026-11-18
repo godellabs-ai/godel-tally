@@ -1,6 +1,8 @@
 "use client";
 import Link from "next/link";
 import { AlertTriangle, Bot, Boxes, ChevronLeft, ChevronRight, Cloud, Cpu, KeyRound, Laptop, Network, Plug, TerminalSquare } from "lucide-react";
+import { Radar, SearchX } from "lucide-react";
+import { EmptyState } from "@/components/ui/empty-state";
 import { serviceLogo } from "../../lib/service-logos";
 import { formatDateTime } from "../../lib/datetime";
 import { relativeTime, reviewLabel, type InventoryItem, type InventoryPage } from "../../lib/ai-inventory";
@@ -80,11 +82,11 @@ export function InventoryList({ page, loading, error, filtered, pageNumber, page
   const start = (pageNumber - 1) * pageSize;
   const rows = page?.items.length ?? 0;
   return <section aria-label="AI inventory" aria-busy={loading} className="min-w-0 overflow-hidden rounded-xl border border-border bg-card">
+    <div className="border-b border-border px-4 py-3"><h2 className="text-base font-bold leading-tight text-foreground">AI inventory</h2><p className="mt-0.5 text-xs font-semibold text-muted-foreground">Every AI item your connected sources report, with its evidence and associated identity.</p></div>
     {error ? <div role="alert" className="flex flex-wrap items-center gap-3 p-6 text-sm text-destructive"><AlertTriangle className="size-4"/>{error}<Button size="xs" variant="outline" onClick={onRetry}>Retry</Button></div>
-      : page && !rows ? <div role="status" className="space-y-3 p-10 text-center text-sm text-muted-foreground">
-          {filtered ? <><p>No AI matches these filters.</p><Button size="xs" variant="outline" onClick={onClear}>Clear filters</Button></>
-            : <><p className="font-medium text-foreground">No AI evidence from connected sources yet.</p><p>This reflects what connected sources report, not proof that no AI is present. <Link href="/connectors" className="font-medium text-primary hover:underline">Manage sources</Link></p>{emptyAction}</>}
-        </div>
+      : page && !rows ? (filtered
+          ? <EmptyState variant="inline" icon={SearchX} title="No AI matches these filters" description="Try removing a filter or widening your search." action={<Button size="sm" variant="outline" onClick={onClear}>Clear filters</Button>} />
+          : <EmptyState variant="inline" icon={Radar} title="No AI evidence from connected sources yet" description={<>This reflects what connected sources report, not proof that no AI is present. Connect a source to start building your AI estate.</>} action={<>{emptyAction}<Button asChild size="sm"><Link href="/connectors">Manage sources</Link></Button></>} />)
       : <div className="overflow-x-auto"><table className={`w-full min-w-[820px] table-fixed text-sm ${loading ? "opacity-60 transition-opacity" : ""}`}>
         <caption className="sr-only">AI items</caption>
         <thead className="border-b border-border bg-muted/40 text-left text-[11px] font-semibold uppercase tracking-wide text-muted-foreground"><tr>

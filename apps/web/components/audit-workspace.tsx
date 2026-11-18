@@ -1,5 +1,8 @@
 "use client";
 
+import { ScrollText } from "lucide-react";
+import { EmptyState } from "@/components/ui/empty-state";
+
 import * as React from "react";
 import {
   CheckCircle2,
@@ -186,9 +189,9 @@ export function AuditWorkspace({ events: firstPage, nextCursor: firstCursor }: A
               <TableRow>
                 <TableCell
                   colSpan={5}
-                  className="py-16 text-center text-muted-foreground text-sm"
+                  className="p-0"
                 >
-                  No auditable events recorded yet.
+                  <EmptyState variant="inline" icon={ScrollText} title="No audit events yet" description="Administrative and operational changes will appear here as they happen." />
                 </TableCell>
               </TableRow>
             )}

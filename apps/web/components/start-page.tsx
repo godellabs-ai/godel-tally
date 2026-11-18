@@ -36,7 +36,7 @@ function contour(index: number) {
 const contours = Array.from({ length: 16 }, (_, index) => contour(index));
 
 /** Faint topographic lines that fade out before the text, over a fine grain. Decorative only. */
-function Contours() {
+export function Contours() {
   return <>
     <svg aria-hidden="true" className="pointer-events-none absolute inset-0 h-full w-full [mask-image:linear-gradient(to_left,black_5%,rgb(0_0_0/0.55)_38%,transparent_72%)]" viewBox="0 0 1000 420" preserveAspectRatio="xMaxYMid slice">
       <g fill="none" stroke="#fff" strokeOpacity="0.2" strokeWidth="1">{contours.map((d, index) => <path key={index} d={d}/>)}</g>

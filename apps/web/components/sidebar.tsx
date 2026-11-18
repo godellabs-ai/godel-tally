@@ -1,15 +1,15 @@
 "use client";
 
 import {
-  Bot,
   Cable,
-  ClipboardClock,
   LayoutDashboard,
   PanelLeft,
   Rocket,
   Settings,
-  ArrowUpCircle,
+  Library,
+  ScrollText,
   Users,
+  Zap,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -25,13 +25,13 @@ const primaryItems = [
   ["Start", "/start", Rocket],
   ["Overview", "/", LayoutDashboard],
   ["Connectors", "/connectors", Cable],
-  ["AI Registry", "/registry", Bot],
-  ["Upgrade", "/upgrade", ArrowUpCircle],
+  ["AI Registry", "/registry", Library],
+  ["Upgrade", "/upgrade", Zap],
 ] as const;
 
 const adminItems = [
   ["Users", "/users", Users],
-  ["Audit logs", "/audit", ClipboardClock],
+  ["Audit logs", "/audit", ScrollText],
   ["Settings", "/settings", Settings],
 ] as const;
 
@@ -63,7 +63,7 @@ export function Sidebar() {
     <TooltipProvider delayDuration={0}>
       <aside
         className={cn(
-          "group hidden h-dvh shrink-0 flex-col overflow-hidden border-r border-border bg-card transition-[width] duration-200 relative md:flex",
+          "group hidden h-dvh shrink-0 flex-col overflow-clip border-r border-border bg-card transition-[width] duration-200 relative md:flex",
           collapsed ? "w-[68px]" : "w-[232px]"
         )}
       >
@@ -113,7 +113,7 @@ export function Sidebar() {
         )}
       </div>
 
-      <nav className="flex flex-1 flex-col gap-0.5 overflow-y-auto px-2.5 py-1.5" aria-label="Primary navigation">
+      <nav className="flex flex-1 flex-col gap-0.5 overflow-y-auto overscroll-contain px-2.5 py-1.5" aria-label="Primary navigation">
         {primaryItems.filter(([, href]) => admin || href !== "/upgrade").map(([label, href, Icon]) => (
           <NavItem
             key={href}
@@ -145,7 +145,6 @@ export function Sidebar() {
         ))}
       </nav>
       <div className="shrink-0 border-t border-border">
-        {user ? <UserBlock name={user.display_name || user.email} role={user.role} collapsed={collapsed} /> : null}
         <div className="px-3 pb-3 pt-1"><ResourceLinks collapsed={collapsed} /></div>
       </div>
     </aside>
@@ -198,28 +197,6 @@ function NavItem({
   }
 
   return link;
-}
-
-function UserBlock({ name, role, collapsed }: { name: string; role: string; collapsed: boolean }) {
-  const initials = name.split(/[\s@._-]+/).filter(Boolean).slice(0, 2).map(part => part[0]!.toUpperCase()).join("") || "?";
-  const avatar = <span aria-hidden="true" className="grid size-8 shrink-0 place-items-center rounded-full bg-muted text-xs font-semibold">{initials}</span>;
-  if (collapsed) {
-    return (
-      <Tooltip>
-        <TooltipTrigger asChild><div className="flex justify-center py-3" aria-label={`${name}, ${role}`}>{avatar}</div></TooltipTrigger>
-        <TooltipContent side="right" className="font-medium">{name} · {role === "admin" ? "Admin" : "Member"}</TooltipContent>
-      </Tooltip>
-    );
-  }
-  return (
-    <div className="flex items-center gap-2.5 px-4 py-3">
-      {avatar}
-      <span className="flex min-w-0 flex-col text-[13px] font-semibold leading-tight">
-        <span className="truncate">{name}</span>
-        <small className="text-[11px] font-normal text-muted-foreground">{role === "admin" ? "Admin" : "Member"}</small>
-      </span>
-    </div>
-  );
 }
 
 function isActive(pathname: string, href: string) {

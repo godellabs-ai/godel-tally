@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Loader2, Rocket } from "lucide-react";
+import { Database, Loader2, Rocket, ShieldCheck, Undo2 } from "lucide-react";
+import { Contours } from "@/components/start-page";
 import { upgradeApi, isTransientUpgradeError } from "@/lib/upgrade";
 import { formatDateTime } from "@/lib/datetime";
 import { authFetch } from "@/lib/session";
@@ -300,12 +301,29 @@ export function GateUpgrade() {
     </section>}
   </form>;
 
-  return <div className="mx-auto max-w-2xl space-y-4">
-    <section className="space-y-4 rounded-xl border border-border bg-card p-5">
-      <div className="flex items-start gap-3.5"><span className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary"><Rocket aria-hidden="true" className="size-4.5" /></span><div><h2 className="text-base font-semibold">Upgrade to Gödel Gate</h2><p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">Enter your installation details to upgrade Tally. Docker and Docker Compose must be running on this host.</p></div></div>
-      <ol aria-label="How the upgrade works" className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-        {howItWorks.map(([title], index) => <li key={title} className="flex items-center gap-2"><span aria-hidden="true" className="grid size-4 place-items-center rounded-full bg-primary/10 text-[10px] font-bold text-primary">{index + 1}</span>{title}{index < howItWorks.length - 1 ? <span aria-hidden="true" className="text-border">—</span> : null}</li>)}
-      </ol>
+  return <div className="mx-auto w-full max-w-[1120px] space-y-3.5">
+    <section aria-label="Upgrade overview" className="relative overflow-hidden rounded-3xl bg-[#5339d6] text-white shadow-lg shadow-primary/20">
+      <Contours />
+      <div className="relative grid gap-8 p-7 md:p-10 lg:grid-cols-[1.1fr_1fr] lg:items-center">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-white/70">Upgrade</p>
+          <h2 className="mt-3 text-3xl font-bold leading-[1.1] tracking-tight md:text-[40px]">Upgrade to Gödel Gate.<span className="block text-white/85">Keep everything Tally found.</span></h2>
+          <p className="mt-3 max-w-md text-[15px] leading-relaxed text-white/75">Gate installs next to Tally and copies your data across. You review it first and approve the switch yourself. Docker and Docker Compose must be running on this host.</p>
+          <ul className="mt-6 flex flex-wrap gap-2.5 text-xs font-semibold">
+            {([[ShieldCheck, "Review before switching"], [Database, "Your data is copied, not moved"], [Undo2, "Tally is kept until you approve"]] as const).map(([Icon, text]) =>
+              <li key={text} className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1.5 ring-1 ring-white/25"><Icon aria-hidden="true" className="size-3.5" />{text}</li>)}
+          </ul>
+        </div>
+        <ol aria-label="How the upgrade works" className="space-y-2.5">
+          {howItWorks.map(([title, text], index) => <li key={title} className="flex items-start gap-3 rounded-2xl bg-white/10 p-3.5 ring-1 ring-white/20 backdrop-blur-sm">
+            <span aria-hidden="true" className="grid size-8 shrink-0 place-items-center rounded-full bg-white text-sm font-bold text-[#4a31c4]">{index + 1}</span>
+            <span><span className="block text-sm font-bold">{title}</span><span className="block text-[13px] leading-snug text-white/75">{text}</span></span>
+          </li>)}
+        </ol>
+      </div>
+    </section>
+    <section className="space-y-4 rounded-2xl border border-border bg-card p-5 md:p-6">
+      <div className="flex items-start gap-3.5"><span className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary"><Rocket aria-hidden="true" className="size-5" /></span><div><h3 className="text-base font-bold">Installation details</h3><p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">Enter your registration key, final Gate URL and an empty install directory.</p></div></div>
       {isAdmin === null ? <p role="status" className="text-sm text-muted-foreground">Checking administrator access…</p>
         : !isAdmin ? <p role="status" className="text-sm text-muted-foreground">Sign in as a Tally administrator to upgrade this installation.</p>
         : status?.available === false ? <p role="status" className="text-sm">{status.unavailable_reason}</p>

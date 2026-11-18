@@ -132,10 +132,7 @@ function drawNode(g: Selection<SVGGElement, unknown, null, undefined>, d: HNode,
   g.append("text").attr("class", "nm").attr("x", cx).attr("y", TILE + 16).attr("text-anchor", "middle").text(cut(label, 20));
   const sb = g.append("text").attr("class", "sb").attr("x", cx).attr("y", TILE + 30).attr("text-anchor", "middle");
   if (isItem) { sb.text(cut(nodeHint(node), 26)); if (node.decision === "unsanctioned") sb.style("fill", "var(--m-risk)"); else if (node.decision === "authorization_queue") sb.style("fill", "var(--m-warn)"); }
-  else {
-    sb.text(nodeHint(node));
-    if (node.review?.unsanctioned) g.append("text").attr("class", "sb warn").attr("x", cx).attr("y", TILE + 43).attr("text-anchor", "middle").text(`${node.review.unsanctioned.toLocaleString("en-US")} unsanctioned`);
-  }
+  else sb.text(nodeHint(node));
   // Decisions: a group's counts hang off the top corners of its tile as pills, so numbers never overlap the icon.
   const pill = (side: "l" | "r", n: number, cls: "xb" | "qb", title: string) => {
     const text = compact(n), w = Math.max(18, 9 + text.length * 6.3), x = side === "r" ? cx + TILE / 2 - 7 : cx - TILE / 2 + 7 - w;

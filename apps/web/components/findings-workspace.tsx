@@ -1,5 +1,8 @@
 "use client";
 
+import { ShieldAlert, ShieldCheck, ShieldQuestion } from "lucide-react";
+import { EmptyState } from "@/components/ui/empty-state";
+
 import { Select } from "@/components/ui/select";
 import {
   AlertTriangle,
@@ -245,7 +248,7 @@ export function FindingsWorkspace({
               </div>
               <div className="divide-y divide-border">
                 {paginatedRows.map((item) => <FindingRow key={item.finding_id} item={item} actionable={canWrite} showUserIdentity={showUserIdentity} selected={selected.has(item.finding_id)} pending={pending} onSelect={() => toggle(item.finding_id, selected, setSelected)} onOpen={() => { setDecisionError(null); setDetail(item); }} onSanction={(sanctioned) => void applySanction([item], sanctioned)} />)}
-                {!rows.length ? <div className="p-12 text-center text-sm text-muted-foreground">{emptyMessage(tab)}</div> : null}
+                {!rows.length ? <EmptyState variant="inline" icon={tab === "unsanctioned" ? ShieldAlert : tab === "authorization" ? ShieldQuestion : ShieldCheck} title={tab === "unsanctioned" ? "No unsanctioned usage" : tab === "authorization" ? "No decisions needed" : "No sanctioned usage yet"} description={emptyMessage(tab)} /> : null}
               </div>
             </TabsContent>
           ))}

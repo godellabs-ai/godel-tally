@@ -1,5 +1,7 @@
 "use client";
 import { useCallback, useMemo, useState } from "react";
+import { Radar, SearchX } from "lucide-react";
+import { EmptyState } from "@/components/ui/empty-state";
 import type { InventoryFacet, InventoryGraph, InventoryGraphNode } from "../../lib/ai-inventory";
 import styles from "../agent-map/estate-map.module.css";
 import { EstateMapStage, type EstateMapHandlers } from "../agent-map/estate-map";
@@ -61,7 +63,7 @@ export function InventoryMap({ graph, facets, surfaceFilter, onSurfaceFilter, lo
     <EstateMapStage busy={loading} root={root ?? placeholder} open={open} picks={picks} selected={selected} focus={focus} summary={summary} handlers={handlers}>
       {error ? <div role="alert" className={`${styles.msg} bg-card`}>{error}<button className="underline" onClick={onRetry}>Retry</button></div> : null}
       {!error && !root ? <p role="status" className={`${styles.msg} bg-card`}>Loading the AI estate map…</p> : null}
-      {!error && empty ? <p role="status" className={`${styles.msg} bg-card`}>{filtered ? "No AI matches the current filters." : "No AI evidence from connected sources yet. This reflects what connected sources report, not proof that no AI is present."}</p> : null}
+      {!error && empty ? <div className={`${styles.msg} bg-card`}><EmptyState variant="inline" icon={filtered ? SearchX : Radar} title={filtered ? "No AI matches the current filters" : "No AI evidence from connected sources yet"} description={filtered ? "Try removing a filter or widening your search." : "This reflects what connected sources report, not proof that no AI is present. Connect a source to start mapping your AI estate."} /></div> : null}
     </EstateMapStage>
     {panelNode && root ? <MapPanel root={root} node={panelNode.node} facets={facets} onClose={() => setPanel(null)}
       onPick={child => { const next = new Set(open); next.add(panelNode.node.id); setExpanded(next); setPicks(old => ({ ...old, [panelNode.node.id]: child.id })); setPanel(null); select(child.id); }}
