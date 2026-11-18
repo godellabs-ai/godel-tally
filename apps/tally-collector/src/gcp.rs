@@ -83,6 +83,7 @@ mod inventory {
                 .await
                 .map_err(|_| anyhow!("Google Cloud service-account authentication failed"))?
         } else {
+            crate::ambient_identity::ensure_allowed("Google Cloud")?;
             let provider = gcp_auth::provider().await.map_err(|_| {
                 anyhow!("no usable Google Cloud application default credential was found")
             })?;
@@ -728,6 +729,7 @@ mod network {
                 .await
                 .map_err(|_| anyhow!("Google Cloud service-account authentication failed"))?
         } else {
+            crate::ambient_identity::ensure_allowed("Google Cloud")?;
             let provider = gcp_auth::provider().await.map_err(|_| {
                 anyhow!("no usable Google Cloud application default credential was found")
             })?;

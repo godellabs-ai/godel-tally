@@ -560,6 +560,12 @@ interface ConnectorConfigModalProps {
   permissionsOverride?: string[];
   permissionTitle?: string;
   onConfigured?: (connectorId: string) => Promise<void>;
+  /**
+   * False when the host deployment must not lend its own cloud identity to connectors (a hosted,
+   * multi-tenant deployment, where that identity is the platform's). Explicit credentials are then
+   * the only authentication mode offered.
+   */
+  collectorIdentityAvailable?: boolean;
 }
 
 type FieldValue = string | number;
@@ -587,6 +593,7 @@ export function ConnectorConfigModal({
   permissionsOverride,
   permissionTitle,
   onConfigured,
+  collectorIdentityAvailable = true,
 }: ConnectorConfigModalProps) {
   const schema = schemaId ? CONNECTOR_SCHEMAS[schemaId] : null;
 
@@ -657,9 +664,13 @@ export function ConnectorConfigModal({
       const showCredentialFields = cloudAuthentication?.credentialFields.some(
         (fieldName) => existingConfiguration?.[fieldName] !== undefined
       );
-      setAuthenticationMode(showCredentialFields || credentialReentryRequired ? "credentials" : "collector_identity");
+      setAuthenticationMode(
+        showCredentialFields || credentialReentryRequired || !collectorIdentityAvailable
+          ? "credentials"
+          : "collector_identity",
+      );
     }
-  }, [open, schema, existingFriendlyName, existingConfiguration, existingConfigurationUnavailable, cloudAuthentication, credentialReentryRequired]);
+  }, [open, schema, existingFriendlyName, existingConfiguration, existingConfigurationUnavailable, cloudAuthentication, credentialReentryRequired, collectorIdentityAvailable]);
 
   if (!schema) return null;
 
@@ -1038,12 +1049,13 @@ export function ConnectorConfigModal({
                       role="radio"
                       aria-checked={authenticationMode === "collector_identity"}
                       onClick={() => handleAuthenticationModeChange("collector_identity")}
-                      disabled={formDisabled}
+                      disabled={formDisabled || !collectorIdentityAvailable}
                       className={cn(
                         "flex min-h-16 items-center gap-2.5 rounded-md border px-3 text-left text-xs transition-colors",
                         authenticationMode === "collector_identity"
                           ? "border-primary bg-primary/10 text-foreground"
                           : "border-border bg-card text-muted-foreground hover:bg-muted/50 hover:text-foreground",
+                        !collectorIdentityAvailable && "cursor-not-allowed opacity-60 hover:bg-card hover:text-muted-foreground",
                       )}
                     >
                       <Server className="size-4 shrink-0" />
@@ -1051,7 +1063,9 @@ export function ConnectorConfigModal({
                     </button>
                   </div>
                   <p className="text-[10px] text-muted-foreground mt-1.5">
-                    {cloudAuthentication.collectorIdentityHelp}
+                    {collectorIdentityAvailable
+                      ? cloudAuthentication.collectorIdentityHelp
+                      : "Collector identity is available only on a self-hosted deployment. Enter credentials for this connector."}
                   </p>
                 </fieldset>
               )}

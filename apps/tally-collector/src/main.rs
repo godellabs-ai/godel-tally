@@ -51,6 +51,7 @@ use tally_store_postgres::{
 };
 use uuid::Uuid;
 
+mod ambient_identity;
 mod aws;
 mod azure;
 mod cato;
