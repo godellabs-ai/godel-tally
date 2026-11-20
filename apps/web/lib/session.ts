@@ -1,3 +1,5 @@
+import { hostSuppliesBearerToken } from "./host-auth";
+
 /** Normalize return URLs before checking their origin: browsers strip tabs/newlines and
  * interpret backslashes as slashes in HTTP URLs. Return only the validated local path. */
 export function safeReturnPath(next: string | null, origin: string): string {
@@ -21,6 +23,6 @@ export function returnToSignIn() {
  * own credential errors; hosts supplying a bearer token handle their own session expiry. */
 export async function authFetch(path: string, init: RequestInit = {}) {
   const response = await fetch(`/api/v1/auth/${path}`, init);
-  if (response.status === 401 && typeof window !== "undefined" && !window.localStorage.getItem("auth_token")) returnToSignIn();
+  if (response.status === 401 && typeof window !== "undefined" && !hostSuppliesBearerToken()) returnToSignIn();
   return response;
 }
