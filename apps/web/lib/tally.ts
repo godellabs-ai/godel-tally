@@ -1,3 +1,4 @@
+import { hostBearerToken, hostSuppliesBearerToken } from "./host-auth";
 import { returnToSignIn } from "./session";
 export { returnToSignIn } from "./session";
 
@@ -255,7 +256,7 @@ export function accessDeniedSince(time: number) { return deniedAt >= time; }
 
 /** Fetches a Tally path and forwards a host application's bearer token when one is present. */
 export async function tallyFetch(path: string, init: RequestInit = {}) {
-  const token = typeof window !== "undefined" ? window.localStorage.getItem("auth_token") : null;
+  const token = typeof window !== "undefined" ? hostBearerToken() : null;
   const headers = new Headers(init.headers);
   if (token && !headers.has("authorization")) headers.set("authorization", `Bearer ${token}`);
   const response = await fetch(`${tallyApiBase()}${path}`, { ...init, headers });
@@ -263,7 +264,7 @@ export async function tallyFetch(path: string, init: RequestInit = {}) {
     if (response.status === 403) deniedAt = Date.now();
     // The standalone session ended while the console was open. A host application that
     // supplies its own bearer token handles expiry itself.
-    if (response.status === 401 && !token) returnToSignIn();
+    if (response.status === 401 && !hostSuppliesBearerToken()) returnToSignIn();
   }
   return response;
 }
