@@ -2226,15 +2226,7 @@ fn parse_stacked_json<T: DeserializeOwned>(input: &[u8]) -> Result<Vec<T>, Vendo
                 row,
             )));
         }
-        let record = record.map_err(|error| {
-            // A broken stream after the first record keeps the earlier plain error: the parser
-            // cannot tell where the broken record ends.
-            if row > 1 && !error.is_data() {
-                VendorImportError::MalformedRecord { row }
-            } else {
-                invalid_record(row, &error)
-            }
-        })?;
+        let record = record.map_err(|error| invalid_record(row, &error))?;
         let offset = stream.byte_offset();
         if offset - previous_offset > MAX_RECORD_BYTES {
             return Err(VendorImportError::RecordTooLarge { row });
@@ -3382,7 +3374,10 @@ mod tests {
         let malformed = format!("{input}{{\"event\":");
         assert!(matches!(
             import_palo_alto_ndjson(malformed.as_bytes(), &config()),
-            Err(VendorImportError::MalformedRecord { row: 3 })
+            Err(VendorImportError::InvalidRecord {
+                row: 3,
+                problem: RecordProblem::Incomplete
+            })
         ));
         let mut huge = event;
         huge["host"] = serde_json::json!("x".repeat(MAX_RECORD_BYTES));

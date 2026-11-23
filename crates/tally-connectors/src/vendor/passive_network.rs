@@ -828,6 +828,19 @@ mod tests {
             "{csv}"
         );
         assert!(!csv.contains("api.openai.com"), "{csv}");
+        // A record cut off mid-stream says so (F-002 follow-up).
+        let truncated = import_passive_network_json(
+            format!("{good}\n{{\"timestamp\": \"2026-11-18T13:01:53Z\", \"producer\": \"resolver-")
+                .as_bytes(),
+            PassiveNetworkSource::GenericDns,
+            &config(),
+        )
+        .unwrap_err()
+        .to_string();
+        assert_eq!(
+            truncated,
+            "vendor import record 2 is malformed: the JSON record is incomplete (truncated)"
+        );
     }
 
     #[test]
