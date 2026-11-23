@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Name a Kong MCP server by its Kong service name (for example `mcp-github`) instead of the raw `ai.mcp.mcp_server_id` UUID when the server is not in the MCP catalog. The server ID stays its identity, and event IDs are unchanged, so logs imported before this change are still recognised as duplicates.
 - Locate Route 53 Resolver lookups at the EC2 instance the log names (`srcids.instance`): such a row now reads "AWS instance at 10.100.12.41" and is one device, instead of "10.100.12.41 (source address, not a unique device)". The instance ID itself stays pseudonymized and is never shown; lookups without an instance are still shown as a source address.
 - Accept Route 53 Resolver query-log records whose `srcport` is a numeric string (`"47943"`) as well as a number; a string rejected the whole file. AWS's field reference does not say which form exports use. Non-numeric, zero and out-of-range ports are still rejected.
 - Say why an imported JSON or NDJSON record was rejected: "record 2 is malformed: missing required field event_id", "unknown field user_email", "a field has the wrong type", "a field has an invalid value (for example a timestamp that is not RFC 3339)", or, for a CSV file, that the record is not JSON and only JSON or NDJSON is accepted. Only the record number and field names are shown, never a record's values. The error code is unchanged.
