@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Say on AWS VPC, Google Cloud VPC and Azure VNet flow-log connections that flow logs carry only IP addresses and cannot name AI services on their own, and that a DNS or proxy source lets Tally name the destinations. A healthy flow-log connection with no AI found no longer looks like proof that there is no AI traffic.
 - Name a Kong MCP server by its Kong service name (for example `mcp-github`) instead of the raw `ai.mcp.mcp_server_id` UUID when the server is not in the MCP catalog. The server ID stays its identity, and event IDs are unchanged, so logs imported before this change are still recognised as duplicates.
 - Locate Route 53 Resolver lookups at the EC2 instance the log names (`srcids.instance`): such a row now reads "AWS instance at 10.100.12.41" and is one device, instead of "10.100.12.41 (source address, not a unique device)". The instance ID itself stays pseudonymized and is never shown; lookups without an instance are still shown as a source address.
 - Accept Route 53 Resolver query-log records whose `srcport` is a numeric string (`"47943"`) as well as a number; a string rejected the whole file. AWS's field reference does not say which form exports use. Non-numeric, zero and out-of-range ports are still rejected.

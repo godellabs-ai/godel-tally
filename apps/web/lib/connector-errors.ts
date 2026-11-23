@@ -7,8 +7,8 @@
 export interface ConnectorErrorReason {
   /** One sentence for the connector card. */
   message: string;
-  /** "error" when nothing could be read; "warning" when some data is missing. */
-  severity: "error" | "warning";
+  /** "error" when nothing could be read; "warning" when some data is missing; "info" for a note. */
+  severity: "error" | "warning" | "info";
 }
 
 const REASONS: Record<string, ConnectorErrorReason> = {
@@ -81,4 +81,14 @@ export function connectorQuietHint(
   if (!message || !job || connector.health !== "healthy" || connector.records_read_total > 0) return null;
   const polledSeconds = job.attempt_count * (job.schedule_seconds ?? 0);
   return polledSeconds >= QUIET_AFTER_SECONDS && job.attempt_count >= 12 ? { message, severity: "warning" } : null;
+}
+
+const FLOW_LOG_NOTE =
+  "Flow logs carry only IP addresses, so they cannot name AI services on their own. Add a DNS or proxy source so Tally can name the destinations these flows reach.";
+
+/** A standing note about what a source can and cannot show, independent of its health. */
+export function connectorSourceNote(connectorType: string): ConnectorErrorReason | null {
+  return /^(aws_vpc|gcp_vpc|azure_vnet)_flow_(api|fixture)_v1$/.test(connectorType)
+    ? { message: FLOW_LOG_NOTE, severity: "info" }
+    : null;
 }

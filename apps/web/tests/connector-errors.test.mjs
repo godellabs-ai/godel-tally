@@ -42,3 +42,17 @@ test('no quiet hint while data flows, before an hour of polling, on errors, or f
   assert.equal(connectorQuietHint({ connector_type: 'vertex_agent_inventory_v1', health: 'healthy', records_read_total: 0 }, { attempt_count: 500, schedule_seconds: 300 }), null);
   assert.equal(connectorQuietHint(defender(0, 78)[0], undefined), null);
 });
+
+const { connectorSourceNote } = sourceModule('lib/connector-errors.ts');
+
+test('flow-log sources say they cannot name AI services on their own', () => {
+  // F-024: 1.08 M VPC flow records, healthy, no AI and no explanation.
+  for (const type of ['aws_vpc_flow_api_v1', 'gcp_vpc_flow_api_v1', 'azure_vnet_flow_api_v1', 'aws_vpc_flow_fixture_v1']) {
+    const note = connectorSourceNote(type);
+    assert.equal(note.severity, 'info', type);
+    assert.match(note.message, /only IP addresses/);
+    assert.match(note.message, /DNS or proxy/);
+  }
+  assert.equal(connectorSourceNote('generic_dns_logs_v1'), null);
+  assert.equal(connectorSourceNote('aws_managed_ai_inventory_api_v1'), null);
+});

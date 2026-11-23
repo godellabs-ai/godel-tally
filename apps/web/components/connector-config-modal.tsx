@@ -41,7 +41,7 @@ import {
 import { VendorBadge, getVendorFromIdentifier } from "./vendor-icon";
 import { cn } from "@/lib/utils";
 import { formatDateTime } from "../lib/datetime";
-import { connectorErrorReason, connectorQuietHint } from "../lib/connector-errors";
+import { connectorErrorReason, connectorQuietHint, connectorSourceNote } from "../lib/connector-errors";
 import { connectorRecordSummary } from "../lib/connector-records";
 
 export type ConnectorSchemaField = {
@@ -1412,12 +1412,18 @@ function ConfiguredConnectorSidebar({
                     </p>}
                     {(() => {
                       const reason =
-                        connectorErrorReason(connector.last_error_code) ?? connectorQuietHint(connector, job);
+                        connectorErrorReason(connector.last_error_code) ??
+                        connectorQuietHint(connector, job) ??
+                        connectorSourceNote(connector.connector_type);
                       return reason ? (
                         <p
                           className={cn(
                             "mt-1 text-[10px]",
-                            reason.severity === "error" ? "text-destructive" : "text-amber-700 dark:text-amber-400",
+                            reason.severity === "error"
+                              ? "text-destructive"
+                              : reason.severity === "warning"
+                                ? "text-amber-700 dark:text-amber-400"
+                                : "text-muted-foreground",
                           )}
                           data-error-code={connector.last_error_code ?? undefined}
                         >
