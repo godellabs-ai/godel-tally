@@ -625,6 +625,7 @@ pub(crate) async fn run(
         crate::client::cli_name()
     );
     let mut terminal = ratatui::init();
+    crate::logo::detect_background();
     // Put the mouse and paste modes back even if something panics.
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {

@@ -35,7 +35,7 @@ tempfile = "3"
 zeroize = "1"
 
 [target.'cfg(unix)'.dependencies]
-nix = { version = "0.31", default-features = false, features = ["user"] }
+nix = { version = "0.31", default-features = false, features = ["user", "poll"] }
 
 [dev-dependencies]
 axum.workspace = true
