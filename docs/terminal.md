@@ -15,7 +15,11 @@ tallyd cli login --email you@example.com
 tallyd tui
 ```
 
-Login prompts for the password without echo. For local development:
+Login prompts for the password without echo. The separate `login` is optional: `tui`
+opens an introduction with **Sign in**, **Use invitation** and, on a new installation,
+**Create account** for the first administrator, so a person can go from nothing to a
+working console without leaving the terminal. A saved session skips straight to Start,
+and an expired one returns to the sign-in screen. For local development:
 
 ```sh
 cargo build -p tally-terminal
@@ -27,38 +31,51 @@ For an installation with a private/self-signed CA, pass `--ca-cert /path/to/ca.p
 on each command. The certificate must match the server hostname. There is no TLS
 verification bypass. HTTP is accepted only for loopback development servers.
 `TALLY_CLIENT_URL` is separate from the server's `TALLY_URL` configuration.
+If the TUI cannot reach the server it says so on the introduction screen (the usual cause
+is an untrusted certificate, which `--ca-cert` fixes) and retries every few seconds.
 
 ## Views and controls
 
-The TUI opens on a **Dashboard**: AI items by surface and by strongest evidence,
-inventory decision counts (unsanctioned, awaiting decision, sanctioned), source
-health and collection gaps, the provider/model review backlog, and the most
-recent AI evidence. Every number comes from the same backend APIs as the console;
-nothing is grouped in the terminal.
+The TUI is laid out like the web console. After sign-in it opens on **Start**, and a
+numbered sidebar on the left (collapse it with `«` or `B`) lists the sections. Nearly
+everything can be clicked: sidebar sections, tabs, filter chips, table rows, cards,
+buttons, the Sign out button and every action at the bottom. A click does what the
+matching key does, so the keyboard and the mouse stay in step. The scroll wheel moves
+the selection, and a **▾ N more below / ▴ N more above** pill marks anything off screen.
+Click a row once to select it and again to open it.
 
 | Section (number key) | What it shows |
 | --- | --- |
-| 1 Dashboard | Summary panels and the most recent AI items (Enter to investigate) |
-| 2 AI inventory | One row per AI item and location: where, strongest evidence, associated identity, last evidence. Search, totals and pages are server-side. |
-| 3 Sources | Each source's health, last success and coverage gaps; sync, pause/resume, run history |
-| 4 Events | The retained event stream, searched on the server |
-| 5 Findings | Provider/model usage findings |
-| 6 Registry | Providers, Models and MCP decisions (`[` / `]` switch) |
+| 1 Start | Setup progress, the next step, getting-started steps and resources |
+| 2 Overview | **List**: the AI inventory with decision chips, filters, search and an estate summary. **Events**: the retained event stream (V switches) |
+| 3 Connectors | The web console's integration catalog as cards in category tabs; open a card to connect, or to edit, sync, pause and delete its connections |
+| 4 AI Registry | Provider categories, AI Models and MCP servers, with sanction decisions |
+| 5 Users, 6 Audit logs | Administrators only: console users and invitations, and the audit log (read-only) |
+
+Overview, Connectors and AI Registry use the same backend APIs as the console; nothing
+is grouped in the terminal. The Map view is web-only.
 
 | Control | Action |
 | --- | --- |
 | 1–6, Tab / Shift-Tab | Jump between sections |
-| ↑↓ or j/k, Enter, Esc | Select, open, go back |
-| / | Search on the server (inventory, events) or filter the page shown |
-| f / v / g / w / x (inventory) | Cycle surface, cycle evidence state, cycle decision (sanctioned, unsanctioned, authorization queue, flagged), cycle activity window (30/7/90 days), clear filters |
+| ↑↓ or j/k, PageUp/PageDown, Enter, Esc | Select, scroll a page, open, go back |
+| / | Search on the server (Overview) or filter the page shown |
+| F, V (Overview) | Open Filters (surface, evidence, activity window); switch List and Events |
+| f / v / g / w / x (Overview) | Cycle surface, evidence state and decision, cycle the activity window, clear filters |
 | n / b | Next/previous page |
 | o (in an AI item) | Follow its newest evidence into Events; Esc returns to the item |
 | a / d (in an AI item) | Sanction/unsanction where a decision applies (provider/model registry, MCP, reviewable resources) |
 | f (in an AI item) | Flag or unflag for review; installed software, OAuth and SaaS inventory stay neutral |
 | x (in a detail) | Toggle the raw JSON record |
-| s / p / h (Sources) | Queue a sync, pause/resume, run history |
-| a / d / c (Registry) | Sanction, unsanction, clear an MCP override |
+| Enter, [ ] (Connectors) | Connect a card (or list its connections); switch category |
+| N, Enter, D, s, p, h (a card's connections) | New connection, edit, delete, queue a sync, pause/resume, run history |
+| S (Connectors) | Sync every connection |
+| a / d / c (AI Registry) | Sanction, unsanction, clear an MCP override |
+| B, L | Collapse the sidebar, sign out |
 | r, e, ?, q | Refresh, export what is on screen as JSON, help, quit |
+
+The window must be at least 80×24. The sidebar is open by default and stays as you leave
+it for the session.
 
 An AI item shows the evidence chain (one sentence per source and what it established),
 each associated identity with its role and basis, the timeline with its caveats, the
@@ -82,6 +99,28 @@ Evidence retains its source meaning: an installation, grant, assigned subject,
 process start or configured resource is not an inferred request actor or invocation.
 The evidence view includes the server's identity, software/OAuth/SaaS lifecycle and MCP
 decision context. It does not compute a second correlation model.
+
+## Connect a source from the terminal
+
+**Connectors → a card → Enter** opens the same setup the web console shows. The form is
+generated from the console's own field definitions, so it asks for the same fields:
+
+- a name, the source's settings, secrets (masked; **Ctrl-T** shows them) and files such as
+  a private key (type the path; the file's contents are sent), then the sync interval and
+  whether the schedule is active or paused;
+- **Required access** (F2) lists the permissions the source needs;
+- for file-based sources (DNS, proxy and MCP logs, and so on) you give the path of a JSON
+  or NDJSON export, **Preview** it on the server, approve that exact batch and
+  **Import batch**. The file is read on your computer and Tally does not keep it.
+
+Editing a connection loads its stored settings; secrets are never fetched, and a blank
+secret keeps the stored one. Deleting asks first and keeps the evidence already collected,
+as in the console. The setup forms are generated from `assets/connector-schemas.json`
+and the cards from `assets/connector-catalog.json`; after changing the web console's
+connector definitions regenerate them with
+`node apps/tally-terminal/assets/extract_connector_schemas.mjs` and
+`python3 apps/tally-terminal/assets/extract_connector_catalog.py`. A test fails if they
+drift from the web sources.
 
 ## JSON CLI
 
@@ -120,7 +159,56 @@ discards the paging cutoff and starts fresh.
 `interval_seconds`, `acknowledge_source_access`, optional `connector_instance_id`,
 `friendly_name` and `paused`. Credentials supplied in the file follow the same
 encrypted server storage. Keep a credential-bearing input file private and remove
-it when it is no longer needed. The TUI itself has no separate credential editor.
+it when it is no longer needed. The TUI has its own setup form (below), so a file is optional.
+
+## Errors and exit codes
+
+A failed command prints one message on stderr that names the address or file involved, and
+exits with a code that says what kind of failure it was:
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Success. |
+| 1 | Any other failure: invalid input, an unusable `--ca-cert` or session folder, a response that is not Tally's. |
+| 2 | Usage error (unknown command or option, a value out of range). Printed by the argument parser. |
+| 3 | Could not reach the server: connection refused, name not found, TLS certificate problem, wrong protocol, or a timeout. |
+| 4 | Not signed in, or the session expired or was revoked. Run `tally login`. |
+| 5 | The server answered and rejected the request (any other HTTP error). |
+| 141 | The output pipe was closed early (`tally findings \| head`), which ends quietly like other Unix tools. |
+
+`--json-errors` (or `TALLY_JSON_ERRORS=1`) prints the failure as one JSON object on stderr
+instead of text; usage errors keep the parser's text. `kind` is `connect`, `auth`, `server`
+or `error`, `status` is the HTTP status when the server answered, and `code` is the server's
+machine-readable code when it sent one:
+
+```json
+{"error":{"kind":"server","status":404,"code":"connector_not_found","message":"HTTP 404: That connector does not exist; list connectors with `tally connectors`."}}
+```
+
+**Cannot reach the server.** The message says which of these it is and what to do:
+
+| It says | Cause and fix |
+| --- | --- |
+| Nothing is listening at URL | Wrong host or port in `--url`, or Tally is not running. |
+| Cannot find the host "name" | The name does not resolve; check spelling, DNS or VPN. |
+| The TLS certificate presented by URL is not trusted | Self-signed or private CA. Pass `--ca-cert /path/to/ca.pem`. With `--ca-cert` it says that file did not issue the certificate. |
+| ... is not valid for "name", the host name in --url | The certificate lists other names (it prints them). Use one of those in `--url`. |
+| ... expired on DATE / is not valid until DATE | Renew the certificate, or fix this computer's clock. |
+| URL did not answer with TLS / with HTTP | `https://` to a plain-HTTP port, or `http://` to a TLS port. Fix the scheme. Plain HTTP is accepted only for loopback addresses. |
+| Timed out after 10 seconds connecting | Nothing was sent. Check the address and any firewall. |
+| No answer ... within the 30 second limit | The request was sent. A change may still have completed; check before repeating it. |
+
+`--ca-cert` is checked before anything else: the file must be readable and hold at least one
+PEM certificate, otherwise the command stops with `cannot read PATH: reason` or
+`PATH is not a PEM certificate`. A bad file never shows up later as a connection error.
+
+If the request origin is not the address Tally is configured for (HTTP 403), the message names
+both: `Tally expects requests for https://localhost:2357 but --url is https://127.0.0.1:2357`.
+Use the address in `TALLY_URL`.
+
+## Light and dark terminals
+
+The console is drawn for a dark terminal. On a light one it switches to a light palette (pale panels, dark text, softer lines, the same purple accents and the light wordmark), so nothing is left as pale grey on white. It decides from the `COLORFGBG` variable that many terminals set (iTerm2, Konsole, rxvt and others). Terminals that do not set it, such as GNOME Terminal, look dark; set `TALLY_TERMINAL_THEME=light` (or `dark`) to choose explicitly. Colours are adjusted so that text keeps at least 4.5:1 contrast with its background. Terminals without 24-bit colour still get the 256-colour mapping.
 
 ## Scan a computer
 
@@ -162,6 +250,11 @@ it in a private directory. Passwords are not stored, accepted as command-line
 arguments, or printed. `login --password-stdin` supports redirected input when an
 interactive prompt is unavailable.
 
+`login` checks the session location before it asks for or sends a password. An unsafe folder
+fails first, naming the fix (`chmod 700 <folder>`); a read-only folder reports
+`cannot write the session file in <folder>`. If saving still fails after a successful sign-in,
+the new session is revoked on the server and the message says so.
+
 `logout` revokes the standalone session and removes the local file.
 `session-forget` removes only the local credential, including an expired session.
 Requests never forward credentials through redirects or to another origin.
@@ -184,40 +277,28 @@ Active network scanning of other hosts (VPC or corporate ranges) remains deferre
 
 ## Verification
 
-`cargo test -p tally-terminal` exercises the terminal model, safe credential
-storage and the actual CLI process against controlled HTTP servers. The ignored
-`tests/native.rs` additionally requires an authorized HTTPS preview account and its
-PostgreSQL database; it creates/deletes only its own fixture connector and drives
-the actual TUI through `tests/terminal_pty.py`. The fixture has no vendor credentials.
-The PTY test uses Pyte to interpret the actual terminal screen (including cursor
-updates), rather than assuming each repaint writes a complete line. Install its
-isolated test dependency before opting into the ignored test:
+`cargo test -p tally-terminal` exercises the terminal model and every screen (rendered
+into a test buffer, including mouse clicks), safe credential storage, the connection-error
+classifier against local TLS servers (self-signed, another host name, expired, wrong protocol,
+closed port) and the actual CLI process against controlled HTTP servers (messages, exit codes
+and session storage).
+
+Two opt-in tests drive the real `tally` binary in a pseudo-terminal against a real Tally,
+using Pyte to interpret the actual screen. Install their isolated dependency first:
 
 ```sh
 python3 -m venv .local/terminal-tests
 .local/terminal-tests/bin/pip install -r apps/tally-terminal/tests/requirements.txt
-export TALLY_TERMINAL_TEST_PYTHON="$PWD/.local/terminal-tests/bin/python"
-# Supply the authorized test URL, account and database variables named by the test.
-cargo test -p tally-terminal --test native -- --ignored --test-threads=1
 ```
 
-That test is a running Tally acceptance check, not vendor-live validation.
-
-`crates/tally-store-postgres/tests/connector_operations.rs` uses a disposable
-database for lease conflicts, source/installation isolation, credential preservation,
-audited changes and run-history paging. Standalone auth integration and the tracked
-Gate host fixture exercise their respective permission boundaries separately.
-
-The UI uses [Ratatui](https://ratatui.rs/installation/) with Crossterm; password entry
-uses [rpassword](https://docs.rs/rpassword/latest/rpassword/fn.prompt_password.html).
-
-Validated on 28 October 2026: workspace `make check` passed (578 Rust tests,
-75 explicitly ignored integration tests, 65 UI tests); four PostgreSQL
-schedule/paged-OAuth tests, standalone authentication integration and three Gate
-PostgreSQL host tests passed separately. The redeployed native HTTPS preview
-passed the CLI/PTY acceptance test and five existing OAuth browser tests. Gate
-API/worker compilation passed; no Gate deployment or submodule publication was
-performed. Initial PTY attempts failed on raw terminal-output matching and a
-fixture outside the visible connector rows; the screen interpreter and filtered
-selection corrected the harness. No vendor-live or full Gate SSO validation is
-claimed.
+- `tests/tui_connector_e2e.py` signs in (or creates the first administrator), connects
+  **Corporate DNS logs** from a file, checks the evidence in Overview and Events, then deletes
+  the connection. It needs only a URL, and must be pointed at a **disposable** Tally:
+  `TALLY_E2E_URL=https://localhost:2357 TALLY_E2E_CA=.local/tls/tally.crt
+  .local/terminal-tests/bin/python apps/tally-terminal/tests/tui_connector_e2e.py target/debug/tally`.
+- The ignored `tests/native.rs` requires an authorized HTTPS preview account and its
+  PostgreSQL database; it creates/deletes only its own fixture connector and drives the TUI
+  through `tests/terminal_pty.py` (pause/resume with confirmation, history, export, resize and
+  terminal restore). The fixture has no vendor credentials. Set
+  `TALLY_TERMINAL_TEST_PYTHON` to the interpreter above and `TALLY_TERMINAL_TEST_CA` if the
+  preview uses a private CA.

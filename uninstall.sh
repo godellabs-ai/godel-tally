@@ -193,7 +193,7 @@ for db in postgres clickhouse; do
     command -v "$engine" >/dev/null || fail "Start $engine and rerun uninstall to stop the owned database containers"
     if [ "$engine" = docker ]; then
         docker info >/dev/null || fail 'Start Docker and rerun uninstall'
-        if [ -f "$marker" ] && docker inspect "$name" >/dev/null 2>&1 && [ "$(docker inspect --format '{{.State.Running}}' "$name")" = true ]; then docker stop "$name"; fi
+        if [ -f "$marker" ] && docker inspect --type container "$name" >/dev/null 2>&1 && [ "$(docker inspect --type container --format '{{.State.Running}}' "$name")" = true ]; then docker stop "$name"; fi
     else
         running="$(container ls --quiet)" || fail 'Start Apple container and rerun uninstall'
         if [ -f "$marker" ] && printf '%s\n' "$running" | grep -Fxq "$name"; then container stop "$name"; fi

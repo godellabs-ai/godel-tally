@@ -13,15 +13,17 @@ import time
 import pyte
 
 binary, origin, session, source_name, export = sys.argv[1:]
+ca = os.environ.get("TALLY_TERMINAL_TEST_CA")
 master, slave = pty.openpty()
-fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 150, 0, 0))
+fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 50, 200, 0, 0))
 before = termios.tcgetattr(slave)
 process = subprocess.Popen(
-    [binary, "--url", origin, "--session-file", session, "tui", "--refresh-seconds", "3600"],
+    [binary, "--url", origin, "--session-file", session] + (["--ca-cert", ca] if ca else [])
+    + ["tui", "--refresh-seconds", "3600"],
     stdin=slave, stdout=slave, stderr=slave, start_new_session=True,
     env={**os.environ, "TERM": "xterm-256color"},
 )
-screen = pyte.Screen(150, 40)
+screen = pyte.Screen(200, 50)
 stream = pyte.ByteStream(screen)
 
 
@@ -42,10 +44,19 @@ def send(keys):
 
 
 try:
-    wait_for("summary")
-    send("\t")
+    # A saved session opens on the Start page.
+    wait_for("Welcome")
+    # 3 is Connectors. The fixture is an Okta source: open that category and card.
+    send("3")
+    wait_for("Add and manage discovery sources.")
+    for _ in range(3):
+        send("]")                      # next catalog category, to "Infrastructure discovery"
+    for _ in range(3):
+        send("\x1b[C")                # right: iru, addigy, entra, then Okta
+    send("\r")                         # a configured card lists its connections
+    wait_for("New connection")
     send("/" + source_name + "\r")
-    wait_for("P1 terminal fixture")
+    wait_for(source_name)
     # Allow the API refresh to settle, then verify a cancelled mutation submits nothing.
     time.sleep(0.5)
     send("p")
@@ -69,15 +80,15 @@ try:
     time.sleep(0.5)
     send("\r")
     wait_for("error_code")
-    send("\r")
     send("e" + export + "\r")
-    wait_for("Exported current API page")
+    wait_for("Exported to")
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
     screen.resize(lines=24, columns=80)
     os.kill(process.pid, signal.SIGWINCH)
     send("?")
-    wait_for("Terminal controls")
-    send("xq")
+    wait_for("Controls")
+    send("x")                          # any key closes the help
+    send("q")
     assert process.wait(timeout=10) == 0
     after = termios.tcgetattr(slave)
     for flag in (termios.ECHO, termios.ICANON, termios.ISIG):

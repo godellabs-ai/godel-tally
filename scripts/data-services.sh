@@ -16,6 +16,11 @@ if [ "$action" = reset ]; then
         case "$mode" in docker|apple) ;; *) fail 'Reset requires both databases to use managed containers' ;; esac
     done
 fi
+# Volumes share the container name, and a bare `docker inspect` matches any object type.
+container_exists() {
+    if [ "$1" = docker ]; then docker inspect --type container "$2" >/dev/null 2>&1
+    else "$1" inspect "$2" >/dev/null 2>&1; fi
+}
 mkdir -p "$TALLY_DATA_DIR/containers"
 chmod 700 "$TALLY_DATA_DIR" "$TALLY_DATA_DIR/containers"
 for db in postgres clickhouse; do
@@ -40,7 +45,7 @@ for db in postgres clickhouse; do
     name="$prefix-$db"
     marker="$TALLY_DATA_DIR/containers/$engine-$name"
     if [ "$action" = reset ]; then
-        if "$engine" inspect "$name" >/dev/null 2>&1; then
+        if container_exists "$engine" "$name"; then
             [ -f "$marker" ] || fail "Refusing to reset container $name owned outside this installation"
             "$engine" stop "$name"
             if [ "$engine" = docker ]; then "$engine" rm "$name"; else "$engine" delete "$name"; fi
@@ -57,10 +62,10 @@ for db in postgres clickhouse; do
         [ ! -f "$marker" ] || "$engine" stop "$name"
         continue
     fi
-    if "$engine" inspect "$name" >/dev/null 2>&1; then
+    if container_exists "$engine" "$name"; then
         [ -f "$marker" ] || fail "Container $name already exists outside this installation; choose another TALLY_CONTAINER_PREFIX"
         if [ "$engine" = docker ]; then
-            running="$(docker inspect --format '{{.State.Running}}' "$name")"
+            running="$(docker inspect --type container --format '{{.State.Running}}' "$name")"
             [ "$running" = true ] || docker start "$name"
         elif ! container ls --quiet | grep -Fxq "$name"; then
             "$engine" start "$name"

@@ -49,7 +49,12 @@ async fn async_main(args: Vec<String>) -> Result<()> {
             terminal_args.push("tui".to_owned());
         }
         terminal_args.extend(args.into_iter().skip(1));
-        return tally_terminal::run_cli(terminal_args).await;
+        // The command line reports its own failures and picks the exit code (see docs/terminal.md).
+        let code = tally_terminal::run_cli_exit(terminal_args).await;
+        if code != 0 {
+            std::process::exit(code);
+        }
+        return Ok(());
     }
     if args.first().is_some_and(|arg| arg == "--version") {
         println!("tallyd {}", env!("CARGO_PKG_VERSION"));

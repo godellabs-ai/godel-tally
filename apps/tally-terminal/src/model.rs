@@ -6,42 +6,70 @@ pub(crate) enum Tab {
     Inventory,
     Connectors,
     Events,
-    Findings,
     Providers,
     Models,
     Mcp,
+    Users,
+    Audit,
 }
 impl Tab {
-    /// Top-level sections shown in the header; Providers, Models and MCP share Registry.
+    /// Sidebar sections, named as in the web console. Providers, Models and MCP share
+    /// "AI Registry"; the last two are administrator-only.
     pub const SECTIONS: [(&'static str, Self); 6] = [
-        ("Dashboard", Self::Dashboard),
-        ("AI inventory", Self::Inventory),
-        ("Sources", Self::Connectors),
-        ("Events", Self::Events),
-        ("Findings", Self::Findings),
-        ("Registry", Self::Providers),
+        ("Start", Self::Dashboard),
+        ("Overview", Self::Inventory),
+        ("Connectors", Self::Connectors),
+        ("AI Registry", Self::Providers),
+        ("Users", Self::Users),
+        ("Audit logs", Self::Audit),
     ];
-    pub const REGISTRY: [Self; 3] = [Self::Providers, Self::Models, Self::Mcp];
+    /// Sections everyone sees; administrators also get the rest.
+    pub const MEMBER_SECTIONS: usize = 4;
+    /// The sections a person can open.
+    pub fn sections(admin: bool) -> &'static [(&'static str, Self)] {
+        &Self::SECTIONS[..if admin {
+            Self::SECTIONS.len()
+        } else {
+            Self::MEMBER_SECTIONS
+        }]
+    }
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Dashboard => "Dashboard",
+            Self::Dashboard => "Start",
             Self::Inventory => "AI inventory",
-            Self::Connectors => "Sources",
+            Self::Connectors => "Connectors",
             Self::Events => "Events",
-            Self::Findings => "Findings",
             Self::Providers => "Providers",
             Self::Models => "Models",
             Self::Mcp => "MCP",
+            Self::Users => "Users",
+            Self::Audit => "Audit logs",
         }
     }
+    /// Index into [`Self::SECTIONS`].
     pub const fn section(self) -> usize {
         match self {
             Self::Dashboard => 0,
-            Self::Inventory => 1,
+            Self::Inventory | Self::Events => 1,
             Self::Connectors => 2,
-            Self::Events => 3,
-            Self::Findings => 4,
-            Self::Providers | Self::Models | Self::Mcp => 5,
+            Self::Providers | Self::Models | Self::Mcp => 3,
+            Self::Users => 4,
+            Self::Audit => 5,
+        }
+    }
+    /// The line under the page title, as in the web console.
+    pub const fn subtitle(self) -> &'static str {
+        match self {
+            Self::Dashboard => "Set up Tally, learn how it works and find your way around.",
+            Self::Inventory | Self::Events => {
+                "AI findings, authorization decisions and connections across your estate."
+            }
+            Self::Connectors => "Add and manage discovery sources.",
+            Self::Providers | Self::Models | Self::Mcp => {
+                "Manage provider, model and MCP sanctions."
+            }
+            Self::Users => "Manage Tally console access.",
+            Self::Audit => "Administrative and operational changes.",
         }
     }
     pub const fn path(self) -> &'static str {
@@ -50,10 +78,11 @@ impl Tab {
             Self::Inventory => "/api/v1/tally/ai-inventory",
             Self::Connectors => "/api/v1/tally/connectors",
             Self::Events => "/api/v1/tally/event-stream",
-            Self::Findings => "/api/v1/tally/findings",
             Self::Providers => "/api/v1/tally/registry/providers",
             Self::Models => "/api/v1/tally/registry/models",
             Self::Mcp => "/api/v1/tally/registry/mcp",
+            Self::Users => "/api/v1/auth/users",
+            Self::Audit => "/api/v1/tally/audit",
         }
     }
 }
@@ -65,8 +94,6 @@ pub(crate) struct Row {
     pub kind: String,
     pub state: String,
     pub seen: String,
-    /// Associated identity summary; used by AI inventory rows only.
-    pub identity: String,
     pub detail: Value,
 }
 fn text(value: &Value, path: &str) -> String {
@@ -102,7 +129,6 @@ pub(crate) fn rows(tab: Tab, value: &Value, history: bool) -> Vec<Row> {
             kind: "Gate MCP tool".into(),
             state: text(&v, "/status"),
             seen: "—".into(),
-            identity: String::new(),
             detail: json!({"host_governance":"gate", "server_key":v["server_key"], "tool_name":v["tool_name"], "tool":v}),
         }).collect();
     }
@@ -119,7 +145,6 @@ pub(crate) fn rows(tab: Tab, value: &Value, history: bool) -> Vec<Row> {
                 ),
                 state: text(&v, "/status"),
                 seen: text(&v, "/completed_at"),
-                identity: String::new(),
                 detail: v,
             })
             .collect();
@@ -167,7 +192,6 @@ pub(crate) fn rows(tab: Tab, value: &Value, history: bool) -> Vec<Row> {
                         text(&v, "/health")
                     },
                     seen: ago(&v["last_success_at"], chrono::Utc::now().timestamp_millis()),
-                    identity: String::new(),
                     detail,
                 }
             })
@@ -223,21 +247,38 @@ pub(crate) fn rows(tab: Tab, value: &Value, history: bool) -> Vec<Row> {
                         .unwrap_or("reported")
                         .into(),
                     seen: when(&v["observed_at"]),
-                    identity: String::new(),
                     detail,
                 }
             })
             .collect(),
-        Tab::Findings => ["unsanctioned", "authorization_queue", "sanctioned"]
+        Tab::Users => list(value, "users")
             .into_iter()
-            .flat_map(|group| list(value, group))
+            .map(|v| {
+                let name = [text(&v, "/display_name"), text(&v, "/email")]
+                    .into_iter()
+                    .find(|n| n != "—")
+                    .unwrap_or_else(|| "—".into());
+                Row {
+                    key: [text(&v, "/id"), text(&v, "/email")]
+                        .into_iter()
+                        .find(|k| k != "—")
+                        .unwrap_or_default(),
+                    title: name,
+                    kind: text(&v, "/role"),
+                    state: text(&v, "/email"),
+                    seen: when(&v["created_at"]),
+                    detail: v,
+                }
+            })
+            .collect(),
+        Tab::Audit => list(value, "items")
+            .into_iter()
             .map(|v| Row {
-                key: text(&v, "/finding_id"),
-                title: text(&v, "/provider/name"),
-                kind: text(&v, "/evidence_kind"),
-                state: text(&v, "/status"),
-                seen: when(&v["last_used_at"]),
-                identity: String::new(),
+                key: text(&v, "/audit_id"),
+                title: text(&v, "/action"),
+                kind: text(&v, "/actor"),
+                state: format!("{} {}", text(&v, "/entity_type"), text(&v, "/entity_id")),
+                seen: when(&v["at"]),
                 detail: v,
             })
             .collect(),
@@ -265,7 +306,6 @@ pub(crate) fn rows(tab: Tab, value: &Value, history: bool) -> Vec<Row> {
                 ),
                 state: decision(&v["sanctioned"]),
                 seen: when(&v["last_used_at"]),
-                identity: String::new(),
                 detail: v.clone(),
             })
             .collect(),
@@ -280,7 +320,6 @@ pub(crate) fn rows(tab: Tab, value: &Value, history: bool) -> Vec<Row> {
                     kind: "MCP server".into(),
                     state: decision(&server["decision"]["sanctioned"]),
                     seen: text(&server, "/last_seen"),
-                    identity: String::new(),
                     detail: server.clone(),
                 }];
                 for tool in list(&server, "tools") {
@@ -291,7 +330,6 @@ pub(crate) fn rows(tab: Tab, value: &Value, history: bool) -> Vec<Row> {
                         kind: "MCP tool".into(),
                         state: decision(&tool["decision"]["sanctioned"]),
                         seen: text(&tool, "/last_seen"),
-                        identity: String::new(),
                         detail: json!({"server_key":key,"tool_name":tool_name,"tool":tool}),
                     });
                 }
@@ -318,23 +356,6 @@ pub(crate) fn when(value: &Value) -> String {
     )
 }
 
-/// "Bob · Assigned device owner": the name with the relationship that qualifies it.
-fn identity_cell(item: &Value) -> String {
-    let label = text(item, "/identity/summary/label");
-    let kind = item["identity"]["summary"]["kind"]
-        .as_str()
-        .unwrap_or("unknown");
-    let role = item["identity"]["summary"]["detail"]
-        .as_str()
-        .and_then(|d| d.split([',', '·', ';']).next())
-        .map(str::trim)
-        .filter(|r| !r.is_empty());
-    match (kind, role) {
-        ("single" | "multiple", Some(role)) => format!("{label} · {role}"),
-        _ => label,
-    }
-}
-
 /// One AI inventory row: AI, where, strongest evidence (with lifecycle) and identity summary.
 pub(crate) fn inventory_row(item: &Value) -> Row {
     let lifecycle = item["lifecycle"]["value"].as_str().unwrap_or("unknown");
@@ -358,7 +379,6 @@ pub(crate) fn inventory_row(item: &Value) -> Row {
             &item["last_activity"],
             chrono::Utc::now().timestamp_millis(),
         ),
-        identity: identity_cell(item),
         detail: item.clone(),
     }
 }

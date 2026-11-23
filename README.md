@@ -34,7 +34,7 @@ Browser history is reduced on the computer to AI products and days; see
 [what is read, sent and stored](docs/local-host-privacy.md).
 
 The [Rust TUI and JSON CLI](docs/terminal.md) operate the same inventory, evidence,
-connector jobs and governance APIs: `tallyd cli login`, then `tallyd tui`.
+connector jobs and governance APIs: run `tallyd tui` (or the standalone `tally tui`), sign in or create the first administrator on its first screen, and connect sources from the Connectors page, with the keyboard or the mouse.
 
 [Passive MCP discovery](docs/mcp-discovery.md) adds a dedicated **AI Registry → MCP** tab,
 server decisions with tool overrides, and MCP server/tool nodes on the canvas. Existing
