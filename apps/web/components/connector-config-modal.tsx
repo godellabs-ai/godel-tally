@@ -41,6 +41,7 @@ import {
 import { VendorBadge, getVendorFromIdentifier } from "./vendor-icon";
 import { cn } from "@/lib/utils";
 import { formatDateTime } from "../lib/datetime";
+import { connectorErrorReason } from "../lib/connector-errors";
 
 export type ConnectorSchemaField = {
   name: string;
@@ -1402,6 +1403,20 @@ function ConfiguredConnectorSidebar({
                     {connector.polled_through && <p className="mt-1 text-[10px] text-muted-foreground">
                       History checked through {formatDateTime(connector.polled_through)}
                     </p>}
+                    {(() => {
+                      const reason = connectorErrorReason(connector.last_error_code);
+                      return reason ? (
+                        <p
+                          className={cn(
+                            "mt-1 text-[10px]",
+                            reason.severity === "error" ? "text-destructive" : "text-amber-700 dark:text-amber-400",
+                          )}
+                          data-error-code={connector.last_error_code ?? undefined}
+                        >
+                          {reason.message}
+                        </p>
+                      ) : null;
+                    })()}
                   </div>
                   <div className="flex shrink-0 items-center gap-0.5">
                     <Button

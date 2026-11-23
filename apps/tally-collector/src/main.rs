@@ -72,6 +72,7 @@ mod oauth;
 mod oauth_paging;
 mod okta_oauth;
 mod provider;
+mod pull_failure;
 mod pull_support;
 mod s3_logpush;
 mod saas_paging;
@@ -4578,7 +4579,7 @@ async fn prepare_scheduled_cloud(
                 "managed cloud pull failed for connector {} ({}): {error}",
                 job.connector_instance_id, config.adapter
             );
-            "cloud_inventory_pull_failed"
+            pull_failure::code(&error, "cloud_inventory_pull_failed")
         })?;
     let cursor_before = postgres
         .connector_cursor(job.connector_instance_id)
@@ -4683,7 +4684,7 @@ async fn prepare_scheduled_cloud_network(
             "cloud network pull failed for connector {} ({}): {error}",
             job.connector_instance_id, config.adapter
         );
-        "cloud_network_pull_failed"
+        pull_failure::code(&error, "cloud_network_pull_failed")
     })?;
     if snapshot.record_count == 0 {
         drop(snapshot.data);

@@ -103,7 +103,12 @@ pub(crate) async fn signed_post(
                 tokio::time::sleep(StdDuration::from_millis(100 * 2_u64.pow(attempt))).await;
                 continue;
             }
-            Err(_) => bail!("{} request failed", post.operation),
+            Err(error) => {
+                return Err(crate::pull_failure::transport(
+                    &error,
+                    format!("{} request failed", post.operation),
+                ));
+            }
         };
         if attempt < 2
             && (response.status().is_server_error()
@@ -226,7 +231,12 @@ mod inventory {
                 .set_next_token(token.take())
                 .send()
                 .await
-                .map_err(|_| anyhow!("AWS Bedrock provisioned inventory request failed"))?;
+                .map_err(|error| {
+                    crate::pull_failure::aws_sdk(
+                        &error,
+                        "AWS Bedrock provisioned inventory request failed",
+                    )
+                })?;
             models.extend(output.provisioned_model_summaries().iter().map(|summary| {
                 AwsProvisionedModel {
                     provisioned_model_arn: summary.provisioned_model_arn().to_owned(),
@@ -256,7 +266,12 @@ mod inventory {
                 .set_next_token(token.take())
                 .send()
                 .await
-                .map_err(|_| anyhow!("AWS Bedrock Agent inventory request failed"))?;
+                .map_err(|error| {
+                    crate::pull_failure::aws_sdk(
+                        &error,
+                        "AWS Bedrock Agent inventory request failed",
+                    )
+                })?;
             for summary in output.agent_summaries() {
                 let agent_id = summary.agent_id().to_owned();
                 let detail = client
@@ -264,7 +279,12 @@ mod inventory {
                     .agent_id(&agent_id)
                     .send()
                     .await
-                    .map_err(|_| anyhow!("AWS Bedrock Agent detail request failed"))?;
+                    .map_err(|error| {
+                        crate::pull_failure::aws_sdk(
+                            &error,
+                            "AWS Bedrock Agent detail request failed",
+                        )
+                    })?;
                 let configured_model = detail
                     .agent()
                     .and_then(|agent| agent.foundation_model())
@@ -275,8 +295,11 @@ mod inventory {
                         .inference_profile_identifier(model)
                         .send()
                         .await
-                        .map_err(|_| {
-                            anyhow!("AWS Bedrock inference profile detail request failed")
+                        .map_err(|error| {
+                            crate::pull_failure::aws_sdk(
+                                &error,
+                                "AWS Bedrock inference profile detail request failed",
+                            )
                         })?
                         .models()
                         .iter()
@@ -622,7 +645,13 @@ mod inventory {
         mut response: Response,
         operation: &str,
     ) -> Result<T> {
-        ensure!(response.status().is_success(), "{operation} request failed");
+        if !response.status().is_success() {
+            return Err(crate::pull_failure::aws_response(
+                response.status(),
+                response.headers(),
+                format!("{operation} request failed"),
+            ));
+        }
         let is_json = response
             .headers()
             .get(header::CONTENT_TYPE)
@@ -1016,11 +1045,9 @@ mod network {
                 .endpoint_url(format!("https://sts.{region}.amazonaws.com"))
                 .build(),
         );
-        let output = client
-            .get_caller_identity()
-            .send()
-            .await
-            .map_err(|_| anyhow!("AWS caller-identity request failed"))?;
+        let output = client.get_caller_identity().send().await.map_err(|error| {
+            crate::pull_failure::aws_sdk(&error, "AWS caller-identity request failed")
+        })?;
         ensure!(
             output.account() == Some(account_id),
             "AWS credential account did not match the configured account"
@@ -1181,7 +1208,9 @@ mod network {
                 .set_next_token(page_token.take())
                 .send()
                 .await
-                .map_err(|_| anyhow!("AWS VPC flow-log request failed"))?;
+                .map_err(|error| {
+                    crate::pull_failure::aws_sdk(&error, "AWS VPC flow-log request failed")
+                })?;
             for event in output.events() {
                 let message = event
                     .message()
@@ -1582,7 +1611,23 @@ mod network {
         mut response: Response,
         operation: &str,
     ) -> Result<T> {
-        ensure!(response.status().is_success(), "{operation} request failed");
+        let status = response.status();
+        if !status.is_success() {
+            // AWS query-protocol services name the failure only in the XML body. Read a bounded
+            // prefix to classify it; the body itself is never stored or logged.
+            let mut prefix = Vec::new();
+            while prefix.len() < 16_384
+                && let Ok(Some(chunk)) = response.chunk().await
+            {
+                prefix.extend_from_slice(&chunk);
+            }
+            let reason = crate::pull_failure::aws_xml_code(&prefix)
+                .or_else(|| crate::pull_failure::Reason::from_status(status));
+            return Err(crate::pull_failure::error(
+                reason,
+                format!("{operation} request failed"),
+            ));
+        }
         let is_xml = response
             .headers()
             .get(header::CONTENT_TYPE)

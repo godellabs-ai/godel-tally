@@ -198,7 +198,13 @@ pub(crate) async fn prepare(
     };
     prepare_inner(store, credentials, client, job, provider, tenant)
         .await
-        .map_err(|_| "saas_collection_failed")
+        .map_err(|error| {
+            eprintln!(
+                "SaaS inventory collection failed for connector {}: {error}",
+                job.connector_instance_id
+            );
+            crate::pull_failure::code(&error, "saas_collection_failed")
+        })
 }
 /// A queued page is replayed without re-fetching credentials or changing vendor data.
 #[allow(clippy::too_many_lines)]

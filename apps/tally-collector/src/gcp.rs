@@ -81,15 +81,19 @@ mod inventory {
                 .map_err(|_| anyhow!("Google Cloud service-account credential is invalid"))?
                 .token(&[GCP_SCOPE])
                 .await
-                .map_err(|_| anyhow!("Google Cloud service-account authentication failed"))?
+                .map_err(|error| {
+                    crate::pull_failure::gcp_token(
+                        &error,
+                        "Google Cloud service-account authentication failed",
+                    )
+                })?
         } else {
             let provider = gcp_auth::provider().await.map_err(|_| {
                 anyhow!("no usable Google Cloud application default credential was found")
             })?;
-            provider
-                .token(&[GCP_SCOPE])
-                .await
-                .map_err(|_| anyhow!("Google Cloud authentication failed"))?
+            provider.token(&[GCP_SCOPE]).await.map_err(|error| {
+                crate::pull_failure::gcp_token(&error, "Google Cloud authentication failed")
+            })?
         };
 
         let mut endpoints = Vec::new();
@@ -103,7 +107,12 @@ mod inventory {
                 .bearer_auth(token.as_str())
                 .send()
                 .await
-                .map_err(|_| anyhow!("Google Vertex endpoint inventory request failed"))?;
+                .map_err(|error| {
+                    crate::pull_failure::transport(
+                        &error,
+                        "Google Vertex endpoint inventory request failed",
+                    )
+                })?;
             let page: GcpEndpointsPage =
                 bounded_json(response, "Google Vertex endpoint inventory").await?;
             endpoints.extend(
@@ -135,7 +144,12 @@ mod inventory {
                 .bearer_auth(token.as_str())
                 .send()
                 .await
-                .map_err(|_| anyhow!("Google Vertex model inventory request failed"))?;
+                .map_err(|error| {
+                    crate::pull_failure::transport(
+                        &error,
+                        "Google Vertex model inventory request failed",
+                    )
+                })?;
             let page: GcpModelsPage =
                 bounded_json(response, "Google Vertex model inventory").await?;
             models.extend(
@@ -259,7 +273,12 @@ mod inventory {
                 })
                 .send()
                 .await
-                .map_err(|_| anyhow!("Google Vertex invocation-log request failed"))?;
+                .map_err(|error| {
+                    crate::pull_failure::transport(
+                        &error,
+                        "Google Vertex invocation-log request failed",
+                    )
+                })?;
             let page: GcpAuditPage =
                 bounded_json(response, "Google Vertex invocation logs").await?;
             invocations.extend(
@@ -402,7 +421,12 @@ mod inventory {
         mut response: Response,
         operation: &str,
     ) -> Result<T> {
-        ensure!(response.status().is_success(), "{operation} request failed");
+        if !response.status().is_success() {
+            return Err(crate::pull_failure::error(
+                crate::pull_failure::Reason::from_status(response.status()),
+                format!("{operation} request failed"),
+            ));
+        }
         let is_json = response
             .headers()
             .get(header::CONTENT_TYPE)
@@ -726,15 +750,19 @@ mod network {
                 .map_err(|_| anyhow!("Google Cloud service-account credential is invalid"))?
                 .token(&[scope])
                 .await
-                .map_err(|_| anyhow!("Google Cloud service-account authentication failed"))?
+                .map_err(|error| {
+                    crate::pull_failure::gcp_token(
+                        &error,
+                        "Google Cloud service-account authentication failed",
+                    )
+                })?
         } else {
             let provider = gcp_auth::provider().await.map_err(|_| {
                 anyhow!("no usable Google Cloud application default credential was found")
             })?;
-            provider
-                .token(&[scope])
-                .await
-                .map_err(|_| anyhow!("Google Cloud authentication failed"))?
+            provider.token(&[scope]).await.map_err(|error| {
+                crate::pull_failure::gcp_token(&error, "Google Cloud authentication failed")
+            })?
         };
         match request.adapter {
             VendorAdapter::GcpCloudFlowApi => {
@@ -808,7 +836,9 @@ mod network {
                 .json(&request)
                 .send()
                 .await
-                .map_err(|_| anyhow!("Google Cloud flow-log request failed"))?;
+                .map_err(|error| {
+                    crate::pull_failure::transport(&error, "Google Cloud flow-log request failed")
+                })?;
             let page: LoggingListResponse = bounded_json(response, "Google Cloud flow-log").await?;
             for entry in page.entries {
                 records.push(entry.minimal(network_id)?);
@@ -857,7 +887,12 @@ mod network {
                 .bearer_auth(token)
                 .send()
                 .await
-                .map_err(|_| anyhow!("Google Cloud network mapping request failed"))?;
+                .map_err(|error| {
+                    crate::pull_failure::transport(
+                        &error,
+                        "Google Cloud network mapping request failed",
+                    )
+                })?;
             let page: ComputeAggregatedResponse =
                 bounded_json(response, "Google Cloud network mapping").await?;
             ensure!(
@@ -992,7 +1027,12 @@ mod network {
         mut response: Response,
         operation: &str,
     ) -> Result<T> {
-        ensure!(response.status().is_success(), "{operation} request failed");
+        if !response.status().is_success() {
+            return Err(crate::pull_failure::error(
+                crate::pull_failure::Reason::from_status(response.status()),
+                format!("{operation} request failed"),
+            ));
+        }
         let is_json = response
             .headers()
             .get(header::CONTENT_TYPE)

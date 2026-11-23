@@ -103,7 +103,12 @@ mod inventory {
                 .bearer_auth(credential.token.secret())
                 .send()
                 .await
-                .map_err(|_| anyhow!("Azure managed AI inventory request failed"))?;
+                .map_err(|error| {
+                    crate::pull_failure::transport(
+                        &error,
+                        "Azure managed AI inventory request failed",
+                    )
+                })?;
             let page: AzurePage = bounded_json(response, "Azure managed AI inventory").await?;
             deployments.extend(page.value.into_iter().map(AzureDeployment::minimal));
             enforce_resource_cap(deployments.len(), "Azure managed AI inventory")?;
@@ -159,10 +164,12 @@ mod inventory {
                 None,
             )
             .map_err(|_| anyhow!("Azure service-principal credential is invalid"))?;
-            return credential
-                .get_token(&[scope], None)
-                .await
-                .map_err(|_| anyhow!("Azure service-principal authentication failed"));
+            return credential.get_token(&[scope], None).await.map_err(|error| {
+                crate::pull_failure::azure_token(
+                    &error,
+                    "Azure service-principal authentication failed",
+                )
+            });
         }
         if let (Ok(tenant_id), Ok(client_id), Ok(client_secret)) = (
             env::var("AZURE_TENANT_ID"),
@@ -176,18 +183,22 @@ mod inventory {
                 None,
             )
             .map_err(|_| anyhow!("Azure service-principal credential is invalid"))?;
-            return credential
-                .get_token(&[scope], None)
-                .await
-                .map_err(|_| anyhow!("Azure service-principal authentication failed"));
+            return credential.get_token(&[scope], None).await.map_err(|error| {
+                crate::pull_failure::azure_token(
+                    &error,
+                    "Azure service-principal authentication failed",
+                )
+            });
         }
         if env::var_os("AZURE_FEDERATED_TOKEN_FILE").is_some() {
             let credential = WorkloadIdentityCredential::new(None)
                 .map_err(|_| anyhow!("Azure workload identity is invalid"))?;
-            return credential
-                .get_token(&[scope], None)
-                .await
-                .map_err(|_| anyhow!("Azure workload-identity authentication failed"));
+            return credential.get_token(&[scope], None).await.map_err(|error| {
+                crate::pull_failure::azure_token(
+                    &error,
+                    "Azure workload-identity authentication failed",
+                )
+            });
         }
         if let Ok(credential) = DeveloperToolsCredential::new(None)
             && let Ok(token) = credential.get_token(&[scope], None).await
@@ -196,10 +207,9 @@ mod inventory {
         }
         let credential = ManagedIdentityCredential::new(None)
             .map_err(|_| anyhow!("Azure managed identity is invalid"))?;
-        credential
-            .get_token(&[scope], None)
-            .await
-            .map_err(|_| anyhow!("no usable Azure token credential was found"))
+        credential.get_token(&[scope], None).await.map_err(|error| {
+            crate::pull_failure::azure_token(&error, "no usable Azure token credential was found")
+        })
     }
 
     fn azure_deployments_url(subscription_id: &str, account_resource_id: &str) -> Result<Url> {
@@ -288,7 +298,12 @@ mod inventory {
             .bearer_auth(management_token.token.secret())
             .send()
             .await
-            .map_err(|_| anyhow!("Azure Log Analytics workspace verification request failed"))?;
+            .map_err(|error| {
+                crate::pull_failure::transport(
+                    &error,
+                    "Azure Log Analytics workspace verification request failed",
+                )
+            })?;
         let workspace: AzureInventoryWorkspace = bounded_json(
             workspace_response,
             "Azure Log Analytics workspace verification",
@@ -329,7 +344,9 @@ mod inventory {
             })
             .send()
             .await
-            .map_err(|_| anyhow!("Azure OpenAI request-log query failed"))?;
+            .map_err(|error| {
+                crate::pull_failure::transport(&error, "Azure OpenAI request-log query failed")
+            })?;
         let result: AzureInventoryLogsResponse =
             bounded_json(response, "Azure OpenAI request logs").await?;
         ensure!(
@@ -428,7 +445,12 @@ mod inventory {
         mut response: Response,
         operation: &str,
     ) -> Result<T> {
-        ensure!(response.status().is_success(), "{operation} request failed");
+        if !response.status().is_success() {
+            return Err(crate::pull_failure::error(
+                crate::pull_failure::Reason::from_status(response.status()),
+                format!("{operation} request failed"),
+            ));
+        }
         let is_json = response
             .headers()
             .get(header::CONTENT_TYPE)
@@ -857,7 +879,12 @@ mod network {
             .bearer_auth(token)
             .send()
             .await
-            .map_err(|_| anyhow!("Azure virtual-network verification request failed"))?;
+            .map_err(|error| {
+                crate::pull_failure::transport(
+                    &error,
+                    "Azure virtual-network verification request failed",
+                )
+            })?;
         let resource: AzureVirtualNetwork =
             bounded_json(response, "Azure virtual-network verification").await?;
         validate_azure_vnet_id(&resource.id, subscription_id)?;
@@ -888,7 +915,12 @@ mod network {
             .bearer_auth(token)
             .send()
             .await
-            .map_err(|_| anyhow!("Azure Log Analytics workspace verification request failed"))?;
+            .map_err(|error| {
+                crate::pull_failure::transport(
+                    &error,
+                    "Azure Log Analytics workspace verification request failed",
+                )
+            })?;
         let workspace: AzureWorkspace =
             bounded_json(response, "Azure Log Analytics workspace verification").await?;
         validate_azure_workspace_id(&workspace.id, subscription_id)?;
@@ -950,7 +982,9 @@ mod network {
             .json(&query_request)
             .send()
             .await
-            .map_err(|_| anyhow!("Azure VNet flow-log query failed"))?;
+            .map_err(|error| {
+                crate::pull_failure::transport(&error, "Azure VNet flow-log query failed")
+            })?;
         let result: AzureLogsQueryResponse = bounded_json(response, "Azure VNet flow-log").await?;
         ensure!(
             result.error.is_none() && result.tables.len() == 1,
@@ -1002,7 +1036,9 @@ mod network {
                 .bearer_auth(token)
                 .send()
                 .await
-                .map_err(|_| anyhow!("Azure network mapping request failed"))?;
+                .map_err(|error| {
+                    crate::pull_failure::transport(&error, "Azure network mapping request failed")
+                })?;
             let page: AzureNetworkInterfacePage =
                 bounded_json(response, "Azure network mapping").await?;
             for interface in page.value {
@@ -1279,7 +1315,12 @@ mod network {
         mut response: Response,
         operation: &str,
     ) -> Result<T> {
-        ensure!(response.status().is_success(), "{operation} request failed");
+        if !response.status().is_success() {
+            return Err(crate::pull_failure::error(
+                crate::pull_failure::Reason::from_status(response.status()),
+                format!("{operation} request failed"),
+            ));
+        }
         let is_json = response
             .headers()
             .get(header::CONTENT_TYPE)
@@ -1664,7 +1705,12 @@ mod network {
                 .bearer_auth(token)
                 .send()
                 .await
-                .map_err(|_| anyhow!("Azure virtual-machine mapping request failed"))?;
+                .map_err(|error| {
+                    crate::pull_failure::transport(
+                        &error,
+                        "Azure virtual-machine mapping request failed",
+                    )
+                })?;
             let page: AzureVirtualMachinePage =
                 bounded_json(response, "Azure virtual-machine mapping").await?;
             for machine in page.value {
