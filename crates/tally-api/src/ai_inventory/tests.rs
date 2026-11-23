@@ -772,3 +772,48 @@ fn versions_of_one_installed_product_on_one_device_are_one_row() {
     ]));
     assert_eq!(two_devices.len(), 2, "different devices stay separate");
 }
+
+#[test]
+fn one_agent_on_one_device_is_one_row_whether_started_or_seen_running() {
+    // F-022: Defender reported 275 Claude Code process starts and one network event on one Mac.
+    // The starts folded into one row, the network sighting ("runs") made a second row.
+    let connector = Uuid::from_u128(4);
+    let start = |pid: u32| {
+        let mut o = process(connector, "mangesh-mac", "Claude Code");
+        o.agent.key = Some(format!("process-instance-{pid}"));
+        o
+    };
+    let seen_running = {
+        let mut o = process(connector, "mangesh-mac", "Claude Code");
+        o.kind = ObservationKind::NetworkFlow;
+        o.agent.key = Some("network-sighting".into());
+        o
+    };
+    let rows = model::group(&estate(vec![start(1), start(2), seen_running.clone()]));
+    assert_eq!(rows.len(), 1, "{rows:#?}");
+    assert_eq!(rows[0].ai_ids.len(), 3, "every instance stays inspectable");
+    // A different tool on the same device stays its own row.
+    let mut codex = seen_running.clone();
+    codex.agent.key = Some("codex".into());
+    codex.agent.name = Some("Codex".into());
+    assert_eq!(model::group(&estate(vec![start(1), codex])).len(), 2);
+    // Agents on a workload are not folded by name: two n8n agents may share a name.
+    let on_workload = |key: &str| {
+        let mut o = seen_running.clone();
+        o.actor = tally_core::ActorObservation::default();
+        o.workload.workload_key = Some("n8n-prod".into());
+        o.workload.workload_name = Some("n8n-prod".into());
+        o.agent.key = Some(key.into());
+        o.agent.name = Some("Support bot".into());
+        o
+    };
+    let workload_rows = model::group(&estate(vec![on_workload("wf-1"), on_workload("wf-2")]));
+    assert_eq!(
+        workload_rows
+            .iter()
+            .filter(|r| r.name == "Support bot")
+            .count(),
+        2,
+        "{workload_rows:#?}"
+    );
+}

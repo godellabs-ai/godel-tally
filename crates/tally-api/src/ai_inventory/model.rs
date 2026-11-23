@@ -730,7 +730,12 @@ pub fn group(records: &[EstateRecord]) -> Vec<Row> {
                 let state = state_for(relationship, target);
                 // Process signatures key every process instance separately. Repeated starts of
                 // the same reviewed signature on one device record are one AI at one location.
-                let row_key = if relationship == "reported start" {
+                // An agent on a device that the same source saw running (for example in a
+                // network event) is the same tool as its reported starts there.
+                let device_agent = source.detail.kind == "device"
+                    && target.detail.kind == "agent"
+                    && relationship == "runs";
+                let row_key = if relationship == "reported start" || device_agent {
                     key(&[
                         "start",
                         &source.id.to_string(),

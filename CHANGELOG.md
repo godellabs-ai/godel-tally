@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- List an AI agent once per device when an endpoint source reports both its process starts and a sighting of it running (for example Claude Code in a Defender network event). These were two Overview rows; they are now one, with every start and sighting kept as evidence. Agents on a workload such as n8n are not folded by name.
 - List an installed AI product once per device in Overview. Device inventories (Intune, Jamf, Iru, Addigy, the local-host scan) report each app version or record separately, so a Mac that had updated Claude showed "Claude" three times; the versions are now one row whose evidence keeps every version.
 - Name a device by its inventory name when it has no valid hostname. An Intune Mac named "Alice’s MacBook Pro" (spaces and an apostrophe are not allowed in a hostname) was shown as "Unresolved endpoint"; it now shows its Intune name. The name is a label only and never used to match or merge devices.
 - Keep browser use of known AI products from sources that send URLs. Zscaler and Palo Alto mark every web record as checked, and a visit to chatgpt.com, claude.ai, gemini.google.com or copilot.microsoft.com that is not a model API call was discarded, so these sources showed only API traffic while a plain proxy log showed the browser use. Such a visit is now kept as network contact (never as a model request), the same as from a proxy. A checked record to a host that is not a known AI product is still discarded.
