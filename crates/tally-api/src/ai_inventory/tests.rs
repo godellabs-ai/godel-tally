@@ -845,3 +845,50 @@ fn route53_lookups_from_a_reported_instance_are_located_at_that_instance() {
     let rows = model::group(&estate(vec![lookup(None)]));
     assert_eq!(rows[0].location.as_ref().unwrap().kind, "source_address");
 }
+
+#[test]
+fn same_ai_on_one_laptop_from_proxy_and_edr_today() {
+    // F-009 (characterization only, no behaviour change): a proxy log and Defender report ChatGPT
+    // on the same fully-qualified laptop. Pins today's behaviour so a later merge rule shows up as
+    // a deliberate test change.
+    let laptop = "nw-mbp-1008.corp.northwind.example";
+    let proxy = |device_id: Option<&str>| {
+        let mut o = network(
+            Uuid::from_u128(80),
+            "generic_proxy_logs_v1",
+            laptop,
+            "chatgpt.com",
+        );
+        o.actor.device_key = device_id.map(str::to_owned);
+        o.network.network_key = Some("office".into());
+        o
+    };
+    let mut edr = network(
+        Uuid::from_u128(81),
+        "microsoft_defender_edr_api_v1",
+        laptop,
+        "chatgpt.com",
+    );
+    edr.actor.device_key = Some("defender-device-id".into());
+    for (case, proxy_device) in [
+        ("proxy with device_id", Some("proxy-device-id")),
+        ("proxy without device_id", None),
+    ] {
+        let rows = model::group(&estate(vec![proxy(proxy_device), edr.clone()]));
+        let chatgpt: Vec<_> = rows.iter().filter(|r| r.name == "svc.openai.api").collect();
+        // Today: two rows, one per source-scoped device, both labelled with the same hostname.
+        assert_eq!(chatgpt.len(), 2, "{case}: {rows:#?}");
+        let labels: Vec<_> = chatgpt
+            .iter()
+            .map(|r| r.location.as_ref().unwrap().label.to_lowercase())
+            .collect();
+        assert_eq!(labels[0], labels[1], "{case}");
+        // Equal hostnames only nominate a fold; the resolver must confirm it (fold_candidates).
+        assert!(
+            !model::fold_candidates(&rows)
+                .iter()
+                .any(|(a, b)| { rows[*a].ai_kind == rows[*b].ai_kind }),
+            "{case}: same-kind rows are never nominated today"
+        );
+    }
+}
