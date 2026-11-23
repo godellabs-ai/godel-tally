@@ -357,3 +357,40 @@ fn vertex_runtime_identity_stays_project_and_region_scoped() {
         assert!(!saas_inventory::valid_vertex_region(region));
     }
 }
+
+#[test]
+fn ai_meeting_notetakers_and_copilot_teams_apps_are_candidates_and_lookalikes_are_not() {
+    // F-026: a Teams tenant with Fireflies AI and Copilot installed matched 0 of 337 apps.
+    // F-020: Otter.ai is in the software signatures but not in the OAuth/SaaS ones.
+    for (name, domains, expected) in [
+        ("Fireflies AI", vec![], Some("fireflies")),
+        ("Fireflies.ai", vec![], Some("fireflies")),
+        ("Fireflies.ai Notetaker", vec![], Some("fireflies")),
+        ("Copilot", vec![], Some("microsoft_copilot")),
+        ("Microsoft 365 Copilot", vec![], Some("microsoft_copilot")),
+        ("Otter.ai", vec![], Some("otter")),
+        ("Meeting notes", vec!["otter.ai"], Some("otter")),
+        ("Meeting notes", vec!["app.fireflies.ai"], Some("fireflies")),
+        // Similar names and lookalike domains stay unmatched.
+        ("Fireflies Event Planner", vec![], None),
+        ("Copilot Expense Tracker", vec![], None),
+        ("Otterbox", vec![], None),
+        ("Planner", vec![], None),
+        ("Polls", vec![], None),
+        ("Meeting notes", vec!["notter.ai"], None),
+        ("Meeting notes", vec!["otter.ai.example.test"], None),
+    ] {
+        let app = saas_inventory::SourceApplication {
+            id: "7c2b6f3e-0000-4000-8000-000000000001".into(),
+            name: name.into(),
+            publisher: None,
+            version: None,
+            domains: domains.into_iter().map(str::to_owned).collect(),
+        };
+        assert_eq!(
+            saas_inventory::identify(&app).map(|(id, _)| id),
+            expected,
+            "{name}"
+        );
+    }
+}
