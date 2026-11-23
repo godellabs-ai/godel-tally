@@ -464,6 +464,9 @@ pub fn project(observation: &Observation) -> Vec<EstateRecord> {
                 "configured to use"
             } else if passive_network && observation.kind == tally_core::ObservationKind::DnsQuery {
                 "queried"
+            } else if observation.outcome.action.as_deref() == Some("model_invocation_attempted") {
+                // The provider rejected the invocation: contact with the service, not a call.
+                "observed connection"
             } else if observation.service.ai_request {
                 "calls"
             } else {
@@ -748,6 +751,46 @@ mod tests {
                 .any(|r| r.detail.kind == "spawns")
         );
     }
+    #[test]
+    fn a_rejected_cloud_invocation_is_not_drawn_as_a_call() {
+        // F-018: a Bedrock call AWS rejected is an attempt: "observed connection", never "calls".
+        let mut o = Observation::new(
+            Uuid::from_u128(1),
+            chrono::Utc::now(),
+            tally_core::ConnectorRef {
+                instance_id: Uuid::from_u128(2),
+                connector_type: "aws_managed_ai_inventory_api_v1".into(),
+                implementation_version: "test".into(),
+                source_lineage_id: None,
+            },
+            tally_core::ObservationKind::CloudUsage,
+            tally_core::EvidenceReceipt::ExternalPointer {
+                source_record_id: "fixture".into(),
+                location_hint: None,
+            },
+        );
+        o.actor.source_ip = Some(tally_core::IpAddress::parse("198.51.100.7").unwrap());
+        o.destination.host =
+            Some(tally_core::Hostname::parse("bedrock-runtime.us-east-1.amazonaws.com").unwrap());
+        o.service.ai_request = true;
+        o.outcome.action = Some("model_invoked".into());
+        let kinds = |o: &Observation| {
+            project(o)
+                .into_iter()
+                .filter(|r| r.record_type == "edge")
+                .map(|r| r.detail.kind)
+                .collect::<Vec<_>>()
+        };
+        assert!(kinds(&o).contains(&"calls".to_owned()));
+        o.outcome.action = Some("model_invocation_attempted".into());
+        let attempted = kinds(&o);
+        assert!(!attempted.contains(&"calls".to_owned()), "{attempted:?}");
+        assert!(
+            attempted.contains(&"observed connection".to_owned()),
+            "{attempted:?}"
+        );
+    }
+
     #[test]
     fn mdm_device_without_a_dns_hostname_keeps_its_inventory_name() {
         // F-014: Intune reports "Ramanan’s MacBook Pro (2)", which is not a valid hostname, so

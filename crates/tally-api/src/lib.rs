@@ -6612,6 +6612,9 @@ fn usages_from_observations(
         .collect()
 }
 
+/// The managed-cloud importer's action for an invocation the provider rejected.
+const CLOUD_INVOCATION_ATTEMPTED: &str = "model_invocation_attempted";
+
 #[allow(clippy::too_many_lines)]
 fn usage_from_observation(
     observation: &Observation,
@@ -6631,6 +6634,13 @@ fn usage_from_observation(
             FindingEvidenceKind::ResourceDiscovery
         }
         ObservationKind::HttpMetadata if !observation.service.ai_request => {
+            FindingEvidenceKind::NetworkActivity
+        }
+        // A managed-cloud invocation the provider rejected (for example a CloudTrail errorCode)
+        // is contact with the service, not model usage.
+        ObservationKind::CloudUsage
+            if observation.outcome.action.as_deref() == Some(CLOUD_INVOCATION_ATTEMPTED) =>
+        {
             FindingEvidenceKind::NetworkActivity
         }
         ObservationKind::HttpMetadata | ObservationKind::CloudUsage => FindingEvidenceKind::AiUsage,
@@ -11106,6 +11116,40 @@ mod tests {
                 && endpoint.value == "api.openai.com"
                 && endpoint.role == "local_service"
         }));
+    }
+
+    #[test]
+    fn a_rejected_cloud_invocation_is_contact_not_model_usage() {
+        // F-018: AWS rejected all six Bedrock Converse calls (CloudTrail errorCode). They were
+        // stored as model_invocation_attempted, yet became an ai_usage finding with count 6.
+        let registry = governance_registry();
+        let mut invocation = usage_observation(ObservationKind::CloudUsage);
+        invocation.service.vendor_application_id = None;
+        invocation.destination.host =
+            Some(Hostname::parse("bedrock-runtime.us-east-1.amazonaws.com").expect("host"));
+        invocation.cloud.provider = Some(tally_core::CloudProvider::Aws);
+        invocation.cloud.provider_service = Some(CloudProviderService::AwsBedrock);
+        invocation.cloud.usage_kind = Some(CloudUsageKind::Invocation);
+        invocation.service.ai_request = true;
+        invocation.service.ai_request_evaluated = true;
+        invocation.outcome.action = Some("model_invoked".to_owned());
+        invocation.outcome.result = Some("success".to_owned());
+        let used = usage_from_observation(&invocation, &registry)
+            .expect("successful invocation")
+            .expect("eligible");
+        assert_eq!(used.evidence_kind, FindingEvidenceKind::AiUsage);
+        assert_eq!(used.provider_key, "aws-bedrock");
+
+        invocation.outcome.action = Some("model_invocation_attempted".to_owned());
+        invocation.outcome.result = Some("failure".to_owned());
+        let attempted = usage_from_observation(&invocation, &registry)
+            .expect("rejected invocation")
+            .expect("an attempt is still contact with the service");
+        assert_eq!(
+            attempted.evidence_kind,
+            FindingEvidenceKind::NetworkActivity
+        );
+        assert_eq!(attempted.provider_key, "aws-bedrock");
     }
 
     #[test]

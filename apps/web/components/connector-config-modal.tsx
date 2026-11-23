@@ -42,6 +42,7 @@ import { VendorBadge, getVendorFromIdentifier } from "./vendor-icon";
 import { cn } from "@/lib/utils";
 import { formatDateTime } from "../lib/datetime";
 import { connectorErrorReason, connectorQuietHint } from "../lib/connector-errors";
+import { connectorRecordSummary } from "../lib/connector-records";
 
 export type ConnectorSchemaField = {
   name: string;
@@ -1393,7 +1394,10 @@ function ConfiguredConnectorSidebar({
                       >
                         {connector.health.replaceAll("_", " ")}
                       </Badge>
-                      <span>{connector.records_read_total.toLocaleString()} records</span>
+                      {(() => {
+                        const records = connectorRecordSummary(connector);
+                        return <span title={records.title}>{records.text}</span>;
+                      })()}
                     </div>
                     <p className="mt-1.5 text-[10px] text-muted-foreground">
                       {connector.last_poll_at
