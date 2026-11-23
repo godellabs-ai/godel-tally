@@ -817,3 +817,31 @@ fn one_agent_on_one_device_is_one_row_whether_started_or_seen_running() {
         "{workload_rows:#?}"
     );
 }
+
+#[test]
+fn route53_lookups_from_a_reported_instance_are_located_at_that_instance() {
+    // F-012: records carried srcids.instance, yet rows read
+    // "10.100.12.41 (source address, not a unique device)".
+    let lookup = |instance: Option<&str>| {
+        let mut o = crate::tests::usage_observation(ObservationKind::DnsQuery);
+        o.installation_id = INSTALLATION;
+        o.connector.connector_type = "aws_route53_resolver_v1".into();
+        o.actor = tally_core::ActorObservation {
+            source_ip: Some(IpAddress::parse("10.100.12.41").unwrap()),
+            device_key: instance.map(str::to_owned),
+            ..Default::default()
+        };
+        o.network.network_key = Some("vpc-key".into());
+        o.cloud.scope_key = Some("scope-key".into());
+        o.destination.host = Some(Hostname::parse("api.openai.com").unwrap());
+        o
+    };
+    let rows = model::group(&estate(vec![lookup(Some("p1_instance_pseudonym"))]));
+    let location = rows[0].location.as_ref().expect("location");
+    assert_eq!(location.kind, "device", "{rows:#?}");
+    assert_eq!(location.label, "AWS instance at 10.100.12.41");
+    assert!(!location.label.contains("p1_instance_pseudonym"));
+    // Without an instance the address stays an address, not a device.
+    let rows = model::group(&estate(vec![lookup(None)]));
+    assert_eq!(rows[0].location.as_ref().unwrap().kind, "source_address");
+}

@@ -266,13 +266,24 @@ pub fn project(observation: &Observation) -> Vec<EstateRecord> {
         .as_deref()
         .map(str::trim)
         .filter(|name| !name.is_empty());
+    // A Route 53 query log names the EC2 instance that asked (srcids.instance); the device is keyed
+    // by that instance's pseudonym, so it is one machine, not a shared source address. The raw
+    // instance ID is never shown.
+    let instance_label = (observation.connector.connector_type == "aws_route53_resolver_v1"
+        && local_hostname.is_none()
+        && actor.device_key.is_some())
+    .then(|| local_ip.map(|ip| format!("AWS instance at {}", ip.as_str())))
+    .flatten();
     let device = device_key.as_deref().map(|key| {
         graph.node(
             "device",
             key,
-            local_hostname.or(inventory_name).unwrap_or_else(|| {
-                local_ip.map_or("Unresolved endpoint", tally_core::IpAddress::as_str)
-            }),
+            local_hostname
+                .or(inventory_name)
+                .or(instance_label.as_deref())
+                .unwrap_or_else(|| {
+                    local_ip.map_or("Unresolved endpoint", tally_core::IpAddress::as_str)
+                }),
             None,
         )
     });

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Locate Route 53 Resolver lookups at the EC2 instance the log names (`srcids.instance`): such a row now reads "AWS instance at 10.100.12.41" and is one device, instead of "10.100.12.41 (source address, not a unique device)". The instance ID itself stays pseudonymized and is never shown; lookups without an instance are still shown as a source address.
 - Accept Route 53 Resolver query-log records whose `srcport` is a numeric string (`"47943"`) as well as a number; a string rejected the whole file. AWS's field reference does not say which form exports use. Non-numeric, zero and out-of-range ports are still rejected.
 - Say why an imported JSON or NDJSON record was rejected: "record 2 is malformed: missing required field event_id", "unknown field user_email", "a field has the wrong type", "a field has an invalid value (for example a timestamp that is not RFC 3339)", or, for a CSV file, that the record is not JSON and only JSON or NDJSON is accepted. Only the record number and field names are shown, never a record's values. The error code is unchanged.
 - Open an AWS or Google Cloud connector saved with keys in the keys mode when editing it. The edit form chose "VM service account" because these credentials are secret and never returned; the connector configuration now says how it authenticates (`credential_mode`, from the names of the saved credentials only, never their values). The AWS collector identity option is labelled "Collector IAM identity". Saved keys were and are kept when the secret fields are left blank.
