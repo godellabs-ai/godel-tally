@@ -895,6 +895,7 @@ fn same_ai_on_one_laptop_from_proxy_and_edr_today() {
 
 #[test]
 fn managed_cloud_resources_say_what_they_are_and_stay_listed() {
+    use tally_core::{CloudProviderService as S, CloudResourceKind as K};
     // F-025: Vertex endpoints and Azure deployments were all "Managed AI resource". Customer
     // display names are still not used; the label names the service, kind and region.
     let resource = |key: &str, service, kind, region: &str| {
@@ -910,7 +911,6 @@ fn managed_cloud_resources_say_what_they_are_and_stay_listed() {
         o.cloud.region = Some(region.into());
         o
     };
-    use tally_core::{CloudProviderService as S, CloudResourceKind as K};
     let rows = model::group(&estate(vec![
         resource(
             "p1_endpoint_a",
