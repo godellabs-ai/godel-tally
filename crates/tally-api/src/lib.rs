@@ -6641,12 +6641,9 @@ fn usage_from_observation(
     {
         return Ok(None);
     }
-    if observation.kind == ObservationKind::HttpMetadata
-        && observation.service.ai_request_evaluated
-        && !observation.service.ai_request
-    {
-        return Ok(None);
-    }
+    // A checked HTTP record that is not a model request (for example a ChatGPT browser visit from
+    // Zscaler or Palo Alto) is network contact when its host is a known AI product, like the same
+    // visit from a proxy without URLs. An unknown host has no provider below and is dropped.
     let detection = detect(observation, registry)
         .map_err(|_| ApiError::dependency_message("registry_detection_failed"))?;
     let explicit_entry_id = observation
@@ -11516,10 +11513,23 @@ mod tests {
         regular_known_http.destination.host =
             Some(Hostname::parse("chatgpt.com").expect("known host"));
         regular_known_http.service.ai_request_evaluated = true;
+        // F-008: a checked browser visit to a known AI product (a URL that is not a model API
+        // path) is network contact, as the same visit is from a proxy without URLs. It is never a
+        // model request.
+        let checked = usage_from_observation(&regular_known_http, &registry)
+            .expect("checked regular HTTP projection")
+            .expect("checked visit to a known AI host is network contact");
+        assert_eq!(checked.evidence_kind, FindingEvidenceKind::NetworkActivity);
+        assert_eq!(checked.provider_key, "openai");
+        let mut checked_unknown = regular_known_http.clone();
+        checked_unknown.destination.host =
+            Some(Hostname::parse("notifications.example.com").expect("host"));
+        checked_unknown.destination.ip = None;
         assert!(
-            usage_from_observation(&regular_known_http, &registry)
-                .expect("checked regular HTTP projection")
-                .is_none()
+            usage_from_observation(&checked_unknown, &registry)
+                .expect("checked unknown HTTP projection")
+                .is_none(),
+            "a checked request to an unknown host stays out"
         );
 
         regular_known_http.service.ai_request_evaluated = false;
