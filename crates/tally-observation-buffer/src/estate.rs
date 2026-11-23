@@ -257,11 +257,20 @@ pub fn project(observation: &Observation) -> Vec<EstateRecord> {
             .or_else(|| actor.device_key.as_deref().map(str::to_lowercase))
             .or_else(|| local_ip.map(|ip| format!("source-ip:{}", ip.as_str())))
     };
+    // An inventory source's own device name (for example Intune's "Alice’s MacBook Pro", which
+    // is not a valid hostname) labels the device when there is no hostname. It is a label only:
+    // the device key above never uses it, so it cannot merge two devices.
+    let inventory_name = observation
+        .inventory
+        .display_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty());
     let device = device_key.as_deref().map(|key| {
         graph.node(
             "device",
             key,
-            local_hostname.unwrap_or_else(|| {
+            local_hostname.or(inventory_name).unwrap_or_else(|| {
                 local_ip.map_or("Unresolved endpoint", tally_core::IpAddress::as_str)
             }),
             None,
@@ -737,6 +746,55 @@ mod tests {
             project(&observation)
                 .iter()
                 .any(|r| r.detail.kind == "spawns")
+        );
+    }
+    #[test]
+    fn mdm_device_without_a_dns_hostname_keeps_its_inventory_name() {
+        // F-014: Intune reports "Ramanan’s MacBook Pro (2)", which is not a valid hostname, so
+        // the device had no hostname and was drawn as "Unresolved endpoint".
+        let mut o = Observation::new(
+            Uuid::from_u128(1),
+            chrono::Utc::now(),
+            tally_core::ConnectorRef {
+                instance_id: Uuid::from_u128(2),
+                connector_type: "intune_inventory_v1".into(),
+                implementation_version: "test".into(),
+                source_lineage_id: None,
+            },
+            tally_core::ObservationKind::NetworkMapping,
+            tally_core::EvidenceReceipt::ExternalPointer {
+                source_record_id: "fixture".into(),
+                location_hint: None,
+            },
+        );
+        o.actor.device_key = Some("intune-device-1".into());
+        o.inventory.display_name = Some("Ramanan’s MacBook Pro (2)".into());
+        let records = project(&o);
+        let device = records
+            .iter()
+            .find(|r| r.record_type == "node" && r.detail.kind == "device")
+            .expect("device node");
+        assert_eq!(device.detail.name, "Ramanan’s MacBook Pro (2)");
+        // A hostname, when there is one, still names the device; the inventory name is a label
+        // only and never part of the device key.
+        let key = device.id;
+        o.actor.hostname = Some("ramanans-mbp".into());
+        let named = project(&o);
+        let device = named
+            .iter()
+            .find(|r| r.record_type == "node" && r.detail.kind == "device")
+            .unwrap();
+        assert_eq!(device.detail.name, "ramanans-mbp");
+        o.actor.hostname = None;
+        o.inventory.display_name = Some("Someone else’s Mac".into());
+        let renamed = project(&o);
+        assert!(renamed.iter().any(|r| r.id == key), "same device key");
+        // Without any name or address the placeholder stays.
+        o.inventory.display_name = None;
+        assert!(
+            project(&o)
+                .iter()
+                .any(|r| r.detail.kind == "device" && r.detail.name == "Unresolved endpoint")
         );
     }
     #[test]

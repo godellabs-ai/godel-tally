@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Name a device by its inventory name when it has no valid hostname. An Intune Mac named "Alice’s MacBook Pro" (spaces and an apostrophe are not allowed in a hostname) was shown as "Unresolved endpoint"; it now shows its Intune name. The name is a label only and never used to match or merge devices.
 - Keep browser use of known AI products from sources that send URLs. Zscaler and Palo Alto mark every web record as checked, and a visit to chatgpt.com, claude.ai, gemini.google.com or copilot.microsoft.com that is not a model API call was discarded, so these sources showed only API traffic while a plain proxy log showed the browser use. Such a visit is now kept as network contact (never as a model request), the same as from a proxy. A checked record to a host that is not a known AI product is still discarded.
 - A Microsoft Defender EDR connection that has polled for an hour (at least 12 polls) without reading a record now says so on its card and suggests checking device onboarding and the Defender for Endpoint Plan 2 licence. Advanced hunting returns no device data under Defender for Business or Plan 1, so "healthy, 0 records" no longer looks like "no AI activity".
 - Recognise Fireflies.ai and Microsoft's Teams app named "Copilot" (also "Microsoft 365 Copilot") in Teams, Entra, Google Workspace and Okta application inventories. A Teams tenant with both installed had matched none of its 337 installed apps. OAuth signatures are now version 2026-11-23.2.
