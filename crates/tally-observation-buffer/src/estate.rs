@@ -498,12 +498,50 @@ pub fn project(observation: &Observation) -> Vec<EstateRecord> {
     if runtime.is_none()
         && let Some(key) = observation.cloud.resource_key.as_deref()
     {
-        let resource = graph.node("workload", key, "Managed AI resource", None);
+        let label = managed_resource_label(observation);
+        let resource = graph.node_with("workload", key, &label, None, |detail| {
+            detail.workload_kind = Some(MANAGED_AI_RESOURCE.to_owned());
+        });
         if let Some(provider) = provider {
             graph.edge(resource, provider, "provided by");
         }
     }
     graph.records
+}
+
+/// `workload_kind` of a managed cloud AI resource node (model, deployment, endpoint, agent).
+pub const MANAGED_AI_RESOURCE: &str = "managed_ai_resource";
+
+/// "Vertex AI endpoint · us-central1": service, resource kind and region. Customer-chosen
+/// display names are not used (the importers discard them), so equal labels can be distinct
+/// resources (F-025).
+fn managed_resource_label(o: &Observation) -> String {
+    use tally_core::{CloudProviderService as Service, CloudResourceKind as Kind};
+    let service = match o.cloud.provider_service {
+        Some(Service::AwsBedrock) => "Amazon Bedrock",
+        Some(Service::AwsSagemaker) => "Amazon SageMaker",
+        Some(Service::AzureOpenai) => "Azure OpenAI",
+        Some(Service::AzureAiFoundry) => "Azure AI Foundry",
+        Some(Service::GcpVertexAi) => "Vertex AI",
+        None => "Managed AI",
+    };
+    let kind = match o.cloud.resource_kind {
+        Some(Kind::InferenceEndpoint) => "endpoint",
+        Some(Kind::ModelDeployment) => "deployment",
+        Some(Kind::FoundationModel | Kind::ModelArtifact) => "model",
+        Some(Kind::Agent) => "agent",
+        Some(Kind::KnowledgeBase) => "knowledge base",
+        _ => "resource",
+    };
+    match o
+        .cloud
+        .region
+        .as_deref()
+        .filter(|region| !region.is_empty())
+    {
+        Some(region) => format!("{service} {kind} · {region}"),
+        None => format!("{service} {kind}"),
+    }
 }
 
 fn local_host(o: &Observation) -> bool {
@@ -657,6 +695,16 @@ impl Projection<'_> {
         }
     }
     fn node(&mut self, kind: &str, key: &str, name: &str, registry: Option<&str>) -> Uuid {
+        self.node_with(kind, key, name, registry, |_| {})
+    }
+    fn node_with(
+        &mut self,
+        kind: &str,
+        key: &str,
+        name: &str,
+        registry: Option<&str>,
+        adjust: impl FnOnce(&mut EstateDetail),
+    ) -> Uuid {
         let id = Uuid::new_v5(
             &self.observation.installation_id,
             format!("estate:{kind}:{key}").as_bytes(),
@@ -675,6 +723,7 @@ impl Projection<'_> {
         if kind == "mcp_server" {
             detail.mcp_tool_name = None;
         }
+        adjust(&mut detail);
         self.push(id, "node", detail);
         id
     }

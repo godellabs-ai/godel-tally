@@ -905,7 +905,12 @@ pub fn group(records: &[EstateRecord]) -> Vec<Row> {
                         && matches!(e.detail.kind.as_str(), "hosts" | "contains")
                 });
                 let is_target = edges.iter().any(|e| e.detail.target == Some(node.id));
-                if hosts || (kind == "workload" && node.detail.name != "Managed AI resource") {
+                // Managed cloud AI resources are items; other workloads are locations. Nodes
+                // stored before the label carried the service and kind are known by the old label.
+                let managed_resource = node.detail.workload_kind.as_deref()
+                    == Some(tally_observation_buffer::estate::MANAGED_AI_RESOURCE)
+                    || node.detail.name == "Managed AI resource";
+                if hosts || (kind == "workload" && !managed_resource) {
                     continue;
                 }
                 if is_target

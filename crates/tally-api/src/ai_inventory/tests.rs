@@ -892,3 +892,55 @@ fn same_ai_on_one_laptop_from_proxy_and_edr_today() {
         );
     }
 }
+
+#[test]
+fn managed_cloud_resources_say_what_they_are_and_stay_listed() {
+    // F-025: Vertex endpoints and Azure deployments were all "Managed AI resource". Customer
+    // display names are still not used; the label names the service, kind and region.
+    let resource = |key: &str, service, kind, region: &str| {
+        let mut o = crate::tests::usage_observation(ObservationKind::CloudResource);
+        o.installation_id = INSTALLATION;
+        o.connector.connector_type = "gcp_vertex_ai_inventory_api_v1".into();
+        o.actor = tally_core::ActorObservation::default();
+        o.destination = tally_core::DestinationObservation::default();
+        o.service = tally_core::ServiceObservation::default();
+        o.cloud.resource_key = Some(key.into());
+        o.cloud.provider_service = Some(service);
+        o.cloud.resource_kind = Some(kind);
+        o.cloud.region = Some(region.into());
+        o
+    };
+    use tally_core::{CloudProviderService as S, CloudResourceKind as K};
+    let rows = model::group(&estate(vec![
+        resource(
+            "p1_endpoint_a",
+            S::GcpVertexAi,
+            K::InferenceEndpoint,
+            "us-central1",
+        ),
+        resource(
+            "p1_endpoint_b",
+            S::GcpVertexAi,
+            K::InferenceEndpoint,
+            "us-central1",
+        ),
+        resource(
+            "p1_deployment",
+            S::AzureOpenai,
+            K::ModelDeployment,
+            "eastus2",
+        ),
+    ]));
+    let mut names: Vec<_> = rows.iter().map(|r| r.name.as_str()).collect();
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        [
+            "Azure OpenAI deployment · eastus2",
+            "Vertex AI endpoint · us-central1",
+            "Vertex AI endpoint · us-central1"
+        ],
+        "{rows:#?}"
+    );
+    assert!(rows.iter().all(|r| !r.name.contains("p1_")));
+}
