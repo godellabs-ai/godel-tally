@@ -3182,6 +3182,36 @@ mod tests {
     }
 
     #[test]
+    fn any_model_name_in_an_ai_request_body_is_extracted_not_only_catalogued_ones() {
+        // F-005: deepseek-chat was not extracted from {"model":"deepseek-chat"}. Extraction is not
+        // limited to catalogued models; it requires a request-shaped body (messages, prompt,
+        // input, ...) so an unrelated API's "model" field is never read as an AI model.
+        let url = Some("https://api.deepseek.com/chat/completions");
+        for model in ["deepseek-chat", "an-uncatalogued-model-v9"] {
+            let body =
+                format!(r#"{{"model":"{model}","messages":[{{"role":"user","content":"x"}}]}}"#);
+            assert_eq!(
+                ai_request_signature(url, Some(&body), None),
+                (true, true, Some(model.to_owned()))
+            );
+        }
+        // A bare {"model": ...} without a request shape is still not read as a model; the URL
+        // path alone still marks the AI request.
+        assert_eq!(
+            ai_request_signature(url, Some(r#"{"model":"deepseek-chat"}"#), None),
+            (true, true, None)
+        );
+        assert_eq!(
+            ai_request_signature(
+                Some("https://cars.example/v1/inventory"),
+                Some(r#"{"model":"Corolla"}"#),
+                None
+            ),
+            (true, false, None)
+        );
+    }
+
+    #[test]
     fn zscaler_accepts_cloud_nss_json_array_event_wrappers() {
         let input = br#"[
             {"sourcetype":"zscalernss-web","event":{"time":1786615200,"recordid":"z-1","login":"person@example.com","url":"https://api.openai.com/v1/chat?prompt=ULTRA_SECRET_PROMPT_CANARY","action":"Allowed","urlclass":"AI and ML","clientip":"10.0.0.8"}}
