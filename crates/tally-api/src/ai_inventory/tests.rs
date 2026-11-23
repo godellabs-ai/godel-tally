@@ -736,3 +736,39 @@ fn browser_use_lists_before_what_is_only_installed_and_pages_follow_the_same_ord
     );
     assert!(super::after_cursor(sorted, Some("1~not-a-time"), since).is_err());
 }
+
+#[test]
+fn versions_of_one_installed_product_on_one_device_are_one_row() {
+    // F-015: Intune reported Claude 2.1.317, 2.1.321 and 5.1231.2 on one Mac over time; each
+    // version had its own software key, so Overview listed "Claude" three times.
+    let connector = Uuid::from_u128(40);
+    let version = |key: &str, version: &str, host: &str| {
+        let mut o = software(
+            connector,
+            &format!("device-{host}"),
+            host,
+            "claude",
+            "Claude",
+        );
+        let app = o.software.as_mut().unwrap();
+        app.key = key.into();
+        app.version = Some(version.into());
+        o
+    };
+    let rows = model::group(&estate(vec![
+        version("k-2.1.317", "2.1.317", "mac-1"),
+        version("k-2.1.321", "2.1.321", "mac-1"),
+        version("k-5.1231.2", "5.1231.2", "mac-1"),
+        software(connector, "device-mac-1", "mac-1", "chatgpt", "ChatGPT"),
+    ]));
+    let claude: Vec<_> = rows.iter().filter(|r| r.name == "Claude").collect();
+    assert_eq!(claude.len(), 1, "{rows:#?}");
+    assert_eq!(claude[0].ai_ids.len(), 3, "every version stays inspectable");
+    assert_eq!(rows.iter().filter(|r| r.name == "ChatGPT").count(), 1);
+    // Another device with the same product stays a separate row.
+    let two_devices = model::group(&estate(vec![
+        version("k-a", "2.1.317", "mac-1"),
+        version("k-b", "2.1.317", "mac-2"),
+    ]));
+    assert_eq!(two_devices.len(), 2, "different devices stay separate");
+}

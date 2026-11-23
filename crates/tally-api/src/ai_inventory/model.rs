@@ -737,6 +737,16 @@ pub fn group(records: &[EstateRecord]) -> Vec<Row> {
                         &target.detail.kind,
                         &target.detail.name,
                     ])
+                } else if relationship == "has installed" && target.detail.kind == "software" {
+                    // Inventory sources key each reported version (and app record) separately.
+                    // Versions of one identified product on one device are one installed AI;
+                    // each version node stays in the row's evidence and ids.
+                    key(&[
+                        "installed",
+                        &source.id.to_string(),
+                        &target.detail.kind,
+                        &target.detail.name,
+                    ])
                 } else {
                     key(&["at", &source.id.to_string(), &target.id.to_string()])
                 };
