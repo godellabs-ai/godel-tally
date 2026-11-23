@@ -412,6 +412,9 @@ struct ResolverRecord {
     query_class: String,
     rcode: String,
     srcaddr: String,
+    /// A JSON number in Tally's fixtures; AWS's field reference does not say whether exports
+    /// write it as a number or a string, so a numeric string is accepted too (F-007).
+    #[serde(deserialize_with = "port_number_or_string")]
     srcport: u16,
     transport: String,
     #[serde(default)]
@@ -419,6 +422,24 @@ struct ResolverRecord {
     #[serde(default)]
     firewall_rule_action: Option<String>,
 }
+fn port_number_or_string<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<u16, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Port {
+        Number(u16),
+        Text(String),
+    }
+    match Port::deserialize(deserializer)? {
+        Port::Number(port) => Ok(port),
+        Port::Text(text) if !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()) => text
+            .parse()
+            .map_err(|_| serde::de::Error::custom("port out of range")),
+        Port::Text(_) => Err(serde::de::Error::custom("port is not a number")),
+    }
+}
+
 #[derive(Debug, Default, Deserialize)]
 struct ResolverSourceIds {
     #[serde(default)]
@@ -807,5 +828,39 @@ mod tests {
             "{csv}"
         );
         assert!(!csv.contains("api.openai.com"), "{csv}");
+    }
+
+    #[test]
+    fn route53_srcport_is_accepted_as_a_number_or_a_numeric_string() {
+        // F-007: AWS's field reference does not say whether srcport is a number or a string; a
+        // text value rejected every record.
+        let record = |srcport: serde_json::Value| json!({"version":"1.1","account_id":"123456789012","region":"us-east-1","vpc_id":"vpc-0123456789abcdef0","query_timestamp":"2026-11-18T16:11:02Z","query_name":"api.openai.com.","query_type":"A","query_class":"IN","rcode":"NOERROR","srcaddr":"10.100.12.41","srcport":srcport,"transport":"UDP","srcids":{"instance":"i-0f3a91c2d4e5b6071"}});
+        let import = |value: serde_json::Value| {
+            import_passive_network_json(
+                &serde_json::to_vec(&record(value)).unwrap(),
+                PassiveNetworkSource::Route53Resolver,
+                &config(),
+            )
+        };
+        let number = import(json!(47943)).expect("number");
+        let text = import(json!("47943")).expect("numeric string");
+        assert_eq!(
+            number.batch.observations[0].network.source_port,
+            Some(47943)
+        );
+        assert_eq!(
+            number.batch.receipt.canonical_digest, text.batch.receipt.canonical_digest,
+            "both spellings are the same record"
+        );
+        for invalid in [
+            json!("abc"),
+            json!("0"),
+            json!(0),
+            json!("70000"),
+            json!(""),
+            json!(-1),
+        ] {
+            assert!(import(invalid.clone()).is_err(), "{invalid}");
+        }
     }
 }
