@@ -1467,11 +1467,19 @@ fn normalize_cloudflare_http(
 
 #[derive(Debug, Deserialize)]
 struct ZscalerRecord {
-    time: TimeValue,
+    #[serde(default)]
+    time: Option<TimeValue>,
+    /// NSS `%s{time}` as a Splunk-style feed names it ("Wed Nov 18 13:00:00 2026", the feed's
+    /// time zone, GMT by default). Used only when `time` is absent.
+    #[serde(default)]
+    datetime: Option<TimeValue>,
     #[serde(default, alias = "recordid")]
     record_id: Option<String>,
     #[serde(default)]
     login: Option<String>,
+    /// Splunk-style NSS name for the user login. `login` wins when both are present.
+    #[serde(default)]
+    user: Option<String>,
     #[serde(default)]
     #[serde(alias = "dept")]
     department: Option<String>,
@@ -1481,6 +1489,9 @@ struct ZscalerRecord {
     device_hostname: Option<String>,
     #[serde(default)]
     host: Option<String>,
+    /// Splunk-style NSS name for the destination host. `host` wins when both are present.
+    #[serde(default, rename = "hostname")]
+    destination_hostname: Option<String>,
     #[serde(default)]
     #[serde(alias = "eurl")]
     url: Option<String>,
@@ -1492,8 +1503,14 @@ struct ZscalerRecord {
     protocol: Option<String>,
     #[serde(default, alias = "clientip", alias = "cip")]
     client_ip: Option<String>,
+    /// Splunk-style NSS spelling of the client IP. `client_ip` wins when both are present.
+    #[serde(default, rename = "ClientIP")]
+    client_ip_nss: Option<String>,
     #[serde(default, alias = "cintip", alias = "client_internet_ip")]
     client_internet_ip: Option<String>,
+    /// Splunk-style NSS name for the client's public IP. `client_internet_ip` wins.
+    #[serde(default, rename = "clientpublicIP")]
+    client_public_ip: Option<String>,
     #[serde(default, alias = "serverip", alias = "sip")]
     server_ip: Option<String>,
     #[serde(default, alias = "serverport", alias = "srv_dport")]
@@ -1526,12 +1543,14 @@ struct ZscalerRecord {
 #[derive(Debug, Deserialize)]
 #[serde(untagged)]
 enum ZscalerRecordInput {
-    Direct(ZscalerRecord),
+    // The envelope is tried first: every direct field is optional, so a direct record would
+    // otherwise also accept an envelope and find nothing in it.
     Event {
         event: ZscalerRecord,
         #[serde(default)]
         sourcetype: Option<String>,
     },
+    Direct(ZscalerRecord),
 }
 
 fn normalize_zscaler_input(
@@ -1574,10 +1593,15 @@ fn normalize_zscaler(
         record.request_content,
         record.response_content,
     ));
-    let observed_at = parse_time(record.time, row)?;
+    let observed_at = match (record.time, record.datetime) {
+        (Some(time), _) => parse_time(time, row)?,
+        (None, Some(datetime)) => parse_nss_datetime(datetime, row)?,
+        (None, None) => return Err(VendorImportError::MalformedRecord { row }),
+    };
     let host_value = record
         .host
         .as_deref()
+        .or(record.destination_hostname.as_deref())
         .filter(|value| !value.trim().is_empty())
         .map(str::to_owned)
         .or_else(|| record.url.as_deref().and_then(extract_url_host));
@@ -1589,16 +1613,30 @@ fn normalize_zscaler(
     if host.is_none() && destination_ip.is_none() {
         return Err(VendorImportError::InvalidField { row, field: "host" });
     }
-    let source_ip = parse_optional_ip(record.client_ip.as_deref(), row, "client_ip")?;
+    let source_ip = parse_optional_ip(
+        record
+            .client_ip
+            .as_deref()
+            .or(record.client_ip_nss.as_deref()),
+        row,
+        "client_ip",
+    )?;
     let client_internet_ip = parse_optional_ip(
-        record.client_internet_ip.as_deref(),
+        record
+            .client_internet_ip
+            .as_deref()
+            .or(record.client_public_ip.as_deref()),
         row,
         "client_internet_ip",
     )?;
     let protocol = optional_token(record.protocol.as_deref(), row, "protocol")?;
     let action = optional_label(record.action.as_deref(), row, "action")?;
     let category = optional_label(record.url_category.as_deref(), row, "url_category")?;
-    let identity_source = record.login.as_deref().or(record.device_owner.as_deref());
+    let identity_source = record
+        .login
+        .as_deref()
+        .or(record.user.as_deref())
+        .or(record.device_owner.as_deref());
     let identity = identity_source
         .filter(|value| !value.trim().is_empty())
         .map(|value| config.pseudonymization_key.pseudonym("identity", value));
@@ -2271,6 +2309,18 @@ fn parse_time(value: TimeValue, row: usize) -> Result<DateTime<Utc>, VendorImpor
             timestamp.ok_or(VendorImportError::InvalidTimestamp { row })
         }
     }
+}
+
+/// The NSS default `%s{time}` text ("Wed Nov 18 13:00:00 2026"), read as UTC (the NSS feed
+/// default time zone is GMT). RFC 3339 and epoch values are accepted as for `time`.
+fn parse_nss_datetime(value: TimeValue, row: usize) -> Result<DateTime<Utc>, VendorImportError> {
+    if let TimeValue::Text(text) = &value
+        && let Ok(naive) =
+            chrono::NaiveDateTime::parse_from_str(text.trim(), "%a %b %e %H:%M:%S %Y")
+    {
+        return Ok(naive.and_utc());
+    }
+    parse_time(value, row)
 }
 
 fn parse_host(value: &str, row: usize) -> Result<Hostname, VendorImportError> {
@@ -3083,6 +3133,73 @@ mod tests {
                 .as_ref()
                 .and_then(|identity| identity.source_subject.as_deref()),
             Some("CORP\\alice")
+        );
+    }
+
+    #[test]
+    fn zscaler_reads_default_nss_splunk_field_names() {
+        // F-006: a Splunk-style NSS web record uses datetime, user, ClientIP, hostname and
+        // clientpublicIP. It was rejected (no `time`), and with `time` added the email and source
+        // IP were lost. Field names are from public NSS docs, not a captured tenant export.
+        let default_shape = br#"{"sourcetype":"zscalernss-web","event":{"datetime":"Wed Nov 18 13:00:00 2026","reason":"Allowed","event_id":"7398401234567890001","protocol":"HTTPS","action":"Allowed","urlcategory":"AI and ML Applications","serverip":"162.159.140.245","requestmethod":"POST","useragent":"OpenAI/Python 1.54.0","ClientIP":"10.30.1.15","status":"200","user":"alice@corp.test","url":"api.openai.com/v1/chat/completions","hostname":"api.openai.com","clientpublicIP":"198.51.100.20","appname":"OpenAI","devicehostname":"alice-mbp","deviceowner":"alice"}}"#;
+        let with_time = br#"{"sourcetype":"zscalernss-web","event":{"datetime":"Wed Nov 18 13:00:00 2026","time":"2026-11-18T13:00:00Z","action":"Allowed","serverip":"162.159.140.245","ClientIP":"10.30.1.15","user":"alice@corp.test","url":"api.openai.com/v1/chat/completions","hostname":"api.openai.com","clientpublicIP":"198.51.100.20","devicehostname":"alice-mbp","deviceowner":"alice"}}"#;
+        for input in [&default_shape[..], &with_time[..]] {
+            let outcome = import_zscaler_ndjson(input, &config()).expect("default NSS shape");
+            assert_eq!(outcome.stats.accepted, 1);
+            let observation = &outcome.batch.observations[0];
+            assert_eq!(
+                observation.observed_at,
+                "2026-11-18T13:00:00Z".parse::<DateTime<Utc>>().unwrap()
+            );
+            assert_eq!(
+                observation.destination.host.as_ref().map(Hostname::as_str),
+                Some("api.openai.com")
+            );
+            assert_eq!(
+                observation.actor.source_ip.as_ref().map(IpAddress::as_str),
+                Some("10.30.1.15")
+            );
+            assert_eq!(
+                observation
+                    .actor
+                    .additional_source_ips
+                    .iter()
+                    .map(IpAddress::as_str)
+                    .collect::<Vec<_>>(),
+                vec!["198.51.100.20"]
+            );
+            assert_eq!(
+                observation
+                    .actor
+                    .identity
+                    .as_ref()
+                    .and_then(|identity| identity.email.as_deref()),
+                Some("alice@corp.test"),
+                "user (the email) wins over deviceowner"
+            );
+            assert_eq!(observation.actor.hostname.as_deref(), Some("alice-mbp"));
+        }
+        // The NSS default datetime has a space-padded day of month.
+        let padded = br#"{"datetime":"Thu Nov  5 09:04:00 2026","hostname":"api.openai.com"}"#;
+        let outcome = import_zscaler_ndjson(padded, &config()).expect("padded day");
+        assert_eq!(
+            outcome.batch.observations[0].observed_at,
+            "2026-11-05T09:04:00Z".parse::<DateTime<Utc>>().unwrap()
+        );
+        // Without any time field the record is still rejected.
+        assert!(
+            import_zscaler_ndjson(
+                br#"{"user":"alice@corp.test","hostname":"api.openai.com"}"#,
+                &config()
+            )
+            .is_err()
+        );
+        assert!(
+            import_zscaler_ndjson(
+                br#"{"datetime":"yesterday","hostname":"api.openai.com"}"#,
+                &config()
+            )
+            .is_err()
         );
     }
 
