@@ -87,4 +87,4 @@ pub use observation::{
 };
 
 /// Current wire schema for canonical observations.
-pub const OBSERVATION_SCHEMA_VERSION: &str = "1.0.0-alpha.13";
+pub const OBSERVATION_SCHEMA_VERSION: &str = "1.0.0-alpha.14";

@@ -186,6 +186,7 @@ impl PostgresStore {
                             context.state = "reported_suspended".into();
                         }
                         SaasResourceStatus::Disabled => context.state = "reported_disabled".into(),
+                        SaasResourceStatus::Failed => context.state = "reported_failed".into(),
                         _ => (),
                     }
                 }

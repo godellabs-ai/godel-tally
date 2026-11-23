@@ -84,6 +84,10 @@ pub enum SaasResourceStatus {
     Suspended,
     Disabled,
     Removed,
+    // The provider reports that creating or updating the resource failed (for example an AWS
+    // AgentCore runtime in CREATE_FAILED). It exists in configuration but does not run. A plain
+    // comment keeps the generated schema a simple string enum.
+    Failed,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, ToSchema)]
@@ -231,6 +235,7 @@ impl SaasInventoryRecord {
                         | SaasResourceStatus::Suspended
                         | SaasResourceStatus::Disabled
                         | SaasResourceStatus::Removed
+                        | SaasResourceStatus::Failed
                 ) && text(name, 256)
                     && optional_text(configured_model.as_deref(), 256)
             }

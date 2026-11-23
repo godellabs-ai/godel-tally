@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Record an AWS AgentCore runtime that AWS reports as `CREATE_FAILED` or `UPDATE_FAILED` with the new SaaS resource status `failed` ("Reported failed" in the evidence drawer) instead of plain "configured". `failed` is added to the observation and OpenAPI schemas; observation schema version `1.0.0-alpha.14`. Existing stored inventory is unchanged.
 - Name managed cloud AI resources by service, kind and region ("Vertex AI endpoint · us-central1", "Azure OpenAI deployment · eastus2", "Amazon Bedrock model · us-east-1") instead of "Managed AI resource". Customer-chosen display names are still not collected. Resources recorded before this change keep their old label until they are next polled.
 - Say on AWS VPC, Google Cloud VPC and Azure VNet flow-log connections that flow logs carry only IP addresses and cannot name AI services on their own, and that a DNS or proxy source lets Tally name the destinations. A healthy flow-log connection with no AI found no longer looks like proof that there is no AI traffic.
 - Name a Kong MCP server by its Kong service name (for example `mcp-github`) instead of the raw `ai.mcp.mcp_server_id` UUID when the server is not in the MCP catalog. The server ID stays its identity, and event IDs are unchanged, so logs imported before this change are still recognised as duplicates.

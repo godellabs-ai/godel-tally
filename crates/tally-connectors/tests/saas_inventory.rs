@@ -394,3 +394,32 @@ fn ai_meeting_notetakers_and_copilot_teams_apps_are_candidates_and_lookalikes_ar
         );
     }
 }
+
+#[test]
+fn a_failed_agentcore_runtime_is_imported_as_failed() {
+    // F-019: AgentCore runtimes in CREATE_FAILED are imported with status "failed".
+    let mut input = fixture();
+    input["provider"] = json!("aws_agent_core");
+    input["tenant_id"] = json!("123456789012");
+    input["pages"][0]["dataset"] = json!("managed_agents");
+    input["pages"][0]["scope_id"] = json!("runtimes:us-east-1");
+    input["pages"][0]["records"] = json!([{"type":"managed_agent","id":"arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/Runtime_0-0123456789","name":"Runtime_0","app":{"id":"amazon_bedrock_agentcore","name":"Amazon Bedrock AgentCore","domains":[]},"kind":"agent_runtime","status":"failed","updated_at":"2026-10-01T10:00:00Z"}]);
+    let out = saas_inventory::import_json(
+        &serde_json::to_vec(&input).unwrap(),
+        SaasInventoryProvider::AwsAgentCore,
+        &config(),
+    )
+    .expect("a failed runtime is valid inventory");
+    let serialized = serde_json::to_string(&out.batch.observations).unwrap();
+    assert!(serialized.contains("\"status\":\"failed\""), "{serialized}");
+    // Unknown statuses are still refused.
+    input["pages"][0]["records"][0]["status"] = json!("exploded");
+    assert!(
+        saas_inventory::import_json(
+            &serde_json::to_vec(&input).unwrap(),
+            SaasInventoryProvider::AwsAgentCore,
+            &config(),
+        )
+        .is_err()
+    );
+}
