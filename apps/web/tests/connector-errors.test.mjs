@@ -18,3 +18,27 @@ test('no code means no reason line, and an unknown code is still named', () => {
   assert.equal(legacy.severity, 'error');
   assert.match(legacy.message, /cloud network pull failed/);
 });
+
+const { connectorQuietHint } = sourceModule('lib/connector-errors.ts');
+const defender = (records, attempts, health = 'healthy', schedule = 300) => [
+  { connector_type: 'microsoft_defender_edr_api_v1', health, records_read_total: records },
+  { attempt_count: attempts, schedule_seconds: schedule },
+];
+
+test('Defender that has polled for an hour and read nothing says why that may be', () => {
+  // F-013: 78 healthy polls with 0 records in a Defender for Business tenant, and no hint.
+  const hint = connectorQuietHint(...defender(0, 78));
+  assert.equal(hint.severity, 'warning');
+  assert.match(hint.message, /Defender for Endpoint Plan 2/);
+  assert.match(hint.message, /Defender for Business/);
+});
+
+test('no quiet hint while data flows, before an hour of polling, on errors, or for other sources', () => {
+  assert.equal(connectorQuietHint(...defender(5610, 1202)), null);
+  assert.equal(connectorQuietHint(...defender(0, 11)), null);
+  assert.equal(connectorQuietHint(...defender(0, 78, 'error')), null);
+  assert.equal(connectorQuietHint(...defender(0, 78, 'paused')), null);
+  assert.equal(connectorQuietHint(...defender(0, 3, 'healthy', 3600)), null);
+  assert.equal(connectorQuietHint({ connector_type: 'vertex_agent_inventory_v1', health: 'healthy', records_read_total: 0 }, { attempt_count: 500, schedule_seconds: 300 }), null);
+  assert.equal(connectorQuietHint(defender(0, 78)[0], undefined), null);
+});

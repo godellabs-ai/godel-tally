@@ -57,3 +57,28 @@ export function connectorErrorReason(code: string | null | undefined): Connector
     }
   );
 }
+
+/** A source that has polled for at least this long without one record gets a hint. */
+const QUIET_AFTER_SECONDS = 3600;
+
+const QUIET_HINTS: Record<string, string> = {
+  // Advanced hunting (the Device* tables) is a Defender for Endpoint Plan 2 feature. A tenant in
+  // Defender for Business mode (also when Plan 2 is assigned alongside it) accepts hunting
+  // queries but returns no device rows. See learn.microsoft.com/defender-business/mdb-overview.
+  microsoft_defender_edr_api_v1:
+    "Defender has returned no records yet. Check that devices are onboarded and that the tenant runs Defender for Endpoint Plan 2: advanced hunting returns no device data under Defender for Business or Plan 1.",
+};
+
+/**
+ * A hint for a healthy source that has polled for a long time without reading a record, where an
+ * empty answer usually means the source sends no data rather than that there is no AI activity.
+ */
+export function connectorQuietHint(
+  connector: { connector_type: string; health: string; records_read_total: number },
+  job: { attempt_count: number; schedule_seconds: number | null } | undefined,
+): ConnectorErrorReason | null {
+  const message = QUIET_HINTS[connector.connector_type];
+  if (!message || !job || connector.health !== "healthy" || connector.records_read_total > 0) return null;
+  const polledSeconds = job.attempt_count * (job.schedule_seconds ?? 0);
+  return polledSeconds >= QUIET_AFTER_SECONDS && job.attempt_count >= 12 ? { message, severity: "warning" } : null;
+}

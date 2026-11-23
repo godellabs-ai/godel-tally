@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A Microsoft Defender EDR connection that has polled for an hour (at least 12 polls) without reading a record now says so on its card and suggests checking device onboarding and the Defender for Endpoint Plan 2 licence. Advanced hunting returns no device data under Defender for Business or Plan 1, so "healthy, 0 records" no longer looks like "no AI activity".
 - Recognise Fireflies.ai and Microsoft's Teams app named "Copilot" (also "Microsoft 365 Copilot") in Teams, Entra, Google Workspace and Okta application inventories. A Teams tenant with both installed had matched none of its 337 installed apps. OAuth signatures are now version 2026-11-23.2.
 - Recognise Otter.ai (an AI meeting notetaker) in Entra, Google Workspace, Okta and Teams application inventories, by its exact name or the `otter.ai` domain. OAuth signatures are now version 2026-11-23.1.
 - Stop showing a SaaS-inventory or OAuth connector as healthy while its source refuses access. When the latest attempt of every collected scope was refused (for example AWS AgentCore with a key that AWS rejects), the connector is in error with `source_access_denied`; when only some scopes were refused it keeps its health and the card says that part of the data is missing (`source_partial_access_denied`). The rule reads each scope's latest attempt, so the card recovers on the next complete poll, and applies to Teams, GitHub, AgentCore, Vertex Agent Engine, Entra, Google Workspace and Okta alike.

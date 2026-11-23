@@ -41,7 +41,7 @@ import {
 import { VendorBadge, getVendorFromIdentifier } from "./vendor-icon";
 import { cn } from "@/lib/utils";
 import { formatDateTime } from "../lib/datetime";
-import { connectorErrorReason } from "../lib/connector-errors";
+import { connectorErrorReason, connectorQuietHint } from "../lib/connector-errors";
 
 export type ConnectorSchemaField = {
   name: string;
@@ -1404,7 +1404,8 @@ function ConfiguredConnectorSidebar({
                       History checked through {formatDateTime(connector.polled_through)}
                     </p>}
                     {(() => {
-                      const reason = connectorErrorReason(connector.last_error_code);
+                      const reason =
+                        connectorErrorReason(connector.last_error_code) ?? connectorQuietHint(connector, job);
                       return reason ? (
                         <p
                           className={cn(
