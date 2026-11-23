@@ -6102,6 +6102,7 @@ fn connector_form_configuration(
         }
         "cloud_api_v1" => {
             add_reference_fields(&mut fields, config_refs, &["adapter", "region"]);
+            add_cloud_credential_mode(&mut fields, credentials);
             add_credential_fields(
                 &mut fields,
                 credentials,
@@ -6116,6 +6117,7 @@ fn connector_form_configuration(
         }
         "cloud_network_api_v1" => {
             add_reference_fields(&mut fields, config_refs, &["adapter", "region"]);
+            add_cloud_credential_mode(&mut fields, credentials);
             add_credential_fields(
                 &mut fields,
                 credentials,
@@ -6279,6 +6281,24 @@ fn add_renamed_reference_field(
     if let Some(value) = config_refs.get(source).and_then(serde_json::Value::as_str) {
         fields.insert(target.to_owned(), value.to_owned());
     }
+}
+
+/// How a cloud connector authenticates, from the names of its saved credentials only. The edit
+/// form needs it because every AWS and Google credential is secret and never returned.
+fn add_cloud_credential_mode(
+    fields: &mut BTreeMap<String, String>,
+    credentials: &BTreeMap<String, String>,
+) {
+    let mode = if credentials.contains_key("aws_secret_access_key") {
+        "access_keys"
+    } else if credentials.contains_key("gcp_service_account_json") {
+        "service_account"
+    } else if credentials.contains_key("azure_client_secret") {
+        "service_principal"
+    } else {
+        "collector_identity"
+    };
+    fields.insert("credential_mode".into(), mode.into());
 }
 
 fn add_credential_fields(
@@ -11116,6 +11136,91 @@ mod tests {
                 && endpoint.value == "api.openai.com"
                 && endpoint.role == "local_service"
         }));
+    }
+
+    #[test]
+    fn cloud_edit_form_reports_how_credentials_are_saved_without_values() {
+        // F-017: an AWS connector saved with access keys opened in "VM service account" mode,
+        // because no AWS credential field is returned for display.
+        let form = |kind: &str, adapter: &str, credentials: &[(&str, &str)]| {
+            connector_form_configuration(
+                &serde_json::json!({"kind": kind, "adapter": adapter, "region": "us-east-1"}),
+                &credentials
+                    .iter()
+                    .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                    .collect(),
+            )
+        };
+        let aws = form(
+            "cloud_api_v1",
+            "aws_managed_ai_api",
+            &[
+                ("account_id", "123456789012"),
+                ("aws_access_key_id", "AKIAKEYIDCANARY0000"),
+                ("aws_secret_access_key", "aws-secret-canary"),
+            ],
+        );
+        assert_eq!(
+            aws.get("credential_mode").map(String::as_str),
+            Some("access_keys")
+        );
+        let network = form(
+            "cloud_network_api_v1",
+            "aws_cloud_flow_api",
+            &[
+                ("account_id", "123456789012"),
+                ("aws_access_key_id", "AKIAKEYIDCANARY0000"),
+                ("aws_secret_access_key", "aws-secret-canary"),
+            ],
+        );
+        assert_eq!(
+            network.get("credential_mode").map(String::as_str),
+            Some("access_keys")
+        );
+        let gcp = form(
+            "cloud_api_v1",
+            "gcp_vertex_ai_api",
+            &[
+                ("account_id", "proj"),
+                ("gcp_service_account_json", "gcp-key-canary"),
+            ],
+        );
+        assert_eq!(
+            gcp.get("credential_mode").map(String::as_str),
+            Some("service_account")
+        );
+        let azure = form(
+            "cloud_api_v1",
+            "azure_openai_api",
+            &[
+                ("azure_client_id", "client"),
+                ("azure_client_secret", "azure-secret-canary"),
+            ],
+        );
+        assert_eq!(
+            azure.get("credential_mode").map(String::as_str),
+            Some("service_principal")
+        );
+        let identity = form(
+            "cloud_api_v1",
+            "aws_managed_ai_api",
+            &[("account_id", "123456789012")],
+        );
+        assert_eq!(
+            identity.get("credential_mode").map(String::as_str),
+            Some("collector_identity")
+        );
+        for fields in [&aws, &network, &gcp, &azure] {
+            let shown = serde_json::to_string(fields).unwrap();
+            for secret in [
+                "AKIAKEYIDCANARY0000",
+                "aws-secret-canary",
+                "gcp-key-canary",
+                "azure-secret-canary",
+            ] {
+                assert!(!shown.contains(secret), "{shown}");
+            }
+        }
     }
 
     #[test]

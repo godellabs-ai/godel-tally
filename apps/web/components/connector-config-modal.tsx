@@ -355,8 +355,8 @@ export const CONNECTOR_SCHEMAS: Record<ConnectorSchemaId, ConnectorSchema> = {
     authentication: {
       credentialFields: ["aws_access_key_id", "aws_secret_access_key"],
       credentialLabel: "Access keys",
-      collectorIdentityLabel: "VM service account",
-      collectorIdentityHelp: "Uses the IAM role attached to the Tally collector VM.",
+      collectorIdentityLabel: "Collector IAM identity",
+      collectorIdentityHelp: "Uses the AWS credential chain of the Tally collector, including workload or instance roles.",
     },
     fields: [
       { name: "account_id", label: "AWS Account ID", type: "text", placeholder: "123456789012" },
@@ -373,8 +373,8 @@ export const CONNECTOR_SCHEMAS: Record<ConnectorSchemaId, ConnectorSchema> = {
     authentication: {
       credentialFields: ["aws_access_key_id", "aws_secret_access_key"],
       credentialLabel: "Access keys",
-      collectorIdentityLabel: "VM service account",
-      collectorIdentityHelp: "Uses the IAM role attached to the Tally collector VM.",
+      collectorIdentityLabel: "Collector IAM identity",
+      collectorIdentityHelp: "Uses the AWS credential chain of the Tally collector, including workload or instance roles.",
     },
     fields: [
       { name: "account_id", label: "AWS Account ID", type: "text", placeholder: "123456789012" },
@@ -724,7 +724,10 @@ export function ConnectorConfigModal({
       const showCredentialFields = cloudAuthentication?.credentialFields.some(
         (fieldName) => existingConfiguration?.[fieldName] !== undefined
       );
-      setAuthenticationMode(showCredentialFields || (schema?.schemaId === "aws_agentcore_inventory" && existingConfiguration?.credential_mode === "access_keys" || schema?.schemaId === "vertex_agent_inventory" && existingConfiguration?.credential_mode === "service_account") || credentialReentryRequired ? "credentials" : "collector_identity");
+      // The server reports how a saved connector authenticates (never the secret values), so an
+      // AWS or Google connector saved with keys opens in credentials mode.
+      const savedWithCredentials = typeof existingConfiguration?.credential_mode === "string" && existingConfiguration.credential_mode !== "collector_identity";
+      setAuthenticationMode(showCredentialFields || savedWithCredentials || credentialReentryRequired ? "credentials" : "collector_identity");
     }
   }, [open, schema, existingFriendlyName, existingConfiguration, existingConfigurationUnavailable, cloudAuthentication, credentialReentryRequired]);
 
