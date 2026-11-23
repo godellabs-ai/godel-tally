@@ -279,11 +279,11 @@ pub fn embedded_registry() -> anyhow::Result<(RegistryBundle, RegistryManifest)>
     use anyhow::Context as _;
 
     let manifest = serde_json::from_str::<RegistryManifest>(include_str!(
-        "../../../registry-data/dist/tally-registry-2026.11.1.manifest.json"
+        "../../../registry-data/dist/tally-registry-2026.11.2.manifest.json"
     ))
     .context("parse embedded Tally registry manifest")?;
     let bundle = verify_artifact(
-        include_bytes!("../../../registry-data/dist/tally-registry-2026.11.1.json.zst"),
+        include_bytes!("../../../registry-data/dist/tally-registry-2026.11.2.json.zst"),
         &manifest,
     )
     .context("verify embedded Tally registry artifact")?;
@@ -11224,6 +11224,39 @@ mod tests {
     }
 
     #[test]
+    fn bedrock_runtime_lookups_are_recognised_by_exact_regional_host_only() {
+        // F-012: Route 53 lookups of bedrock-runtime.<region>.amazonaws.com were not AI.
+        let (registry, _) = crate::embedded_registry().expect("embedded registry");
+        let lookup = |host: &str| {
+            let mut observation = usage_observation(ObservationKind::DnsQuery);
+            observation.service.vendor_application_id = None;
+            observation.destination.ip = None;
+            observation.destination.host = Some(Hostname::parse(host).expect("host"));
+            usage_from_observation(&observation, &registry).expect("projection")
+        };
+        for host in [
+            "bedrock-runtime.us-east-1.amazonaws.com",
+            "bedrock-runtime.eu-central-2.amazonaws.com",
+            "bedrock-runtime-fips.us-gov-west-1.amazonaws.com",
+        ] {
+            let usage = lookup(host).unwrap_or_else(|| panic!("{host} is Bedrock"));
+            assert_eq!(usage.provider_key, "aws-bedrock", "{host}");
+            assert_eq!(usage.evidence_kind, FindingEvidenceKind::NetworkActivity);
+        }
+        // Not Bedrock runtime: other AWS services, the control plane, unknown regions and
+        // lookalikes stay unrecognised.
+        for host in [
+            "s3.us-east-1.amazonaws.com",
+            "bedrock.us-east-1.amazonaws.com",
+            "bedrock-runtime.xx-fake-1.amazonaws.com",
+            "bedrock-runtime.us-east-1.amazonaws.com.evil.test",
+            "amazonaws.com",
+        ] {
+            assert!(lookup(host).is_none(), "{host}");
+        }
+    }
+
+    #[test]
     fn a_rejected_cloud_invocation_is_contact_not_model_usage() {
         // F-018: AWS rejected all six Bedrock Converse calls (CloudTrail errorCode). They were
         // stored as model_invocation_attempted, yet became an ai_usage finding with count 6.
@@ -11730,7 +11763,7 @@ mod tests {
     #[test]
     fn integration_capability_manifest_is_bounded_read_only_and_content_free() {
         let registry: RegistryManifest = serde_json::from_str(include_str!(
-            "../../../registry-data/dist/tally-registry-2026.11.1.manifest.json"
+            "../../../registry-data/dist/tally-registry-2026.11.2.manifest.json"
         ))
         .expect("registry manifest");
         let manifest = build_integration_capability_manifest(

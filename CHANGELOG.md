@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Recognise DNS and proxy contact with Amazon Bedrock: registry 2026.11.2 adds an Amazon Bedrock provider (the same `aws-bedrock` provider as Bedrock cloud usage) and the Bedrock Runtime API with the exact regional `bedrock-runtime` and `bedrock-runtime-fips` hostnames from AWS's endpoint list. Route 53 lookups of `bedrock-runtime.us-east-1.amazonaws.com` were not shown as AI. Other `amazonaws.com` hosts, the Bedrock control plane and unknown regions are not matched.
 - Record an AWS AgentCore runtime that AWS reports as `CREATE_FAILED` or `UPDATE_FAILED` with the new SaaS resource status `failed` ("Reported failed" in the evidence drawer) instead of plain "configured". `failed` is added to the observation and OpenAPI schemas; observation schema version `1.0.0-alpha.14`. Existing stored inventory is unchanged.
 - Name managed cloud AI resources by service, kind and region ("Vertex AI endpoint · us-central1", "Azure OpenAI deployment · eastus2", "Amazon Bedrock model · us-east-1") instead of "Managed AI resource". Customer-chosen display names are still not collected. Resources recorded before this change keep their old label until they are next polled.
 - Say on AWS VPC, Google Cloud VPC and Azure VNet flow-log connections that flow logs carry only IP addresses and cannot name AI services on their own, and that a DNS or proxy source lets Tally name the destinations. A healthy flow-log connection with no AI found no longer looks like proof that there is no AI traffic.
