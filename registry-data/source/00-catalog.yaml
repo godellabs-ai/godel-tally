@@ -1,5 +1,5 @@
 schema_version: "1"
-version: 2026.11.1
+version: 2026.11.2
 fingerprints:
   - id: fingerprint.mcp.server_discover_20260728
     ports: [3000, 4000, 8000, 8080]
@@ -665,6 +665,386 @@ entries:
           - source_type: vendor_documentation
             url: https://platform.openai.com/docs/api-reference/models
             verified_at: 2026-08-13
+            reviewer: godel-tally-maintainers
+    status: active
+
+  - id: provider.aws-bedrock
+    kind: provider
+    name: Amazon Bedrock
+    categories: [ai_provider]
+    surfaces: []
+    status: active
+
+  - id: svc.aws.bedrock_runtime
+    kind: service
+    name: Amazon Bedrock Runtime API
+    provider_ref: provider.aws-bedrock
+    categories: [llm_api, multimodal_api]
+    surfaces: [external_api]
+    matchers:
+      - id: host.us_east_2
+        type: host_exact
+        value: bedrock-runtime.us-east-2.amazonaws.com
+        produces:
+          entity_ref: svc.aws.bedrock_runtime
+          proof: service_contact
+        confidence_bps: 9900
+        verified_at: 2026-11-23
+        evidence:
+          - source_type: vendor_documentation
+            url: https://docs.aws.amazon.com/general/latest/gr/bedrock.html
+            verified_at: 2026-11-23
+            reviewer: godel-tally-maintainers
+      - id: host.us_east_1
+        type: host_exact
+        value: bedrock-runtime.us-east-1.amazonaws.com
+        produces:
+          entity_ref: svc.aws.bedrock_runtime
+          proof: service_contact
+        confidence_bps: 9900
+        verified_at: 2026-11-23
+        evidence:
+          - source_type: vendor_documentation
+            url: https://docs.aws.amazon.com/general/latest/gr/bedrock.html
+            verified_at: 2026-11-23
+            reviewer: godel-tally-maintainers
+      - id: host.us_west_2
+        type: host_exact
+        value: bedrock-runtime.us-west-2.amazonaws.com
+        produces:
+          entity_ref: svc.aws.bedrock_runtime
+          proof: service_contact
+        confidence_bps: 9900
+        verified_at: 2026-11-23
+        evidence:
+          - source_type: vendor_documentation
+            url: https://docs.aws.amazon.com/general/latest/gr/bedrock.html
+            verified_at: 2026-11-23
+            reviewer: godel-tally-maintainers
+      - id: host.ap_south_2
+        type: host_exact
+        value: bedrock-runtime.ap-south-2.amazonaws.com
+        produces:
+          entity_ref: svc.aws.bedrock_runtime
+          proof: service_contact
+        confidence_bps: 9900
+        verified_at: 2026-11-23
+        evidence:
+          - source_type: vendor_documentation
+            url: https://docs.aws.amazon.com/general/latest/gr/bedrock.html
+            verified_at: 2026-11-23
+            reviewer: godel-tally-maintainers
+      - id: host.ap_south_1
+        type: host_exact
+        value: bedrock-runtime.ap-south-1.amazonaws.com
+        produces:
+          entity_ref: svc.aws.bedrock_runtime
+          proof: service_contact
+        confidence_bps: 9900
+        verified_at: 2026-11-23
+        evidence:
+          - source_type: vendor_documentation
+            url: https://docs.aws.amazon.com/general/latest/gr/bedrock.html
+            verified_at: 2026-11-23
+            reviewer: godel-tally-maintainers
+      - id: host.ap_northeast_3
+        type: host_exact
+        value: bedrock-runtime.ap-northeast-3.amazonaws.com
+        produces:
+          entity_ref: svc.aws.bedrock_runtime
+          proof: service_contact
+        confidence_bps: 9900
+        verified_at: 2026-11-23
+        evidence:
+          - source_type: vendor_documentation
+            url: https://docs.aws.amazon.com/general/latest/gr/bedrock.html
+            verified_at: 2026-11-23
+            reviewer: godel-tally-maintainers
+      - id: host.ap_northeast_2
+        type: host_exact
+        value: bedrock-runtime.ap-northeast-2.amazonaws.com
+        produces:
+          entity_ref: svc.aws.bedrock_runtime
+          proof: service_contact
+        confidence_bps: 9900
+        verified_at: 2026-11-23
+        evidence:
+          - source_type: vendor_documentation
+            url: https://docs.aws.amazon.com/general/latest/gr/bedrock.html
+            verified_at: 2026-11-23
+            reviewer: godel-tally-maintainers
+      - id: host.ap_southeast_1
+        type: host_exact
+        value: bedrock-runtime.ap-southeast-1.amazonaws.com
+        produces:
+          entity_ref: svc.aws.bedrock_runtime
+          proof: service_contact
+        confidence_bps: 9900
+        verified_at: 2026-11-23
+        evidence:
+          - source_type: vendor_documentation
+            url: https://docs.aws.amazon.com/general/latest/gr/bedrock.html
+            verified_at: 2026-11-23
+            reviewer: godel-tally-maintainers
+      - id: host.ap_southeast_2
+        type: host_exact
+        value: bedrock-runtime.ap-southeast-2.amazonaws.com
+        produces:
+          entity_ref: svc.aws.bedrock_runtime
+          proof: service_contact
+        confidence_bps: 9900
+        verified_at: 2026-11-23
+        evidence:
+          - source_type: vendor_documentation
+            url: https://docs.aws.amazon.com/general/latest/gr/bedrock.html
+            verified_at: 2026-11-23
+            reviewer: godel-tally-maintainers
+      - id: host.ap_northeast_1
+        type: host_exact
+        value: bedrock-runtime.ap-northeast-1.amazonaws.com
+        produces:
+          entity_ref: svc.aws.bedrock_runtime
+          proof: service_contact
+        confidence_bps: 9900
+        verified_at: 2026-11-23
+        evidence:
+          - source_type: vendor_documentation
+            url: https://docs.aws.amazon.com/general/latest/gr/bedrock.html
+            verified_at: 2026-11-23
+            reviewer: godel-tally-maintainers
+      - id: host.ca_central_1
+        type: host_exact
+        value: bedrock-runtime.ca-central-1.amazonaws.com
+        produces:
+          entity_ref: svc.aws.bedrock_runtime
+          proof: service_contact
+        confidence_bps: 9900
+        verified_at: 2026-11-23
+        evidence:
+          - source_type: vendor_documentation
+            url: https://docs.aws.amazon.com/general/latest/gr/bedrock.html
+            verified_at: 2026-11-23
+            reviewer: godel-tally-maintainers
+      - id: host.eu_central_1
+        type: host_exact
+        value: bedrock-runtime.eu-central-1.amazonaws.com
+        produces:
+          entity_ref: svc.aws.bedrock_runtime
+          proof: service_contact
+        confidence_bps: 9900
+        verified_at: 2026-11-23
+        evidence:
+          - source_type: vendor_documentation
+            url: https://docs.aws.amazon.com/general/latest/gr/bedrock.html
+            verified_at: 2026-11-23
+            reviewer: godel-tally-maintainers
+      - id: host.eu_west_1
+        type: host_exact
+        value: bedrock-runtime.eu-west-1.amazonaws.com
+        produces:
+          entity_ref: svc.aws.bedrock_runtime
+          proof: service_contact
+        confidence_bps: 9900
+        verified_at: 2026-11-23
+        evidence:
+          - source_type: vendor_documentation
+            url: https://docs.aws.amazon.com/general/latest/gr/bedrock.html
+            verified_at: 2026-11-23
+            reviewer: godel-tally-maintainers
+      - id: host.eu_west_2
+        type: host_exact
+        value: bedrock-runtime.eu-west-2.amazonaws.com
+        produces:
+          entity_ref: svc.aws.bedrock_runtime
+          proof: service_contact
+        confidence_bps: 9900
+        verified_at: 2026-11-23
+        evidence:
+          - source_type: vendor_documentation
+            url: https://docs.aws.amazon.com/general/latest/gr/bedrock.html
+            verified_at: 2026-11-23
+            reviewer: godel-tally-maintainers
+      - id: host.eu_south_1
+        type: host_exact
+        value: bedrock-runtime.eu-south-1.amazonaws.com
+        produces:
+          entity_ref: svc.aws.bedrock_runtime
+          proof: service_contact
+        confidence_bps: 9900
+        verified_at: 2026-11-23
+        evidence:
+          - source_type: vendor_documentation
+            url: https://docs.aws.amazon.com/general/latest/gr/bedrock.html
+            verified_at: 2026-11-23
+            reviewer: godel-tally-maintainers
+      - id: host.eu_west_3
+        type: host_exact
+        value: bedrock-runtime.eu-west-3.amazonaws.com
+        produces:
+          entity_ref: svc.aws.bedrock_runtime
+          proof: service_contact
+        confidence_bps: 9900
+        verified_at: 2026-11-23
+        evidence:
+          - source_type: vendor_documentation
+            url: https://docs.aws.amazon.com/general/latest/gr/bedrock.html
+            verified_at: 2026-11-23
+            reviewer: godel-tally-maintainers
+      - id: host.eu_south_2
+        type: host_exact
+        value: bedrock-runtime.eu-south-2.amazonaws.com
+        produces:
+          entity_ref: svc.aws.bedrock_runtime
+          proof: service_contact
+        confidence_bps: 9900
+        verified_at: 2026-11-23
+        evidence:
+          - source_type: vendor_documentation
+            url: https://docs.aws.amazon.com/general/latest/gr/bedrock.html
+            verified_at: 2026-11-23
+            reviewer: godel-tally-maintainers
+      - id: host.eu_north_1
+        type: host_exact
+        value: bedrock-runtime.eu-north-1.amazonaws.com
+        produces:
+          entity_ref: svc.aws.bedrock_runtime
+          proof: service_contact
+        confidence_bps: 9900
+        verified_at: 2026-11-23
+        evidence:
+          - source_type: vendor_documentation
+            url: https://docs.aws.amazon.com/general/latest/gr/bedrock.html
+            verified_at: 2026-11-23
+            reviewer: godel-tally-maintainers
+      - id: host.eu_central_2
+        type: host_exact
+        value: bedrock-runtime.eu-central-2.amazonaws.com
+        produces:
+          entity_ref: svc.aws.bedrock_runtime
+          proof: service_contact
+        confidence_bps: 9900
+        verified_at: 2026-11-23
+        evidence:
+          - source_type: vendor_documentation
+            url: https://docs.aws.amazon.com/general/latest/gr/bedrock.html
+            verified_at: 2026-11-23
+            reviewer: godel-tally-maintainers
+      - id: host.sa_east_1
+        type: host_exact
+        value: bedrock-runtime.sa-east-1.amazonaws.com
+        produces:
+          entity_ref: svc.aws.bedrock_runtime
+          proof: service_contact
+        confidence_bps: 9900
+        verified_at: 2026-11-23
+        evidence:
+          - source_type: vendor_documentation
+            url: https://docs.aws.amazon.com/general/latest/gr/bedrock.html
+            verified_at: 2026-11-23
+            reviewer: godel-tally-maintainers
+      - id: host.us_gov_east_1
+        type: host_exact
+        value: bedrock-runtime.us-gov-east-1.amazonaws.com
+        produces:
+          entity_ref: svc.aws.bedrock_runtime
+          proof: service_contact
+        confidence_bps: 9900
+        verified_at: 2026-11-23
+        evidence:
+          - source_type: vendor_documentation
+            url: https://docs.aws.amazon.com/general/latest/gr/bedrock.html
+            verified_at: 2026-11-23
+            reviewer: godel-tally-maintainers
+      - id: host.us_gov_west_1
+        type: host_exact
+        value: bedrock-runtime.us-gov-west-1.amazonaws.com
+        produces:
+          entity_ref: svc.aws.bedrock_runtime
+          proof: service_contact
+        confidence_bps: 9900
+        verified_at: 2026-11-23
+        evidence:
+          - source_type: vendor_documentation
+            url: https://docs.aws.amazon.com/general/latest/gr/bedrock.html
+            verified_at: 2026-11-23
+            reviewer: godel-tally-maintainers
+      - id: host.fips_us_east_2
+        type: host_exact
+        value: bedrock-runtime-fips.us-east-2.amazonaws.com
+        produces:
+          entity_ref: svc.aws.bedrock_runtime
+          proof: service_contact
+        confidence_bps: 9900
+        verified_at: 2026-11-23
+        evidence:
+          - source_type: vendor_documentation
+            url: https://docs.aws.amazon.com/general/latest/gr/bedrock.html
+            verified_at: 2026-11-23
+            reviewer: godel-tally-maintainers
+      - id: host.fips_us_east_1
+        type: host_exact
+        value: bedrock-runtime-fips.us-east-1.amazonaws.com
+        produces:
+          entity_ref: svc.aws.bedrock_runtime
+          proof: service_contact
+        confidence_bps: 9900
+        verified_at: 2026-11-23
+        evidence:
+          - source_type: vendor_documentation
+            url: https://docs.aws.amazon.com/general/latest/gr/bedrock.html
+            verified_at: 2026-11-23
+            reviewer: godel-tally-maintainers
+      - id: host.fips_us_west_2
+        type: host_exact
+        value: bedrock-runtime-fips.us-west-2.amazonaws.com
+        produces:
+          entity_ref: svc.aws.bedrock_runtime
+          proof: service_contact
+        confidence_bps: 9900
+        verified_at: 2026-11-23
+        evidence:
+          - source_type: vendor_documentation
+            url: https://docs.aws.amazon.com/general/latest/gr/bedrock.html
+            verified_at: 2026-11-23
+            reviewer: godel-tally-maintainers
+      - id: host.fips_ca_central_1
+        type: host_exact
+        value: bedrock-runtime-fips.ca-central-1.amazonaws.com
+        produces:
+          entity_ref: svc.aws.bedrock_runtime
+          proof: service_contact
+        confidence_bps: 9900
+        verified_at: 2026-11-23
+        evidence:
+          - source_type: vendor_documentation
+            url: https://docs.aws.amazon.com/general/latest/gr/bedrock.html
+            verified_at: 2026-11-23
+            reviewer: godel-tally-maintainers
+      - id: host.fips_us_gov_east_1
+        type: host_exact
+        value: bedrock-runtime-fips.us-gov-east-1.amazonaws.com
+        produces:
+          entity_ref: svc.aws.bedrock_runtime
+          proof: service_contact
+        confidence_bps: 9900
+        verified_at: 2026-11-23
+        evidence:
+          - source_type: vendor_documentation
+            url: https://docs.aws.amazon.com/general/latest/gr/bedrock.html
+            verified_at: 2026-11-23
+            reviewer: godel-tally-maintainers
+      - id: host.fips_us_gov_west_1
+        type: host_exact
+        value: bedrock-runtime-fips.us-gov-west-1.amazonaws.com
+        produces:
+          entity_ref: svc.aws.bedrock_runtime
+          proof: service_contact
+        confidence_bps: 9900
+        verified_at: 2026-11-23
+        evidence:
+          - source_type: vendor_documentation
+            url: https://docs.aws.amazon.com/general/latest/gr/bedrock.html
+            verified_at: 2026-11-23
             reviewer: godel-tally-maintainers
     status: active
 

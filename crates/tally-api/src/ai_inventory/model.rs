@@ -730,9 +730,24 @@ pub fn group(records: &[EstateRecord]) -> Vec<Row> {
                 let state = state_for(relationship, target);
                 // Process signatures key every process instance separately. Repeated starts of
                 // the same reviewed signature on one device record are one AI at one location.
-                let row_key = if relationship == "reported start" {
+                // An agent on a device that the same source saw running (for example in a
+                // network event) is the same tool as its reported starts there.
+                let device_agent = source.detail.kind == "device"
+                    && target.detail.kind == "agent"
+                    && relationship == "runs";
+                let row_key = if relationship == "reported start" || device_agent {
                     key(&[
                         "start",
+                        &source.id.to_string(),
+                        &target.detail.kind,
+                        &target.detail.name,
+                    ])
+                } else if relationship == "has installed" && target.detail.kind == "software" {
+                    // Inventory sources key each reported version (and app record) separately.
+                    // Versions of one identified product on one device are one installed AI;
+                    // each version node stays in the row's evidence and ids.
+                    key(&[
+                        "installed",
                         &source.id.to_string(),
                         &target.detail.kind,
                         &target.detail.name,
@@ -890,7 +905,12 @@ pub fn group(records: &[EstateRecord]) -> Vec<Row> {
                         && matches!(e.detail.kind.as_str(), "hosts" | "contains")
                 });
                 let is_target = edges.iter().any(|e| e.detail.target == Some(node.id));
-                if hosts || (kind == "workload" && node.detail.name != "Managed AI resource") {
+                // Managed cloud AI resources are items; other workloads are locations. Nodes
+                // stored before the label carried the service and kind are known by the old label.
+                let managed_resource = node.detail.workload_kind.as_deref()
+                    == Some(tally_observation_buffer::estate::MANAGED_AI_RESOURCE)
+                    || node.detail.name == "Managed AI resource";
+                if hosts || (kind == "workload" && !managed_resource) {
                     continue;
                 }
                 if is_target

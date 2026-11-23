@@ -514,6 +514,17 @@ fn project_row(
         },
         |entry| entry.name.clone(),
     );
+    // Kong names an uncatalogued server only by its ai.mcp.mcp_server_id UUID; the same line
+    // carries the Kong service name (for example "mcp-github"), which people recognise. It is the
+    // shown name only: the server ID stays the key, and event IDs are computed with the identity
+    // name, so logs imported before this change still deduplicate (F-011).
+    let shown_name = match (source, entry) {
+        (McpSource::Kong, None) => row["service"]["name"]
+            .as_str()
+            .filter(|name| valid_mcp_identifier(name))
+            .map_or_else(|| server_name.clone(), str::to_owned),
+        _ => server_name.clone(),
+    };
     for (event_index, (method, tool, evidence)) in events.into_iter().enumerate() {
         // Unknown protocol methods can be added by newer MCP revisions. Preserve server
         // protocol evidence while discarding unrecognized method text and any payload.
@@ -631,6 +642,9 @@ fn project_row(
         .map_err(|_| VendorImportError::Serialization)?;
         let digest = hex::encode(Sha256::digest(canonical));
         observation.observation_id = Uuid::new_v5(&config.connector_instance_id, digest.as_bytes());
+        if let Some(mcp) = observation.mcp.as_mut() {
+            mcp.server_name.clone_from(&shown_name);
+        }
         observation.source = EvidenceReceipt::RecordDigest {
             algorithm: DigestAlgorithm::Sha256,
             digest,
@@ -934,5 +948,54 @@ mod tests {
             assert_eq!(observation.destination.port, Some(8080));
             assert!(observation.mcp.as_ref().unwrap().catalog_id.is_none());
         }
+    }
+
+    #[test]
+    fn kong_servers_are_named_by_their_service_and_keep_their_identity() {
+        // F-011: rows were named by the raw ai.mcp.mcp_server_id UUID although the same log line
+        // carries service.name.
+        let line = |service: serde_json::Value| {
+            serde_json::json!({"started_at":1_793_008_800_000_i64,"request":{"id":"r-1","url":"https://mcp-gw.northwind.example/github/mcp"},"service":service,"ai":{"mcp":{"mcp_server_id":"b5230ee8-902a-9db3-fdff-03ae5df5ee3b","rpc":[{"id":"7","method":"tools/call","tool_name":"search_issues"}]}}}).to_string()
+        };
+        let named = import_mcp_json(
+            line(serde_json::json!({"id":"b5230ee8-902a-9db3-fdff-03ae5df5ee3b","name":"mcp-github"})).as_bytes(),
+            McpSource::Kong,
+            &config(),
+        )
+        .unwrap();
+        let unnamed = import_mcp_json(
+            line(serde_json::json!({"id":"b5230ee8-902a-9db3-fdff-03ae5df5ee3b"})).as_bytes(),
+            McpSource::Kong,
+            &config(),
+        )
+        .unwrap();
+        let (a, b) = (&named.batch.observations[0], &unnamed.batch.observations[0]);
+        assert_eq!(a.mcp.as_ref().unwrap().server_name, "mcp-github");
+        assert_eq!(
+            b.mcp.as_ref().unwrap().server_name,
+            "b5230ee8-902a-9db3-fdff-03ae5df5ee3b"
+        );
+        // The server ID stays the identity: same key, and the same event keeps its ID, so a log
+        // imported before this change is still recognised as a duplicate.
+        assert_eq!(
+            a.mcp.as_ref().unwrap().server_key,
+            b.mcp.as_ref().unwrap().server_key
+        );
+        assert_eq!(a.observation_id, b.observation_id);
+        // An unsafe service name is not used.
+        let unsafe_name = import_mcp_json(
+            line(serde_json::json!({"name":"mcp github; drop"})).as_bytes(),
+            McpSource::Kong,
+            &config(),
+        )
+        .unwrap();
+        assert_eq!(
+            unsafe_name.batch.observations[0]
+                .mcp
+                .as_ref()
+                .unwrap()
+                .server_name,
+            "b5230ee8-902a-9db3-fdff-03ae5df5ee3b"
+        );
     }
 }

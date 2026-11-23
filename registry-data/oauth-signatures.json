@@ -1,11 +1,11 @@
 {
-  "version": "2026-10-28.4",
+  "version": "2026-11-23.2",
   "provenance": {
     "matcher": "Adapted from godellabs-ai/Godels-Gate shared/ggate-core/src/services.rs classify_domain at 94703230605055c5cef29dc95ed709c052752a9e",
     "vertex_source": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/reference/rest/v1/projects.locations.reasoningEngines/list",
     "agentcore_source": "https://docs.aws.amazon.com/bedrock-agentcore-control/latest/APIReference/API_ListAgentRuntimes.html",
     "github_app_sources": ["https://github.com/apps/chatgpt-codex-connector", "https://github.com/apps/coderabbitai", "https://github.com/apps/sourcery-ai"],
-    "notes": "AI-capable application candidates from exact source names or domain boundaries. These rules do not verify publisher ownership, enabled AI features, OAuth legitimacy or usage. Broad shared Microsoft, Google and GitHub domains are excluded."
+    "notes": "AI-capable application candidates from exact source names or domain boundaries. These rules do not verify publisher ownership, enabled AI features, OAuth legitimacy or usage. Broad shared Microsoft, Google and GitHub domains are excluded. \"Copilot\" is the exact name of Microsoft's Copilot app in the Teams app catalog; Otter.ai and Fireflies.ai are AI meeting notetakers (F-020, F-026)."
   },
   "rules": [
     {"id":"vertex_agent_engine","names":["Google Vertex AI Agent Engine"],"domains":[]},
@@ -25,6 +25,8 @@
     {"id":"github_copilot","names":["GitHub Copilot"],"domains":["copilot.github.com"]},
     {"id":"coderabbit","names":["CodeRabbit","coderabbitai"],"domains":["coderabbit.ai"]},
     {"id":"sourcery","names":["Sourcery AI","sourcery-ai"],"domains":["sourcery.ai"]},
-    {"id":"microsoft_copilot","names":["Microsoft Copilot","Microsoft Copilot Studio"],"domains":["copilot.microsoft.com"]}
+    {"id":"microsoft_copilot","names":["Microsoft Copilot","Microsoft Copilot Studio","Microsoft 365 Copilot","Copilot"],"domains":["copilot.microsoft.com"]},
+    {"id":"otter","names":["Otter.ai"],"domains":["otter.ai"]},
+    {"id":"fireflies","names":["Fireflies.ai","Fireflies AI","Fireflies.ai Notetaker"],"domains":["fireflies.ai"]}
   ]
 }

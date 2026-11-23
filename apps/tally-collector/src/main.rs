@@ -72,6 +72,7 @@ mod oauth;
 mod oauth_paging;
 mod okta_oauth;
 mod provider;
+mod pull_failure;
 mod pull_support;
 mod s3_logpush;
 mod saas_paging;
@@ -3827,7 +3828,9 @@ const fn cloudflare_zero_trust_normalization_error(error: &VendorImportError) ->
         VendorImportError::NoAcceptedRecords => "source_normalization_no_accepted_records",
         VendorImportError::ImportTooLarge(_) => "source_normalization_import_too_large",
         VendorImportError::RecordTooLarge { .. } => "source_normalization_record_too_large",
-        VendorImportError::MalformedRecord { .. } => "source_normalization_malformed_record",
+        VendorImportError::MalformedRecord { .. } | VendorImportError::InvalidRecord { .. } => {
+            "source_normalization_malformed_record"
+        }
         VendorImportError::InvalidTimestamp { .. } => "source_normalization_invalid_timestamp",
         VendorImportError::InvalidField { .. } => "source_normalization_invalid_field",
         VendorImportError::Serialization => "source_normalization_serialization_failed",
@@ -4569,8 +4572,9 @@ async fn prepare_scheduled_cloud(
         return Err("installation_identity_mismatch");
     }
     let observed_at = Utc::now();
-    let cloud = credential_cloud_scope(credentials, adapter, Some(&config.region), observed_at)?
-        .ok_or("connector_config_invalid")?;
+    let mut cloud =
+        credential_cloud_scope(credentials, adapter, Some(&config.region), observed_at)?
+            .ok_or("connector_config_invalid")?;
     let snapshot = provider::pull_inventory(adapter, &cloud.scope, client)
         .await
         .map_err(|error| {
@@ -4578,8 +4582,16 @@ async fn prepare_scheduled_cloud(
                 "managed cloud pull failed for connector {} ({}): {error}",
                 job.connector_instance_id, config.adapter
             );
-            "cloud_inventory_pull_failed"
+            pull_failure::code(&error, "cloud_inventory_pull_failed")
         })?;
+    if let Some(configured) =
+        provider::apply_reported_region(&mut cloud.scope, snapshot.region.as_deref())
+    {
+        eprintln!(
+            "connector {} ({}): configured region {configured} differs from the account's location; using the account's location",
+            job.connector_instance_id, config.adapter
+        );
+    }
     let cursor_before = postgres
         .connector_cursor(job.connector_instance_id)
         .await
@@ -4683,7 +4695,7 @@ async fn prepare_scheduled_cloud_network(
             "cloud network pull failed for connector {} ({}): {error}",
             job.connector_instance_id, config.adapter
         );
-        "cloud_network_pull_failed"
+        pull_failure::code(&error, "cloud_network_pull_failed")
     })?;
     if snapshot.record_count == 0 {
         drop(snapshot.data);

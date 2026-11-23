@@ -133,6 +133,15 @@ fn domain_identification_is_specific_and_never_shared_vendor_or_lookalike() {
     assert_eq!(oauth::identify(&source).unwrap().0, "langsmith");
     source.domains = vec!["API.OPENAI.COM.".into()];
     assert_eq!(oauth::identify(&source).unwrap().0, "openai");
+    // F-020: an Entra app registration for Otter.ai, by name or by its homepage domain.
+    source.domains = vec![];
+    source.name = "Otter.ai".into();
+    assert_eq!(oauth::identify(&source).unwrap().0, "otter");
+    source.name = "Unrelated CANARY".into();
+    source.domains = vec!["otter.ai".into()];
+    assert_eq!(oauth::identify(&source).unwrap().0, "otter");
+    source.domains = vec!["notter.ai".into()];
+    assert!(oauth::identify(&source).is_none());
 }
 #[test]
 fn authentication_is_bounded_and_replay_keeps_source_event_identity() {

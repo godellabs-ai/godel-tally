@@ -142,6 +142,9 @@ pub(crate) async fn needs_catch_up(
 pub(crate) struct NativeCloudSnapshot {
     pub data: Vec<u8>,
     pub record_count: usize,
+    /// The provider's own location for the configured account, when it was read. Azure only:
+    /// the region a person typed into the form is a label and can be wrong (F-027).
+    pub region: Option<String>,
 }
 
 #[derive(Debug)]

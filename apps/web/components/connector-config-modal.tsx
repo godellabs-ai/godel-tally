@@ -41,6 +41,8 @@ import {
 import { VendorBadge, getVendorFromIdentifier } from "./vendor-icon";
 import { cn } from "@/lib/utils";
 import { formatDateTime } from "../lib/datetime";
+import { connectorErrorReason, connectorQuietHint, connectorSourceNote } from "../lib/connector-errors";
+import { connectorRecordSummary } from "../lib/connector-records";
 
 export type ConnectorSchemaField = {
   name: string;
@@ -353,8 +355,8 @@ export const CONNECTOR_SCHEMAS: Record<ConnectorSchemaId, ConnectorSchema> = {
     authentication: {
       credentialFields: ["aws_access_key_id", "aws_secret_access_key"],
       credentialLabel: "Access keys",
-      collectorIdentityLabel: "VM service account",
-      collectorIdentityHelp: "Uses the IAM role attached to the Tally collector VM.",
+      collectorIdentityLabel: "Collector IAM identity",
+      collectorIdentityHelp: "Uses the AWS credential chain of the Tally collector, including workload or instance roles.",
     },
     fields: [
       { name: "account_id", label: "AWS Account ID", type: "text", placeholder: "123456789012" },
@@ -371,8 +373,8 @@ export const CONNECTOR_SCHEMAS: Record<ConnectorSchemaId, ConnectorSchema> = {
     authentication: {
       credentialFields: ["aws_access_key_id", "aws_secret_access_key"],
       credentialLabel: "Access keys",
-      collectorIdentityLabel: "VM service account",
-      collectorIdentityHelp: "Uses the IAM role attached to the Tally collector VM.",
+      collectorIdentityLabel: "Collector IAM identity",
+      collectorIdentityHelp: "Uses the AWS credential chain of the Tally collector, including workload or instance roles.",
     },
     fields: [
       { name: "account_id", label: "AWS Account ID", type: "text", placeholder: "123456789012" },
@@ -722,7 +724,10 @@ export function ConnectorConfigModal({
       const showCredentialFields = cloudAuthentication?.credentialFields.some(
         (fieldName) => existingConfiguration?.[fieldName] !== undefined
       );
-      setAuthenticationMode(showCredentialFields || (schema?.schemaId === "aws_agentcore_inventory" && existingConfiguration?.credential_mode === "access_keys" || schema?.schemaId === "vertex_agent_inventory" && existingConfiguration?.credential_mode === "service_account") || credentialReentryRequired ? "credentials" : "collector_identity");
+      // The server reports how a saved connector authenticates (never the secret values), so an
+      // AWS or Google connector saved with keys opens in credentials mode.
+      const savedWithCredentials = typeof existingConfiguration?.credential_mode === "string" && existingConfiguration.credential_mode !== "collector_identity";
+      setAuthenticationMode(showCredentialFields || savedWithCredentials || credentialReentryRequired ? "credentials" : "collector_identity");
     }
   }, [open, schema, existingFriendlyName, existingConfiguration, existingConfigurationUnavailable, cloudAuthentication, credentialReentryRequired]);
 
@@ -1392,7 +1397,10 @@ function ConfiguredConnectorSidebar({
                       >
                         {connector.health.replaceAll("_", " ")}
                       </Badge>
-                      <span>{connector.records_read_total.toLocaleString()} records</span>
+                      {(() => {
+                        const records = connectorRecordSummary(connector);
+                        return <span title={records.title}>{records.text}</span>;
+                      })()}
                     </div>
                     <p className="mt-1.5 text-[10px] text-muted-foreground">
                       {connector.last_poll_at
@@ -1402,6 +1410,27 @@ function ConfiguredConnectorSidebar({
                     {connector.polled_through && <p className="mt-1 text-[10px] text-muted-foreground">
                       History checked through {formatDateTime(connector.polled_through)}
                     </p>}
+                    {(() => {
+                      const reason =
+                        connectorErrorReason(connector.last_error_code) ??
+                        connectorQuietHint(connector, job) ??
+                        connectorSourceNote(connector.connector_type);
+                      return reason ? (
+                        <p
+                          className={cn(
+                            "mt-1 text-[10px]",
+                            reason.severity === "error"
+                              ? "text-destructive"
+                              : reason.severity === "warning"
+                                ? "text-amber-700 dark:text-amber-400"
+                                : "text-muted-foreground",
+                          )}
+                          data-error-code={connector.last_error_code ?? undefined}
+                        >
+                          {reason.message}
+                        </p>
+                      ) : null;
+                    })()}
                   </div>
                   <div className="flex shrink-0 items-center gap-0.5">
                     <Button
