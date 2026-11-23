@@ -75,8 +75,8 @@ pub use defender::{
 };
 pub use vendor::{
     NextDnsApiPageMetadata, PassiveNetworkSource, PseudonymizationKey, Rapid7ProcessRecord,
-    RedactionProof, SecurityLogRecord, SecurityLogSource, VendorImportConfig, VendorImportError,
-    VendorImportOutcome, VendorImportStats, cloudflare_gateway_descriptor,
+    RecordProblem, RedactionProof, SecurityLogRecord, SecurityLogSource, VendorImportConfig,
+    VendorImportError, VendorImportOutcome, VendorImportStats, cloudflare_gateway_descriptor,
     cloudflare_gateway_logpush_s3_descriptor, cloudflare_zero_trust_gateway_descriptor,
     import_cloudflare_gateway_logpush_s3_ndjson, import_cloudflare_gateway_ndjson,
     import_cloudflare_zero_trust_gateway_ndjson, import_nextdns_api_json, import_nextdns_csv,

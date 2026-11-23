@@ -3828,7 +3828,9 @@ const fn cloudflare_zero_trust_normalization_error(error: &VendorImportError) ->
         VendorImportError::NoAcceptedRecords => "source_normalization_no_accepted_records",
         VendorImportError::ImportTooLarge(_) => "source_normalization_import_too_large",
         VendorImportError::RecordTooLarge { .. } => "source_normalization_record_too_large",
-        VendorImportError::MalformedRecord { .. } => "source_normalization_malformed_record",
+        VendorImportError::MalformedRecord { .. } | VendorImportError::InvalidRecord { .. } => {
+            "source_normalization_malformed_record"
+        }
         VendorImportError::InvalidTimestamp { .. } => "source_normalization_invalid_timestamp",
         VendorImportError::InvalidField { .. } => "source_normalization_invalid_field",
         VendorImportError::Serialization => "source_normalization_serialization_failed",

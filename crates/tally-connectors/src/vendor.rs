@@ -2226,7 +2226,15 @@ fn parse_stacked_json<T: DeserializeOwned>(input: &[u8]) -> Result<Vec<T>, Vendo
                 row,
             )));
         }
-        let record = record.map_err(|_| VendorImportError::MalformedRecord { row })?;
+        let record = record.map_err(|error| {
+            // A broken stream after the first record keeps the earlier plain error: the parser
+            // cannot tell where the broken record ends.
+            if row > 1 && !error.is_data() {
+                VendorImportError::MalformedRecord { row }
+            } else {
+                invalid_record(row, &error)
+            }
+        })?;
         let offset = stream.byte_offset();
         if offset - previous_offset > MAX_RECORD_BYTES {
             return Err(VendorImportError::RecordTooLarge { row });
@@ -2244,8 +2252,8 @@ fn parse_ndjson<T: DeserializeOwned>(input: &[u8]) -> Result<Vec<T>, VendorImpor
         .find(|byte| !byte.is_ascii_whitespace())
         .is_some_and(|byte| *byte == b'[')
     {
-        let values: Vec<serde_json::Value> = serde_json::from_slice(input)
-            .map_err(|_| VendorImportError::MalformedRecord { row: 1 })?;
+        let values: Vec<serde_json::Value> =
+            serde_json::from_slice(input).map_err(|error| invalid_record(1, &error))?;
         if values.len() > MAX_BATCH_OBSERVATIONS {
             return Err(VendorImportError::Admission(AdmissionError::BatchTooLarge(
                 values.len(),
@@ -2258,8 +2266,7 @@ fn parse_ndjson<T: DeserializeOwned>(input: &[u8]) -> Result<Vec<T>, VendorImpor
                 if serde_json::to_vec(&value).map_or(true, |bytes| bytes.len() > MAX_RECORD_BYTES) {
                     return Err(VendorImportError::RecordTooLarge { row: index + 1 });
                 }
-                serde_json::from_value(value)
-                    .map_err(|_| VendorImportError::MalformedRecord { row: index + 1 })
+                serde_json::from_value(value).map_err(|error| invalid_record(index + 1, &error))
             })
             .collect();
     }
@@ -2271,10 +2278,87 @@ fn parse_ndjson<T: DeserializeOwned>(input: &[u8]) -> Result<Vec<T>, VendorImpor
             if line.len() > MAX_RECORD_BYTES {
                 return Err(VendorImportError::RecordTooLarge { row: index + 1 });
             }
-            serde_json::from_slice(line)
-                .map_err(|_| VendorImportError::MalformedRecord { row: index + 1 })
+            serde_json::from_slice(line).map_err(|error| invalid_record(index + 1, &error))
         })
         .collect()
+}
+
+/// Why a JSON record was refused. Field names come from the adapter's schema or the record's
+/// keys, are limited to identifier characters and 64 bytes, and are dropped otherwise.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RecordProblem {
+    MissingField(String),
+    UnknownField(String),
+    WrongType,
+    InvalidValue,
+    Incomplete,
+    NotJson,
+}
+
+impl std::fmt::Display for RecordProblem {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::MissingField(name) if !name.is_empty() => {
+                write!(formatter, "missing required field {name}")
+            }
+            Self::MissingField(_) => formatter.write_str("missing a required field"),
+            Self::UnknownField(name) if !name.is_empty() => {
+                write!(formatter, "unknown field {name}")
+            }
+            Self::UnknownField(_) => formatter.write_str("has an unknown field"),
+            Self::WrongType => formatter.write_str("a field has the wrong type"),
+            Self::InvalidValue => formatter.write_str(
+                "a field has an invalid value (for example a timestamp that is not RFC 3339)",
+            ),
+            Self::Incomplete => formatter.write_str("the JSON record is incomplete (truncated)"),
+            Self::NotJson => formatter.write_str(
+                "the record is not JSON; import JSON or NDJSON records (CSV is not supported here)",
+            ),
+        }
+    }
+}
+
+impl RecordProblem {
+    fn from_json(error: &serde_json::Error) -> Self {
+        fn quoted_name(message: &str, prefix: &str) -> Option<String> {
+            let rest = &message[message.find(prefix)? + prefix.len()..];
+            let name = &rest[..rest.find('`')?];
+            Some(
+                if name.len() <= 64
+                    && name.bytes().all(|byte| {
+                        byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.')
+                    })
+                {
+                    name.to_owned()
+                } else {
+                    String::new()
+                },
+            )
+        }
+        match error.classify() {
+            serde_json::error::Category::Eof => Self::Incomplete,
+            serde_json::error::Category::Syntax | serde_json::error::Category::Io => Self::NotJson,
+            serde_json::error::Category::Data => {
+                let message = error.to_string();
+                if let Some(name) = quoted_name(&message, "missing field `") {
+                    Self::MissingField(name)
+                } else if let Some(name) = quoted_name(&message, "unknown field `") {
+                    Self::UnknownField(name)
+                } else if message.starts_with("invalid type") {
+                    Self::WrongType
+                } else {
+                    Self::InvalidValue
+                }
+            }
+        }
+    }
+}
+
+fn invalid_record(row: usize, error: &serde_json::Error) -> VendorImportError {
+    VendorImportError::InvalidRecord {
+        row,
+        problem: RecordProblem::from_json(error),
+    }
 }
 
 fn check_import_size(input: &[u8]) -> Result<(), VendorImportError> {
@@ -2582,6 +2666,10 @@ pub enum VendorImportError {
     RecordTooLarge { row: usize },
     #[error("vendor import record {row} is malformed")]
     MalformedRecord { row: usize },
+    /// A record that is not valid JSON or does not fit the adapter's record shape, with a reason
+    /// built from the parser's error category and field names only, never record values.
+    #[error("vendor import record {row} is malformed: {problem}")]
+    InvalidRecord { row: usize, problem: RecordProblem },
     #[error("vendor import record {row} has an invalid timestamp")]
     InvalidTimestamp { row: usize },
     #[error("vendor import record {row} has invalid {field} metadata")]

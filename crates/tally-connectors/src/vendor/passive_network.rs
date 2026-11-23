@@ -743,4 +743,69 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn rejected_records_name_the_reason_without_echoing_values() {
+        // F-002: every case said only "vendor import record N is malformed".
+        let good = r#"{"timestamp":"2026-11-18T13:00:53Z","producer":"resolver-office-a","event_id":"office-a-0001","query":"api.openai.com"}"#;
+        let reject = |second: &str| {
+            import_passive_network_json(
+                format!("{good}\n{second}\n").as_bytes(),
+                PassiveNetworkSource::GenericDns,
+                &config(),
+            )
+            .unwrap_err()
+            .to_string()
+        };
+        let missing = reject(
+            r#"{"timestamp":"2026-11-18T13:01:53Z","producer":"resolver-office-a","query":"chatgpt.com"}"#,
+        );
+        assert_eq!(
+            missing,
+            "vendor import record 2 is malformed: missing required field event_id"
+        );
+        let unknown = reject(
+            r#"{"timestamp":"2026-11-18T13:01:53Z","producer":"p","event_id":"e2","query":"chatgpt.com","user_email":"VALUE_CANARY@example.com"}"#,
+        );
+        assert_eq!(
+            unknown,
+            "vendor import record 2 is malformed: unknown field user_email"
+        );
+        let time = reject(
+            r#"{"timestamp":"18/11/2026 10:00","producer":"p","event_id":"e2","query":"chatgpt.com"}"#,
+        );
+        assert!(
+            time.starts_with("vendor import record 2 is malformed: a field has an invalid value"),
+            "{time}"
+        );
+        let wrong_type = reject(
+            r#"{"timestamp":"2026-11-18T13:01:53Z","producer":7,"event_id":"e2","query":"chatgpt.com"}"#,
+        );
+        assert!(
+            wrong_type
+                .starts_with("vendor import record 2 is malformed: a field has the wrong type"),
+            "{wrong_type}"
+        );
+        for message in [&missing, &unknown, &time, &wrong_type] {
+            assert!(
+                !message.contains("CANARY")
+                    && !message.contains("18/11/2026")
+                    && !message.contains("chatgpt"),
+                "{message}"
+            );
+        }
+        // A CSV file is not JSON: say so and name the accepted formats.
+        let csv = import_passive_network_json(
+            b"timestamp,query,client_ip\n2026-11-18T13:00:53Z,api.openai.com,10.10.1.15\n",
+            PassiveNetworkSource::GenericDns,
+            &config(),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            csv.contains("record 1") && csv.contains("not JSON") && csv.contains("CSV"),
+            "{csv}"
+        );
+        assert!(!csv.contains("api.openai.com"), "{csv}");
+    }
 }
