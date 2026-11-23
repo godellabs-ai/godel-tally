@@ -1147,6 +1147,11 @@ fn handle_key(app: &mut App, key: KeyEvent, mutating: bool) -> Fetch {
         return Fetch::None;
     }
     // Number keys jump to a section from anywhere.
+    if key.code == KeyCode::Char('T') {
+        crate::logo::toggle_theme();
+        app.message = "__sidebar__".into();
+        return Fetch::None;
+    }
     if key.code == KeyCode::Char('B') {
         app.sidebar = Some(!app.sidebar_open());
         app.message = "__sidebar__".into();
@@ -1670,7 +1675,7 @@ fn render_sidebar(frame: &mut Frame, app: &mut App, area: Rect) {
     if bottom < inner.y + 16 {
         return;
     }
-    let card = Rect::new(inner.x + 1, bottom - 4, inner.width.saturating_sub(2), 2);
+    let card = Rect::new(inner.x + 1, bottom - 5, inner.width.saturating_sub(2), 2);
     let avatar = Span::styled(
         format!(" {} ", initials(&app.who.name)),
         Style::new().bg(PURPLE).fg(Color::White).bold(),
@@ -1711,7 +1716,7 @@ fn render_sidebar(frame: &mut Frame, app: &mut App, area: Rect) {
     }
     let rect = Rect::new(
         inner.x + 1,
-        bottom.saturating_sub(2),
+        bottom.saturating_sub(3),
         inner.width.saturating_sub(2),
         1,
     );
@@ -1725,6 +1730,30 @@ fn render_sidebar(frame: &mut Frame, app: &mut App, area: Rect) {
         rect,
     );
     app.hits.add(rect, Click::Key(KeyCode::Char('L')));
+
+    // Last: switch between the light and the dark look.
+    let theme = Rect::new(
+        inner.x + 1,
+        bottom.saturating_sub(2),
+        inner.width.saturating_sub(2),
+        1,
+    );
+    let light = crate::logo::light_terminal();
+    let label = match (open, light) {
+        (true, true) => "  ◑  Dark mode",
+        (true, false) => "  ◐  Light mode",
+        (false, true) => "    ◑",
+        (false, false) => "    ◐",
+    };
+    frame.render_widget(
+        Paragraph::new(label).style(if hovered(theme, mouse) {
+            Style::new().fg(Color::White).bg(PURPLE_HI).bold()
+        } else {
+            base.fg(Color::Rgb(170, 170, 185))
+        }),
+        theme,
+    );
+    app.hits.add(theme, Click::Key(KeyCode::Char('T')));
 }
 
 /// Page title and subtitle, as in the web console's top bar.
@@ -2165,7 +2194,7 @@ fn render_screen(frame: &mut Frame, app: &mut App, busy: bool) {
 }
 
 const HELP: &str =
-    "Move: 1–6 (7–8 for administrators) or Tab/Shift-Tab between sections · B hides/shows the sidebar · ↑↓ or j/k select · Enter open · Esc back
+    "Move: 1–6 (7–8 for administrators) or Tab/Shift-Tab between sections · B hides/shows the sidebar · T switches light/dark · ↑↓ or j/k select · Enter open · Esc back
 Overview: totals by surface and evidence, source health, review backlog, recent AI
 AI inventory: / search (server-wide) · f surface · v evidence · g decision · w activity window · x clear
   Enter investigates an item: evidence chain, identities and their basis, timeline
@@ -3306,5 +3335,30 @@ mod tests {
         ] {
             assert!(text.contains(part), "{part:?} must stay on screen: {text}");
         }
+    }
+
+    #[test]
+    fn the_last_sidebar_button_switches_between_light_and_dark() {
+        let row = |text: &str, needle: &str| text.lines().position(|l| l.contains(needle));
+        crate::logo::reset_theme();
+        let mut app = overview();
+        let dark = screen(&mut app);
+        let (sign_out, theme) = (row(&dark, "Sign out"), row(&dark, "Light mode"));
+        assert!(
+            sign_out.is_some() && theme > sign_out,
+            "Light mode comes last in the sidebar:\n{dark}"
+        );
+        assert_eq!(
+            click(&mut app, Click::Key(KeyCode::Char('T'))),
+            key(KeyCode::Char('T')),
+            "the button is clickable"
+        );
+        press(&mut app, KeyCode::Char('T'));
+        assert_eq!(app.message, "__sidebar__", "a redraw, not a request");
+        let light = screen(&mut app);
+        assert!(light.contains("Dark mode") && !light.contains("Light mode"));
+        press(&mut app, KeyCode::Char('T'));
+        assert!(screen(&mut app).contains("Light mode"));
+        crate::logo::reset_theme();
     }
 }

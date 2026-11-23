@@ -368,15 +368,25 @@ fn draw(frame: &mut Frame, gate: &mut Gate, busy_frame: u64) {
 /// bidirectional overrides/isolates (which can visually reverse or hide text) in what is about to
 /// be shown. Individual call sites also sanitise; this makes the guarantee hold for all of them.
 pub(crate) fn scrub(frame: &mut Frame) {
-    scrub_for(frame, truecolor(), crate::logo::light_terminal());
+    scrub_for(
+        frame,
+        truecolor(),
+        crate::logo::light_terminal(),
+        crate::logo::theme_chosen(),
+    );
 }
 
-fn scrub_for(frame: &mut Frame, truecolor: bool, light: bool) {
+/// `paint` fills the screen's own background and default text colour for the chosen theme, so a
+/// light theme picked on a dark terminal (or the reverse) is still readable.
+fn scrub_for(frame: &mut Frame, truecolor: bool, light: bool, paint: bool) {
     let area = frame.area();
     let buffer = frame.buffer_mut();
     for y in area.top()..area.bottom() {
         for x in area.left()..area.right() {
             let cell = &mut buffer[(x, y)];
+            if paint {
+                paint_paper(cell, light);
+            }
             if light {
                 lighten(cell);
             }
@@ -474,6 +484,28 @@ fn light_fill(color: Color) -> Color {
     Color::Rgb(r, g, b)
 }
 
+/// The screen's own background and text colour for a theme chosen in the app.
+const DARK_PAPER: Color = Color::Rgb(12, 12, 20);
+const DARK_INK: Color = Color::Rgb(232, 232, 240);
+const LIGHT_INK: (u8, u8, u8) = (24, 24, 38);
+
+fn paint_paper(cell: &mut ratatui::buffer::Cell, light: bool) {
+    if cell.bg == Color::Reset {
+        cell.bg = if light {
+            Color::Rgb(LIGHT_PAPER.0, LIGHT_PAPER.1, LIGHT_PAPER.2)
+        } else {
+            DARK_PAPER
+        };
+    }
+    if cell.fg == Color::Reset {
+        cell.fg = if light {
+            Color::Rgb(LIGHT_INK.0, LIGHT_INK.1, LIGHT_INK.2)
+        } else {
+            DARK_INK
+        };
+    }
+}
+
 fn lighten(cell: &mut ratatui::buffer::Cell) {
     use ratatui::style::Modifier;
     let (block, lines) = {
@@ -510,6 +542,12 @@ fn lighten(cell: &mut ratatui::buffer::Cell) {
         }
         return;
     };
+    // Pure white is the dark palette's "primary text" (brand name, headings, names): on a light
+    // background that is the darkest ink, not just the palest grey that passes.
+    if luminance(ink) > 0.85 && luminance(paper) > 0.35 {
+        cell.fg = Color::Rgb(LIGHT_INK.0, LIGHT_INK.1, LIGHT_INK.2);
+        return;
+    }
     if contrast(ink, paper) >= READABLE {
         return;
     }
@@ -1609,12 +1647,30 @@ mod tests {
                                 .style(Style::new().fg(Color::Rgb(150, 150, 170))),
                             area,
                         );
-                        scrub_for(frame, true, light);
+                        scrub_for(frame, true, light, false);
                     })
                     .unwrap();
                 terminal.backend().buffer()[(0, 0)].fg
             };
         assert_eq!(draw(false, &mut terminal), Color::Rgb(150, 150, 170));
         assert_ne!(draw(true, &mut terminal), Color::Rgb(150, 150, 170));
+    }
+
+    #[test]
+    fn a_theme_picked_in_the_app_paints_its_own_paper() {
+        // A light theme on a dark terminal: default colours become white paper and dark ink.
+        let mut light = cell("x", Color::Reset, Color::Reset);
+        paint_paper(&mut light, true);
+        lighten(&mut light);
+        assert_eq!(light.bg, Color::Rgb(255, 255, 255));
+        assert!(ratio(&light) >= 12.0, "dark ink on white: {light:?}");
+        // The reverse: a dark theme on a light terminal.
+        let mut dark = cell("x", Color::Reset, Color::Reset);
+        paint_paper(&mut dark, false);
+        assert_eq!((dark.bg, dark.fg), (DARK_PAPER, DARK_INK));
+        // Primary (white) text on light paper is the darkest ink, not a mid grey.
+        let mut name = cell("g", Color::White, Color::Rgb(20, 20, 31));
+        lighten(&mut name);
+        assert_eq!(name.fg, Color::Rgb(24, 24, 38));
     }
 }

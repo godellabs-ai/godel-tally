@@ -210,6 +210,8 @@ Use the address in `TALLY_URL`.
 
 The console is drawn for a dark terminal. On a light one it switches to a light palette (pale panels, dark text, softer lines, the same purple accents and the light wordmark), so nothing is left as pale grey on white. It decides from the `COLORFGBG` variable that many terminals set (iTerm2, Konsole, rxvt and others). Terminals that do not set it, such as GNOME Terminal, look dark; set `TALLY_TERMINAL_THEME=light` (or `dark`) to choose explicitly. Colours are adjusted so that text keeps at least 4.5:1 contrast with its background. Terminals without 24-bit colour still get the 256-colour mapping.
 
+The last button in the sidebar (or the `T` key) switches between the light and the dark look while the console is open. Once you use it, the console paints its own background and text colours, so the chosen look is readable whatever the terminal's own colours are. The choice lasts until you quit; `TALLY_TERMINAL_THEME` sets the starting look.
+
 ## Scan a computer
 
 `tally scan` (or `tallyd cli scan`) finds AI on the macOS or Linux computer it runs on
