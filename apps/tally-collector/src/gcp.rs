@@ -469,7 +469,11 @@ mod inventory {
             !data.is_empty() && data.len() <= MAX_IMPORT_BYTES,
             "minimal managed-cloud inventory exceeded the import byte cap"
         );
-        Ok(NativeCloudSnapshot { data, record_count })
+        Ok(NativeCloudSnapshot {
+            data,
+            record_count,
+            region: None,
+        })
     }
 
     fn enforce_resource_cap(count: usize, operation: &str) -> Result<()> {

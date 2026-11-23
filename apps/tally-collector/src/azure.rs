@@ -122,6 +122,13 @@ mod inventory {
             exhausted,
             "Azure managed AI inventory exceeded the page cap"
         );
+        let region = azure_account_location(
+            client,
+            subscription_id,
+            account_resource_id,
+            credential.token.secret(),
+        )
+        .await;
         let invocations = match workspace_resource {
             Some(workspace) => {
                 azure_openai_invocations(
@@ -136,13 +143,15 @@ mod inventory {
             None => Vec::new(),
         };
         let record_count = deployments.len().saturating_add(invocations.len());
-        serialize_snapshot(
+        let mut snapshot = serialize_snapshot(
             &AzureEnvelope {
                 value: deployments,
                 invocations,
             },
             record_count,
-        )
+        )?;
+        snapshot.region = region;
+        Ok(snapshot)
     }
 
     pub(super) async fn azure_access_token_with_credentials(
@@ -210,6 +219,42 @@ mod inventory {
         credential.get_token(&[scope], None).await.map_err(|error| {
             crate::pull_failure::azure_token(&error, "no usable Azure token credential was found")
         })
+    }
+
+    /// The account's own Azure location (for example `eastus2`). Reading it needs
+    /// `Microsoft.CognitiveServices/accounts/read`, which the connector already documents. It is
+    /// best effort: when it cannot be read, the configured region is kept as before.
+    async fn azure_account_location(
+        client: &reqwest::Client,
+        subscription_id: &str,
+        account_resource_id: &str,
+        token: &str,
+    ) -> Option<String> {
+        let mut url = azure_deployments_url(subscription_id, account_resource_id).ok()?;
+        url.set_path(account_resource_id.trim_end_matches('/'));
+        let response = client
+            .get(url)
+            .header(header::ACCEPT, "application/json")
+            .bearer_auth(token)
+            .send()
+            .await
+            .ok()?;
+        let account: AzureAccountLocation = bounded_json(response, "Azure account location")
+            .await
+            .ok()?;
+        valid_azure_location(&account.location)
+    }
+
+    #[derive(Debug, Deserialize)]
+    struct AzureAccountLocation {
+        location: String,
+    }
+
+    /// An Azure location token, normalized to lowercase ("East US 2" display names are refused).
+    pub(super) fn valid_azure_location(value: &str) -> Option<String> {
+        let value = value.trim().to_ascii_lowercase();
+        ((1..=40).contains(&value.len()) && value.bytes().all(|byte| byte.is_ascii_alphanumeric()))
+            .then_some(value)
     }
 
     fn azure_deployments_url(subscription_id: &str, account_resource_id: &str) -> Result<Url> {
@@ -493,7 +538,11 @@ mod inventory {
             !data.is_empty() && data.len() <= MAX_IMPORT_BYTES,
             "minimal managed-cloud inventory exceeded the import byte cap"
         );
-        Ok(NativeCloudSnapshot { data, record_count })
+        Ok(NativeCloudSnapshot {
+            data,
+            record_count,
+            region: None,
+        })
     }
 
     fn enforce_resource_cap(count: usize, operation: &str) -> Result<()> {
@@ -681,6 +730,33 @@ mod inventory {
     #[cfg(test)]
     mod tests {
         use super::*;
+        #[test]
+        fn account_location_is_a_plain_azure_location_token() {
+            // F-027: the account's own location replaces a mistyped form region.
+            assert_eq!(valid_azure_location("eastus2").as_deref(), Some("eastus2"));
+            assert_eq!(
+                valid_azure_location(" EastUS2 ").as_deref(),
+                Some("eastus2")
+            );
+            for invalid in [
+                "",
+                "East US 2",
+                "eastus2/../x",
+                "east\nus2",
+                &"a".repeat(41),
+            ] {
+                assert_eq!(valid_azure_location(invalid), None, "{invalid:?}");
+            }
+            let account: AzureAccountLocation = serde_json::from_str(
+                r#"{"id":"/subscriptions/s/resourceGroups/r/providers/Microsoft.CognitiveServices/accounts/a","location":"eastus2","kind":"OpenAI","tags":{"owner":"person@example.com"}}"#,
+            )
+            .expect("account body");
+            assert_eq!(
+                valid_azure_location(&account.location).as_deref(),
+                Some("eastus2")
+            );
+        }
+
         #[test]
         fn azure_next_link_cannot_leave_the_account_or_origin() {
             let account = "/subscriptions/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/resourceGroups/tally/providers/Microsoft.CognitiveServices/accounts/tally-ai";

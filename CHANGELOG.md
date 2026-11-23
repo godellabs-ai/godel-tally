@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Show an Azure OpenAI or AI Foundry resource in its real region. The region typed into the connector form (default `eastus`) was stamped on every deployment, so an account in `eastus2` showed as `eastus`. The collector now reads the account's own location (with the already documented `Microsoft.CognitiveServices/accounts/read`) and uses it; if it cannot be read, the configured region is kept as before.
 - Read the Splunk-style Zscaler NSS web field names: `datetime` (the NSS default text time, read as UTC/GMT, the NSS feed default), `user`, `ClientIP`, `hostname` and `clientpublicIP`. Such a record was rejected for a missing `time`, or lost the user's email and source IP when `time` was added. Tally's own names still win when both are present. These names come from public NSS documentation and have not been checked against a real tenant export.
 - List an AI agent once per device when an endpoint source reports both its process starts and a sighting of it running (for example Claude Code in a Defender network event). These were two Overview rows; they are now one, with every start and sighting kept as evidence. Agents on a workload such as n8n are not folded by name.
 - List an installed AI product once per device in Overview. Device inventories (Intune, Jamf, Iru, Addigy, the local-host scan) report each app version or record separately, so a Mac that had updated Claude showed "Claude" three times; the versions are now one row whose evidence keeps every version.
