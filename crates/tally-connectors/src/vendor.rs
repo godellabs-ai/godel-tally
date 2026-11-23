@@ -1568,6 +1568,7 @@ fn normalize_zscaler_input(
     normalize_zscaler(record, row, config)
 }
 
+#[allow(clippy::too_many_lines)] // One explicit field-by-field projection of an NSS web record.
 fn normalize_zscaler(
     record: ZscalerRecord,
     row: usize,
