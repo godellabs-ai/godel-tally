@@ -736,3 +736,211 @@ fn browser_use_lists_before_what_is_only_installed_and_pages_follow_the_same_ord
     );
     assert!(super::after_cursor(sorted, Some("1~not-a-time"), since).is_err());
 }
+
+#[test]
+fn versions_of_one_installed_product_on_one_device_are_one_row() {
+    // F-015: Intune reported Claude 2.1.317, 2.1.321 and 5.1231.2 on one Mac over time; each
+    // version had its own software key, so Overview listed "Claude" three times.
+    let connector = Uuid::from_u128(40);
+    let version = |key: &str, version: &str, host: &str| {
+        let mut o = software(
+            connector,
+            &format!("device-{host}"),
+            host,
+            "claude",
+            "Claude",
+        );
+        let app = o.software.as_mut().unwrap();
+        app.key = key.into();
+        app.version = Some(version.into());
+        o
+    };
+    let rows = model::group(&estate(vec![
+        version("k-2.1.317", "2.1.317", "mac-1"),
+        version("k-2.1.321", "2.1.321", "mac-1"),
+        version("k-5.1231.2", "5.1231.2", "mac-1"),
+        software(connector, "device-mac-1", "mac-1", "chatgpt", "ChatGPT"),
+    ]));
+    let claude: Vec<_> = rows.iter().filter(|r| r.name == "Claude").collect();
+    assert_eq!(claude.len(), 1, "{rows:#?}");
+    assert_eq!(claude[0].ai_ids.len(), 3, "every version stays inspectable");
+    assert_eq!(rows.iter().filter(|r| r.name == "ChatGPT").count(), 1);
+    // Another device with the same product stays a separate row.
+    let two_devices = model::group(&estate(vec![
+        version("k-a", "2.1.317", "mac-1"),
+        version("k-b", "2.1.317", "mac-2"),
+    ]));
+    assert_eq!(two_devices.len(), 2, "different devices stay separate");
+}
+
+#[test]
+fn one_agent_on_one_device_is_one_row_whether_started_or_seen_running() {
+    // F-022: Defender reported 275 Claude Code process starts and one network event on one Mac.
+    // The starts folded into one row, the network sighting ("runs") made a second row.
+    let connector = Uuid::from_u128(4);
+    let start = |pid: u32| {
+        let mut o = process(connector, "mangesh-mac", "Claude Code");
+        o.agent.key = Some(format!("process-instance-{pid}"));
+        o
+    };
+    let seen_running = {
+        let mut o = process(connector, "mangesh-mac", "Claude Code");
+        o.kind = ObservationKind::NetworkFlow;
+        o.agent.key = Some("network-sighting".into());
+        o
+    };
+    let rows = model::group(&estate(vec![start(1), start(2), seen_running.clone()]));
+    assert_eq!(rows.len(), 1, "{rows:#?}");
+    assert_eq!(rows[0].ai_ids.len(), 3, "every instance stays inspectable");
+    // A different tool on the same device stays its own row.
+    let mut codex = seen_running.clone();
+    codex.agent.key = Some("codex".into());
+    codex.agent.name = Some("Codex".into());
+    assert_eq!(model::group(&estate(vec![start(1), codex])).len(), 2);
+    // Agents on a workload are not folded by name: two n8n agents may share a name.
+    let on_workload = |key: &str| {
+        let mut o = seen_running.clone();
+        o.actor = tally_core::ActorObservation::default();
+        o.workload.workload_key = Some("n8n-prod".into());
+        o.workload.workload_name = Some("n8n-prod".into());
+        o.agent.key = Some(key.into());
+        o.agent.name = Some("Support bot".into());
+        o
+    };
+    let workload_rows = model::group(&estate(vec![on_workload("wf-1"), on_workload("wf-2")]));
+    assert_eq!(
+        workload_rows
+            .iter()
+            .filter(|r| r.name == "Support bot")
+            .count(),
+        2,
+        "{workload_rows:#?}"
+    );
+}
+
+#[test]
+fn route53_lookups_from_a_reported_instance_are_located_at_that_instance() {
+    // F-012: records carried srcids.instance, yet rows read
+    // "10.100.12.41 (source address, not a unique device)".
+    let lookup = |instance: Option<&str>| {
+        let mut o = crate::tests::usage_observation(ObservationKind::DnsQuery);
+        o.installation_id = INSTALLATION;
+        o.connector.connector_type = "aws_route53_resolver_v1".into();
+        o.actor = tally_core::ActorObservation {
+            source_ip: Some(IpAddress::parse("10.100.12.41").unwrap()),
+            device_key: instance.map(str::to_owned),
+            ..Default::default()
+        };
+        o.network.network_key = Some("vpc-key".into());
+        o.cloud.scope_key = Some("scope-key".into());
+        o.destination.host = Some(Hostname::parse("api.openai.com").unwrap());
+        o
+    };
+    let rows = model::group(&estate(vec![lookup(Some("p1_instance_pseudonym"))]));
+    let location = rows[0].location.as_ref().expect("location");
+    assert_eq!(location.kind, "device", "{rows:#?}");
+    assert_eq!(location.label, "AWS instance at 10.100.12.41");
+    assert!(!location.label.contains("p1_instance_pseudonym"));
+    // Without an instance the address stays an address, not a device.
+    let rows = model::group(&estate(vec![lookup(None)]));
+    assert_eq!(rows[0].location.as_ref().unwrap().kind, "source_address");
+}
+
+#[test]
+fn same_ai_on_one_laptop_from_proxy_and_edr_today() {
+    // F-009 (characterization only, no behaviour change): a proxy log and Defender report ChatGPT
+    // on the same fully-qualified laptop. Pins today's behaviour so a later merge rule shows up as
+    // a deliberate test change.
+    let laptop = "nw-mbp-1008.corp.northwind.example";
+    let proxy = |device_id: Option<&str>| {
+        let mut o = network(
+            Uuid::from_u128(80),
+            "generic_proxy_logs_v1",
+            laptop,
+            "chatgpt.com",
+        );
+        o.actor.device_key = device_id.map(str::to_owned);
+        o.network.network_key = Some("office".into());
+        o
+    };
+    let mut edr = network(
+        Uuid::from_u128(81),
+        "microsoft_defender_edr_api_v1",
+        laptop,
+        "chatgpt.com",
+    );
+    edr.actor.device_key = Some("defender-device-id".into());
+    for (case, proxy_device) in [
+        ("proxy with device_id", Some("proxy-device-id")),
+        ("proxy without device_id", None),
+    ] {
+        let rows = model::group(&estate(vec![proxy(proxy_device), edr.clone()]));
+        let chatgpt: Vec<_> = rows.iter().filter(|r| r.name == "svc.openai.api").collect();
+        // Today: two rows, one per source-scoped device, both labelled with the same hostname.
+        assert_eq!(chatgpt.len(), 2, "{case}: {rows:#?}");
+        let labels: Vec<_> = chatgpt
+            .iter()
+            .map(|r| r.location.as_ref().unwrap().label.to_lowercase())
+            .collect();
+        assert_eq!(labels[0], labels[1], "{case}");
+        // Equal hostnames only nominate a fold; the resolver must confirm it (fold_candidates).
+        assert!(
+            !model::fold_candidates(&rows)
+                .iter()
+                .any(|(a, b)| { rows[*a].ai_kind == rows[*b].ai_kind }),
+            "{case}: same-kind rows are never nominated today"
+        );
+    }
+}
+
+#[test]
+fn managed_cloud_resources_say_what_they_are_and_stay_listed() {
+    use tally_core::{CloudProviderService as S, CloudResourceKind as K};
+    // F-025: Vertex endpoints and Azure deployments were all "Managed AI resource". Customer
+    // display names are still not used; the label names the service, kind and region.
+    let resource = |key: &str, service, kind, region: &str| {
+        let mut o = crate::tests::usage_observation(ObservationKind::CloudResource);
+        o.installation_id = INSTALLATION;
+        o.connector.connector_type = "gcp_vertex_ai_inventory_api_v1".into();
+        o.actor = tally_core::ActorObservation::default();
+        o.destination = tally_core::DestinationObservation::default();
+        o.service = tally_core::ServiceObservation::default();
+        o.cloud.resource_key = Some(key.into());
+        o.cloud.provider_service = Some(service);
+        o.cloud.resource_kind = Some(kind);
+        o.cloud.region = Some(region.into());
+        o
+    };
+    let rows = model::group(&estate(vec![
+        resource(
+            "p1_endpoint_a",
+            S::GcpVertexAi,
+            K::InferenceEndpoint,
+            "us-central1",
+        ),
+        resource(
+            "p1_endpoint_b",
+            S::GcpVertexAi,
+            K::InferenceEndpoint,
+            "us-central1",
+        ),
+        resource(
+            "p1_deployment",
+            S::AzureOpenai,
+            K::ModelDeployment,
+            "eastus2",
+        ),
+    ]));
+    let mut names: Vec<_> = rows.iter().map(|r| r.name.as_str()).collect();
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        [
+            "Azure OpenAI deployment · eastus2",
+            "Vertex AI endpoint · us-central1",
+            "Vertex AI endpoint · us-central1"
+        ],
+        "{rows:#?}"
+    );
+    assert!(rows.iter().all(|r| !r.name.contains("p1_")));
+}

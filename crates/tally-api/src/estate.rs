@@ -41,7 +41,8 @@ pub async fn with_clickhouse(
 }
 
 /// Common admission boundary for every connector. AI model/control-plane inventory
-/// is retained even without invocation evidence. Explicitly evaluated non-AI HTTP is rejected.
+/// is retained even without invocation evidence. Checked non-AI HTTP is kept only when it
+/// reaches a known AI product, as network contact, never as a model request.
 #[allow(clippy::too_many_lines)] // Admission, identification and enrichment share one evidence boundary.
 fn retained_ai(
     observations: &[Observation],
@@ -74,16 +75,9 @@ fn retained_ai(
         let mut enriched = observation.clone();
         tally_connectors::mcp::enrich(&mut enriched);
         let observation = &enriched;
-        if observation.service.ai_request_evaluated
-            && !observation.service.ai_request
-            && observation.agent.key.is_none()
-            && observation.mcp.is_none()
-            && observation.software.is_none()
-            && observation.oauth.is_none()
-            && observation.saas_inventory.is_none()
-        {
-            continue;
-        }
+        // A checked HTTP record that is not a model request is still retained when it reaches a
+        // known AI product (F-008); without a registry match it is dropped below like any other
+        // non-AI record.
         let detection = detect(observation, registry)
             .map_err(|_| ApiError::dependency_message("registry_detection_failed"))?;
         let cloud_ai = observation.cloud.provider_service.is_some()
@@ -846,6 +840,31 @@ mod tests {
         let rows = retained_ai(&[ordinary, agent], &registry).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].agent.name.as_deref(), Some("Claude Code"));
+    }
+
+    #[test]
+    fn checked_browser_visits_to_known_ai_are_kept_and_unknown_hosts_are_not() {
+        // F-008: Zscaler and Palo Alto mark every URL as checked; a ChatGPT browser visit is not
+        // a model API request but is still contact with a known AI product.
+        let (registry, _) = crate::embedded_registry().expect("registry");
+        let mut visit = crate::tests::usage_observation(tally_core::ObservationKind::HttpMetadata);
+        visit.service = tally_core::ServiceObservation::default();
+        visit.service.ai_request_evaluated = true;
+        visit.destination.host = Some(Hostname::parse("chatgpt.com").unwrap());
+        visit.destination.ip = None;
+        let mut ordinary = visit.clone();
+        ordinary.destination.host = Some(Hostname::parse("example.org").unwrap());
+        let rows = retained_ai(&[visit, ordinary], &registry).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            rows[0].destination.host.as_ref().map(Hostname::as_str),
+            Some("chatgpt.com")
+        );
+        assert!(
+            !rows[0].service.ai_request,
+            "a visit is never a model request"
+        );
+        assert!(rows[0].service.vendor_application_id.is_some());
     }
 
     #[test]

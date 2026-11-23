@@ -272,8 +272,40 @@ fn runtime(row: &Value, account: &str, region: &str) -> Result<SourceRecord> {
             domains: vec![],
         },
         kind: ManagedAgentKind::AgentRuntime,
-        status: SaasResourceStatus::Configured,
+        // ListAgentRuntimes status: CREATING, CREATE_FAILED, UPDATING, UPDATE_FAILED, READY,
+        // DELETING. A failed create or update exists but does not run; anything else, including
+        // a status AWS adds later, stays configured.
+        status: match row["status"].as_str() {
+            Some("CREATE_FAILED" | "UPDATE_FAILED") => SaasResourceStatus::Failed,
+            _ => SaasResourceStatus::Configured,
+        },
         configured_model: None,
         updated_at: Some(updated),
     })
+}
+
+#[cfg(test)]
+mod status_tests {
+    use super::*;
+
+    #[test]
+    fn failed_runtimes_are_reported_failed_not_configured() {
+        // F-019: both runtimes were CREATE_FAILED in AWS, but Tally showed plain "configured".
+        let account = "123456789012";
+        let row = |status: &str| serde_json::json!({"agentRuntimeArn":format!("arn:aws:bedrock-agentcore:us-east-1:{account}:runtime/Runtime_1-0123456789"),"agentRuntimeId":"Runtime_1-0123456789","agentRuntimeName":"Runtime_1","status":status,"lastUpdatedAt":"2026-10-01T10:00:00.123456Z"});
+        let status = |value: &str| match runtime(&row(value), account, "us-east-1").unwrap() {
+            SourceRecord::ManagedAgent { status, .. } => status,
+            _ => panic!("managed agent"),
+        };
+        for failed in ["CREATE_FAILED", "UPDATE_FAILED"] {
+            assert_eq!(status(failed), SaasResourceStatus::Failed, "{failed}");
+        }
+        for configured in ["READY", "CREATING", "UPDATING", "DELETING", "SOMETHING_NEW"] {
+            assert_eq!(
+                status(configured),
+                SaasResourceStatus::Configured,
+                "{configured}"
+            );
+        }
+    }
 }

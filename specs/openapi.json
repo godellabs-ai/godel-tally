@@ -17058,7 +17058,8 @@
           "configured",
           "suspended",
           "disabled",
-          "removed"
+          "removed",
+          "failed"
         ]
       },
       "SaasSanctionStatus": {

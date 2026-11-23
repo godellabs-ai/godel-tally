@@ -146,7 +146,7 @@ fn valid_agentcore_record(record: &SourceRecord, account: &str, scope: &str) -> 
     let Some(region) = scope.strip_prefix("runtimes:") else {
         return false;
     };
-    matches!(record, SourceRecord::ManagedAgent { id, app, kind: ManagedAgentKind::AgentRuntime, status: SaasResourceStatus::Configured, configured_model: None, .. }
+    matches!(record, SourceRecord::ManagedAgent { id, app, kind: ManagedAgentKind::AgentRuntime, status: SaasResourceStatus::Configured | SaasResourceStatus::Failed, configured_model: None, .. }
         if valid_agentcore_arn(id, account, region) && app.id == "amazon_bedrock_agentcore" && app.name == "Amazon Bedrock AgentCore"
         && app.publisher.is_none() && app.version.is_none() && app.domains.is_empty())
 }

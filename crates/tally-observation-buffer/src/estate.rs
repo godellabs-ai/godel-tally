@@ -257,13 +257,33 @@ pub fn project(observation: &Observation) -> Vec<EstateRecord> {
             .or_else(|| actor.device_key.as_deref().map(str::to_lowercase))
             .or_else(|| local_ip.map(|ip| format!("source-ip:{}", ip.as_str())))
     };
+    // An inventory source's own device name (for example Intune's "Alice’s MacBook Pro", which
+    // is not a valid hostname) labels the device when there is no hostname. It is a label only:
+    // the device key above never uses it, so it cannot merge two devices.
+    let inventory_name = observation
+        .inventory
+        .display_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty());
+    // A Route 53 query log names the EC2 instance that asked (srcids.instance); the device is keyed
+    // by that instance's pseudonym, so it is one machine, not a shared source address. The raw
+    // instance ID is never shown.
+    let instance_label = (observation.connector.connector_type == "aws_route53_resolver_v1"
+        && local_hostname.is_none()
+        && actor.device_key.is_some())
+    .then(|| local_ip.map(|ip| format!("AWS instance at {}", ip.as_str())))
+    .flatten();
     let device = device_key.as_deref().map(|key| {
         graph.node(
             "device",
             key,
-            local_hostname.unwrap_or_else(|| {
-                local_ip.map_or("Unresolved endpoint", tally_core::IpAddress::as_str)
-            }),
+            local_hostname
+                .or(inventory_name)
+                .or(instance_label.as_deref())
+                .unwrap_or_else(|| {
+                    local_ip.map_or("Unresolved endpoint", tally_core::IpAddress::as_str)
+                }),
             None,
         )
     });
@@ -455,6 +475,9 @@ pub fn project(observation: &Observation) -> Vec<EstateRecord> {
                 "configured to use"
             } else if passive_network && observation.kind == tally_core::ObservationKind::DnsQuery {
                 "queried"
+            } else if observation.outcome.action.as_deref() == Some("model_invocation_attempted") {
+                // The provider rejected the invocation: contact with the service, not a call.
+                "observed connection"
             } else if observation.service.ai_request {
                 "calls"
             } else {
@@ -475,12 +498,50 @@ pub fn project(observation: &Observation) -> Vec<EstateRecord> {
     if runtime.is_none()
         && let Some(key) = observation.cloud.resource_key.as_deref()
     {
-        let resource = graph.node("workload", key, "Managed AI resource", None);
+        let label = managed_resource_label(observation);
+        let resource = graph.node_with("workload", key, &label, None, |detail| {
+            detail.workload_kind = Some(MANAGED_AI_RESOURCE.to_owned());
+        });
         if let Some(provider) = provider {
             graph.edge(resource, provider, "provided by");
         }
     }
     graph.records
+}
+
+/// `workload_kind` of a managed cloud AI resource node (model, deployment, endpoint, agent).
+pub const MANAGED_AI_RESOURCE: &str = "managed_ai_resource";
+
+/// "Vertex AI endpoint · us-central1": service, resource kind and region. Customer-chosen
+/// display names are not used (the importers discard them), so equal labels can be distinct
+/// resources (F-025).
+fn managed_resource_label(o: &Observation) -> String {
+    use tally_core::{CloudProviderService as Service, CloudResourceKind as Kind};
+    let service = match o.cloud.provider_service {
+        Some(Service::AwsBedrock) => "Amazon Bedrock",
+        Some(Service::AwsSagemaker) => "Amazon SageMaker",
+        Some(Service::AzureOpenai) => "Azure OpenAI",
+        Some(Service::AzureAiFoundry) => "Azure AI Foundry",
+        Some(Service::GcpVertexAi) => "Vertex AI",
+        None => "Managed AI",
+    };
+    let kind = match o.cloud.resource_kind {
+        Some(Kind::InferenceEndpoint) => "endpoint",
+        Some(Kind::ModelDeployment) => "deployment",
+        Some(Kind::FoundationModel | Kind::ModelArtifact) => "model",
+        Some(Kind::Agent) => "agent",
+        Some(Kind::KnowledgeBase) => "knowledge base",
+        _ => "resource",
+    };
+    match o
+        .cloud
+        .region
+        .as_deref()
+        .filter(|region| !region.is_empty())
+    {
+        Some(region) => format!("{service} {kind} · {region}"),
+        None => format!("{service} {kind}"),
+    }
 }
 
 fn local_host(o: &Observation) -> bool {
@@ -634,6 +695,16 @@ impl Projection<'_> {
         }
     }
     fn node(&mut self, kind: &str, key: &str, name: &str, registry: Option<&str>) -> Uuid {
+        self.node_with(kind, key, name, registry, |_| {})
+    }
+    fn node_with(
+        &mut self,
+        kind: &str,
+        key: &str,
+        name: &str,
+        registry: Option<&str>,
+        adjust: impl FnOnce(&mut EstateDetail),
+    ) -> Uuid {
         let id = Uuid::new_v5(
             &self.observation.installation_id,
             format!("estate:{kind}:{key}").as_bytes(),
@@ -652,6 +723,7 @@ impl Projection<'_> {
         if kind == "mcp_server" {
             detail.mcp_tool_name = None;
         }
+        adjust(&mut detail);
         self.push(id, "node", detail);
         id
     }
@@ -737,6 +809,95 @@ mod tests {
             project(&observation)
                 .iter()
                 .any(|r| r.detail.kind == "spawns")
+        );
+    }
+    #[test]
+    fn a_rejected_cloud_invocation_is_not_drawn_as_a_call() {
+        // F-018: a Bedrock call AWS rejected is an attempt: "observed connection", never "calls".
+        let mut o = Observation::new(
+            Uuid::from_u128(1),
+            chrono::Utc::now(),
+            tally_core::ConnectorRef {
+                instance_id: Uuid::from_u128(2),
+                connector_type: "aws_managed_ai_inventory_api_v1".into(),
+                implementation_version: "test".into(),
+                source_lineage_id: None,
+            },
+            tally_core::ObservationKind::CloudUsage,
+            tally_core::EvidenceReceipt::ExternalPointer {
+                source_record_id: "fixture".into(),
+                location_hint: None,
+            },
+        );
+        o.actor.source_ip = Some(tally_core::IpAddress::parse("198.51.100.7").unwrap());
+        o.destination.host =
+            Some(tally_core::Hostname::parse("bedrock-runtime.us-east-1.amazonaws.com").unwrap());
+        o.service.ai_request = true;
+        o.outcome.action = Some("model_invoked".into());
+        let kinds = |o: &Observation| {
+            project(o)
+                .into_iter()
+                .filter(|r| r.record_type == "edge")
+                .map(|r| r.detail.kind)
+                .collect::<Vec<_>>()
+        };
+        assert!(kinds(&o).contains(&"calls".to_owned()));
+        o.outcome.action = Some("model_invocation_attempted".into());
+        let attempted = kinds(&o);
+        assert!(!attempted.contains(&"calls".to_owned()), "{attempted:?}");
+        assert!(
+            attempted.contains(&"observed connection".to_owned()),
+            "{attempted:?}"
+        );
+    }
+
+    #[test]
+    fn mdm_device_without_a_dns_hostname_keeps_its_inventory_name() {
+        // F-014: Intune reports "Ramanan’s MacBook Pro (2)", which is not a valid hostname, so
+        // the device had no hostname and was drawn as "Unresolved endpoint".
+        let mut o = Observation::new(
+            Uuid::from_u128(1),
+            chrono::Utc::now(),
+            tally_core::ConnectorRef {
+                instance_id: Uuid::from_u128(2),
+                connector_type: "intune_inventory_v1".into(),
+                implementation_version: "test".into(),
+                source_lineage_id: None,
+            },
+            tally_core::ObservationKind::NetworkMapping,
+            tally_core::EvidenceReceipt::ExternalPointer {
+                source_record_id: "fixture".into(),
+                location_hint: None,
+            },
+        );
+        o.actor.device_key = Some("intune-device-1".into());
+        o.inventory.display_name = Some("Ramanan’s MacBook Pro (2)".into());
+        let records = project(&o);
+        let device = records
+            .iter()
+            .find(|r| r.record_type == "node" && r.detail.kind == "device")
+            .expect("device node");
+        assert_eq!(device.detail.name, "Ramanan’s MacBook Pro (2)");
+        // A hostname, when there is one, still names the device; the inventory name is a label
+        // only and never part of the device key.
+        let key = device.id;
+        o.actor.hostname = Some("ramanans-mbp".into());
+        let named = project(&o);
+        let device = named
+            .iter()
+            .find(|r| r.record_type == "node" && r.detail.kind == "device")
+            .unwrap();
+        assert_eq!(device.detail.name, "ramanans-mbp");
+        o.actor.hostname = None;
+        o.inventory.display_name = Some("Someone else’s Mac".into());
+        let renamed = project(&o);
+        assert!(renamed.iter().any(|r| r.id == key), "same device key");
+        // Without any name or address the placeholder stays.
+        o.inventory.display_name = None;
+        assert!(
+            project(&o)
+                .iter()
+                .any(|r| r.detail.kind == "device" && r.detail.name == "Unresolved endpoint")
         );
     }
     #[test]

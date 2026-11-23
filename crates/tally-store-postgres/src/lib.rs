@@ -3256,7 +3256,7 @@ impl PostgresStore {
         )
         .fetch_all(&self.pool)
         .await?;
-        values
+        let mut states = values
             .into_iter()
             .map(|value| {
                 serde_json::from_value::<ConnectorStateView>(value).map(|mut state| {
@@ -3270,8 +3270,45 @@ impl PostgresStore {
                     state
                 })
             })
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(Into::into)
+            .collect::<Result<Vec<_>, _>>()?;
+        if !states.is_empty() {
+            let denials = self.coverage_denials().await?;
+            for state in &mut states {
+                if let Some(denial) = denials.get(&state.connector_instance_id) {
+                    state.apply_coverage_denial(*denial);
+                }
+            }
+        }
+        Ok(states)
+    }
+
+    /// Per connector, how many of the latest collected scopes the source refused, using the same
+    /// coverage the console shows. A scope counts once, by its most recent attempt, so the
+    /// connector recovers as soon as a later attempt completes.
+    async fn coverage_denials(&self) -> Result<BTreeMap<Uuid, CoverageDenial>, PostgresStoreError> {
+        let installations: Vec<Uuid> =
+            sqlx::query_scalar("SELECT DISTINCT installation_id FROM connector_states")
+                .fetch_all(&self.pool)
+                .await?;
+        let mut denials = BTreeMap::<Uuid, CoverageDenial>::new();
+        for installation in installations {
+            let saas = self.saas_inventory_coverage(installation).await?;
+            let oauth = self.oauth_coverage(installation).await?;
+            for (connector, scopes, denied) in saas
+                .iter()
+                .map(|row| (row.connector_instance_id, row.scopes, row.access_denied))
+                .chain(
+                    oauth
+                        .iter()
+                        .map(|row| (row.connector_instance_id, row.scopes, row.access_denied)),
+                )
+            {
+                let entry = denials.entry(connector).or_default();
+                entry.scopes = entry.scopes.saturating_add(scopes);
+                entry.denied = entry.denied.saturating_add(denied);
+            }
+        }
+        Ok(denials)
     }
 
     /// Lists just the labels every registered connector answers to.
@@ -8577,6 +8614,41 @@ impl ConnectorStateView {
         self.polled_through()
             .map(|through| ((now - through).num_seconds() - 300).max(0))
     }
+
+    /// A run that finished while the source refused some of its scopes is not healthy.
+    ///
+    /// When every latest scope was refused, nothing was read: the connector is in error with
+    /// [`COVERAGE_ACCESS_DENIED`]. When only some were refused, the health stays as it is (there
+    /// is no partial health state) and the card carries [`COVERAGE_PARTIAL_ACCESS_DENIED`].
+    /// A connector already in error, paused or never run keeps its own state and reason.
+    pub fn apply_coverage_denial(&mut self, denial: CoverageDenial) {
+        if denial.denied <= 0
+            || !matches!(
+                self.health,
+                ConnectorHealth::Healthy | ConnectorHealth::Delayed
+            )
+        {
+            return;
+        }
+        if denial.denied >= denial.scopes {
+            self.health = ConnectorHealth::Error;
+            self.last_error_code = Some(COVERAGE_ACCESS_DENIED.to_owned());
+        } else if self.last_error_code.is_none() {
+            self.last_error_code = Some(COVERAGE_PARTIAL_ACCESS_DENIED.to_owned());
+        }
+    }
+}
+
+/// Every collected scope of the connector was refused by the source.
+pub const COVERAGE_ACCESS_DENIED: &str = "source_access_denied";
+/// Some collected scopes of the connector were refused by the source.
+pub const COVERAGE_PARTIAL_ACCESS_DENIED: &str = "source_partial_access_denied";
+
+/// Latest-attempt scope counts for one connector's inventory coverage.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CoverageDenial {
+    pub scopes: i64,
+    pub denied: i64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -8808,6 +8880,108 @@ pub enum PostgresStoreError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn connector_state(
+        health: ConnectorHealth,
+        last_error_code: Option<&str>,
+    ) -> ConnectorStateView {
+        serde_json::from_value(serde_json::json!({
+            "connector_instance_id": Uuid::nil(),
+            "connector_type": "aws_agentcore_inventory_v1",
+            "display_name": "AWS AgentCore runtimes",
+            "friendly_name": "",
+            "implementation_version": "test",
+            "transport": "pull",
+            "health": health,
+            "cursor_value": "",
+            "last_success_at": null,
+            "last_poll_at": null,
+            "last_source_at": null,
+            "lag_seconds": null,
+            "records_read_total": 0,
+            "accepted_total": 0,
+            "ignored_total": 0,
+            "rejected_total": 0,
+            "deduplicated_total": 0,
+            "last_error_code": last_error_code,
+            "redaction_digest": null,
+            "descriptor": {}
+        }))
+        .expect("connector state fixture")
+    }
+
+    #[test]
+    fn refused_coverage_makes_a_finished_run_unhealthy_with_a_reason() {
+        // F-019: AgentCore finished its run while AWS refused the only scope.
+        let mut denied = connector_state(ConnectorHealth::Healthy, None);
+        denied.apply_coverage_denial(CoverageDenial {
+            scopes: 1,
+            denied: 1,
+        });
+        assert_eq!(denied.health, ConnectorHealth::Error);
+        assert_eq!(
+            denied.last_error_code.as_deref(),
+            Some(COVERAGE_ACCESS_DENIED)
+        );
+
+        let mut delayed = connector_state(ConnectorHealth::Delayed, None);
+        delayed.apply_coverage_denial(CoverageDenial {
+            scopes: 3,
+            denied: 3,
+        });
+        assert_eq!(delayed.health, ConnectorHealth::Error);
+    }
+
+    #[test]
+    fn partly_refused_coverage_keeps_health_and_names_the_gap() {
+        let mut partial = connector_state(ConnectorHealth::Healthy, None);
+        partial.apply_coverage_denial(CoverageDenial {
+            scopes: 7,
+            denied: 1,
+        });
+        assert_eq!(partial.health, ConnectorHealth::Healthy);
+        assert_eq!(
+            partial.last_error_code.as_deref(),
+            Some(COVERAGE_PARTIAL_ACCESS_DENIED)
+        );
+    }
+
+    #[test]
+    fn complete_coverage_stays_healthy_and_recovers_after_access_returns() {
+        // Coverage is read by each scope's latest attempt: once the credentials are fixed the
+        // latest attempt is complete, the denial count is zero and the stored health shows.
+        let mut healthy = connector_state(ConnectorHealth::Healthy, None);
+        healthy.apply_coverage_denial(CoverageDenial {
+            scopes: 1,
+            denied: 0,
+        });
+        assert_eq!(healthy.health, ConnectorHealth::Healthy);
+        assert_eq!(healthy.last_error_code, None);
+        let mut delayed = connector_state(ConnectorHealth::Delayed, None);
+        delayed.apply_coverage_denial(CoverageDenial::default());
+        assert_eq!(delayed.health, ConnectorHealth::Delayed);
+        assert_eq!(delayed.last_error_code, None);
+    }
+
+    #[test]
+    fn an_existing_failure_or_pause_keeps_its_own_state_and_reason() {
+        for health in [
+            ConnectorHealth::Error,
+            ConnectorHealth::Paused,
+            ConnectorHealth::NeverRun,
+        ] {
+            let mut state = connector_state(health, Some("source_credentials_rejected"));
+            state.apply_coverage_denial(CoverageDenial {
+                scopes: 1,
+                denied: 1,
+            });
+            assert_eq!(state.health, health);
+            assert_eq!(
+                state.last_error_code.as_deref(),
+                Some("source_credentials_rejected")
+            );
+        }
+    }
 
     #[tokio::test]
     #[ignore = "requires TALLY_DISPOSABLE_POSTGRES_URL with no findings"]

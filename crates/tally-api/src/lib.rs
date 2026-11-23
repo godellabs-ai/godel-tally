@@ -279,11 +279,11 @@ pub fn embedded_registry() -> anyhow::Result<(RegistryBundle, RegistryManifest)>
     use anyhow::Context as _;
 
     let manifest = serde_json::from_str::<RegistryManifest>(include_str!(
-        "../../../registry-data/dist/tally-registry-2026.11.1.manifest.json"
+        "../../../registry-data/dist/tally-registry-2026.11.2.manifest.json"
     ))
     .context("parse embedded Tally registry manifest")?;
     let bundle = verify_artifact(
-        include_bytes!("../../../registry-data/dist/tally-registry-2026.11.1.json.zst"),
+        include_bytes!("../../../registry-data/dist/tally-registry-2026.11.2.json.zst"),
         &manifest,
     )
     .context("verify embedded Tally registry artifact")?;
@@ -6102,6 +6102,7 @@ fn connector_form_configuration(
         }
         "cloud_api_v1" => {
             add_reference_fields(&mut fields, config_refs, &["adapter", "region"]);
+            add_cloud_credential_mode(&mut fields, credentials);
             add_credential_fields(
                 &mut fields,
                 credentials,
@@ -6116,6 +6117,7 @@ fn connector_form_configuration(
         }
         "cloud_network_api_v1" => {
             add_reference_fields(&mut fields, config_refs, &["adapter", "region"]);
+            add_cloud_credential_mode(&mut fields, credentials);
             add_credential_fields(
                 &mut fields,
                 credentials,
@@ -6279,6 +6281,24 @@ fn add_renamed_reference_field(
     if let Some(value) = config_refs.get(source).and_then(serde_json::Value::as_str) {
         fields.insert(target.to_owned(), value.to_owned());
     }
+}
+
+/// How a cloud connector authenticates, from the names of its saved credentials only. The edit
+/// form needs it because every AWS and Google credential is secret and never returned.
+fn add_cloud_credential_mode(
+    fields: &mut BTreeMap<String, String>,
+    credentials: &BTreeMap<String, String>,
+) {
+    let mode = if credentials.contains_key("aws_secret_access_key") {
+        "access_keys"
+    } else if credentials.contains_key("gcp_service_account_json") {
+        "service_account"
+    } else if credentials.contains_key("azure_client_secret") {
+        "service_principal"
+    } else {
+        "collector_identity"
+    };
+    fields.insert("credential_mode".into(), mode.into());
 }
 
 fn add_credential_fields(
@@ -6612,6 +6632,9 @@ fn usages_from_observations(
         .collect()
 }
 
+/// The managed-cloud importer's action for an invocation the provider rejected.
+const CLOUD_INVOCATION_ATTEMPTED: &str = "model_invocation_attempted";
+
 #[allow(clippy::too_many_lines)]
 fn usage_from_observation(
     observation: &Observation,
@@ -6633,6 +6656,13 @@ fn usage_from_observation(
         ObservationKind::HttpMetadata if !observation.service.ai_request => {
             FindingEvidenceKind::NetworkActivity
         }
+        // A managed-cloud invocation the provider rejected (for example a CloudTrail errorCode)
+        // is contact with the service, not model usage.
+        ObservationKind::CloudUsage
+            if observation.outcome.action.as_deref() == Some(CLOUD_INVOCATION_ATTEMPTED) =>
+        {
+            FindingEvidenceKind::NetworkActivity
+        }
         ObservationKind::HttpMetadata | ObservationKind::CloudUsage => FindingEvidenceKind::AiUsage,
         _ => return Ok(None),
     };
@@ -6641,12 +6671,9 @@ fn usage_from_observation(
     {
         return Ok(None);
     }
-    if observation.kind == ObservationKind::HttpMetadata
-        && observation.service.ai_request_evaluated
-        && !observation.service.ai_request
-    {
-        return Ok(None);
-    }
+    // A checked HTTP record that is not a model request (for example a ChatGPT browser visit from
+    // Zscaler or Palo Alto) is network contact when its host is a known AI product, like the same
+    // visit from a proxy without URLs. An unknown host has no provider below and is dropped.
     let detection = detect(observation, registry)
         .map_err(|_| ApiError::dependency_message("registry_detection_failed"))?;
     let explicit_entry_id = observation
@@ -11112,6 +11139,158 @@ mod tests {
     }
 
     #[test]
+    fn cloud_edit_form_reports_how_credentials_are_saved_without_values() {
+        // F-017: an AWS connector saved with access keys opened in "VM service account" mode,
+        // because no AWS credential field is returned for display.
+        let form = |kind: &str, adapter: &str, credentials: &[(&str, &str)]| {
+            connector_form_configuration(
+                &serde_json::json!({"kind": kind, "adapter": adapter, "region": "us-east-1"}),
+                &credentials
+                    .iter()
+                    .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                    .collect(),
+            )
+        };
+        let aws = form(
+            "cloud_api_v1",
+            "aws_managed_ai_api",
+            &[
+                ("account_id", "123456789012"),
+                ("aws_access_key_id", "AKIAKEYIDCANARY0000"),
+                ("aws_secret_access_key", "aws-secret-canary"),
+            ],
+        );
+        assert_eq!(
+            aws.get("credential_mode").map(String::as_str),
+            Some("access_keys")
+        );
+        let network = form(
+            "cloud_network_api_v1",
+            "aws_cloud_flow_api",
+            &[
+                ("account_id", "123456789012"),
+                ("aws_access_key_id", "AKIAKEYIDCANARY0000"),
+                ("aws_secret_access_key", "aws-secret-canary"),
+            ],
+        );
+        assert_eq!(
+            network.get("credential_mode").map(String::as_str),
+            Some("access_keys")
+        );
+        let gcp = form(
+            "cloud_api_v1",
+            "gcp_vertex_ai_api",
+            &[
+                ("account_id", "proj"),
+                ("gcp_service_account_json", "gcp-key-canary"),
+            ],
+        );
+        assert_eq!(
+            gcp.get("credential_mode").map(String::as_str),
+            Some("service_account")
+        );
+        let azure = form(
+            "cloud_api_v1",
+            "azure_openai_api",
+            &[
+                ("azure_client_id", "client"),
+                ("azure_client_secret", "azure-secret-canary"),
+            ],
+        );
+        assert_eq!(
+            azure.get("credential_mode").map(String::as_str),
+            Some("service_principal")
+        );
+        let identity = form(
+            "cloud_api_v1",
+            "aws_managed_ai_api",
+            &[("account_id", "123456789012")],
+        );
+        assert_eq!(
+            identity.get("credential_mode").map(String::as_str),
+            Some("collector_identity")
+        );
+        for fields in [&aws, &network, &gcp, &azure] {
+            let shown = serde_json::to_string(fields).unwrap();
+            for secret in [
+                "AKIAKEYIDCANARY0000",
+                "aws-secret-canary",
+                "gcp-key-canary",
+                "azure-secret-canary",
+            ] {
+                assert!(!shown.contains(secret), "{shown}");
+            }
+        }
+    }
+
+    #[test]
+    fn bedrock_runtime_lookups_are_recognised_by_exact_regional_host_only() {
+        // F-012: Route 53 lookups of bedrock-runtime.<region>.amazonaws.com were not AI.
+        let (registry, _) = crate::embedded_registry().expect("embedded registry");
+        let lookup = |host: &str| {
+            let mut observation = usage_observation(ObservationKind::DnsQuery);
+            observation.service.vendor_application_id = None;
+            observation.destination.ip = None;
+            observation.destination.host = Some(Hostname::parse(host).expect("host"));
+            usage_from_observation(&observation, &registry).expect("projection")
+        };
+        for host in [
+            "bedrock-runtime.us-east-1.amazonaws.com",
+            "bedrock-runtime.eu-central-2.amazonaws.com",
+            "bedrock-runtime-fips.us-gov-west-1.amazonaws.com",
+        ] {
+            let usage = lookup(host).unwrap_or_else(|| panic!("{host} is Bedrock"));
+            assert_eq!(usage.provider_key, "aws-bedrock", "{host}");
+            assert_eq!(usage.evidence_kind, FindingEvidenceKind::NetworkActivity);
+        }
+        // Not Bedrock runtime: other AWS services, the control plane, unknown regions and
+        // lookalikes stay unrecognised.
+        for host in [
+            "s3.us-east-1.amazonaws.com",
+            "bedrock.us-east-1.amazonaws.com",
+            "bedrock-runtime.xx-fake-1.amazonaws.com",
+            "bedrock-runtime.us-east-1.amazonaws.com.evil.test",
+            "amazonaws.com",
+        ] {
+            assert!(lookup(host).is_none(), "{host}");
+        }
+    }
+
+    #[test]
+    fn a_rejected_cloud_invocation_is_contact_not_model_usage() {
+        // F-018: AWS rejected all six Bedrock Converse calls (CloudTrail errorCode). They were
+        // stored as model_invocation_attempted, yet became an ai_usage finding with count 6.
+        let registry = governance_registry();
+        let mut invocation = usage_observation(ObservationKind::CloudUsage);
+        invocation.service.vendor_application_id = None;
+        invocation.destination.host =
+            Some(Hostname::parse("bedrock-runtime.us-east-1.amazonaws.com").expect("host"));
+        invocation.cloud.provider = Some(tally_core::CloudProvider::Aws);
+        invocation.cloud.provider_service = Some(CloudProviderService::AwsBedrock);
+        invocation.cloud.usage_kind = Some(CloudUsageKind::Invocation);
+        invocation.service.ai_request = true;
+        invocation.service.ai_request_evaluated = true;
+        invocation.outcome.action = Some("model_invoked".to_owned());
+        invocation.outcome.result = Some("success".to_owned());
+        let used = usage_from_observation(&invocation, &registry)
+            .expect("successful invocation")
+            .expect("eligible");
+        assert_eq!(used.evidence_kind, FindingEvidenceKind::AiUsage);
+        assert_eq!(used.provider_key, "aws-bedrock");
+
+        invocation.outcome.action = Some("model_invocation_attempted".to_owned());
+        invocation.outcome.result = Some("failure".to_owned());
+        let attempted = usage_from_observation(&invocation, &registry)
+            .expect("rejected invocation")
+            .expect("an attempt is still contact with the service");
+        assert_eq!(
+            attempted.evidence_kind,
+            FindingEvidenceKind::NetworkActivity
+        );
+        assert_eq!(attempted.provider_key, "aws-bedrock");
+    }
+
+    #[test]
     fn unique_cloud_flow_adds_private_source_context_to_managed_usage() {
         let registry = governance_registry();
         let installation_id = uuid::Uuid::now_v7();
@@ -11516,10 +11695,23 @@ mod tests {
         regular_known_http.destination.host =
             Some(Hostname::parse("chatgpt.com").expect("known host"));
         regular_known_http.service.ai_request_evaluated = true;
+        // F-008: a checked browser visit to a known AI product (a URL that is not a model API
+        // path) is network contact, as the same visit is from a proxy without URLs. It is never a
+        // model request.
+        let checked = usage_from_observation(&regular_known_http, &registry)
+            .expect("checked regular HTTP projection")
+            .expect("checked visit to a known AI host is network contact");
+        assert_eq!(checked.evidence_kind, FindingEvidenceKind::NetworkActivity);
+        assert_eq!(checked.provider_key, "openai");
+        let mut checked_unknown = regular_known_http.clone();
+        checked_unknown.destination.host =
+            Some(Hostname::parse("notifications.example.com").expect("host"));
+        checked_unknown.destination.ip = None;
         assert!(
-            usage_from_observation(&regular_known_http, &registry)
-                .expect("checked regular HTTP projection")
-                .is_none()
+            usage_from_observation(&checked_unknown, &registry)
+                .expect("checked unknown HTTP projection")
+                .is_none(),
+            "a checked request to an unknown host stays out"
         );
 
         regular_known_http.service.ai_request_evaluated = false;
@@ -11571,7 +11763,7 @@ mod tests {
     #[test]
     fn integration_capability_manifest_is_bounded_read_only_and_content_free() {
         let registry: RegistryManifest = serde_json::from_str(include_str!(
-            "../../../registry-data/dist/tally-registry-2026.11.1.manifest.json"
+            "../../../registry-data/dist/tally-registry-2026.11.2.manifest.json"
         ))
         .expect("registry manifest");
         let manifest = build_integration_capability_manifest(

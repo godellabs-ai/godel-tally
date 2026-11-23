@@ -1467,11 +1467,19 @@ fn normalize_cloudflare_http(
 
 #[derive(Debug, Deserialize)]
 struct ZscalerRecord {
-    time: TimeValue,
+    #[serde(default)]
+    time: Option<TimeValue>,
+    /// NSS `%s{time}` as a Splunk-style feed names it ("Wed Nov 18 13:00:00 2026", the feed's
+    /// time zone, GMT by default). Used only when `time` is absent.
+    #[serde(default)]
+    datetime: Option<TimeValue>,
     #[serde(default, alias = "recordid")]
     record_id: Option<String>,
     #[serde(default)]
     login: Option<String>,
+    /// Splunk-style NSS name for the user login. `login` wins when both are present.
+    #[serde(default)]
+    user: Option<String>,
     #[serde(default)]
     #[serde(alias = "dept")]
     department: Option<String>,
@@ -1481,6 +1489,9 @@ struct ZscalerRecord {
     device_hostname: Option<String>,
     #[serde(default)]
     host: Option<String>,
+    /// Splunk-style NSS name for the destination host. `host` wins when both are present.
+    #[serde(default, rename = "hostname")]
+    destination_hostname: Option<String>,
     #[serde(default)]
     #[serde(alias = "eurl")]
     url: Option<String>,
@@ -1492,8 +1503,14 @@ struct ZscalerRecord {
     protocol: Option<String>,
     #[serde(default, alias = "clientip", alias = "cip")]
     client_ip: Option<String>,
+    /// Splunk-style NSS spelling of the client IP. `client_ip` wins when both are present.
+    #[serde(default, rename = "ClientIP")]
+    client_ip_nss: Option<String>,
     #[serde(default, alias = "cintip", alias = "client_internet_ip")]
     client_internet_ip: Option<String>,
+    /// Splunk-style NSS name for the client's public IP. `client_internet_ip` wins.
+    #[serde(default, rename = "clientpublicIP")]
+    client_public_ip: Option<String>,
     #[serde(default, alias = "serverip", alias = "sip")]
     server_ip: Option<String>,
     #[serde(default, alias = "serverport", alias = "srv_dport")]
@@ -1526,12 +1543,14 @@ struct ZscalerRecord {
 #[derive(Debug, Deserialize)]
 #[serde(untagged)]
 enum ZscalerRecordInput {
-    Direct(ZscalerRecord),
+    // The envelope is tried first: every direct field is optional, so a direct record would
+    // otherwise also accept an envelope and find nothing in it.
     Event {
         event: ZscalerRecord,
         #[serde(default)]
         sourcetype: Option<String>,
     },
+    Direct(ZscalerRecord),
 }
 
 fn normalize_zscaler_input(
@@ -1549,6 +1568,7 @@ fn normalize_zscaler_input(
     normalize_zscaler(record, row, config)
 }
 
+#[allow(clippy::too_many_lines)] // One explicit field-by-field projection of an NSS web record.
 fn normalize_zscaler(
     record: ZscalerRecord,
     row: usize,
@@ -1574,10 +1594,15 @@ fn normalize_zscaler(
         record.request_content,
         record.response_content,
     ));
-    let observed_at = parse_time(record.time, row)?;
+    let observed_at = match (record.time, record.datetime) {
+        (Some(time), _) => parse_time(time, row)?,
+        (None, Some(datetime)) => parse_nss_datetime(datetime, row)?,
+        (None, None) => return Err(VendorImportError::MalformedRecord { row }),
+    };
     let host_value = record
         .host
         .as_deref()
+        .or(record.destination_hostname.as_deref())
         .filter(|value| !value.trim().is_empty())
         .map(str::to_owned)
         .or_else(|| record.url.as_deref().and_then(extract_url_host));
@@ -1589,16 +1614,30 @@ fn normalize_zscaler(
     if host.is_none() && destination_ip.is_none() {
         return Err(VendorImportError::InvalidField { row, field: "host" });
     }
-    let source_ip = parse_optional_ip(record.client_ip.as_deref(), row, "client_ip")?;
+    let source_ip = parse_optional_ip(
+        record
+            .client_ip
+            .as_deref()
+            .or(record.client_ip_nss.as_deref()),
+        row,
+        "client_ip",
+    )?;
     let client_internet_ip = parse_optional_ip(
-        record.client_internet_ip.as_deref(),
+        record
+            .client_internet_ip
+            .as_deref()
+            .or(record.client_public_ip.as_deref()),
         row,
         "client_internet_ip",
     )?;
     let protocol = optional_token(record.protocol.as_deref(), row, "protocol")?;
     let action = optional_label(record.action.as_deref(), row, "action")?;
     let category = optional_label(record.url_category.as_deref(), row, "url_category")?;
-    let identity_source = record.login.as_deref().or(record.device_owner.as_deref());
+    let identity_source = record
+        .login
+        .as_deref()
+        .or(record.user.as_deref())
+        .or(record.device_owner.as_deref());
     let identity = identity_source
         .filter(|value| !value.trim().is_empty())
         .map(|value| config.pseudonymization_key.pseudonym("identity", value));
@@ -2187,7 +2226,7 @@ fn parse_stacked_json<T: DeserializeOwned>(input: &[u8]) -> Result<Vec<T>, Vendo
                 row,
             )));
         }
-        let record = record.map_err(|_| VendorImportError::MalformedRecord { row })?;
+        let record = record.map_err(|error| invalid_record(row, &error))?;
         let offset = stream.byte_offset();
         if offset - previous_offset > MAX_RECORD_BYTES {
             return Err(VendorImportError::RecordTooLarge { row });
@@ -2205,8 +2244,8 @@ fn parse_ndjson<T: DeserializeOwned>(input: &[u8]) -> Result<Vec<T>, VendorImpor
         .find(|byte| !byte.is_ascii_whitespace())
         .is_some_and(|byte| *byte == b'[')
     {
-        let values: Vec<serde_json::Value> = serde_json::from_slice(input)
-            .map_err(|_| VendorImportError::MalformedRecord { row: 1 })?;
+        let values: Vec<serde_json::Value> =
+            serde_json::from_slice(input).map_err(|error| invalid_record(1, &error))?;
         if values.len() > MAX_BATCH_OBSERVATIONS {
             return Err(VendorImportError::Admission(AdmissionError::BatchTooLarge(
                 values.len(),
@@ -2219,8 +2258,7 @@ fn parse_ndjson<T: DeserializeOwned>(input: &[u8]) -> Result<Vec<T>, VendorImpor
                 if serde_json::to_vec(&value).map_or(true, |bytes| bytes.len() > MAX_RECORD_BYTES) {
                     return Err(VendorImportError::RecordTooLarge { row: index + 1 });
                 }
-                serde_json::from_value(value)
-                    .map_err(|_| VendorImportError::MalformedRecord { row: index + 1 })
+                serde_json::from_value(value).map_err(|error| invalid_record(index + 1, &error))
             })
             .collect();
     }
@@ -2232,10 +2270,87 @@ fn parse_ndjson<T: DeserializeOwned>(input: &[u8]) -> Result<Vec<T>, VendorImpor
             if line.len() > MAX_RECORD_BYTES {
                 return Err(VendorImportError::RecordTooLarge { row: index + 1 });
             }
-            serde_json::from_slice(line)
-                .map_err(|_| VendorImportError::MalformedRecord { row: index + 1 })
+            serde_json::from_slice(line).map_err(|error| invalid_record(index + 1, &error))
         })
         .collect()
+}
+
+/// Why a JSON record was refused. Field names come from the adapter's schema or the record's
+/// keys, are limited to identifier characters and 64 bytes, and are dropped otherwise.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RecordProblem {
+    MissingField(String),
+    UnknownField(String),
+    WrongType,
+    InvalidValue,
+    Incomplete,
+    NotJson,
+}
+
+impl std::fmt::Display for RecordProblem {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::MissingField(name) if !name.is_empty() => {
+                write!(formatter, "missing required field {name}")
+            }
+            Self::MissingField(_) => formatter.write_str("missing a required field"),
+            Self::UnknownField(name) if !name.is_empty() => {
+                write!(formatter, "unknown field {name}")
+            }
+            Self::UnknownField(_) => formatter.write_str("has an unknown field"),
+            Self::WrongType => formatter.write_str("a field has the wrong type"),
+            Self::InvalidValue => formatter.write_str(
+                "a field has an invalid value (for example a timestamp that is not RFC 3339)",
+            ),
+            Self::Incomplete => formatter.write_str("the JSON record is incomplete (truncated)"),
+            Self::NotJson => formatter.write_str(
+                "the record is not JSON; import JSON or NDJSON records (CSV is not supported here)",
+            ),
+        }
+    }
+}
+
+impl RecordProblem {
+    fn from_json(error: &serde_json::Error) -> Self {
+        fn quoted_name(message: &str, prefix: &str) -> Option<String> {
+            let rest = &message[message.find(prefix)? + prefix.len()..];
+            let name = &rest[..rest.find('`')?];
+            Some(
+                if name.len() <= 64
+                    && name.bytes().all(|byte| {
+                        byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.')
+                    })
+                {
+                    name.to_owned()
+                } else {
+                    String::new()
+                },
+            )
+        }
+        match error.classify() {
+            serde_json::error::Category::Eof => Self::Incomplete,
+            serde_json::error::Category::Syntax | serde_json::error::Category::Io => Self::NotJson,
+            serde_json::error::Category::Data => {
+                let message = error.to_string();
+                if let Some(name) = quoted_name(&message, "missing field `") {
+                    Self::MissingField(name)
+                } else if let Some(name) = quoted_name(&message, "unknown field `") {
+                    Self::UnknownField(name)
+                } else if message.starts_with("invalid type") {
+                    Self::WrongType
+                } else {
+                    Self::InvalidValue
+                }
+            }
+        }
+    }
+}
+
+fn invalid_record(row: usize, error: &serde_json::Error) -> VendorImportError {
+    VendorImportError::InvalidRecord {
+        row,
+        problem: RecordProblem::from_json(error),
+    }
 }
 
 fn check_import_size(input: &[u8]) -> Result<(), VendorImportError> {
@@ -2271,6 +2386,18 @@ fn parse_time(value: TimeValue, row: usize) -> Result<DateTime<Utc>, VendorImpor
             timestamp.ok_or(VendorImportError::InvalidTimestamp { row })
         }
     }
+}
+
+/// The NSS default `%s{time}` text ("Wed Nov 18 13:00:00 2026"), read as UTC (the NSS feed
+/// default time zone is GMT). RFC 3339 and epoch values are accepted as for `time`.
+fn parse_nss_datetime(value: TimeValue, row: usize) -> Result<DateTime<Utc>, VendorImportError> {
+    if let TimeValue::Text(text) = &value
+        && let Ok(naive) =
+            chrono::NaiveDateTime::parse_from_str(text.trim(), "%a %b %e %H:%M:%S %Y")
+    {
+        return Ok(naive.and_utc());
+    }
+    parse_time(value, row)
 }
 
 fn parse_host(value: &str, row: usize) -> Result<Hostname, VendorImportError> {
@@ -2531,6 +2658,10 @@ pub enum VendorImportError {
     RecordTooLarge { row: usize },
     #[error("vendor import record {row} is malformed")]
     MalformedRecord { row: usize },
+    /// A record that is not valid JSON or does not fit the adapter's record shape, with a reason
+    /// built from the parser's error category and field names only, never record values.
+    #[error("vendor import record {row} is malformed: {problem}")]
+    InvalidRecord { row: usize, problem: RecordProblem },
     #[error("vendor import record {row} has an invalid timestamp")]
     InvalidTimestamp { row: usize },
     #[error("vendor import record {row} has invalid {field} metadata")]
@@ -3043,6 +3174,36 @@ mod tests {
     }
 
     #[test]
+    fn any_model_name_in_an_ai_request_body_is_extracted_not_only_catalogued_ones() {
+        // F-005: deepseek-chat was not extracted from {"model":"deepseek-chat"}. Extraction is not
+        // limited to catalogued models; it requires a request-shaped body (messages, prompt,
+        // input, ...) so an unrelated API's "model" field is never read as an AI model.
+        let url = Some("https://api.deepseek.com/chat/completions");
+        for model in ["deepseek-chat", "an-uncatalogued-model-v9"] {
+            let body =
+                format!(r#"{{"model":"{model}","messages":[{{"role":"user","content":"x"}}]}}"#);
+            assert_eq!(
+                ai_request_signature(url, Some(&body), None),
+                (true, true, Some(model.to_owned()))
+            );
+        }
+        // A bare {"model": ...} without a request shape is still not read as a model; the URL
+        // path alone still marks the AI request.
+        assert_eq!(
+            ai_request_signature(url, Some(r#"{"model":"deepseek-chat"}"#), None),
+            (true, true, None)
+        );
+        assert_eq!(
+            ai_request_signature(
+                Some("https://cars.example/v1/inventory"),
+                Some(r#"{"model":"Corolla"}"#),
+                None
+            ),
+            (true, false, None)
+        );
+    }
+
+    #[test]
     fn zscaler_accepts_cloud_nss_json_array_event_wrappers() {
         let input = br#"[
             {"sourcetype":"zscalernss-web","event":{"time":1786615200,"recordid":"z-1","login":"person@example.com","url":"https://api.openai.com/v1/chat?prompt=ULTRA_SECRET_PROMPT_CANARY","action":"Allowed","urlclass":"AI and ML","clientip":"10.0.0.8"}}
@@ -3083,6 +3244,73 @@ mod tests {
                 .as_ref()
                 .and_then(|identity| identity.source_subject.as_deref()),
             Some("CORP\\alice")
+        );
+    }
+
+    #[test]
+    fn zscaler_reads_default_nss_splunk_field_names() {
+        // F-006: a Splunk-style NSS web record uses datetime, user, ClientIP, hostname and
+        // clientpublicIP. It was rejected (no `time`), and with `time` added the email and source
+        // IP were lost. Field names are from public NSS docs, not a captured tenant export.
+        let default_shape = br#"{"sourcetype":"zscalernss-web","event":{"datetime":"Wed Nov 18 13:00:00 2026","reason":"Allowed","event_id":"7398401234567890001","protocol":"HTTPS","action":"Allowed","urlcategory":"AI and ML Applications","serverip":"162.159.140.245","requestmethod":"POST","useragent":"OpenAI/Python 1.54.0","ClientIP":"10.30.1.15","status":"200","user":"alice@corp.test","url":"api.openai.com/v1/chat/completions","hostname":"api.openai.com","clientpublicIP":"198.51.100.20","appname":"OpenAI","devicehostname":"alice-mbp","deviceowner":"alice"}}"#;
+        let with_time = br#"{"sourcetype":"zscalernss-web","event":{"datetime":"Wed Nov 18 13:00:00 2026","time":"2026-11-18T13:00:00Z","action":"Allowed","serverip":"162.159.140.245","ClientIP":"10.30.1.15","user":"alice@corp.test","url":"api.openai.com/v1/chat/completions","hostname":"api.openai.com","clientpublicIP":"198.51.100.20","devicehostname":"alice-mbp","deviceowner":"alice"}}"#;
+        for input in [&default_shape[..], &with_time[..]] {
+            let outcome = import_zscaler_ndjson(input, &config()).expect("default NSS shape");
+            assert_eq!(outcome.stats.accepted, 1);
+            let observation = &outcome.batch.observations[0];
+            assert_eq!(
+                observation.observed_at,
+                "2026-11-18T13:00:00Z".parse::<DateTime<Utc>>().unwrap()
+            );
+            assert_eq!(
+                observation.destination.host.as_ref().map(Hostname::as_str),
+                Some("api.openai.com")
+            );
+            assert_eq!(
+                observation.actor.source_ip.as_ref().map(IpAddress::as_str),
+                Some("10.30.1.15")
+            );
+            assert_eq!(
+                observation
+                    .actor
+                    .additional_source_ips
+                    .iter()
+                    .map(IpAddress::as_str)
+                    .collect::<Vec<_>>(),
+                vec!["198.51.100.20"]
+            );
+            assert_eq!(
+                observation
+                    .actor
+                    .identity
+                    .as_ref()
+                    .and_then(|identity| identity.email.as_deref()),
+                Some("alice@corp.test"),
+                "user (the email) wins over deviceowner"
+            );
+            assert_eq!(observation.actor.hostname.as_deref(), Some("alice-mbp"));
+        }
+        // The NSS default datetime has a space-padded day of month.
+        let padded = br#"{"datetime":"Thu Nov  5 09:04:00 2026","hostname":"api.openai.com"}"#;
+        let outcome = import_zscaler_ndjson(padded, &config()).expect("padded day");
+        assert_eq!(
+            outcome.batch.observations[0].observed_at,
+            "2026-11-05T09:04:00Z".parse::<DateTime<Utc>>().unwrap()
+        );
+        // Without any time field the record is still rejected.
+        assert!(
+            import_zscaler_ndjson(
+                br#"{"user":"alice@corp.test","hostname":"api.openai.com"}"#,
+                &config()
+            )
+            .is_err()
+        );
+        assert!(
+            import_zscaler_ndjson(
+                br#"{"datetime":"yesterday","hostname":"api.openai.com"}"#,
+                &config()
+            )
+            .is_err()
         );
     }
 
@@ -3146,7 +3374,10 @@ mod tests {
         let malformed = format!("{input}{{\"event\":");
         assert!(matches!(
             import_palo_alto_ndjson(malformed.as_bytes(), &config()),
-            Err(VendorImportError::MalformedRecord { row: 3 })
+            Err(VendorImportError::InvalidRecord {
+                row: 3,
+                problem: RecordProblem::Incomplete
+            })
         ));
         let mut huge = event;
         huge["host"] = serde_json::json!("x".repeat(MAX_RECORD_BYTES));

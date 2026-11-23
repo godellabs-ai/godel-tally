@@ -45,14 +45,18 @@ pub(super) async fn step(
             .map_err(|_| anyhow::anyhow!("Vertex service-account key invalid"))?
             .token(&scope)
             .await
-            .map_err(|_| anyhow::anyhow!("Vertex authentication failed"))?
+            .map_err(|error| {
+                crate::pull_failure::gcp_token(&error, "Vertex authentication failed")
+            })?
     } else {
         gcp_auth::provider()
             .await
             .map_err(|_| anyhow::anyhow!("Vertex default credentials unavailable"))?
             .token(&scope)
             .await
-            .map_err(|_| anyhow::anyhow!("Vertex authentication failed"))?
+            .map_err(|error| {
+                crate::pull_failure::gcp_token(&error, "Vertex authentication failed")
+            })?
     };
     step_with_token(
         session,
