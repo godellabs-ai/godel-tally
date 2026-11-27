@@ -56,6 +56,8 @@ interface ConnectorsHubProps {
   renderConfigSetup?: (schemaId: ConnectorSchemaId) => React.ReactNode;
   configPermissionHelp?: (schemaId: ConnectorSchemaId) => { title: string; permissions: string[] } | undefined;
   onConfigured?: (schemaId: ConnectorSchemaId, connectorId: string) => Promise<void>;
+  /** False on a hosted deployment, whose own cloud identity must not be lent to connectors. */
+  collectorIdentityAvailable?: boolean;
 }
 
 const CATEGORY_ICONS = {
@@ -73,6 +75,7 @@ export function ConnectorsHub({
   renderConfigSetup,
   configPermissionHelp,
   onConfigured,
+  collectorIdentityAvailable = true,
 }: ConnectorsHubProps) {
   const [liveItems, setLiveItems] = React.useState<ConnectorState[]>(
     initialData?.items ?? []
@@ -451,6 +454,7 @@ export function ConnectorsHub({
         existingFriendlyName={editFriendlyName}
         existingConfiguration={editConfiguration}
         credentialReentryRequired={credentialReentryRequired}
+        collectorIdentityAvailable={collectorIdentityAvailable}
         configuredConnectors={
           configSchemaId
             ? activeConnectors.filter((connector) =>

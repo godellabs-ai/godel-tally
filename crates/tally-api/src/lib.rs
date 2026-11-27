@@ -4464,6 +4464,8 @@ fn connector_schedule_source_with_existing(
             bearer_token,
             ca_pem,
         } => {
+            let existing_credentials =
+                credentials_bound_to_endpoint(existing_credentials, "api_url", api_url);
             let bearer_token =
                 retained_credential(bearer_token, existing_credentials, "bearer_token")?;
             let ca_pem =
@@ -4496,6 +4498,8 @@ fn connector_schedule_source_with_existing(
             app_id,
             scope_id,
         } => {
+            let existing_credentials =
+                credentials_bound_to_endpoint(existing_credentials, "base_url", base_url);
             let api_key = retained_credential(api_key, existing_credentials, "api_key")?;
             if !matches!(
                 platform.as_str(),
@@ -4553,6 +4557,8 @@ fn connector_schedule_source_with_existing(
             initial_backfill_seconds,
             initial_record_limit,
         } => {
+            let existing_credentials =
+                credentials_bound_to_endpoint(existing_credentials, "base_url", base_url);
             let api_key = retained_credential(api_key, existing_credentials, "api_key")?;
             connector_litellm_schedule(
                 base_url,
@@ -4756,6 +4762,20 @@ fn connector_schedule_source_with_existing(
             )
         }
     }
+}
+
+// Write-only credentials belong to the exact destination that received them. Endpoint edits
+// require fresh credentials, including CA material; never rebind a saved secret to a new host.
+fn credentials_bound_to_endpoint<'a>(
+    existing: Option<&'a BTreeMap<String, String>>,
+    field: &str,
+    endpoint: &str,
+) -> Option<&'a BTreeMap<String, String>> {
+    existing.filter(|credentials| {
+        credentials
+            .get(field)
+            .is_some_and(|value| value == endpoint)
+    })
 }
 
 fn retained_credential(
@@ -13835,3 +13855,61 @@ mod oauth_tests;
 
 #[cfg(test)]
 mod saas_inventory_tests;
+
+#[cfg(test)]
+mod credential_rebinding_regression {
+    use super::*;
+    #[test]
+    fn endpoint_changes_require_fresh_credentials() {
+        for mut source in [
+            ConnectorScheduleSourceInput::KubernetesApi {
+                api_url: "https://cluster.example:6443".into(),
+                bearer_token: "synthetic-k8s-token".into(),
+                ca_pem: None,
+            },
+            ConnectorScheduleSourceInput::LitellmApi {
+                base_url: "https://litellm.example".into(),
+                api_key: "synthetic-litellm-key".into(),
+                initial_backfill_seconds: default_initial_backfill_seconds(),
+                initial_record_limit: default_initial_record_limit(),
+            },
+        ] {
+            let first = connector_schedule_source_with_existing(&source, None).unwrap();
+            match &mut source {
+                ConnectorScheduleSourceInput::KubernetesApi { bearer_token, .. } => {
+                    bearer_token.clear();
+                }
+                ConnectorScheduleSourceInput::LitellmApi { api_key, .. } => api_key.clear(),
+                _ => unreachable!(),
+            }
+            // An ordinary same-endpoint edit retains the secret.
+            assert!(
+                connector_schedule_source_with_existing(&source, Some(&first.credentials)).is_ok()
+            );
+            match &mut source {
+                ConnectorScheduleSourceInput::KubernetesApi { api_url, .. } => {
+                    *api_url = "https://attacker.example".into();
+                }
+                ConnectorScheduleSourceInput::LitellmApi { base_url, .. } => {
+                    *base_url = "https://attacker.example".into();
+                }
+                _ => unreachable!(),
+            }
+            assert!(
+                connector_schedule_source_with_existing(&source, Some(&first.credentials)).is_err()
+            );
+            match &mut source {
+                ConnectorScheduleSourceInput::KubernetesApi { bearer_token, .. } => {
+                    *bearer_token = "replacement-token".into();
+                }
+                ConnectorScheduleSourceInput::LitellmApi { api_key, .. } => {
+                    *api_key = "replacement-key".into();
+                }
+                _ => unreachable!(),
+            }
+            assert!(
+                connector_schedule_source_with_existing(&source, Some(&first.credentials)).is_ok()
+            );
+        }
+    }
+}

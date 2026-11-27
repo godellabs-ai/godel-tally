@@ -167,20 +167,20 @@ mod inventory {
                     .operation_timeout(StdDuration::from_secs(30))
                     .build(),
             );
-        let shared = match static_credentials {
-            Some(credentials) => {
-                config
-                    .credentials_provider(Credentials::new(
-                        credentials.access_key_id.clone(),
-                        credentials.secret_access_key.clone(),
-                        credentials.session_token.clone(),
-                        None,
-                        "tally-static-connector-credentials",
-                    ))
-                    .load()
-                    .await
-            }
-            None => config.load().await,
+        let shared = if let Some(credentials) = static_credentials {
+            config
+                .credentials_provider(Credentials::new(
+                    credentials.access_key_id.clone(),
+                    credentials.secret_access_key.clone(),
+                    credentials.session_token.clone(),
+                    None,
+                    "tally-static-connector-credentials",
+                ))
+                .load()
+                .await
+        } else {
+            crate::ambient_identity::ensure_allowed("AWS")?;
+            config.load().await
         };
         let bedrock = aws_sdk_bedrock::Client::from_conf(
             aws_sdk_bedrock::Config::from(&shared)
@@ -994,6 +994,7 @@ mod network {
                 .load()
                 .await
         } else {
+            crate::ambient_identity::ensure_allowed("AWS")?;
             config.load().await
         };
         verify_aws_account(&shared, request.account_id, request.region).await?;

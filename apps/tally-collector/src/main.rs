@@ -54,6 +54,7 @@ use tally_store_postgres::{
 use tokio::sync::Semaphore;
 use uuid::Uuid;
 
+mod ambient_identity;
 mod aws;
 mod azure;
 mod cato;

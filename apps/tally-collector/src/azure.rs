@@ -180,6 +180,8 @@ mod inventory {
                 )
             });
         }
+        // Everything below is the machine's credential chain, not the connector's own.
+        crate::ambient_identity::ensure_allowed("Azure")?;
         if let (Ok(tenant_id), Ok(client_id), Ok(client_secret)) = (
             env::var("AZURE_TENANT_ID"),
             env::var("AZURE_CLIENT_ID"),

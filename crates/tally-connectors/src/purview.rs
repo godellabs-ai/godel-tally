@@ -9,6 +9,19 @@ use url::Url;
 
 type Result<T> = std::result::Result<T, String>;
 
+/// Microsoft's Data Map REST API is Apache Atlas v2 under `/datamap/api/atlas/v2`. This `atlas`
+/// is Microsoft's URL path for the open-source Apache Atlas API, not Gödel Tally's former name,
+/// so it must stay unchanged when renaming product identifiers.
+const DATA_MAP_ATLAS_API: &str = "atlas/v2";
+
+/// Data-plane URL for one Data Map API path under a validated account endpoint.
+fn data_map_url(catalog_endpoint: &str, path: &str) -> String {
+    format!(
+        "{}/datamap/api/{path}",
+        catalog_endpoint.trim_end_matches('/')
+    )
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Settings {
     pub tenant_id: String,
@@ -133,10 +146,7 @@ impl Client {
             .ok_or("Token response is missing access_token".into())
     }
     fn url(&self, path: &str) -> String {
-        format!(
-            "{}/datamap/api/{path}",
-            self.settings.catalog_endpoint.trim_end_matches('/')
-        )
+        data_map_url(&self.settings.catalog_endpoint, path)
     }
     /// Read classification definitions.
     /// # Errors
@@ -144,7 +154,7 @@ impl Client {
     pub async fn classifications(&self) -> Result<Value> {
         response(
             self.http
-                .get(self.url("tally/v2/types/typedefs"))
+                .get(self.url(&format!("{DATA_MAP_ATLAS_API}/types/typedefs")))
                 .query(&[("api-version", "2023-09-01"), ("type", "classification")])
                 .bearer_auth(&self.token)
                 .send()
@@ -158,9 +168,9 @@ impl Client {
     pub async fn glossary_page(&self, glossary: Option<&str>, offset: usize) -> Result<Value> {
         let path = if let Some(id) = glossary {
             uuid::Uuid::parse_str(id).map_err(|_| "Invalid glossary ID")?;
-            format!("tally/v2/glossary/{id}/terms")
+            format!("{DATA_MAP_ATLAS_API}/glossary/{id}/terms")
         } else {
-            "tally/v2/glossary".into()
+            format!("{DATA_MAP_ATLAS_API}/glossary")
         };
         response(
             self.http
@@ -215,7 +225,7 @@ impl Client {
         }
         response(
             self.http
-                .get(self.url("tally/v2/entity/bulk"))
+                .get(self.url(&format!("{DATA_MAP_ATLAS_API}/entity/bulk")))
                 .query(&query)
                 .bearer_auth(&self.token)
                 .send()
@@ -292,7 +302,7 @@ impl Client {
         Ok(result)
     }
     /// The preview API is introspectable. Discover its sensitivity-label scalar fields rather
-    /// than assuming the Tally free-form labels property contains MIP label assignments.
+    /// than assuming the Apache Atlas free-form labels property contains MIP label assignments.
     /// # Errors
     /// Returns an error when schema discovery, authorization, or asset coverage is incomplete.
     pub async fn asset_sensitivity(&self, ids: &[&str]) -> Result<Value> {
@@ -542,6 +552,27 @@ mod tests {
         let mut incomplete = entities;
         incomplete.remove("column");
         assert!(merge_file_schema("file", &incomplete).is_err());
+    }
+    #[test]
+    fn data_map_requests_use_microsofts_atlas_api_paths() {
+        // Paths from Microsoft's Data Map data-plane reference (api-version 2023-09-01).
+        let endpoint = "https://example.purview.azure.com/";
+        assert_eq!(
+            data_map_url(endpoint, &format!("{DATA_MAP_ATLAS_API}/types/typedefs")),
+            "https://example.purview.azure.com/datamap/api/atlas/v2/types/typedefs"
+        );
+        assert_eq!(
+            data_map_url(endpoint, &format!("{DATA_MAP_ATLAS_API}/entity/bulk")),
+            "https://example.purview.azure.com/datamap/api/atlas/v2/entity/bulk"
+        );
+        assert_eq!(
+            data_map_url(endpoint, &format!("{DATA_MAP_ATLAS_API}/glossary")),
+            "https://example.purview.azure.com/datamap/api/atlas/v2/glossary"
+        );
+        assert_eq!(
+            data_map_url(endpoint, "search/query"),
+            "https://example.purview.azure.com/datamap/api/search/query"
+        );
     }
     #[test]
     fn rejects_non_account_endpoints() {

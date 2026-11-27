@@ -88,6 +88,7 @@ mod inventory {
                     )
                 })?
         } else {
+            crate::ambient_identity::ensure_allowed("Google Cloud")?;
             let provider = gcp_auth::provider().await.map_err(|_| {
                 anyhow!("no usable Google Cloud application default credential was found")
             })?;
@@ -761,6 +762,7 @@ mod network {
                     )
                 })?
         } else {
+            crate::ambient_identity::ensure_allowed("Google Cloud")?;
             let provider = gcp_auth::provider().await.map_err(|_| {
                 anyhow!("no usable Google Cloud application default credential was found")
             })?;
