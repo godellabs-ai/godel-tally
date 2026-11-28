@@ -1,38 +1,49 @@
 # Terminal operation
 
-The Rust TUI and JSON CLI call the same authenticated HTTP APIs as the GUI. They
+The Rust TUI and command line call the same authenticated HTTP APIs as the GUI. They
 do not connect directly to PostgreSQL, run a local discovery agent, or use the
 collector import token. The terminal client is included in `tallyd`; a smaller
 standalone `tally` client can also be built from this checkout.
 
 ## Start
 
-Using a binary built from this branch:
+Run `tally` on its own to see where you stand: the Gödel Tally logo, whether you are signed
+in, and what to run next. Then sign in once; `login` remembers the server (and the CA
+certificate), so later commands need no flags:
 
 ```sh
-export TALLY_CLIENT_URL=https://your-tally-host
-tallyd cli login --email you@example.com
-tallyd tui
+tally             # welcome: sign-in state and next steps
+tally login       # guided: address, certificate, email, password
+tally status      # server, connection, who you are, when the session expires
+tally overview
+tally tui         # the interactive console
 ```
 
-Login prompts for the password without echo. The separate `login` is optional: `tui`
-opens an introduction with **Sign in**, **Use invitation** and, on a new installation,
-**Create account** for the first administrator, so a person can go from nothing to a
-working console without leaving the terminal. A saved session skips straight to Start,
-and an expired one returns to the sign-in screen. For local development:
+In a terminal, `tally login` asks for the address (offering the last one), checks that it
+answers, and when its certificate is not trusted, asks for the CA certificate file before the
+email and password. With flags it asks nothing it was given; for scripts use
+`tally login --url https://your-tally-host --ca-cert ca.pem --email you@example.com --password-stdin`.
+
+Inside `tallyd`, use `tallyd cli <command>` and `tallyd tui` instead of `tally`. The password
+is prompted for without echo (or read with `--password-stdin`). The `tui` also signs in by
+itself: its introduction offers **Sign in**, **Use invitation** and, on a new installation,
+**Create account** for the first administrator.
+
+Which server a command talks to: `--url` or `TALLY_CLIENT_URL` if given, else the server you
+last signed in to, else `https://localhost:2357`. A remembered CA certificate is reused only
+for the server it was remembered with. `TALLY_CA_CERT` sets the CA without a flag. The
+remembered server is kept, owner-only, in `client.json` next to the saved sessions; a login
+with `--session-file` does not change it.
+
+There is no TLS verification bypass; plain HTTP is accepted only for loopback development
+servers. `TALLY_CLIENT_URL` is separate from the server's `TALLY_URL` configuration. If the
+TUI cannot reach the server it says so on the introduction screen and retries every few
+seconds. For local development:
 
 ```sh
 cargo build -p tally-terminal
-./target/debug/tally --url https://your-tally-host login --email you@example.com
-./target/debug/tally --url https://your-tally-host tui
+./target/debug/tally login --url https://your-tally-host --email you@example.com
 ```
-
-For an installation with a private/self-signed CA, pass `--ca-cert /path/to/ca.pem`
-on each command. The certificate must match the server hostname. There is no TLS
-verification bypass. HTTP is accepted only for loopback development servers.
-`TALLY_CLIENT_URL` is separate from the server's `TALLY_URL` configuration.
-If the TUI cannot reach the server it says so on the introduction screen (the usual cause
-is an untrusted certificate, which `--ca-cert` fixes) and retries every few seconds.
 
 ## Views and controls
 
@@ -122,44 +133,81 @@ connector definitions regenerate them with
 `python3 apps/tally-terminal/assets/extract_connector_catalog.py`. A test fails if they
 drift from the web sources.
 
-## JSON CLI
+## Command line
 
-Read commands write JSON to stdout; errors go to stderr with a nonzero exit code.
-Redirect stdout to export a response. Responses retain pagination and coverage
-metadata; a single page is not a whole-tenant export.
+In a terminal, commands print a readable summary or table. When the output is piped or
+redirected they print the API's JSON unchanged, so scripts keep working; `--json` forces JSON
+in a terminal too. Colour is used only in a terminal and is turned off by `NO_COLOR`.
+Responses keep their pagination and coverage metadata; one page is not a whole-tenant export.
 
 ```sh
-tallyd cli overview
-tallyd cli connectors
-tallyd cli capabilities
-tallyd cli ai-inventory --query cursor --surface device_app,agent --window-days 30
-tallyd cli ai-item ITEM_KEY
-tallyd cli inventory --limit 100
-tallyd cli events --kind process_start --page-size 100
-tallyd cli events --query 'AI editor' --connector SOURCE_UUID
-tallyd cli history SOURCE_UUID --limit 100
-tallyd cli registry mcp
-tallyd cli findings > findings.json
-tallyd cli sync SOURCE_UUID
-tallyd cli --yes pause SOURCE_UUID
-tallyd cli --yes resume SOURCE_UUID
-tallyd cli --yes decide provider PROVIDER_UUID allow
-tallyd cli --yes mcp-decide SERVER_KEY deny --tool TOOL_NAME
+tally status
+tally overview
+tally ai-inventory --review sanctioned --limit 20
+tally ai-item ITEM_KEY
+tally findings
+tally events --kind process_start --page-size 50
+tally registry providers          # also: models, mcp
+tally findings --json > findings.json
 ```
 
-Event pages return `snapshot`; reuse it with `--snapshot` and `--page` while paging
-to preserve the receipt-time cutoff. Inventory returns `next_cursor`, passed as
-`--after`; history passes its `next_cursor` as `--before`. Event CLI filters also
-include `--status`, `--from` and `--until` (Unix milliseconds). The TUI's `r` command
-discards the paging cutoff and starts fresh.
+Connectors can be named by full ID, by the first characters of the ID (8 are shown in lists,
+4 are enough when unique), by exact name, or by a unique part of the name. A name or prefix
+that matches more than one connector is refused and the matches are listed.
 
-`tallyd cli configure --file connector.json` submits the same request as the GUI's
-`POST /api/v1/tally/connectors/schedules`. Its schema is in `specs/openapi.json` under
-`ConnectorScheduleRequest`. It includes `source_kind`, source-specific fields,
-`interval_seconds`, `acknowledge_source_access`, optional `connector_instance_id`,
-`friendly_name` and `paused`. Credentials supplied in the file follow the same
-encrypted server storage. Keep a credential-bearing input file private and remove
-it when it is no longer needed. The TUI has its own setup form (below), so a file is optional.
+```sh
+tally connectors                          # health, last run, records, last error
+tally connectors show 361e89bb            # schedule and saved settings (never secrets)
+tally sync "Corporate proxy" --wait       # run now and print the outcome
+tally history 361e89bb                    # recent runs with their errors
+tally pause proxy -y && tally resume proxy -y
+tally connectors delete 361e89bb          # evidence already collected is kept
+tally decide provider anthropic allow
+tally mcp-decide mcp.github deny --tool create_issue
+```
+
+Commands that change something ask first. `--yes` (`-y`) skips the question; without a
+terminal to ask in, they stop and say to add `--yes`. Declining changes nothing.
+
+`sync --wait` follows the run until the connector reports a new poll (default limit 120
+seconds, `--timeout` to change it) and prints the records read and accepted. A failed run
+exits 1 with its error code; `history` shows the details.
+
+### Create a connector
+
+```sh
+tally connectors template                  # every type; file-import types say to use the TUI
+tally connectors template litellm > litellm.json
+# fill in the values shown as <…>
+tally configure --file litellm.json --dry-run
+tally configure --file litellm.json
+```
+
+The template is built from the web console's own form definitions: defaults are filled in and
+anything you must supply is shown as `<…>`. `configure` checks the file first (`source_kind`,
+`interval_seconds`, `acknowledge_source_access: true`, no placeholders left), shows what it will
+save with secrets hidden, then asks. `--dry-run` only checks, and needs no server or sign-in.
+Without `connector_instance_id` the server uses the type's default connector, so saving can
+replace an existing connector of that type; the result says whether it created or updated
+one. To add another of the same type, give it a new UUID in `connector_instance_id`. The file
+is the same request as the web console's `POST /api/v1/tally/connectors/schedules`
+(`ConnectorScheduleRequest` in `specs/openapi.json`). Credentials in it are encrypted by the
+server; keep the file private and delete it afterwards. Sources imported from export files
+(DNS, proxy and MCP logs) are added in the TUI or the web console.
+
+### Paging
+
+`ai-inventory`, `inventory` and `history` all take `--cursor` with the `next_cursor` from the
+previous page (`--after` and `--before` are still accepted); in a terminal the footer prints
+the exact command for the next page. `events` pages by number: pass the response's `snapshot`
+back with `--snapshot` and `--page` to keep a fixed receipt-time cutoff. Event filters also
+include `--status`, `--from` and `--until` (Unix milliseconds) and `--connector`.
+
+### Completions
+
+```sh
+source <(tally completions bash)     # or zsh, fish, powershell, elvish
+```
 
 ## Errors and exit codes
 
@@ -208,7 +256,7 @@ Use the address in `TALLY_URL`.
 
 ## Light and dark terminals
 
-The console is drawn for a dark terminal. On a light one it switches to a light palette (pale panels, dark text, softer lines, the same purple accents and the light wordmark), so nothing is left as pale grey on white. It decides on its own: at start-up it asks the terminal for its background colour (the standard `OSC 11` query, answered by VS Code, iTerm2, Kitty, WezTerm, GNOME Terminal and most others) and waits at most 0.3 s for the answer. A terminal that does not answer falls back to the `COLORFGBG` variable that some set, and then to dark. Set `TALLY_TERMINAL_THEME=light` (or `dark`) to choose explicitly; that also skips the query. Colours are adjusted so that text keeps at least 4.5:1 contrast with its background. Terminals without 24-bit colour still get the 256-colour mapping.
+The console is drawn for a dark terminal. On a light one it switches to a light palette (pale panels, dark text, softer lines, the same purple accents and the light wordmark), so nothing is left as pale grey on white. It decides on its own: at start-up it asks the terminal for its background colour (the standard `OSC 11` query, answered by VS Code, iTerm2, Kitty, WezTerm, GNOME Terminal and most others) and follows it with a second, plain question (device attributes) that every terminal answers, so it knows when the colour answer has been fully read and nothing is left to appear late on screen or in your prompt, however slow the connection. It waits up to about a second. A terminal that does not answer falls back to the `COLORFGBG` variable that some set, and then to dark. Set `TALLY_TERMINAL_THEME=light` (or `dark`) to choose explicitly; that also skips the query. Colours are adjusted so that text keeps at least 4.5:1 contrast with its background. Terminals without 24-bit colour still get the 256-colour mapping.
 
 The last button in the sidebar (or the `T` key) switches between the light and the dark look while the console is open. Once you use it, the console paints its own background and text colours, so the chosen look is readable whatever the terminal's own colours are. The choice lasts until you quit; `TALLY_TERMINAL_THEME` sets the starting look.
 

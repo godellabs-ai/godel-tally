@@ -67,6 +67,7 @@ azure_identity = "1"
 chacha20poly1305 = "0.10"
 chrono = { version = "0.4", features = ["serde", "clock"] }
 clap = { version = "4", features = ["derive", "env"] }
+clap_complete = "4"
 csv = "1.4.0"
 flate2 = "1"
 getrandom = "0.4"

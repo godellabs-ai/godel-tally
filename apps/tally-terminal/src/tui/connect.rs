@@ -1118,3 +1118,94 @@ pub(super) fn render(frame: &mut Frame, app: &mut App, area: Rect) {
         frame.set_cursor_position(position);
     }
 }
+
+/// A connector type the setup form knows: its catalog id, title and category label.
+pub(crate) struct ConnectorType {
+    pub id: String,
+    pub title: String,
+    pub category: String,
+    /// Imported from export files (preview, then import) rather than polled on a schedule.
+    pub import_only: bool,
+}
+
+/// Every connector type in the web console's catalog, in catalog order.
+pub(crate) fn connector_types() -> Vec<ConnectorType> {
+    pages::CATALOG
+        .items
+        .iter()
+        .filter_map(|item| {
+            let schema = SCHEMAS.get(&item.schema_id)?;
+            let category = pages::CATALOG
+                .categories
+                .iter()
+                .find(|c| c.id == item.category)
+                .map_or_else(|| item.category.clone(), |c| c.label.clone());
+            Some(ConnectorType {
+                id: item.schema_id.clone(),
+                title: item.title.clone(),
+                category,
+                import_only: schema.upload_adapter.is_some(),
+            })
+        })
+        .collect()
+}
+
+/// A starting `configure` file for one connector type, built from the same field definitions as
+/// the web console's form: defaults filled in, anything you must supply shown as `<…>`.
+pub(crate) fn connector_template(wanted: &str) -> Result<Value, String> {
+    let item = pages::CATALOG
+        .items
+        .iter()
+        .find(|item| {
+            item.schema_id.eq_ignore_ascii_case(wanted)
+                || SCHEMAS
+                    .get(&item.schema_id)
+                    .is_some_and(|s| s.source_kind.eq_ignore_ascii_case(wanted))
+        })
+        .ok_or_else(|| {
+            format!(
+                "There is no connector type \"{}\".",
+                crate::client::terminal_text(wanted, 80)
+            )
+        })?;
+    let schema = &SCHEMAS[&item.schema_id];
+    if schema.upload_adapter.is_some() {
+        return Err(format!(
+            "{} is imported from export files (preview, then import), not configured on a schedule. Use `{} tui` (Connectors) or the web console.",
+            item.title,
+            crate::client::cli_name()
+        ));
+    }
+    let mut body = serde_json::Map::new();
+    body.insert("source_kind".into(), json!(schema.source_kind));
+    if let Some(adapter) = &schema.adapter {
+        body.insert("adapter".into(), json!(adapter));
+    }
+    body.insert("friendly_name".into(), json!(item.title));
+    body.insert("interval_seconds".into(), json!(300));
+    body.insert("paused".into(), json!(true));
+    body.insert("acknowledge_source_access".into(), json!(true));
+    for field in schema.fields.iter().filter(|f| !f.hidden) {
+        let value = match (&field.default, field.kind.as_str()) {
+            (Some(default), _) => default.clone(),
+            (None, _) if field.optional => continue,
+            (None, "boolean") => json!(false),
+            (None, "secret") => json!(format!("<{}>", field.label)),
+            (None, "file") => json!(format!("<contents of the {} file>", field.label)),
+            (None, _) => json!(
+                field
+                    .placeholder
+                    .clone()
+                    .unwrap_or_else(|| format!("<{}>", field.label))
+            ),
+        };
+        body.insert(field.name.clone(), value);
+    }
+    if matches!(
+        item.schema_id.as_str(),
+        "aws_agentcore_inventory" | "vertex_agent_inventory"
+    ) {
+        body.insert("use_collector_identity".into(), json!(false));
+    }
+    Ok(Value::Object(body))
+}

@@ -1,8 +1,10 @@
 //! Terminal operations use the same authenticated HTTP APIs as the console.
 mod client;
+mod config;
 mod connect;
 mod logo;
 mod model;
+mod output;
 mod scan;
 mod session;
 mod tui;
@@ -23,6 +25,7 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use client::Api;
+use output::Out;
 use session::Session;
 
 /// A whole number from `min` to `max`, with an error that says what is allowed (clap's own range
@@ -49,9 +52,8 @@ fn in_range<T: TryFrom<u64> + Clone + Send + Sync + 'static>(
 #[derive(Debug, Parser)]
 #[command(
     name = "tally",
-    bin_name = "tallyd cli",
     version,
-    about = "Operate Tally through its existing authenticated API. Output is JSON."
+    about = "Use Tally from your terminal: sign in once, then explore your AI inventory, connectors and decisions."
 )]
 struct Cli {
     #[arg(
@@ -59,11 +61,11 @@ struct Cli {
         global = true,
         env = "TALLY_CLIENT_URL",
         hide_env_values = true,
-        default_value = "https://localhost:2357"
+        help = "Tally's address. Default: the server you last signed in to, else https://localhost:2357."
     )]
-    url: String,
-    /// Trust this PEM CA in addition to the system roots; certificate validation remains enabled.
-    #[arg(long, global = true)]
+    url: Option<String>,
+    /// Trust this PEM CA as well as the system roots (certificates are always checked).
+    #[arg(long, global = true, env = "TALLY_CA_CERT", hide_env_values = true)]
     ca_cert: Option<PathBuf>,
     /// Where the sign-in session is kept (default: your private state directory).
     #[arg(
@@ -73,9 +75,12 @@ struct Cli {
         hide_env_values = true
     )]
     session_file: Option<PathBuf>,
-    /// Confirm an explicitly requested mutation without an interactive prompt.
-    #[arg(long, global = true)]
+    /// Skip the confirmation prompt for commands that change something.
+    #[arg(long, short = 'y', global = true)]
     yes: bool,
+    /// Print JSON. This is already the default when output is piped or redirected.
+    #[arg(long, global = true)]
+    json: bool,
     /// On failure print one JSON object on stderr (`{"error":{"kind","status","code","message"}}`)
     /// instead of text. Usage errors keep their normal text.
     #[arg(
@@ -92,7 +97,7 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Sign in using the existing standalone account and 12-hour session.
+    /// Sign in to Tally. The session lasts 12 hours.
     Login {
         #[arg(long)]
         email: Option<String>,
@@ -100,17 +105,108 @@ enum Command {
         #[arg(long)]
         password_stdin: bool,
     },
-    /// Revoke the current standalone session and remove the local credential.
+    /// Check the server address, the connection and your sign-in, in one go.
+    Status,
+    /// Show the signed-in account, its role and when the session expires.
+    Whoami,
+    /// Sign out and remove the saved session.
     Logout,
-    /// Find AI on this computer and send it to Tally, then keep watching for changes. Asks
-    /// once before reading anything.
+    /// Summary of your AI estate: decisions, providers, users and connectors.
+    Overview,
+    /// List the AI found across your estate, one row per AI and location.
+    AiInventory(AiInventoryArgs),
+    /// Show one AI item's evidence, identities and timeline.
+    AiItem {
+        key: String,
+        #[arg(long, default_value_t=30, value_parser = in_range::<u16>(1, 365))]
+        window_days: u16,
+    },
+    /// AI use by provider and model, with its decision.
+    Findings,
+    /// Search the activity events Tally has kept.
+    Events(EventArgs),
+    /// List providers, models or MCP servers and their decisions.
+    Registry {
+        #[arg(value_enum)]
+        kind: RegistryKind,
+    },
+    /// List connectors; also show, delete, or start a new configuration.
+    #[command(
+        after_help = "Examples:\n  tally connectors\n  tally connectors show 361e89bb\n  tally connectors template litellm > litellm.json\n  tally connectors delete \"Old proxy\""
+    )]
+    Connectors {
+        #[command(subcommand)]
+        action: Option<ConnectorAction>,
+    },
+    /// Run a connector now (or all of them); --wait shows the result.
+    #[command(after_help = "Examples:\n  tally sync 361e89bb --wait\n  tally sync --all")]
+    Sync {
+        /// Connector ID (the first 8 characters are enough) or its name.
+        connector: Option<String>,
+        #[arg(long, conflicts_with = "connector")]
+        all: bool,
+        /// Wait for the run to finish and print its outcome.
+        #[arg(long, requires = "connector")]
+        wait: bool,
+        /// Seconds to wait with --wait.
+        #[arg(long, default_value_t = 120, value_parser = in_range::<u64>(10, 1800), requires = "wait")]
+        timeout: u64,
+    },
+    /// Show a connector's recent runs: when, outcome, records read, and any error.
+    History {
+        /// Connector ID (the first 8 characters are enough) or its name.
+        connector: String,
+        #[arg(long, default_value_t=100, value_parser = in_range::<u16>(1, 500))]
+        limit: u16,
+        /// `next_cursor` from a previous page.
+        #[arg(long, alias = "before")]
+        cursor: Option<String>,
+    },
+    /// Pause a connector's schedule (any unfinished paged collection is cancelled).
+    Pause {
+        /// Connector ID (the first 8 characters are enough) or its name.
+        connector: String,
+    },
+    /// Resume a paused connector's schedule.
+    Resume {
+        /// Connector ID (the first 8 characters are enough) or its name.
+        connector: String,
+    },
+    /// Create or update a connector from a JSON file (start from `connectors template`).
+    #[command(
+        after_help = "Examples:\n  tally connectors template litellm > litellm.json\n  tally configure --file litellm.json --dry-run\n  tally configure --file litellm.json"
+    )]
+    Configure {
+        #[arg(long)]
+        file: PathBuf,
+        /// Check the file and show what would be saved, without saving it.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// List the connector types this server can run.
+    Capabilities,
+    /// Sanction or unsanction a provider or model.
+    Decide {
+        #[arg(value_enum)]
+        kind: DecisionKind,
+        /// Registry key (for example `openai`), exact name, or UUID.
+        id: String,
+        #[arg(value_enum)]
+        decision: Decision,
+    },
+    /// Allow, deny or clear the decision for an MCP server or tool.
+    McpDecide {
+        server: String,
+        #[arg(long)]
+        tool: Option<String>,
+        #[arg(value_enum)]
+        decision: McpDecision,
+    },
+    /// Find AI on this computer and send it to Tally (asks before reading anything).
     Scan {
         /// Print the exact request that would be sent, without sending it.
         #[arg(long)]
         dry_run: bool,
-        /// Print the snapshot and server response as JSON, then exit.
-        #[arg(long)]
-        json: bool,
         /// Name shown for this computer in Tally; defaults to the hostname.
         #[arg(long)]
         label: Option<String>,
@@ -130,89 +226,55 @@ enum Command {
         #[arg(long)]
         uninstall: bool,
     },
-    /// Remove only the local credential; does not revoke a host browser session.
-    SessionForget,
-    /// Import an already authorized host cookie from stdin; does not create a token or bypass host RBAC.
-    SessionImport {
-        #[arg(long, default_value_t=1, value_parser = in_range::<u16>(1, 12))]
-        hours: u16,
-    },
-    /// Show the signed-in account and role.
-    Whoami,
-    /// Interactive console. Tab switches views; ? shows controls.
+    /// Open the interactive terminal console.
     Tui {
         #[arg(long, default_value_t=15, value_parser = in_range::<u64>(5, 3600))]
         refresh_seconds: u64,
     },
-    /// Summarize sources, findings and evidence freshness.
-    Overview,
-    /// List configured connectors and their current state.
-    Connectors,
-    /// List the connector types this Tally can run.
-    Capabilities,
-    /// Show completed ingestion receipts; the connector view separately shows the current job.
-    History {
-        connector: Uuid,
-        #[arg(long, default_value_t=100, value_parser = in_range::<u16>(1, 500))]
-        limit: u16,
-        #[arg(long)]
-        before: Option<Uuid>,
-    },
-    /// Search retained AI activity events.
-    Events(EventArgs),
-    /// Backend-grouped AI inventory: one row per AI item and location, exact totals.
-    AiInventory(AiInventoryArgs),
-    /// Investigation context for one AI inventory row (evidence, identities, timeline).
-    AiItem {
-        key: String,
-        #[arg(long, default_value_t=30, value_parser = in_range::<u16>(1, 365))]
-        window_days: u16,
-    },
-    /// Raw estate projection records (nodes and edges), as used by embedding hosts.
+    /// Raw estate records (nodes and edges) for integrations.
     Inventory {
         #[arg(long, default_value_t=100, value_parser = in_range::<u16>(1, 2000))]
         limit: u16,
-        #[arg(long)]
-        after: Option<Uuid>,
+        /// `next_cursor` from a previous page.
+        #[arg(long, alias = "after")]
+        cursor: Option<String>,
     },
-    /// List findings with their evidence.
-    Findings,
-    /// List providers, models or discovered MCP servers and their decisions.
-    Registry {
+    /// Use a session from a host such as Gödel Gate (Cookie header on stdin).
+    SessionImport {
+        #[arg(long, default_value_t=1, value_parser = in_range::<u16>(1, 12))]
+        hours: u16,
+    },
+    /// Remove the saved session from this computer only (it stays valid on the server).
+    SessionForget,
+    /// Print a shell completion script, e.g. `source <(tally completions bash)`.
+    #[command(
+        after_help = "Turn on Tab completion now:\n  source <(tally completions bash)\n\nKeep it for every new shell by adding that line to ~/.bashrc\n(zsh: ~/.zshrc with `source <(tally completions zsh)`)."
+    )]
+    Completions {
         #[arg(value_enum)]
-        kind: RegistryKind,
+        shell: clap_complete::Shell,
     },
-    /// Run a connector now, or every connector with --all.
-    Sync {
-        connector: Option<Uuid>,
-        #[arg(long, conflicts_with = "connector")]
-        all: bool,
+}
+
+#[derive(Debug, Subcommand)]
+enum ConnectorAction {
+    /// List connectors and their health (the default).
+    #[command(visible_alias = "ls")]
+    List,
+    /// Show one connector's saved configuration (secrets are never returned).
+    Show {
+        /// Connector ID (the first 8 characters are enough) or its name.
+        connector: String,
     },
-    /// Pause an unleased schedule and cancel its unfinished paged acquisition.
-    Pause { connector: Uuid },
-    /// Resume a paused connector schedule.
-    Resume { connector: Uuid },
-    /// Create/update a connector using the same JSON schema as POST /connectors/schedules.
-    Configure {
-        #[arg(long)]
-        file: PathBuf,
+    /// Delete a connector. Evidence it already collected is kept.
+    Delete {
+        /// Connector ID (the first 8 characters are enough) or its name.
+        connector: String,
     },
-    /// Record a provider/model decision through the shared governance API.
-    Decide {
-        #[arg(value_enum)]
-        kind: DecisionKind,
-        /// Registry key (for example `openai`), exact name, or UUID.
-        id: String,
-        #[arg(value_enum)]
-        decision: Decision,
-    },
-    /// Record a discovered MCP server/tool decision; clear restores inheritance or review.
-    McpDecide {
-        server: String,
-        #[arg(long)]
-        tool: Option<String>,
-        #[arg(value_enum)]
-        decision: McpDecision,
+    /// Print a starting `configure` file for a connector type; without a type, list the types.
+    Template {
+        /// A connector type from the list, e.g. `litellm`.
+        kind: Option<String>,
     },
 }
 
@@ -344,8 +406,7 @@ where
     I: IntoIterator<Item = T>,
     T: Into<OsString> + Clone,
 {
-    match Cli::command()
-        .bin_name(client::cli_name())
+    match top_level_command()
         .try_get_matches_from(args)
         .and_then(|matches| Cli::from_arg_matches(&matches))
     {
@@ -448,6 +509,10 @@ fn report(error: &anyhow::Error, json: bool) -> i32 {
         // Like other Unix tools whose pipe is closed early: no message, exit 128 + SIGPIPE.
         return 141;
     }
+    if let Some(Exit(code)) = error.downcast_ref::<Exit>() {
+        // The command already printed what happened.
+        return *code;
+    }
     let failure = classify_failure(error);
     if json {
         let body = json!({"error":{
@@ -458,23 +523,386 @@ fn report(error: &anyhow::Error, json: bool) -> i32 {
         }});
         eprintln!("{body}");
     } else {
-        eprintln!("Error: {error:?}");
+        let label = if std::io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none() {
+            "\x1b[31mError:\x1b[0m"
+        } else {
+            "Error:"
+        };
+        eprintln!("{label} {error:?}");
     }
     failure.code
 }
 
-#[allow(clippy::too_many_lines)]
-async fn run(cli: Cli) -> Result<()> {
-    let origin = client::origin(&cli.url)?;
+/// Asks a question on the terminal, offering `default` when the answer is left empty.
+fn ask(question: &str, default: Option<&str>) -> Result<String> {
+    let shown = default.map_or_else(
+        || format!("  {question}: "),
+        |d| format!("  {question} [{d}]: "),
+    );
+    let answer = prompt(&shown)?;
+    Ok(if answer.is_empty() {
+        default.unwrap_or_default().to_owned()
+    } else {
+        answer
+    })
+}
+
+/// `~/x` as a path in the home folder.
+fn expand_home(path: &str) -> PathBuf {
+    match (path.strip_prefix("~/"), std::env::var_os("HOME")) {
+        (Some(rest), Some(home)) => PathBuf::from(home).join(rest),
+        _ => PathBuf::from(path),
+    }
+}
+
+/// Interactive part of `login`: confirm the address, check it answers, and when its certificate
+/// is not trusted, take the CA file. Leaves `server` pointing at an address that works.
+async fn guide_to_server(out: &Out, server: &mut config::Server, url_given: bool) -> Result<()> {
+    if !url_given {
+        let url = ask("Tally address", Some(&server.url))?;
+        if url != server.url {
+            // A new address: reuse a remembered CA only if it was remembered for this server.
+            *server = config::resolve(Some(url), None);
+        }
+    }
+    loop {
+        let checked = async {
+            let origin = client::origin(&server.url)?;
+            let api = Api::new(origin, server.ca_cert.as_deref())?;
+            api.get("/api/v1/tally/health/ready", &[]).await.map(|_| ())
+        }
+        .await;
+        let failure = match checked {
+            Ok(()) => {
+                eprintln!("  {}", out.ok(&format!("Connected to {}", server.url)));
+                return Ok(());
+            }
+            // Any HTTP answer proves the address and certificate are right.
+            Err(error) if error.downcast_ref::<client::ApiStatus>().is_some() => return Ok(()),
+            Err(error) => error,
+        };
+        eprintln!("  {}", out.fail(&format!("{failure:#}")));
+        let untrusted = failure
+            .downcast_ref::<connect::ConnectFailure>()
+            .is_some_and(|f| f.kind == connect::ConnectKind::UntrustedCertificate);
+        if untrusted {
+            let path = ask(
+                "Path to your server's CA certificate (PEM), or Enter to stop",
+                None,
+            )?;
+            if path.is_empty() {
+                return Err(failure);
+            }
+            server.ca_cert = Some(config::absolute(&expand_home(&path)));
+        } else {
+            let url = ask("Tally address, or Enter to stop", None)?;
+            if url.is_empty() {
+                return Err(failure);
+            }
+            *server = config::resolve(Some(url), None);
+        }
+    }
+}
+
+/// The password: hidden at the terminal, or from redirected input with `--password-stdin`;
+/// never from an argument.
+fn read_password(password_stdin: bool, interactive: bool) -> Result<Zeroizing<String>> {
+    if password_stdin {
+        ensure!(
+            !std::io::stdin().is_terminal(),
+            "Redirect password input or use the hidden interactive prompt"
+        );
+        let mut value = String::new();
+        std::io::stdin().take(4097).read_to_string(&mut value)?;
+        ensure!(value.len() <= 4096, "Password input too long");
+        return Ok(Zeroizing::new(
+            value.trim_end_matches(['\r', '\n']).to_owned(),
+        ));
+    }
+    ensure!(
+        std::io::stdin().is_terminal(),
+        "There is no terminal to type a password in; pipe it with --password-stdin"
+    );
+    Ok(Zeroizing::new(rpassword::prompt_password(
+        if interactive {
+            "  Password: "
+        } else {
+            "Password: "
+        },
+    )?))
+}
+
+/// The signed-in account for the welcome screen, if a saved session is still accepted.
+async fn signed_in_user(
+    server: &config::Server,
+    session_file: Option<PathBuf>,
+) -> Option<(Value, chrono::DateTime<Utc>)> {
+    let origin = client::origin(&server.url).ok()?;
     let origin_name = origin.origin().ascii_serialization();
-    let session_file = match cli.session_file {
+    let path = session_file.or_else(|| session::default_path(&origin_name).ok())?;
+    let session = Session::load(&path, &origin_name).ok()?;
+    let mut api = Api::new(origin, server.ca_cert.as_deref()).ok()?;
+    api.set_cookie(&session.cookie).ok()?;
+    let status = api.get("/api/v1/auth/status", &[]).await.ok()?;
+    let user = status.get("user").filter(|u| !u.is_null())?.clone();
+    Some((user, session.expires_at))
+}
+
+/// `login`: in a terminal a short guided sign-in (logo, address, certificate, email,
+/// password); otherwise the same with flags and `--password-stdin`. Remembers the server.
+async fn login(
+    out: &Out,
+    url: Option<String>,
+    ca_cert: Option<PathBuf>,
+    session_file: Option<PathBuf>,
+    email: Option<String>,
+    password_stdin: bool,
+) -> Result<()> {
+    let cli = client::cli_name();
+    let interactive = !password_stdin && !out.json && std::io::stdin().is_terminal();
+    let url_given = url.is_some();
+    let mut server = config::resolve(url, ca_cert);
+    if interactive {
+        eprintln!("{}\n\n  {}\n", out.logo(), out.title("Sign in to Tally"));
+        guide_to_server(out, &mut server, url_given).await?;
+    }
+    let origin = client::origin(&server.url)?;
+    let origin_name = origin.origin().ascii_serialization();
+    let custom_session = session_file.is_some();
+    let session_file = match session_file {
         Some(path) => path,
         None => session::default_path(&origin_name)?,
     };
-    let mut api = Api::new(origin, cli.ca_cert.as_deref())?;
-    let command = cli.command.unwrap_or(Command::Tui {
-        refresh_seconds: 15,
-    });
+    let api = Api::new(origin, server.ca_cert.as_deref())?;
+    // Find an unusable session location before asking for, or sending, a password.
+    session::ensure_storable(&session_file)?;
+    let email = match email {
+        Some(email) => email,
+        None if interactive => ask("Email", None)?,
+        None => prompt("Email: ")?,
+    };
+    let password = read_password(password_stdin, interactive)?;
+    let (user, headers) = api
+        .exchange(
+            reqwest::Method::POST,
+            "/api/v1/auth/login",
+            &[],
+            Some(&json!({"email":email,"password":password.as_str()})),
+        )
+        .await
+        .map_err(|error| {
+            // Signing in is not "sign in again": say what went wrong.
+            match error.downcast_ref::<client::ApiStatus>() {
+                Some(rejected) if rejected.status == reqwest::StatusCode::UNAUTHORIZED => {
+                    rejected.with_message("Wrong email or password").into()
+                }
+                _ => error,
+            }
+        })?;
+    let session = Session::from_headers(&origin_name, &headers)?;
+    if let Err(error) = session.save(&session_file) {
+        // Do not leave a live session nobody holds.
+        let mut revoke = api.clone();
+        let revoked = revoke.set_cookie(&session.cookie).is_ok()
+            && revoke.post("/api/v1/auth/logout", None).await.is_ok();
+        anyhow::bail!(
+            "signed in to {origin_name}, but the session could not be saved: {error:#}. {}",
+            if revoked {
+                "The new session was signed out again, so nothing is left signed in."
+            } else {
+                "The new session could not be signed out; it expires on its own after 12 hours."
+            }
+        );
+    }
+    let remembered = !custom_session
+        && config::remember(&config::Remembered {
+            url: origin_name.clone(),
+            ca_cert: server.ca_cert.as_deref().map(config::absolute),
+        })
+        .is_ok();
+    if interactive {
+        eprintln!();
+    }
+    out.emit(&user, |o, v| {
+        let user = v.get("user").unwrap_or(v);
+        let mut lines = vec![o.ok(&format!(
+            "Signed in to {origin_name} as {} ({})",
+            output::field(user, &["display_name"]),
+            output::field(user, &["role"])
+        ))];
+        lines.push(o.hint(&format!(
+            "  The session lasts 12 hours.{}",
+            if remembered {
+                " Later commands use this server, no flags needed."
+            } else {
+                ""
+            }
+        )));
+        lines.push(String::new());
+        lines.push(format!("  {}", o.bold("Try next")));
+        for (command, what) in [
+            ("overview", "your AI estate at a glance"),
+            ("ai-inventory", "the AI found across your estate"),
+            ("connectors", "your sources and their health"),
+            ("tui", "the interactive console"),
+        ] {
+            lines.push(format!(
+                "    {:<24}{}",
+                format!("{cli} {command}"),
+                o.dim(what)
+            ));
+        }
+        lines.join("\n")
+    })
+}
+
+/// A bare `tally` in a terminal: the logo, whether you are signed in, and what to run next.
+async fn welcome(
+    out: &Out,
+    url: Option<String>,
+    ca_cert: Option<PathBuf>,
+    session_file: Option<PathBuf>,
+) -> Result<()> {
+    let cli = client::cli_name();
+    let server = config::resolve(url, ca_cert);
+    let mut lines = vec![
+        out.logo(),
+        String::new(),
+        format!(
+            "  {}  {}",
+            out.title(&format!("Gödel Tally {}", env!("CARGO_PKG_VERSION"))),
+            out.dim("AI discovery, inventory and governance, from your terminal")
+        ),
+        String::new(),
+    ];
+    // Only ask the server anything when there is a saved session to check.
+    let signed_in = signed_in_user(&server, session_file).await;
+    if let Some((user, expires)) = &signed_in {
+        lines.push(format!(
+            "  {} Signed in to {} as {} ({}) · session expires {}",
+            out.green("●"),
+            server.url,
+            output::field(user, &["display_name"]),
+            output::field(user, &["role"]),
+            output::until(*expires)
+        ));
+        lines.push(String::new());
+        lines.push(format!("  {}", out.bold("Try")));
+        for (command, what) in [
+            ("overview", "your AI estate at a glance"),
+            ("ai-inventory", "the AI found across your estate"),
+            ("findings", "AI use by provider and model, with decisions"),
+            ("connectors", "your sources and their health"),
+            ("status", "connection and sign-in check"),
+            ("tui", "the interactive console"),
+        ] {
+            lines.push(format!(
+                "    {:<24}{}",
+                format!("{cli} {command}"),
+                out.dim(what)
+            ));
+        }
+    } else {
+        lines.push(format!("  {} Not signed in.", out.yellow("○")));
+        lines.push(String::new());
+        lines.push(format!("  {}", out.bold("Get started")));
+        lines.push(format!(
+            "    1  {:<26}{}",
+            format!("{cli} login"),
+            out.dim("guided sign-in: address, certificate, email, password")
+        ));
+        lines.push(format!(
+            "    2  {:<26}{}",
+            format!("{cli} status"),
+            out.dim("check the connection and your sign-in")
+        ));
+        lines.push(format!(
+            "    3  {:<26}{}",
+            format!("{cli} overview"),
+            out.dim("your AI estate at a glance")
+        ));
+    }
+    lines.push(String::new());
+    lines.push(out.hint(&format!(
+        "  Help: {cli} --help · {cli} <command> --help · Tab completion: source <({cli} completions bash)"
+    )));
+    out.text(&lines.join("\n"))
+}
+
+/// Exit with this code without printing anything more: the command already said what happened.
+#[derive(Debug)]
+struct Exit(i32);
+
+impl std::fmt::Display for Exit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "exit {}", self.0)
+    }
+}
+
+impl std::error::Error for Exit {}
+
+/// The "Get started" block under `--help`, naming the command as it was invoked.
+fn after_help(name: &str) -> String {
+    format!(
+        "Get started:\n  {name} login --url https://tally.example.com --email you@example.com\n  {name} status\n  {name} overview\n\nOutput is readable in a terminal and JSON when piped (add --json to force JSON).\nExit codes: 0 ok · 1 error · 2 usage · 3 cannot reach the server · 4 not signed in · 5 rejected by the server"
+    )
+}
+
+fn top_level_command() -> clap::Command {
+    let name = client::cli_name();
+    Cli::command().bin_name(name).after_help(after_help(name))
+}
+
+#[allow(clippy::too_many_lines)]
+async fn run(cli: Cli) -> Result<()> {
+    let Cli {
+        url,
+        ca_cert,
+        session_file,
+        yes,
+        json,
+        json_errors: _,
+        command,
+    } = cli;
+    let out = Out::detect(json);
+    let cli = client::cli_name();
+    let command = match command {
+        Some(command) => command,
+        // With no terminal there is nobody to drive the console, so explain the command line.
+        None if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() => {
+            return top_level_command()
+                .print_help()
+                .map_err(|error| output_error(&error));
+        }
+        // In a terminal, a bare `tally` greets you: the logo, your sign-in, and what to run.
+        None => return welcome(&out, url, ca_cert, session_file).await,
+    };
+    // Commands that need no server.
+    match &command {
+        Command::Completions { shell } => {
+            clap_complete::generate(*shell, &mut Cli::command(), "tally", &mut std::io::stdout());
+            return Ok(());
+        }
+        Command::Connectors {
+            action: Some(ConnectorAction::Template { kind }),
+        } => return connector_template(&out, kind.as_deref()),
+        _ => {}
+    }
+    let command = match command {
+        Command::Login {
+            email,
+            password_stdin,
+        } => return login(&out, url, ca_cert, session_file, email, password_stdin).await,
+        other => other,
+    };
+    let server = config::resolve(url, ca_cert);
+    let origin = client::origin(&server.url)?;
+    let origin_name = origin.origin().ascii_serialization();
+    let session_file = match session_file {
+        Some(path) => path,
+        None => session::default_path(&origin_name)?,
+    };
+    let mut api = Api::new(origin, server.ca_cert.as_deref())?;
     match command {
         Command::SessionForget => {
             let removed = match Session::remove(&session_file) {
@@ -490,69 +918,18 @@ async fn run(cli: Cli) -> Result<()> {
                 }
                 Err(error) => return Err(error),
             };
-            return print_json(
+            return out.emit(
                 &json!({"local_session_removed":removed,"server_session_revoked":false}),
-            );
-        }
-        Command::Login {
-            email,
-            password_stdin,
-        } => {
-            // Find an unusable session location before asking for, or sending, a password.
-            session::ensure_storable(&session_file)?;
-            let email = match email {
-                Some(email) => email,
-                None => prompt("Email: ")?,
-            };
-            let password = if password_stdin {
-                ensure!(
-                    !std::io::stdin().is_terminal(),
-                    "Redirect password input or use the hidden interactive prompt"
-                );
-                let mut value = String::new();
-                std::io::stdin().take(4097).read_to_string(&mut value)?;
-                ensure!(value.len() <= 4096, "Password input too long");
-                Zeroizing::new(value.trim_end_matches(['\r', '\n']).to_owned())
-            } else {
-                ensure!(
-                    std::io::stdin().is_terminal(),
-                    "There is no terminal to type a password in; pipe it with --password-stdin"
-                );
-                Zeroizing::new(rpassword::prompt_password("Password: ")?)
-            };
-            let (user, headers) = api
-                .exchange(
-                    reqwest::Method::POST,
-                    "/api/v1/auth/login",
-                    &[],
-                    Some(&json!({"email":email,"password":password.as_str()})),
-                )
-                .await
-                .map_err(|error| {
-                    // Signing in is not "sign in again": say what went wrong.
-                    match error.downcast_ref::<client::ApiStatus>() {
-                        Some(rejected) if rejected.status == reqwest::StatusCode::UNAUTHORIZED => {
-                            rejected.with_message("Wrong email or password").into()
-                        }
-                        _ => error,
-                    }
-                })?;
-            let session = Session::from_headers(&origin_name, &headers)?;
-            if let Err(error) = session.save(&session_file) {
-                // Do not leave a live session nobody holds.
-                let mut revoke = api.clone();
-                let revoked = revoke.set_cookie(&session.cookie).is_ok()
-                    && revoke.post("/api/v1/auth/logout", None).await.is_ok();
-                anyhow::bail!(
-                    "signed in to {origin_name}, but the session could not be saved: {error:#}. {}",
-                    if revoked {
-                        "The new session was signed out again, so nothing is left signed in."
+                |o, _| {
+                    if removed {
+                        o.ok(&format!(
+                            "Forgot the saved session for {origin_name}. To also end it on the server, use `{cli} logout`."
+                        ))
                     } else {
-                        "The new session could not be signed out; it expires on its own after 12 hours."
+                        o.ok(&format!("There was no saved session for {origin_name}."))
                     }
-                );
-            }
-            return print_json(&user);
+                },
+            );
         }
         Command::SessionImport { hours } => {
             ensure!(
@@ -580,11 +957,18 @@ async fn run(cli: Cli) -> Result<()> {
                     )
                 })?;
             session.save(&session_file)?;
-            return print_json(&json!({"saved":true,"expires_at":session.expires_at}));
+            return out.emit(
+                &json!({"saved":true,"expires_at":session.expires_at}),
+                |o, _| {
+                    o.ok(&format!(
+                        "Saved the host session for {origin_name}; it expires {}.",
+                        output::until(session.expires_at)
+                    ))
+                },
+            );
         }
         Command::Scan {
             dry_run,
-            json,
             label,
             once,
             watch: _,
@@ -608,9 +992,9 @@ async fn run(cli: Cli) -> Result<()> {
             let args = scan::ScanArgs {
                 run,
                 label,
-                yes: cli.yes,
+                yes,
                 interval: std::time::Duration::from_secs(interval),
-                ca_cert: cli.ca_cert.clone(),
+                ca_cert: server.ca_cert.clone(),
             };
             return scan::run(api, &origin_name, &session_file, args).await;
         }
@@ -618,58 +1002,130 @@ async fn run(cli: Cli) -> Result<()> {
         Command::Tui { refresh_seconds } => {
             return tui::run(api, refresh_seconds, session_file, origin_name).await;
         }
+        Command::Status => {
+            return status(&out, &mut api, &server, &origin_name, &session_file).await;
+        }
+        // Checking a file needs no server and no sign-in.
+        Command::Configure {
+            file,
+            dry_run: true,
+        } => return configure(&out, &api, yes, &file, true).await,
         _ => {}
     }
     let session = Session::load(&session_file, &origin_name)?;
     api.set_cookie(&session.cookie)?;
-    let result = match command {
+    match command {
         Command::Login { .. }
         | Command::SessionImport { .. }
         | Command::SessionForget
-        | Command::Scan { .. } => {
-            unreachable!()
-        }
+        | Command::Scan { .. }
+        | Command::Tui { .. }
+        | Command::Status
+        | Command::Completions { .. } => unreachable!(),
         Command::Logout => {
             api.post("/api/v1/auth/logout", None).await?;
             Session::remove(&session_file)?;
-            json!({"signed_out":true})
+            out.emit(&json!({"signed_out":true}), |o, _| {
+                o.ok(&format!("Signed out of {origin_name}."))
+            })
         }
         Command::Whoami => {
             let status = api.get("/api/v1/auth/status", &[]).await?;
             // A revoked or expired cookie is answered as "nobody is signed in", not as an error.
             if status.get("user").is_some_and(Value::is_null) {
                 return Err(session::SignInNeeded(format!(
-                    "{origin_name} no longer accepts the saved session (it was signed out or has expired there); sign in again with `{} login`.",
-                    client::cli_name()
+                    "{origin_name} no longer accepts the saved session (it was signed out or has expired there); sign in again with `{cli} login`."
                 ))
                 .into());
             }
-            status
+            out.emit(&status, |o, v| {
+                output::whoami(o, v, &origin_name, Some(session.expires_at))
+            })
         }
-        Command::Tui { .. } => unreachable!(),
-        Command::Overview => api.get("/api/v1/tally/overview", &[]).await?,
-        Command::Connectors => api.get("/api/v1/tally/connectors", &[]).await?,
+        Command::Overview => {
+            let value = api.get("/api/v1/tally/overview", &[]).await?;
+            out.emit(&value, |o, v| output::overview(o, v, &origin_name))
+        }
+        Command::Connectors { action } => match action.unwrap_or(ConnectorAction::List) {
+            ConnectorAction::List => {
+                let value = api.get("/api/v1/tally/connectors", &[]).await?;
+                out.emit(&value, output::connectors)
+            }
+            ConnectorAction::Show { connector } => {
+                let (id, name) = resolve_connector(&api, &connector, true).await?;
+                // Connectors without settings stored on the server (evaluation data, for one)
+                // answer 404 here; that is "no saved settings", not "no such connector".
+                let configuration = match api
+                    .get(&format!("/api/v1/tally/connectors/{id}/configuration"), &[])
+                    .await
+                {
+                    Ok(value) => value,
+                    Err(error)
+                        if client::status_of(&error) == Some(reqwest::StatusCode::NOT_FOUND) =>
+                    {
+                        Value::Null
+                    }
+                    Err(error) => return Err(error),
+                };
+                let list = api.get("/api/v1/tally/connectors", &[]).await?;
+                let value = json!({
+                    "connector": find_connector(&list, id),
+                    "job": list.get("jobs").and_then(Value::as_array).and_then(|jobs| jobs.iter().find(|j| j.get("connector_instance_id").and_then(Value::as_str) == Some(&id.to_string()))),
+                    "configuration": configuration,
+                });
+                out.emit(&value, |o, v| show_connector(o, v, &name, id))
+            }
+            ConnectorAction::Delete { connector } => {
+                let (id, name) = resolve_connector(&api, &connector, !out.json).await?;
+                confirm(
+                    yes,
+                    &format!("Delete connector {name}? Evidence it already collected is kept."),
+                )?;
+                let value = api
+                    .request(
+                        reqwest::Method::DELETE,
+                        &format!("/api/v1/tally/connectors/{id}"),
+                        &[],
+                        None,
+                    )
+                    .await?;
+                out.emit(&value, |o, _| {
+                    o.ok(&format!(
+                        "Deleted connector {name}. Evidence it already collected is kept."
+                    ))
+                })
+            }
+            ConnectorAction::Template { .. } => unreachable!(),
+        },
         Command::Capabilities => {
-            api.get("/api/v1/tally/connectors/capabilities", &[])
-                .await?
+            let value = api
+                .get("/api/v1/tally/connectors/capabilities", &[])
+                .await?;
+            out.emit(&value, output::capabilities)
         }
         Command::History {
             connector,
             limit,
-            before,
+            cursor,
         } => {
+            let (id, _) = resolve_connector(&api, &connector, false).await?;
             let mut query = vec![("limit".into(), limit.to_string())];
-            if let Some(before) = before {
-                query.push(("before".into(), before.to_string()));
+            if let Some(cursor) = cursor {
+                query.push(("before".into(), cursor));
             }
-            api.get(
-                &format!("/api/v1/tally/connectors/{connector}/runs"),
-                &query,
-            )
-            .await?
+            let value = api
+                .get(&format!("/api/v1/tally/connectors/{id}/runs"), &query)
+                .await?;
+            out.emit(&value, |o, v| output::history(o, v, &id.to_string()))
         }
-        Command::Events(args) => api.get("/api/v1/tally/event-stream", &args.query()).await?,
-        Command::AiInventory(args) => api.get("/api/v1/tally/ai-inventory", &args.query()).await?,
+        Command::Events(args) => {
+            let value = api.get("/api/v1/tally/event-stream", &args.query()).await?;
+            out.emit(&value, output::events)
+        }
+        Command::AiInventory(args) => {
+            let value = api.get("/api/v1/tally/ai-inventory", &args.query()).await?;
+            out.emit(&value, output::ai_inventory)
+        }
         Command::AiItem { key, window_days } => {
             ensure!(
                 !key.is_empty()
@@ -678,119 +1134,825 @@ async fn run(cli: Cli) -> Result<()> {
                         .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'),
                 "An inventory key contains only letters, digits, '-' or '_'"
             );
-            api.get(
-                &format!("/api/v1/tally/ai-inventory/{key}"),
-                &[("window_days".into(), window_days.to_string())],
-            )
-            .await?
+            let value = api
+                .get(
+                    &format!("/api/v1/tally/ai-inventory/{key}"),
+                    &[("window_days".into(), window_days.to_string())],
+                )
+                .await?;
+            out.emit(&value, output::ai_item)
         }
-        Command::Inventory { limit, after } => {
+        Command::Inventory { limit, cursor } => {
             let mut query = vec![("limit".into(), limit.to_string())];
-            if let Some(after) = after {
-                query.push(("after".into(), after.to_string()));
+            if let Some(cursor) = cursor {
+                query.push(("after".into(), cursor));
             }
-            api.get("/api/v1/tally/estate", &query).await?
+            let value = api.get("/api/v1/tally/estate", &query).await?;
+            out.emit(&value, output::inventory)
         }
-        Command::Findings => api.get("/api/v1/tally/findings", &[]).await?,
+        Command::Findings => {
+            let value = api.get("/api/v1/tally/findings", &[]).await?;
+            out.emit(&value, output::findings)
+        }
         Command::Registry { kind } => {
-            api.get(
-                match kind {
-                    RegistryKind::Providers => "/api/v1/tally/registry/providers",
-                    RegistryKind::Models => "/api/v1/tally/registry/models",
-                    RegistryKind::Mcp => "/api/v1/tally/registry/mcp",
-                },
-                &[],
-            )
-            .await?
-        }
-        Command::Sync { connector, all } => {
-            ensure!(
-                connector.is_some() || all,
-                "Supply a connector UUID or --all"
-            );
-            let path = connector.map_or_else(
-                || "/api/v1/tally/connectors/sync".into(),
-                |id| format!("/api/v1/tally/connectors/{id}/sync"),
-            );
-            api.post(&path, None).await?
-        }
-        Command::Pause { connector } | Command::Resume { connector } => {
-            let paused = matches!(command, Command::Pause { .. });
-            confirm(
-                cli.yes,
-                &format!(
-                    "{} schedule {connector}?",
-                    if paused { "Pause" } else { "Resume" }
+            let (path, render): (&str, fn(&Out, &Value) -> String) = match kind {
+                RegistryKind::Providers => (
+                    "/api/v1/tally/registry/providers",
+                    output::registry_providers,
                 ),
-            )?;
-            api.post(
-                &format!("/api/v1/tally/connectors/{connector}/schedule-state"),
-                Some(&json!({"paused":paused})),
-            )
-            .await?
+                RegistryKind::Models => ("/api/v1/tally/registry/models", output::registry_models),
+                RegistryKind::Mcp => ("/api/v1/tally/registry/mcp", output::registry_mcp),
+            };
+            let value = api.get(path, &[]).await?;
+            out.emit(&value, render)
         }
-        Command::Configure { file } => {
-            let mut bytes = Zeroizing::new(Vec::new());
-            std::fs::File::open(file)?
-                .take(1_048_577)
-                .read_to_end(&mut bytes)?;
-            ensure!(bytes.len() <= 1_048_576, "Configuration exceeds 1 MiB");
-            let body: Value = serde_json::from_slice(&bytes).context("Invalid connector JSON")?;
-            confirm(cli.yes, "Save this connector configuration and schedule?")?;
-            api.post("/api/v1/tally/connectors/schedules", Some(&body))
-                .await?
-        }
+        Command::Sync {
+            connector,
+            all,
+            wait,
+            timeout,
+        } => sync(&out, &api, connector, all, wait, timeout).await,
+        Command::Pause { connector } => set_paused(&out, &api, yes, &connector, true).await,
+        Command::Resume { connector } => set_paused(&out, &api, yes, &connector, false).await,
+        Command::Configure { file, dry_run } => configure(&out, &api, yes, &file, dry_run).await,
         Command::Decide { kind, id, decision } => {
             let allowed = matches!(decision, Decision::Allow);
             let (id, label) = resolve_registry_id(&api, kind, &id).await?;
+            let noun = match kind {
+                DecisionKind::Provider => "provider",
+                DecisionKind::Model => "model",
+            };
             confirm(
-                cli.yes,
-                &format!("Record {decision:?} for {kind:?} {label}?"),
+                yes,
+                &format!(
+                    "{} {noun} {label}?",
+                    if allowed { "Sanction" } else { "Unsanction" }
+                ),
             )?;
-            api.post("/api/v1/tally/registry/sanctions",Some(&json!({"provider_ids":if matches!(kind,DecisionKind::Provider){vec![id]}else{vec![]},"model_ids":if matches!(kind,DecisionKind::Model){vec![id]}else{vec![]},"sanctioned":allowed}))).await?
+            let name = label
+                .rsplit_once(" (")
+                .map_or(label.as_str(), |(name, _)| name)
+                .to_owned();
+            let value = api.post("/api/v1/tally/registry/sanctions",Some(&json!({"provider_ids":if matches!(kind,DecisionKind::Provider){vec![id]}else{vec![]},"model_ids":if matches!(kind,DecisionKind::Model){vec![id]}else{vec![]},"sanctioned":allowed}))).await?;
+            out.emit(&value, |o, _| {
+                o.ok(&format!(
+                    "{name} is now {}.",
+                    if allowed {
+                        "sanctioned"
+                    } else {
+                        "unsanctioned"
+                    }
+                ))
+            })
         }
         Command::McpDecide {
             server,
             tool,
             decision,
         } => {
-            confirm(
-                cli.yes,
-                &format!(
-                    "Record {decision:?} for MCP {}?",
-                    client::terminal_text(&server, 256)
-                ),
-            )?;
+            let shown = client::terminal_text(&server, 256);
+            let verb = match decision {
+                McpDecision::Allow => "Allow",
+                McpDecision::Deny => "Deny",
+                McpDecision::Clear => "Clear the decision for",
+            };
+            confirm(yes, &format!("{verb} MCP server {shown}?"))?;
             let sanctioned = match decision {
                 McpDecision::Allow => Some(true),
                 McpDecision::Deny => Some(false),
                 McpDecision::Clear => None,
             };
             let registry = api.get("/api/v1/tally/registry/mcp", &[]).await?;
-            if registry.get("server_policy").is_some() {
+            let value = if registry.get("server_policy").is_some() {
                 ensure!(
                     sanctioned.is_some(),
                     "Gate's current MCP API does not support clearing decisions"
                 );
-                let body = if let Some(tool) = tool {
+                let body = if let Some(tool) = &tool {
                     json!({"scope":"tool","server":server,"tool":tool,"operation":null,"sanctioned":sanctioned})
                 } else {
                     json!({"scope":"server","server":server,"sanctioned":sanctioned})
                 };
-                return print_json(&api.post("/api/v1/tally/registry/mcp", Some(&body)).await?);
-            }
-            ensure!(
-                registry.get("catalog_version").is_some(),
-                "Unrecognized MCP registry contract; no decision submitted"
+                api.post("/api/v1/tally/registry/mcp", Some(&body)).await?
+            } else {
+                ensure!(
+                    registry.get("catalog_version").is_some(),
+                    "Unrecognized MCP registry contract; no decision submitted"
+                );
+                api.post(
+                    "/api/v1/tally/registry/mcp/sanctions",
+                    Some(&json!({"server_keys":[server],"tool_name":tool,"sanctioned":sanctioned})),
+                )
+                .await?
+            };
+            let target = tool.map_or_else(
+                || format!("MCP server {shown}"),
+                |tool| {
+                    format!(
+                        "tool {} on MCP server {shown}",
+                        client::terminal_text(&tool, 128)
+                    )
+                },
             );
-            api.post(
-                "/api/v1/tally/registry/mcp/sanctions",
-                Some(&json!({"server_keys":[server],"tool_name":tool,"sanctioned":sanctioned})),
-            )
-            .await?
+            out.emit(&value, |o, _| {
+                o.ok(&match decision {
+                    McpDecision::Allow => format!("Allowed {target}."),
+                    McpDecision::Deny => format!("Denied {target}."),
+                    McpDecision::Clear => format!("Cleared the decision for {target}."),
+                })
+            })
+        }
+    }
+}
+
+/// One connector from a `/connectors` listing.
+fn find_connector(list: &Value, id: Uuid) -> Option<Value> {
+    let id = id.to_string();
+    list.get("items")
+        .and_then(Value::as_array)?
+        .iter()
+        .find(|c| c.get("connector_instance_id").and_then(Value::as_str) == Some(id.as_str()))
+        .cloned()
+}
+
+/// A connector by full ID, unique ID prefix (4+ characters) or exact name, so people can type
+/// `tally sync 361e89bb` or `tally sync "Corporate proxy"`. A full ID needs no lookup unless a
+/// display name is wanted for the message.
+async fn resolve_connector(api: &Api, wanted: &str, want_name: bool) -> Result<(Uuid, String)> {
+    let cli = client::cli_name();
+    if let Ok(id) = Uuid::parse_str(wanted.trim()) {
+        if !want_name {
+            return Ok((id, output::short_id(&id.to_string())));
+        }
+        let list = api.get("/api/v1/tally/connectors", &[]).await?;
+        let name = find_connector(&list, id)
+            .and_then(|c| {
+                c.get("friendly_name")
+                    .and_then(Value::as_str)
+                    .map(|n| client::terminal_text(n, 120))
+            })
+            .unwrap_or_else(|| output::short_id(&id.to_string()));
+        return Ok((id, name));
+    }
+    let needle = wanted.trim().to_lowercase();
+    ensure!(
+        !needle.is_empty(),
+        "Name a connector by its ID or name. List them with `{cli} connectors`."
+    );
+    let list = api.get("/api/v1/tally/connectors", &[]).await?;
+    let candidates: Vec<(Uuid, String)> = list
+        .get("items")
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice)
+        .iter()
+        .filter_map(|c| {
+            let id = c.get("connector_instance_id")?.as_str()?;
+            let name = c.get("friendly_name").and_then(Value::as_str).unwrap_or("");
+            let display = c.get("display_name").and_then(Value::as_str).unwrap_or("");
+            let hit = (needle.len() >= 4 && id.to_lowercase().starts_with(&needle))
+                || name.eq_ignore_ascii_case(wanted.trim())
+                || display.eq_ignore_ascii_case(wanted.trim());
+            hit.then(|| Some((id.parse().ok()?, client::terminal_text(name, 120))))
+                .flatten()
+        })
+        .collect();
+    // Nothing exact: accept a unique partial name ("okta" for "Okta OAuth discovery").
+    let candidates = if candidates.is_empty() {
+        list.get("items")
+            .and_then(Value::as_array)
+            .map_or(&[][..], Vec::as_slice)
+            .iter()
+            .filter_map(|c| {
+                let id = c.get("connector_instance_id")?.as_str()?;
+                let name = c.get("friendly_name").and_then(Value::as_str).unwrap_or("");
+                name.to_lowercase()
+                    .contains(&needle)
+                    .then(|| Some((id.parse().ok()?, client::terminal_text(name, 120))))
+                    .flatten()
+            })
+            .collect()
+    } else {
+        candidates
+    };
+    match candidates.as_slice() {
+        [(id, name)] => Ok((*id, name.clone())),
+        [] => anyhow::bail!(
+            "No connector matches \"{}\". List them with `{cli} connectors`.",
+            client::terminal_text(wanted, 80)
+        ),
+        many => anyhow::bail!(
+            "\"{}\" matches {} connectors ({}); use more of the name, or the ID.",
+            client::terminal_text(wanted, 80),
+            many.len(),
+            many.iter()
+                .take(5)
+                .map(|(id, name)| format!("{} {name}", output::short_id(&id.to_string())))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    }
+}
+
+/// `pause` / `resume`: change a connector's schedule state.
+async fn set_paused(out: &Out, api: &Api, yes: bool, connector: &str, paused: bool) -> Result<()> {
+    let cli = client::cli_name();
+    let (id, name) = resolve_connector(api, connector, !out.json).await?;
+    confirm(
+        yes,
+        &format!("{} {name}?", if paused { "Pause" } else { "Resume" }),
+    )?;
+    let value = api
+        .post(
+            &format!("/api/v1/tally/connectors/{id}/schedule-state"),
+            Some(&json!({"paused":paused})),
+        )
+        .await?;
+    out.emit(&value, |o, _| {
+        if paused {
+            o.ok(&format!(
+                "Paused {name}. Resume it with `{cli} resume {}`.",
+                output::short_id(&id.to_string())
+            ))
+        } else {
+            o.ok(&format!("Resumed {name}; it runs on its schedule again."))
+        }
+    })
+}
+
+/// Polls until the connector reports a poll newer than `before`, with a spinner in a terminal.
+async fn wait_for_poll(
+    out: &Out,
+    api: &Api,
+    id: Uuid,
+    name: &str,
+    before: Option<&Value>,
+    timeout: u64,
+) -> Result<Value> {
+    let cli = client::cli_name();
+    let short = output::short_id(&id.to_string());
+    let started = std::time::Instant::now();
+    let spinner = !out.json && std::io::stderr().is_terminal();
+    let frames = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
+    let mut tick = 0usize;
+    let entry = loop {
+        tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+        let list = api.get("/api/v1/tally/connectors", &[]).await?;
+        if let Some(entry) = find_connector(&list, id) {
+            let polled = entry.get("last_poll_at").filter(|v| !v.is_null());
+            if polled.is_some() && polled != before {
+                break entry;
+            }
+        }
+        if started.elapsed().as_secs() >= timeout {
+            if spinner {
+                eprint!("\r\x1b[2K");
+            }
+            anyhow::bail!(
+                "{name} has not finished after {timeout} seconds. Check later with `{cli} history {short}`."
+            );
+        }
+        if spinner {
+            eprint!(
+                "\r{} Syncing {name}… {}s",
+                frames[tick % frames.len()],
+                started.elapsed().as_secs()
+            );
+            let _ = std::io::stderr().flush();
+            tick += 1;
         }
     };
-    print_json(&result)
+    if spinner {
+        eprint!("\r\x1b[2K");
+    }
+    Ok(entry)
+}
+
+/// `sync`: queue a run; with `--wait`, follow it until the connector reports a new poll.
+async fn sync(
+    out: &Out,
+    api: &Api,
+    connector: Option<String>,
+    all: bool,
+    wait: bool,
+    timeout: u64,
+) -> Result<()> {
+    let cli = client::cli_name();
+    if all {
+        let value = api.post("/api/v1/tally/connectors/sync", None).await?;
+        return out.emit(&value, |o, _| {
+            o.ok(&format!(
+                "Sync queued for every connector. Watch progress with `{cli} connectors`."
+            ))
+        });
+    }
+    let Some(connector) = connector else {
+        anyhow::bail!(
+            "Name a connector (its ID or name), or use --all. List them with `{cli} connectors`."
+        );
+    };
+    let (id, name) = resolve_connector(api, &connector, wait || !out.json).await?;
+    let short = output::short_id(&id.to_string());
+    let before = if wait {
+        let list = api.get("/api/v1/tally/connectors", &[]).await?;
+        find_connector(&list, id).and_then(|c| c.get("last_poll_at").cloned())
+    } else {
+        None
+    };
+    let queued = api
+        .post(&format!("/api/v1/tally/connectors/{id}/sync"), None)
+        .await?;
+    if !wait {
+        return out.emit(&queued, |o, _| {
+            format!(
+                "{}\n{}",
+                o.ok(&format!("Sync queued for {name}.")),
+                o.hint(&format!(
+                    "See the outcome: {cli} sync {short} --wait  ·  {cli} history {short}"
+                ))
+            )
+        });
+    }
+    let started = std::time::Instant::now();
+    let entry = wait_for_poll(out, api, id, &name, before.as_ref(), timeout).await?;
+    let run = api
+        .get(
+            &format!("/api/v1/tally/connectors/{id}/runs"),
+            &[("limit".into(), "1".into())],
+        )
+        .await
+        .ok()
+        .and_then(|runs| runs.get("items").and_then(|items| items.get(0)).cloned());
+    let status = run
+        .as_ref()
+        .and_then(|r| r.get("status"))
+        .and_then(Value::as_str)
+        .or_else(|| entry.get("health").and_then(Value::as_str))
+        .unwrap_or("")
+        .to_owned();
+    let error_code = run
+        .as_ref()
+        .and_then(|r| r.get("error_code"))
+        .and_then(Value::as_str)
+        .or_else(|| entry.get("last_error_code").and_then(Value::as_str))
+        .map(|code| client::terminal_text(code, 120));
+    let seconds = started.elapsed().as_secs();
+    let result = json!({"connector": entry, "run": run});
+    if matches!(status.as_str(), "failed" | "error") {
+        if out.json {
+            print_json(&result)?;
+        }
+        anyhow::bail!(
+            "{name}: the sync failed{} after {seconds}s. Details: `{cli} history {short}`.",
+            error_code.map(|c| format!(" ({c})")).unwrap_or_default()
+        );
+    }
+    let count = |key: &str| {
+        run.as_ref()
+            .and_then(|r| r.get(key))
+            .and_then(Value::as_u64)
+            .unwrap_or(0)
+    };
+    out.emit(&result, |o, _| {
+        o.ok(&format!(
+            "{name} synced in {seconds}s: {} records read, {} accepted.",
+            count("records_read"),
+            count("accepted")
+        ))
+    })
+}
+
+/// Field names whose values are never shown in a preview.
+fn is_secret(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    [
+        "key",
+        "secret",
+        "token",
+        "password",
+        "credential",
+        "private",
+        "_json",
+        "cookie",
+    ]
+    .iter()
+    .any(|word| name.contains(word))
+}
+
+/// What `configure` is about to save, with secrets hidden.
+fn configure_preview(out: &Out, body: &serde_json::Map<String, Value>) -> String {
+    let text = |key: &str| {
+        body.get(key)
+            .map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_owned))
+            .map(|v| client::terminal_text(&v, 200))
+            .unwrap_or_default()
+    };
+    let heading = match body.get("connector_instance_id").and_then(Value::as_str) {
+        Some(id) => format!("Update connector {}", output::short_id(id)),
+        None => "Connector".into(),
+    };
+    let mut lines = vec![
+        format!(
+            "{}  {}  {}",
+            out.bold(&heading),
+            text("friendly_name"),
+            out.dim(&format!("({})", text("source_kind")))
+        ),
+        format!(
+            "  {:<10}every {}s · {}",
+            "Schedule",
+            text("interval_seconds"),
+            if body.get("paused") == Some(&json!(true)) {
+                "starts paused"
+            } else {
+                "starts active"
+            }
+        ),
+    ];
+    let skip = [
+        "source_kind",
+        "friendly_name",
+        "interval_seconds",
+        "paused",
+        "acknowledge_source_access",
+        "connector_instance_id",
+        "adapter",
+    ];
+    let mut first = true;
+    for (key, value) in body.iter().filter(|(k, _)| !skip.contains(&k.as_str())) {
+        let shown = if is_secret(key) {
+            "••••••".to_owned()
+        } else {
+            client::terminal_text(
+                &value
+                    .as_str()
+                    .map_or_else(|| value.to_string(), str::to_owned),
+                120,
+            )
+        };
+        lines.push(format!(
+            "  {:<10}{} = {shown}",
+            if first { "Settings" } else { "" },
+            client::terminal_text(key, 60)
+        ));
+        first = false;
+    }
+    lines.join("\n")
+}
+
+/// Reads a `configure` file and checks it is complete enough to send.
+fn read_connector_file(file: &std::path::Path) -> Result<Value> {
+    let cli = client::cli_name();
+    let mut bytes = Zeroizing::new(Vec::new());
+    std::fs::File::open(file)
+        .with_context(|| format!("cannot open {}", file.display()))?
+        .take(1_048_577)
+        .read_to_end(&mut bytes)?;
+    ensure!(bytes.len() <= 1_048_576, "Configuration exceeds 1 MiB");
+    let body: Value = serde_json::from_slice(&bytes)
+        .with_context(|| format!("{} is not valid JSON", file.display()))?;
+    let object = body
+        .as_object()
+        .with_context(|| format!("{} must hold one JSON object", file.display()))?;
+    ensure!(
+        object
+            .get("source_kind")
+            .and_then(Value::as_str)
+            .is_some_and(|kind| !kind.is_empty()),
+        "The file has no \"source_kind\". Start from a template: `{cli} connectors template <type>` (list the types with `{cli} connectors template`)."
+    );
+    ensure!(
+        object
+            .get("interval_seconds")
+            .and_then(Value::as_u64)
+            .is_some_and(|seconds| seconds > 0),
+        "\"interval_seconds\" must be a whole number of seconds, for example 300."
+    );
+    ensure!(
+        object.get("acknowledge_source_access") == Some(&json!(true)),
+        "Set \"acknowledge_source_access\": true to confirm Tally may read this source with the access listed for it."
+    );
+    if let Some((key, _)) = object.iter().find(|(_, value)| {
+        value
+            .as_str()
+            .is_some_and(|text| text.starts_with('<') && text.ends_with('>'))
+    }) {
+        anyhow::bail!(
+            "\"{}\" still holds a placeholder from the template; replace it with the real value.",
+            client::terminal_text(key, 60)
+        );
+    }
+    Ok(body)
+}
+
+/// `configure`: check the file, show what will be saved, then save it.
+async fn configure(
+    out: &Out,
+    api: &Api,
+    yes: bool,
+    file: &std::path::Path,
+    dry_run: bool,
+) -> Result<()> {
+    let cli = client::cli_name();
+    let body = read_connector_file(file)?;
+    let object = body.as_object().expect("checked by read_connector_file");
+    let preview = configure_preview(out, object);
+    if dry_run {
+        if out.json {
+            let masked: serde_json::Map<String, Value> = object
+                .iter()
+                .map(|(k, v)| {
+                    (
+                        k.clone(),
+                        if is_secret(k) {
+                            json!("••••••")
+                        } else {
+                            v.clone()
+                        },
+                    )
+                })
+                .collect();
+            return print_json(&json!({"valid": true, "saved": false, "configuration": masked}));
+        }
+        return out.text(&format!(
+            "{preview}\n\n{}",
+            out.hint("Dry run: the file looks complete. Nothing was saved.")
+        ));
+    }
+    if !yes {
+        eprintln!("{preview}\n");
+    }
+    confirm(yes, "Save this connector?")?;
+    // Without a connector_instance_id the server uses the type's default connector, so a save
+    // can replace an existing one; compare before and after to say which happened.
+    let existing: Vec<String> = api
+        .get("/api/v1/tally/connectors", &[])
+        .await
+        .ok()
+        .and_then(|list| list.get("items").and_then(Value::as_array).cloned())
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|c| {
+            c.get("connector_instance_id")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        })
+        .collect();
+    let value = api
+        .post("/api/v1/tally/connectors/schedules", Some(&body))
+        .await?;
+    let updated = value
+        .get("connector_instance_id")
+        .and_then(Value::as_str)
+        .is_some_and(|id| existing.iter().any(|known| known == id));
+    let chose_id = object.contains_key("connector_instance_id");
+    let id = value
+        .get("connector_instance_id")
+        .and_then(Value::as_str)
+        .map(output::short_id)
+        .unwrap_or_default();
+    let name = object
+        .get("friendly_name")
+        .and_then(Value::as_str)
+        .map_or_else(
+            || "the connector".to_owned(),
+            |n| client::terminal_text(n, 120),
+        );
+    out.emit(&value, |o, _| {
+        let mut lines = vec![o.ok(&if updated {
+            format!("Updated the existing connector {id}; it is now named {name}.")
+        } else {
+            format!("Created {name} ({id}).")
+        })];
+        if updated && !chose_id {
+            lines.push(o.hint(
+                "Each type has one default connector. To add another, put a new UUID in \"connector_instance_id\".",
+            ));
+        }
+        lines.push(o.hint(&format!("Test it now: {cli} sync {id} --wait")));
+        lines.join("\n")
+    })
+}
+
+/// `connectors show`: name, schedule and saved settings (the server never returns secrets).
+fn show_connector(out: &Out, v: &Value, name: &str, id: Uuid) -> String {
+    let connector = v.get("connector").unwrap_or(&Value::Null);
+    let job = v.get("job").unwrap_or(&Value::Null);
+    let schedule = job
+        .get("schedule_seconds")
+        .and_then(Value::as_u64)
+        .map_or_else(|| "—".into(), |s| format!("every {s}s"));
+    let mut lines = vec![
+        out.title(name),
+        format!("  {:<12}{id}", "ID"),
+        format!(
+            "  {:<12}{}",
+            "Type",
+            output::field(connector, &["connector_type"])
+        ),
+        format!(
+            "  {:<12}{}",
+            "Health",
+            output::field(connector, &["health"]).replace('_', " ")
+        ),
+        format!(
+            "  {:<12}{}",
+            "Schedule",
+            if job.is_null() {
+                "none (no schedule is stored on the server)".to_owned()
+            } else {
+                format!("{schedule} · {}", output::field(job, &["status"]))
+            }
+        ),
+        format!(
+            "  {:<12}{}",
+            "Last run",
+            output::ago(output::time(connector.get("last_poll_at")))
+        ),
+        format!(
+            "  {:<12}{}",
+            "Next run",
+            output::ago(output::time(job.get("next_run_at"))).replace(" ago", "")
+        ),
+    ];
+    if let Some(code) = connector.get("last_error_code").and_then(Value::as_str) {
+        lines.push(format!(
+            "  {:<12}{}",
+            "Last error",
+            out.red(&client::terminal_text(code, 120))
+        ));
+    }
+    if let Some(fields) = v
+        .pointer("/configuration/fields")
+        .and_then(Value::as_object)
+    {
+        lines.push(String::new());
+        lines.push(out.bold("Settings"));
+        for (key, value) in fields {
+            let shown = if is_secret(key) {
+                "••••••".to_owned()
+            } else {
+                client::terminal_text(
+                    &value
+                        .as_str()
+                        .map_or_else(|| value.to_string(), str::to_owned),
+                    160,
+                )
+            };
+            lines.push(format!("  {:<26}{shown}", client::terminal_text(key, 60)));
+        }
+    }
+    if v.get("configuration").is_none_or(Value::is_null) {
+        lines.push(String::new());
+        lines.push(out.dim(
+            "  No settings are stored on the server for this connector (evaluation data, for example).",
+        ));
+    }
+    if v.pointer("/configuration/credential_reentry_required") == Some(&json!(true)) {
+        lines.push(out.yellow("  Its saved credentials must be entered again."));
+    }
+    lines.push(String::new());
+    lines.push(out.hint(&format!(
+        "Secrets are never shown. Run it: {0} sync {1} --wait · runs: {0} history {1}",
+        client::cli_name(),
+        output::short_id(&id.to_string())
+    )));
+    lines.join("\n")
+}
+
+/// `connectors template`: list the types, or print a starting file for one.
+fn connector_template(out: &Out, kind: Option<&str>) -> Result<()> {
+    let cli = client::cli_name();
+    let Some(kind) = kind else {
+        let types = tui::connector_types();
+        if out.json {
+            return print_json(&json!(types.iter().map(|t| json!({"id": t.id, "title": t.title, "category": t.category, "import_only": t.import_only})).collect::<Vec<_>>()));
+        }
+        let rows: Vec<Vec<output::Cell>> = types
+            .iter()
+            .map(|t| {
+                vec![
+                    output::cell(&t.id),
+                    output::cell(&t.title),
+                    output::styled(
+                        if t.import_only {
+                            "file import (use the TUI or web console)"
+                        } else {
+                            &t.category
+                        },
+                        if t.import_only {
+                            output::Style::Dim
+                        } else {
+                            output::Style::Plain
+                        },
+                    ),
+                ]
+            })
+            .collect();
+        return out.text(&format!(
+            "{}\n\n{}",
+            out.table(&["TYPE", "NAME", "CATEGORY"], &rows, &[1, 2]),
+            out.hint(&format!(
+                "Create one: {cli} connectors template <TYPE> > connector.json, fill it in, then {cli} configure --file connector.json"
+            ))
+        ));
+    };
+    let template = tui::connector_template(kind).map_err(|message| {
+        anyhow::anyhow!("{message} List the types with `{cli} connectors template`.")
+    })?;
+    // Always JSON: this is the file you edit.
+    print_json(&template)
+}
+
+/// `status`: the server address and where it came from, the connection, and the sign-in.
+async fn status(
+    out: &Out,
+    api: &mut Api,
+    server: &config::Server,
+    origin_name: &str,
+    session_file: &std::path::Path,
+) -> Result<()> {
+    let cli = client::cli_name();
+    let connection = api.get("/api/v1/tally/health/ready", &[]).await;
+    let (reachable, connection_error) = match &connection {
+        Ok(_) => (true, None),
+        // An HTTP answer, even an error, proves the address and certificate are right.
+        Err(error) if error.downcast_ref::<client::ApiStatus>().is_some() => {
+            (true, Some(format!("{error:#}")))
+        }
+        Err(error) => (false, Some(format!("{error:#}"))),
+    };
+    let mut signed_in: Option<Value> = None;
+    let mut session_error: Option<String> = None;
+    let mut expires_at = None;
+    if reachable {
+        match Session::load(session_file, origin_name) {
+            Ok(session) => {
+                expires_at = Some(session.expires_at);
+                api.set_cookie(&session.cookie)?;
+                match api.get("/api/v1/auth/status", &[]).await {
+                    Ok(status) if status.get("user").is_some_and(|u| !u.is_null()) => {
+                        signed_in = status.get("user").cloned();
+                    }
+                    Ok(_) => {
+                        session_error = Some(format!(
+                            "The server no longer accepts the saved session. Run `{cli} login`."
+                        ));
+                    }
+                    Err(error) => session_error = Some(format!("{error:#}")),
+                }
+            }
+            Err(error) => session_error = Some(format!("{error:#}")),
+        }
+    }
+    let report = json!({
+        "client_version": env!("CARGO_PKG_VERSION"),
+        "server": {"url": origin_name, "source": format!("{:?}", server.source).to_lowercase(), "ca_cert": server.ca_cert},
+        "connection": {"ok": reachable && connection_error.is_none(), "reachable": reachable, "error": connection_error},
+        "session": {"signed_in": signed_in.is_some(), "user": signed_in, "expires_at": expires_at, "error": session_error},
+    });
+    out.emit(&report, |o, _| {
+        let mut lines = vec![
+            o.dim(&format!("tally {}", env!("CARGO_PKG_VERSION"))),
+            format!("  {:<12}{origin_name}  {}", "Server", o.dim(&format!("({})", server.source.describe()))),
+        ];
+        lines.push(format!(
+            "  {:<12}{}",
+            "Connection",
+            match (&connection_error, reachable) {
+                (None, _) => o.ok("reachable, certificate trusted"),
+                (Some(error), true) => o.fail(&format!("reachable, but not ready: {error}")),
+                (Some(error), false) => o.fail(error),
+            }
+        ));
+        if reachable {
+            lines.push(format!(
+                "  {:<12}{}",
+                "Signed in",
+                match (&signed_in, &session_error) {
+                    (Some(user), _) => o.ok(&format!(
+                        "{} ({}) · session expires {}",
+                        output::field(user, &["display_name"]),
+                        output::field(user, &["role"]),
+                        expires_at.map_or_else(|| "—".into(), output::until)
+                    )),
+                    (None, Some(error)) => o.fail(error),
+                    (None, None) => o.fail(&format!("no. Run `{cli} login`.")),
+                }
+            ));
+        }
+        if server.source == config::Source::Default && !reachable {
+            lines.push(String::new());
+            lines.push(o.hint(&format!(
+                "Point the CLI at your server: {cli} login --url https://your-tally --email you@example.com"
+            )));
+        }
+        lines.join("\n")
+    })?;
+    match (reachable, signed_in.is_some()) {
+        (false, _) => Err(Exit(3).into()),
+        (true, false) => Err(Exit(4).into()),
+        _ => Ok(()),
+    }
 }
 
 /// Resolve a registry key or name to its UUID so operators need not copy identifiers.
@@ -888,12 +2050,18 @@ fn prompt(message: &str) -> Result<String> {
 }
 
 fn confirm(yes: bool, message: &str) -> Result<()> {
-    if !yes {
-        ensure!(
-            prompt(&format!("{message} [y/N] "))?.eq_ignore_ascii_case("y"),
-            "No change submitted"
-        );
+    if yes {
+        return Ok(());
     }
+    ensure!(
+        std::io::stdin().is_terminal(),
+        "This changes something, so it asks first, but there is no terminal to ask in. Add --yes to go ahead."
+    );
+    let answer = prompt(&format!("{message} [y/N] "))?;
+    ensure!(
+        matches!(answer.to_ascii_lowercase().as_str(), "y" | "yes"),
+        "Cancelled. Nothing was changed."
+    );
     Ok(())
 }
 

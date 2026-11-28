@@ -312,6 +312,13 @@ async fn tally(args: &[&str], envs: &[(&str, &str)], input: Option<&str>) -> std
         .env_remove("TALLY_CLIENT_URL")
         .env_remove("TALLY_SESSION_FILE")
         .env_remove("TALLY_JSON_ERRORS")
+        .env_remove("TALLY_CA_CERT")
+        // Never read a server remembered on the developer's machine; tests that need one set
+        // XDG_STATE_HOME themselves.
+        .env(
+            "XDG_STATE_HOME",
+            std::env::temp_dir().join("tally-tests-without-saved-state"),
+        )
         .envs(envs.iter().copied())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -1464,5 +1471,305 @@ async fn session_import_checks_the_cookie_before_saving_it() {
     )
     .await;
     assert!(out.status.success(), "{}", text(&out.stderr));
+    server.abort();
+}
+
+/// Commands that need no server: templates, completions, and checking a configure file.
+#[tokio::test]
+async fn offline_commands_work_without_a_server() {
+    let nowhere = ["--url", "http://127.0.0.1:1"];
+    let out = tally(
+        &[&nowhere[..], &["connectors", "template", "litellm"]].concat(),
+        &[],
+        None,
+    )
+    .await;
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let template: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(template["source_kind"], "litellm_api");
+    assert_eq!(template["acknowledge_source_access"], true);
+    assert_eq!(template["interval_seconds"], 300);
+
+    let out = tally(
+        &[&nowhere[..], &["connectors", "template", "generic_dns"]].concat(),
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = text(&out.stderr);
+    assert!(
+        stderr.contains("imported from export files") && stderr.contains("tui"),
+        "{stderr}"
+    );
+
+    // Piped, the type list is JSON.
+    let out = tally(
+        &[&nowhere[..], &["connectors", "template"]].concat(),
+        &[],
+        None,
+    )
+    .await;
+    let types: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(
+        types
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["id"] == "litellm")
+    );
+
+    let out = tally(&["completions", "bash"], &[], None).await;
+    assert!(
+        text(&out.stdout).contains("_tally"),
+        "{}",
+        text(&out.stderr)
+    );
+}
+
+/// `configure --dry-run` checks the file with no server and no sign-in, and masks secrets.
+#[tokio::test]
+async fn configure_dry_run_checks_the_file_offline() {
+    let nowhere = ["--url", "http://127.0.0.1:1"];
+    let directory = private_dir();
+    let file = directory.path().join("connector.json");
+    let file_arg = file.to_str().unwrap();
+    for (body, expected) in [
+        (
+            json!({"source_kind":"litellm_api","interval_seconds":300,"acknowledge_source_access":true,"api_key":"<API Key>"}),
+            "placeholder",
+        ),
+        (
+            json!({"interval_seconds":300,"acknowledge_source_access":true}),
+            "source_kind",
+        ),
+        (
+            json!({"source_kind":"litellm_api","interval_seconds":300,"acknowledge_source_access":false}),
+            "acknowledge_source_access",
+        ),
+        (
+            json!({"source_kind":"litellm_api","interval_seconds":0,"acknowledge_source_access":true}),
+            "interval_seconds",
+        ),
+    ] {
+        std::fs::write(&file, body.to_string()).unwrap();
+        let out = tally(
+            &[
+                &nowhere[..],
+                &["configure", "--file", file_arg, "--dry-run"],
+            ]
+            .concat(),
+            &[],
+            None,
+        )
+        .await;
+        assert_eq!(out.status.code(), Some(1), "{body}");
+        assert!(
+            text(&out.stderr).contains(expected),
+            "{body}: {}",
+            text(&out.stderr)
+        );
+    }
+    std::fs::write(
+        &file,
+        json!({"source_kind":"litellm_api","base_url":"http://localhost:4000","api_key":"sk-canary-secret","interval_seconds":300,"acknowledge_source_access":true}).to_string(),
+    )
+    .unwrap();
+    let out = tally(
+        &[
+            &nowhere[..],
+            &["configure", "--file", file_arg, "--dry-run"],
+        ]
+        .concat(),
+        &[],
+        None,
+    )
+    .await;
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["valid"], true);
+    assert_eq!(report["saved"], false);
+    assert_ne!(
+        report["configuration"]["api_key"], "sk-canary-secret",
+        "secrets are masked"
+    );
+    assert!(!text(&out.stdout).contains("sk-canary-secret"));
+}
+
+/// `login` remembers the server, so later commands need no --url; `status` reports where the
+/// address came from and exits 3 when the server cannot be reached and 4 when not signed in.
+#[tokio::test]
+async fn login_remembers_the_server_and_status_reports_it() {
+    let (logins, logouts) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let app = login_app(&logins, &logouts)
+        .route(
+            "/api/v1/auth/status",
+            get(|| async { Json(json!({"user":{"display_name":"Ada","role":"admin","email":"ada@example.test"}})) }),
+        )
+        .route(
+            "/api/v1/tally/health/ready",
+            get(|| async { Json(json!({"status":"healthy"})) }),
+        );
+    let (origin, server) = spawn(app).await;
+    let state = private_dir();
+    let state_env = [("XDG_STATE_HOME", state.path().to_str().unwrap())];
+
+    // Not signed in yet: reachable, but exit 4.
+    let out = tally(&["--url", &origin, "status"], &state_env, None).await;
+    assert_eq!(out.status.code(), Some(4), "{}", text(&out.stderr));
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["connection"]["reachable"], true);
+    assert_eq!(report["session"]["signed_in"], false);
+
+    let out = tally(
+        &[
+            "--url",
+            &origin,
+            "login",
+            "--email",
+            "ada@example.test",
+            "--password-stdin",
+        ],
+        &state_env,
+        Some("pw\n"),
+    )
+    .await;
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let remembered = std::fs::read_to_string(state.path().join("godel-tally/client.json")).unwrap();
+    assert!(remembered.contains(&origin), "{remembered}");
+
+    // No --url: the remembered server is used, and status says so.
+    let out = tally(&["status"], &state_env, None).await;
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["server"]["url"], origin.as_str());
+    assert_eq!(report["server"]["source"], "remembered");
+    assert_eq!(report["session"]["signed_in"], true);
+    assert_eq!(report["session"]["user"]["display_name"], "Ada");
+
+    // An explicit address wins over the remembered one; nothing listening there is exit 3.
+    let out = tally(&["--url", "http://127.0.0.1:1", "status"], &state_env, None).await;
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out.stderr));
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["server"]["source"], "given");
+    assert_eq!(report["connection"]["reachable"], false);
+    server.abort();
+}
+
+fn refs(args: &[String]) -> Vec<&str> {
+    args.iter().map(String::as_str).collect()
+}
+
+/// Connectors can be named by ID prefix, exact name or a unique part of the name; `sync --wait`
+/// reports the run's outcome; a change without a terminal asks for --yes.
+#[tokio::test]
+async fn connectors_resolve_by_prefix_or_name_and_sync_waits_for_the_outcome() {
+    const PROXY: &str = "11111111-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const DNS: &str = "11112222-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    let synced = Arc::new(AtomicUsize::new(0));
+    let deleted = Arc::new(AtomicUsize::new(0));
+    let (logins, logouts) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let (s1, s2, d1) = (synced.clone(), synced.clone(), deleted.clone());
+    let app = login_app(&logins, &logouts)
+        .route(
+            "/api/v1/tally/connectors",
+            get(move || {
+                let polled = if s1.load(Ordering::SeqCst) > 0 {
+                    "2026-01-01T00:05:00Z"
+                } else {
+                    "2026-01-01T00:00:00Z"
+                };
+                async move {
+                    Json(json!({"items":[
+                        {"connector_instance_id":PROXY,"friendly_name":"Corporate proxy","health":"healthy","last_poll_at":polled},
+                        {"connector_instance_id":DNS,"friendly_name":"Corporate DNS","health":"healthy","last_poll_at":"2026-01-01T00:00:00Z"}
+                    ],"jobs":[]}))
+                }
+            }),
+        )
+        .route(
+            &format!("/api/v1/tally/connectors/{PROXY}/sync"),
+            post(move || {
+                s2.fetch_add(1, Ordering::SeqCst);
+                async { Json(json!({"queued":true})) }
+            }),
+        )
+        .route(
+            &format!("/api/v1/tally/connectors/{PROXY}/runs"),
+            get(|| async { Json(json!({"items":[{"status":"succeeded","records_read":5,"accepted":4}]})) }),
+        )
+        .route(
+            &format!("/api/v1/tally/connectors/{PROXY}/schedule-state"),
+            post(|| async { Json(json!({"paused":true})) }),
+        )
+        .route(
+            &format!("/api/v1/tally/connectors/{PROXY}"),
+            axum::routing::delete(move || {
+                d1.fetch_add(1, Ordering::SeqCst);
+                async { Json(json!({"deleted":true})) }
+            }),
+        );
+    let (origin, server) = spawn(app).await;
+    let directory = private_dir();
+    let session = directory.path().join("session.json");
+    sign_in(&origin, &session).await;
+    let base = [
+        "--url",
+        origin.as_str(),
+        "--session-file",
+        session.to_str().unwrap(),
+    ];
+    let run = |args: &[&'static str]| -> Vec<String> {
+        base.iter().chain(args).map(|s| (*s).to_owned()).collect()
+    };
+
+    // An 8-character prefix, then --wait follows the run to its outcome.
+    let out = tally(
+        &refs(&run(&["sync", "11111111", "--wait", "--timeout", "10"])),
+        &[],
+        None,
+    )
+    .await;
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(result["run"]["records_read"], 5);
+    assert_eq!(result["connector"]["connector_instance_id"], PROXY);
+
+    // A name, in any case.
+    let out = tally(&refs(&run(&["sync", "corporate proxy"])), &[], None).await;
+    assert!(out.status.success(), "{}", text(&out.stderr));
+
+    // A prefix shared by two connectors is refused, naming both.
+    let out = tally(&refs(&run(&["sync", "1111"])), &[], None).await;
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = text(&out.stderr);
+    assert!(
+        stderr.contains("matches 2 connectors") && stderr.contains("Corporate DNS"),
+        "{stderr}"
+    );
+
+    // A unique part of a name; without a terminal a change needs --yes.
+    let out = tally(&refs(&run(&["pause", "proxy"])), &[], None).await;
+    assert_eq!(out.status.code(), Some(1));
+    assert!(text(&out.stderr).contains("--yes"), "{}", text(&out.stderr));
+    let out = tally(&refs(&run(&["pause", "proxy", "--yes"])), &[], None).await;
+    assert!(out.status.success(), "{}", text(&out.stderr));
+
+    let out = tally(
+        &refs(&run(&["connectors", "delete", PROXY, "--yes"])),
+        &[],
+        None,
+    )
+    .await;
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(deleted.load(Ordering::SeqCst), 1);
+
+    let out = tally(&refs(&run(&["sync", "nothing-like-this"])), &[], None).await;
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        text(&out.stderr).contains("No connector matches"),
+        "{}",
+        text(&out.stderr)
+    );
     server.abort();
 }

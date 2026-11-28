@@ -56,10 +56,15 @@ fn parse_background(reply: &[u8]) -> Option<bool> {
 }
 
 /// Asks the terminal for its background colour (`OSC 11`), which VS Code's terminal, iTerm2,
-/// `Kitty`, `WezTerm`, GNOME Terminal and most others answer. Many do not set `COLORFGBG`, so this is
-/// what makes the light look appear on its own there. Call it once, with the terminal in raw
-/// mode and before any keys are read. It waits at most a third of a second, and does nothing
-/// when the look was chosen explicitly or the terminal does not answer.
+/// `Kitty`, `WezTerm`, GNOME Terminal, macOS Terminal and most others answer. Many do not set
+/// `COLORFGBG`, so this is what makes the light look appear on its own there. Call it once, with
+/// the terminal in raw mode and before any keys are read.
+///
+/// The colour question is followed by a plain "device attributes" question that every terminal
+/// answers. Terminals answer in order, so once that second answer arrives the colour answer (if
+/// there is one) has already been read: nothing is left to arrive late and appear on screen or
+/// in the shell prompt, however slow the connection is. The wait is capped at about a second,
+/// and nothing changes when the look was chosen explicitly or the terminal does not answer.
 #[cfg(unix)]
 pub(crate) fn detect_background() {
     use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
@@ -68,19 +73,21 @@ pub(crate) fn detect_background() {
 
     if THEME_CHOICE.load(Ordering::Relaxed) != 0
         || std::env::var_os("TALLY_TERMINAL_THEME").is_some()
+        || std::env::var("TERM").is_ok_and(|term| term == "dumb")
     {
         return;
     }
     let mut out = std::io::stdout();
+    // OSC 11 (background colour) then DA1 (primary device attributes) as the end marker.
     if out
-        .write_all(b"\x1b]11;?\x07")
+        .write_all(b"\x1b]11;?\x07\x1b[c")
         .and_then(|()| out.flush())
         .is_err()
     {
         return;
     }
     let stdin = std::io::stdin();
-    let deadline = Instant::now() + Duration::from_millis(300);
+    let deadline = Instant::now() + Duration::from_millis(1200);
     let mut reply = Vec::new();
     let mut buffer = [0u8; 128];
     while Instant::now() < deadline {
@@ -94,8 +101,10 @@ pub(crate) fn detect_background() {
             Ok(count) if count > 0 => reply.extend_from_slice(&buffer[..count]),
             _ => break,
         }
-        // The reply ends with BEL or ESC \.
-        if reply.contains(&7) || reply.windows(2).any(|pair| pair == b"\x1b\\") {
+        // The DA1 answer is `ESC [ ? … c`; it comes after the colour answer.
+        if let Some(start) = reply.windows(3).position(|w| w == b"\x1b[?")
+            && reply[start..].contains(&b'c')
+        {
             break;
         }
     }

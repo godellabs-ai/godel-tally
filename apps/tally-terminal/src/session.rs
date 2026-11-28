@@ -217,10 +217,17 @@ impl Session {
                 .downcast_ref::<std::io::Error>()
                 .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound)
             {
-                anyhow::Error::new(SignInNeeded(format!(
-                    "Not signed in to {origin}: there is no saved session at {}. Sign in with `{cli} login`.",
-                    path.display()
-                )))
+                // The default file name is a hash, which tells people nothing; a file they chose
+                // with --session-file is worth naming.
+                let custom = default_path(origin).map_or(true, |default| default != path);
+                anyhow::Error::new(SignInNeeded(if custom {
+                    format!(
+                        "You're not signed in to {origin}: there is no session at {}. Run `{cli} login`.",
+                        path.display()
+                    )
+                } else {
+                    format!("You're not signed in to {origin}. Run `{cli} login`.")
+                }))
             } else if error.downcast_ref::<std::io::Error>().is_some() {
                 error.context(format!("cannot read the saved session {}", path.display()))
             } else {

@@ -17,6 +17,7 @@ tally-host-sensor.workspace = true
 anyhow.workspace = true
 chrono.workspace = true
 clap.workspace = true
+clap_complete.workspace = true
 hex.workspace = true
 reqwest.workspace = true
 serde.workspace = true

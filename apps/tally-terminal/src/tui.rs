@@ -32,6 +32,8 @@ const WINDOWS: [u16; 3] = [30, 7, 90];
 mod connect;
 mod pages;
 
+pub(crate) use connect::{connector_template, connector_types};
+
 /// Something on screen that a click can trigger.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Click {
