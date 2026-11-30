@@ -3,7 +3,7 @@ import { tallyFetch } from "./tally";
 export interface McpDecision {
   server_key: string; server_name: string; tool_name: string | null;
   sanctioned: boolean | null; server_sanctioned: boolean | null; tool_override: boolean | null;
-  decision_source: "tool_override" | "server" | "authorization_queue";
+  decision_source: "host_registry" | "tool_override" | "server" | "authorization_queue";
 }
 export interface McpTool { name: string; last_seen: number | null; evidence: string | null; decision: McpDecision }
 export interface McpServer {

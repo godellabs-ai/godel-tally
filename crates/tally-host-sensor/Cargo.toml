@@ -20,7 +20,8 @@ thiserror.workspace = true
 tokio.workspace = true
 url.workspace = true
 uuid.workspace = true
-rusqlite = { version = "0.39", features = ["bundled", "serialize"] }
+# Standalone Tally and embedding hosts must share one native SQLite with SQLx.
+rusqlite = { version = ">=0.39, <0.42", features = ["bundled", "serialize"] }
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 machine-uid = "0.6"
 zeroize = "1"

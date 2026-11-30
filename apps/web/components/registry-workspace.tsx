@@ -7,7 +7,6 @@ import {
   Cpu,
   ImageIcon,
   Network,
-  Plug,
   Server,
   SlidersHorizontal,
   Terminal,
@@ -16,7 +15,6 @@ import {
 import { useMemo, useState, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
-import { McpRegistryWorkspace } from "./mcp-registry";
 import { RegistrySelectionActions, SANCTION_OPTIONS, SanctionSwitch } from "./registry-controls";
 import { CustomTable, type Column } from "@/components/ui/custom-table";
 import { SearchableDropdown } from "@/components/ui/searchable-dropdown";
@@ -34,7 +32,7 @@ type RegistryTab = string;
 
 export interface RegistryWorkspaceExtension {
   value: string;
-  label: string;
+  label: ReactNode;
   content: ReactNode;
 }
 
@@ -79,7 +77,7 @@ export function RegistryWorkspace({
   /** Set by hosts such as Gödel Gate that can block requests; standalone Tally only records decisions. */
   enforcementAvailable?: boolean;
   onChanged?: () => void;
-  /** Host-owned registry sections. Standalone Tally supplies none. */
+  /** Registry sections supplied by the application that owns their decisions. */
   extensions?: RegistryWorkspaceExtension[];
 }) {
   const [providers, setProviders] = useState(initialProviders);
@@ -393,11 +391,10 @@ export function RegistryWorkspace({
                 {extension.label}
               </TabsTrigger>
             ))}
-            <TabsTrigger value="mcp" className="group h-auto flex-none shrink-0 whitespace-nowrap gap-1.5 rounded-md px-3.5 py-1.5 text-xs font-semibold text-muted-foreground transition-all duration-150 hover:bg-muted/70 hover:text-foreground data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-xs dark:data-[state=active]:border-transparent dark:data-[state=active]:bg-primary dark:data-[state=active]:text-primary-foreground cursor-pointer"><Plug className="size-3.5"/>MCP</TabsTrigger>
           </TabsList>
         </div>
 
-        {tab !== "mcp" ? <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
+        {!extensionValues.has(tab) ? <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
           Providers and models start unsanctioned, except for the enterprise provider defaults.
           Sanction decisions can be changed below.
         </p> : null}
@@ -415,8 +412,7 @@ export function RegistryWorkspace({
             {extension.content}
           </TabsContent>
         ))}
-        <TabsContent value="mcp" className="mt-4"><McpRegistryWorkspace canWrite={canWrite}/></TabsContent>
-        {tab !== "models" && tab !== "mcp" && !extensionValues.has(tab) ? (
+        {tab !== "models" && !extensionValues.has(tab) ? (
           <TabsContent value={tab} className="mt-4">
             {providerDomains ? (
               <p role="note" className="mb-3 rounded-lg border border-border bg-muted/25 px-4 py-3 text-xs leading-relaxed text-muted-foreground">

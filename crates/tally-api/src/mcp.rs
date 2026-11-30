@@ -64,6 +64,54 @@ pub(crate) fn decision(rules: &Rules, key: &str, name: &str, tool: Option<&str>)
     }
 }
 
+/// Embedded hosts may have different inheritance rules and operation-level decisions.
+pub(crate) enum ObservationPolicy {
+    Standalone(Rules),
+    Host(tally_store_postgres::mcp_policy::HostMcpPolicy),
+}
+
+impl ObservationPolicy {
+    pub(crate) async fn load(state: &AppState) -> Result<Self, ApiError> {
+        if let Some(policy) = state.postgres.host_mcp_policy() {
+            return Ok(Self::Host(policy.await.map_err(ApiError::dependency)?));
+        }
+        Ok(Self::Standalone(rules(state).await?))
+    }
+
+    pub(crate) fn effective(&self) -> &Rules {
+        match self {
+            Self::Standalone(rules) => rules,
+            Self::Host(policy) => &policy.effective,
+        }
+    }
+
+    pub(crate) fn decision(&self, key: &str, name: &str, tool: Option<&str>) -> McpDecision {
+        let mut result = decision(self.effective(), key, name, tool);
+        if let Self::Host(policy) = self
+            && let Some(tool) = tool
+        {
+            result.sanctioned = policy
+                .effective
+                .get(key)
+                .and_then(|rules| rules.get(tool))
+                .copied()
+                .or(result.server_sanctioned.filter(|allowed| !allowed));
+            result.tool_override = policy
+                .tool_overrides
+                .get(key)
+                .and_then(|rules| rules.get(tool))
+                .copied();
+            result.decision_source = if result.sanctioned.is_none() {
+                "authorization_queue"
+            } else {
+                "host_registry"
+            }
+            .into();
+        }
+        result
+    }
+}
+
 async fn inventory(state: &AppState) -> Result<(Vec<EstateRecord>, bool), ApiError> {
     // The AI inventory already holds the whole estate; scanning it again per request is slow.
     crate::ai_inventory::cached_records(state, |record| {

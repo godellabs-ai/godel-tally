@@ -11,7 +11,7 @@ use std::{
     cmp::Reverse,
     collections::{BTreeMap, HashMap},
     sync::{
-        Arc, OnceLock,
+        Arc, OnceLock, Weak,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration as StdDuration, Instant},
@@ -132,6 +132,9 @@ impl Review {
 }
 
 struct Snapshot {
+    // A weak reference reserves the cache key's address while the entry exists, even after
+    // a hosting runtime is evicted and its observation buffer is dropped.
+    source: Weak<tally_observation_buffer::ObservationBuffer>,
     built: Instant,
     as_of: i64,
     installation: Uuid,
@@ -224,6 +227,7 @@ async fn snapshot(state: &AppState, fresh: bool) -> Result<Arc<Snapshot>, ApiErr
     let key = Arc::as_ptr(&state.observations) as usize;
     let requested = Instant::now();
     let mut guard = cache.lock().await;
+    guard.retain(|_, snapshot| snapshot.source.strong_count() != 0);
     let generation = GENERATION.load(Ordering::SeqCst);
     // A fresh read is satisfied by a rebuild that finished after it was asked for, so the list
     // and map refreshing together share one rebuild.
@@ -239,6 +243,7 @@ async fn snapshot(state: &AppState, fresh: bool) -> Result<Arc<Snapshot>, ApiErr
             existing
         } else {
             let refreshed = Arc::new(Snapshot {
+                source: existing.source.clone(),
                 built: existing.built,
                 as_of: existing.as_of,
                 installation: existing.installation,
@@ -355,6 +360,7 @@ async fn build(state: &AppState, review_generation: u64) -> Result<Snapshot, Api
         })
         .collect();
     Ok(Snapshot {
+        source: Arc::downgrade(&state.observations),
         built: Instant::now(),
         as_of,
         installation,

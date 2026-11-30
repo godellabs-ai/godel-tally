@@ -52,6 +52,8 @@ interface ConnectorsHubProps {
   initialData: ConnectorStatesResponse | null;
   activeCategory?: ConnectorCategoryId;
   embedded?: boolean;
+  canWrite?: boolean;
+  canDelete?: boolean;
   onConfigOpen?: (schemaId: ConnectorSchemaId, connectorId: string | null) => void;
   renderConfigSetup?: (schemaId: ConnectorSchemaId) => React.ReactNode;
   configPermissionHelp?: (schemaId: ConnectorSchemaId) => { title: string; permissions: string[] } | undefined;
@@ -67,10 +69,19 @@ const CATEGORY_ICONS = {
   infrastructure: ScanSearch,
 } satisfies Record<ConnectorCategoryId, typeof Cloud>;
 
+function StandaloneScan({ onScanned }: { onScanned: () => void }) {
+  const user = useCurrentUser();
+  return <div className={!user || user.role === "admin" ? "min-h-[345px] md:min-h-[190px]" : undefined}>
+    {user && <LocalHostScan isAdmin={user.role === "admin"} onScanned={onScanned} />}
+  </div>;
+}
+
 export function ConnectorsHub({
   initialData,
   activeCategory,
   embedded = false,
+  canWrite = true,
+  canDelete = true,
   onConfigOpen,
   renderConfigSetup,
   configPermissionHelp,
@@ -83,7 +94,6 @@ export function ConnectorsHub({
   const [jobs, setJobs] = React.useState<ConnectorJob[]>(
     initialData?.jobs ?? []
   );
-  const user = useCurrentUser();
   const [syncingAll, setSyncingAll] = React.useState(false);
   const [deleting, setDeleting] = React.useState(false);
   const [notice, setNotice] = React.useState<Notice | null>(null);
@@ -253,9 +263,7 @@ export function ConnectorsHub({
 
       {/* Reserve the scan card's height (administrators see its action) until the account and the
           card's own data have loaded, so the catalog below does not jump. */}
-      {!embedded ? <div className={!user || user.role === "admin" ? "min-h-[345px] md:min-h-[190px]" : undefined}>
-        {user ? <LocalHostScan isAdmin={user.role === "admin"} onScanned={() => void refreshNow()} /> : null}
-      </div> : null}
+      {!embedded && <StandaloneScan onScanned={() => void refreshNow()} />}
 
       {/* Available integrations */}
       <div id="integration-catalog" className="space-y-4">
@@ -313,7 +321,7 @@ export function ConnectorsHub({
                     return (
                     <GlareCard
                       key={item.schemaId}
-                      onClick={() => openConfig(item.schemaId, configured[0])}
+                      onClick={canWrite || configured.length > 0 ? () => openConfig(item.schemaId, configured[0]) : undefined}
                     >
                       <div className="flex items-start gap-3">
                         <span className="flex size-12 shrink-0 items-center justify-center rounded-xl border border-border bg-white shadow-sm transition-transform duration-300 group-hover:scale-105">
@@ -363,7 +371,9 @@ export function ConnectorsHub({
                           {category.label}
                         </span>
                         {configured.length > 0 ? (
-                          <span
+                          <button type="button"
+                            aria-label={`View ${item.title} connections`}
+                            onClick={event => { event.stopPropagation(); openConfig(item.schemaId, configured[0]); }}
                             className={cn(
                               "inline-flex items-center gap-1.5 text-xs font-medium",
                               needsAttention
@@ -377,8 +387,8 @@ export function ConnectorsHub({
                               <CheckCircle2 className="size-3.5" />
                             )}
                             {configured.length.toLocaleString()} configured
-                          </span>
-                        ) : (
+                          </button>
+                        ) : canWrite ? (
                           <Button
                             variant="ghost"
                             size="sm"
@@ -390,7 +400,7 @@ export function ConnectorsHub({
                           >
                             Connect <ArrowRight className="size-4" />
                           </Button>
-                        )}
+                        ) : null}
                       </div>
                     </GlareCard>
                     );
@@ -444,6 +454,7 @@ export function ConnectorsHub({
       {/* Configuration Modal */}
       <ConnectorConfigModal
         open={configModalOpen}
+        canWrite={canWrite}
         onOpenChange={setConfigModalOpen}
         schemaId={configSchemaId}
         setupContent={configSchemaId ? renderConfigSetup?.(configSchemaId) : undefined}
@@ -468,11 +479,9 @@ export function ConnectorsHub({
         onSelectConnector={(connector) => {
           if (configSchemaId) openConfig(configSchemaId, connector);
         }}
-        onNewConnector={() => {
-          if (configSchemaId) openConfig(configSchemaId);
-        }}
-        onSyncConnector={handleSyncOne}
-        onDeleteConnector={(connectorId) => setConnectorToDelete(connectorId)}
+        onNewConnector={canWrite && configSchemaId ? () => openConfig(configSchemaId) : undefined}
+        onSyncConnector={canWrite ? handleSyncOne : undefined}
+        onDeleteConnector={canDelete ? setConnectorToDelete : undefined}
         onSuccess={() => {
           void refreshNow();
         }}
