@@ -192,7 +192,7 @@ const FINDING_LIST_ITEMS: i64 = 25;
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations/postgres");
 
 /// Latest `PostgreSQL` schema version understood by this Tally binary.
-pub const POSTGRES_MIGRATION_HEAD: i64 = 24;
+pub const POSTGRES_MIGRATION_HEAD: i64 = 25;
 
 const RELATIONSHIP_JSON_SELECT: &str = r"
     SELECT jsonb_build_object(
@@ -2763,18 +2763,12 @@ impl PostgresStore {
                 .execute(&mut *transaction)
                 .await?
                 .rows_affected();
-        let runs_deleted =
-            sqlx::query("DELETE FROM connector_runs WHERE connector_instance_id = $1")
-                .bind(connector_instance_id)
-                .execute(&mut *transaction)
-                .await?
-                .rows_affected();
-        let ingestion_batches_deleted =
-            sqlx::query("DELETE FROM ingestion_batches WHERE connector_instance_id = $1")
-                .bind(connector_instance_id)
-                .execute(&mut *transaction)
-                .await?
-                .rows_affected();
+        let (runs_deleted, ingestion_batches_deleted) =
+            connector_operations::delete_connector_receipts(
+                &mut transaction,
+                connector_instance_id,
+            )
+            .await?;
         sqlx::query("DELETE FROM connector_states WHERE connector_instance_id = $1")
             .bind(connector_instance_id)
             .execute(&mut *transaction)
@@ -3233,6 +3227,7 @@ impl PostgresStore {
             r"
             SELECT jsonb_build_object(
                 'connector_instance_id', connector_instance_id,
+                'organization_parent_id', organization_parent_id,
                 'connector_type', connector_type,
                 'display_name', display_name,
                 'friendly_name', friendly_name,
@@ -8118,7 +8113,7 @@ fn safe_cloudflare_zero_trust_gateway_refs(
         .get("window_seconds")
         .and_then(serde_json::Value::as_str)
         .and_then(|window| window.parse::<u32>().ok())
-        .is_some_and(|window| (60..=86_400).contains(&window));
+        .is_some_and(|window| (60..=604_800).contains(&window));
     let region_is_safe = object
         .get("region")
         .and_then(serde_json::Value::as_str)
@@ -8575,6 +8570,7 @@ pub struct ConnectorLabelView {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConnectorStateView {
+    pub organization_parent_id: Option<Uuid>,
     pub connector_instance_id: Uuid,
     pub connector_type: String,
     /// Catalog label for the connector type, rewritten from the descriptor on every registration.
@@ -9583,6 +9579,11 @@ mod tests {
             updated_at: Utc::now(),
         };
         validate_connector_job(&job).expect("API-only Gateway references");
+
+        job.config_refs["window_seconds"] = serde_json::json!("604801");
+        assert!(validate_connector_job(&job).is_err());
+        job.config_refs["window_seconds"] = serde_json::json!("604800");
+        validate_connector_job(&job).expect("seven-day Gateway window");
 
         job.config_refs["endpoint_url"] =
             serde_json::json!("https://0123456789abcdef.r2.cloudflarestorage.com/");

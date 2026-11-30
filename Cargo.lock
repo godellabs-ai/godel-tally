@@ -5246,6 +5246,7 @@ dependencies = [
  "chrono",
  "clap",
  "flate2",
+ "futures-util",
  "gcp_auth",
  "hex",
  "pem 3.0.6",

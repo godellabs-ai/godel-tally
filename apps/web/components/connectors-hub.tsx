@@ -55,6 +55,7 @@ interface ConnectorsHubProps {
   renderConfigSetup?: (schemaId: ConnectorSchemaId) => React.ReactNode;
   configPermissionHelp?: (schemaId: ConnectorSchemaId) => { title: string; permissions: string[] } | undefined;
   onConfigured?: (schemaId: ConnectorSchemaId, connectorId: string) => Promise<void>;
+  organizationTemplates?: Record<string, { console_url: string | null; public_url: string }>;
   /** False on a hosted deployment, whose own cloud identity must not be lent to connectors. */
   collectorIdentityAvailable?: boolean;
 }
@@ -76,6 +77,7 @@ export function ConnectorsHub({
   renderConfigSetup,
   configPermissionHelp,
   onConfigured,
+  organizationTemplates,
   collectorIdentityAvailable = true,
 }: ConnectorsHubProps) {
   const [liveItems, setLiveItems] = React.useState<ConnectorState[]>(
@@ -119,7 +121,7 @@ export function ConnectorsHub({
   };
 
   const activeConnectors: ConnectorState[] = React.useMemo(() => {
-    return liveItems;
+    return liveItems.filter(source => !source.organization_parent_id);
   }, [liveItems]);
 
   const refreshTimers = React.useRef<number[]>([]);
@@ -455,6 +457,7 @@ export function ConnectorsHub({
         existingFriendlyName={editFriendlyName}
         existingConfiguration={editConfiguration}
         credentialReentryRequired={credentialReentryRequired}
+        organizationTemplates={organizationTemplates}
         collectorIdentityAvailable={collectorIdentityAvailable}
         configuredConnectors={
           configSchemaId

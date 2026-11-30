@@ -272,6 +272,17 @@ fn hash_field(hasher: &mut Sha256, value: &[u8]) {
     hasher.update(value);
 }
 
+/// Checks the token size accepted by Cloudflare pull connectors.
+#[must_use]
+pub fn valid_cloudflare_token_length(value: &str) -> bool {
+    (1..=2_048).contains(&value.len())
+}
+
+#[must_use]
+pub fn valid_cloudflare_account_id(value: &str) -> bool {
+    value.len() == 32 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
 /// Hosts no connector may contact, whatever an operator enters: link-local addresses (where
 /// cloud instance-metadata services answer), unspecified and broadcast addresses, and the
 /// well-known metadata host names. Private and loopback addresses stay allowed because

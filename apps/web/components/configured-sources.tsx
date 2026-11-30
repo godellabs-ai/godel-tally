@@ -66,7 +66,7 @@ function SourceRow({ source, job, canWrite, reload }: {
         {source.friendly_name && <div className="text-xs font-normal text-muted-foreground">{source.display_name}</div>}
       </th>
       <td className="p-3 capitalize">{source.health.replaceAll("_", " ")}</td>
-      <td className="p-3">{job?.leased ? "Running" : paused ? "Paused" : job?.next_run_at ? formatDateTime(job.next_run_at) : "Unscheduled"}</td>
+      <td className="p-3">{source.organization_parent_id ? "Organization schedule" : job?.leased ? "Running" : paused ? "Paused" : job?.next_run_at ? formatDateTime(job.next_run_at) : "Unscheduled"}</td>
       <td className="p-3">{source.last_success_at ? formatDateTime(source.last_success_at) : "Never"}</td>
       <td className="p-3">
         <div className="flex flex-wrap justify-end gap-2">

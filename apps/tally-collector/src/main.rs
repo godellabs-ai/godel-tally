@@ -64,6 +64,7 @@ mod defender;
 mod gcp;
 mod google_oauth;
 mod graph;
+mod import_destination;
 mod kubernetes;
 mod litellm;
 mod managed_agents;
@@ -72,6 +73,7 @@ mod nextdns;
 mod oauth;
 mod oauth_paging;
 mod okta_oauth;
+mod organization;
 mod provider;
 mod pull_failure;
 mod pull_support;
@@ -3081,7 +3083,7 @@ async fn run_due_window(
                 &postgres,
                 &cipher,
                 &client,
-                &api_base,
+                ImportDestination::Remote(&api_base),
                 &job,
                 started_at,
                 lease_seconds,
@@ -3155,16 +3157,48 @@ async fn run_due_window(
     Ok(count)
 }
 
+#[derive(Clone, Copy)]
+enum ImportDestination<'a> {
+    Remote(&'a Url),
+    #[allow(dead_code)] // Constructed by the embedded library entry point.
+    Embedded(&'a Router),
+}
+
 async fn execute_scheduled_job(
     postgres: &PostgresStore,
     cipher: &SecretCipher,
     client: &reqwest::Client,
-    api_base: &Url,
+    destination: ImportDestination<'_>,
     job: &LeasedConnectorJob,
     started_at: DateTime<Utc>,
     lease_seconds: u16,
 ) -> Result<Result<ConnectorRunStatus, &'static str>> {
-    let result = prepare_scheduled_job(postgres, cipher, client, job).await;
+    let result = if job.config_refs["kind"] == "cloud_organization_v1" {
+        organization::run(postgres, cipher, client, destination, job, lease_seconds).await
+    } else {
+        prepare_scheduled_job(postgres, cipher, client, job).await
+    };
+    finish_pull(
+        postgres,
+        client,
+        destination,
+        job,
+        started_at,
+        lease_seconds,
+        result,
+    )
+    .await
+}
+
+async fn finish_pull(
+    postgres: &PostgresStore,
+    client: &reqwest::Client,
+    destination: ImportDestination<'_>,
+    job: &LeasedConnectorJob,
+    started_at: DateTime<Utc>,
+    lease_seconds: u16,
+    result: Result<PreparedJob, &'static str>,
+) -> Result<Result<ConnectorRunStatus, &'static str>> {
     let prepared = match result {
         Ok(value) => value,
         Err(code) => {
@@ -3187,21 +3221,22 @@ async fn execute_scheduled_job(
                 .renew_connector_job_lease(job.job_id, job.lease_owner, Utc::now(), lease_seconds)
                 .await
                 .context("renew connector job lease before admission")?;
-            let result = commit_through_api(
-                client,
-                api_base,
-                &ApiImportSource {
-                    adapter,
-                    connector_instance_id: job.connector_instance_id,
-                    source_lineage_id: &source_lineage_id,
-                    checkpoint: &checkpoint,
-                    input: &input,
-                    expected_canonical_digest: &expected_canonical_digest,
-                    cloud: cloud.as_ref(),
-                    casb_account_id: casb_account_id.as_deref(),
-                },
-            )
-            .await;
+            let source = ApiImportSource {
+                adapter,
+                connector_instance_id: job.connector_instance_id,
+                source_lineage_id: &source_lineage_id,
+                checkpoint: &checkpoint,
+                input: &input,
+                expected_canonical_digest: &expected_canonical_digest,
+                cloud: cloud.as_ref(),
+                casb_account_id: casb_account_id.as_deref(),
+            };
+            let result = match destination {
+                ImportDestination::Remote(base) => commit_through_api(client, base, &source).await,
+                ImportDestination::Embedded(routes) => {
+                    import_destination::commit_through_in_process_api(routes, &source).await
+                }
+            };
             drop(input);
             let Ok(receipt) = result else {
                 record_job_failure(postgres, job, started_at, "connector_commit_failed").await?;
@@ -3265,7 +3300,7 @@ async fn prepare_scheduled_job(
         "saas_inventory_v1" => saas_paging::prepare(postgres, &credentials, client, job).await,
         "file_env_v1" => prepare_scheduled_file(postgres, &credentials, job).await,
         "nextdns_api_v1" => prepare_nextdns_api(postgres, &credentials, client, job).await,
-        "cloud_api_v1" => prepare_scheduled_cloud(postgres, &credentials, client, job).await,
+        "cloud_api_v1" => prepare_scheduled_cloud(postgres, &credentials, client, job, false).await,
         "cloud_network_api_v1" => {
             prepare_scheduled_cloud_network(postgres, &credentials, client, job).await
         }
@@ -4551,6 +4586,7 @@ async fn prepare_scheduled_cloud(
     credentials: &JobCredentials,
     client: &reqwest::Client,
     job: &LeasedConnectorJob,
+    discover_workspaces: bool,
 ) -> Result<PreparedJob, &'static str> {
     let config: ScheduledCloudApiConfig =
         serde_json::from_value(job.config_refs.clone()).map_err(|_| "connector_config_invalid")?;
@@ -4576,7 +4612,7 @@ async fn prepare_scheduled_cloud(
     let mut cloud =
         credential_cloud_scope(credentials, adapter, Some(&config.region), observed_at)?
             .ok_or("connector_config_invalid")?;
-    let snapshot = provider::pull_inventory(adapter, &cloud.scope, client)
+    let snapshot = provider::pull_inventory(adapter, &cloud.scope, client, discover_workspaces)
         .await
         .map_err(|error| {
             eprintln!(

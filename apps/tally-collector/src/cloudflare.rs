@@ -4,6 +4,7 @@ use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Duration, Utc};
 use reqwest::{Url, header::HeaderValue};
 use serde::{Deserialize, Serialize, de::IgnoredAny};
+use tally_connectors::valid_cloudflare_account_id;
 use tally_connectors::{
     AI_GATEWAY_PROJECTION_SCHEMA_VERSION, MAX_BATCH_OBSERVATIONS, MAX_IMPORT_BYTES,
 };
@@ -89,11 +90,11 @@ pub(crate) async fn pull_casb(
     client: &reqwest::Client,
 ) -> Result<NativeEnterpriseSnapshot> {
     ensure!(
-        safe_account_id(account_id),
+        valid_cloudflare_account_id(account_id),
         "invalid Cloudflare account reference"
     );
     ensure!(
-        !api_token.is_empty() && api_token.len() <= 2_048,
+        tally_connectors::valid_cloudflare_token_length(api_token),
         "invalid Cloudflare token reference"
     );
     let mut authorization = HeaderValue::from_str(&format!("Bearer {api_token}"))
@@ -176,10 +177,6 @@ fn casb_url(account_id: &str) -> Result<Url> {
     .context("build fixed Cloudflare CASB URL")
 }
 
-pub(crate) fn safe_account_id(value: &str) -> bool {
-    value.len() == 32 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
-}
-
 fn casb_status(value: &str) -> &'static str {
     match value {
         "Healthy" | "healthy" => "healthy",
@@ -234,7 +231,7 @@ mod zt_gateway {
     use super::{
         Context, DateTime, Deserialize, Duration, HeaderValue, MAX_BATCH_OBSERVATIONS,
         MAX_IMPORT_BYTES, NativeEnterpriseSnapshot, Result, Serialize, Utc, ZT_GATEWAY_ROW_LIMIT,
-        ZT_GATEWAY_SETTLING_SECONDS, bounded_response, ensure, safe_account_id,
+        ZT_GATEWAY_SETTLING_SECONDS, bounded_response, ensure, valid_cloudflare_account_id,
     };
 
     #[derive(Serialize)]
@@ -494,11 +491,11 @@ mod zt_gateway {
         client: &reqwest::Client,
     ) -> Result<NativeEnterpriseSnapshot> {
         ensure!(
-            safe_account_id(account_id),
+            valid_cloudflare_account_id(account_id),
             "invalid Cloudflare account reference"
         );
         ensure!(
-            !api_token.is_empty() && api_token.len() <= 2_048,
+            tally_connectors::valid_cloudflare_token_length(api_token),
             "invalid Cloudflare token reference"
         );
         ensure!(
@@ -640,7 +637,7 @@ mod ai_gateway {
         AI_GATEWAY_PROJECTION_SCHEMA_VERSION, BTreeSet, CloudflareEnvelope, CloudflareResultInfo,
         Context, DateTime, Deserialize, Duration, HeaderValue, Hostname, MAX_BATCH_OBSERVATIONS,
         MAX_IMPORT_BYTES, NativeEnterpriseSnapshot, Result, Serialize, Url, Utc, bounded_response,
-        ensure, safe_account_id,
+        ensure, valid_cloudflare_account_id,
     };
     #[derive(Deserialize)]
     struct AiGatewayListEntry {
@@ -784,11 +781,11 @@ mod ai_gateway {
         client: &reqwest::Client,
     ) -> Result<AiGatewayPullResult> {
         ensure!(
-            safe_account_id(account_id),
+            valid_cloudflare_account_id(account_id),
             "invalid Cloudflare account reference"
         );
         ensure!(
-            !api_token.is_empty() && api_token.len() <= 2_048,
+            tally_connectors::valid_cloudflare_token_length(api_token),
             "invalid Cloudflare token reference"
         );
         ensure!(
@@ -1446,7 +1443,7 @@ mod tests {
         assert_eq!(url.scheme(), "https");
         assert_eq!(casb_status("Healthy"), "healthy");
         assert_eq!(casb_status("customer-content"), "unknown");
-        assert!(!safe_account_id("account/path"));
+        assert!(!valid_cloudflare_account_id("account/path"));
     }
 
     #[test]

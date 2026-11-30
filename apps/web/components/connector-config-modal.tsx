@@ -215,7 +215,7 @@ export const CONNECTOR_SCHEMAS: Record<ConnectorSchemaId, ConnectorSchema> = {
       { name: "profile_id", label: "Profile ID", type: "text", placeholder: "e.g. abc123def456" },
       { name: "api_key", label: "API Key", type: "secret", placeholder: "NextDNS API key" },
       { name: "initial_backfill_seconds", label: "Initial Backfill (seconds)", type: "number", defaultValue: 3600, min: 60, max: 604800, help: "Only the selected bounded window is read when the connector is first added (60 to 604800 seconds)." },
-      { name: "initial_record_limit", label: "Records per fetch", type: "number", defaultValue: 1000, help: "Maximum 1000 records; later pages resume from the connector cursor." }
+      { name: "initial_record_limit", label: "Records per fetch", type: "number", defaultValue: 1000, min: 1, max: 1000, help: "Maximum 1000 records; later pages resume from the connector cursor." }
     ]
   },
   ai_gateway: {
@@ -223,10 +223,10 @@ export const CONNECTOR_SCHEMAS: Record<ConnectorSchemaId, ConnectorSchema> = {
     source_kind: "ai_gateway_api",
     permissions: ["AI Gateway Read"],
     fields: [
-      { name: "account_id", label: "Account ID", type: "text", placeholder: "Cloudflare account ID" },
+      { name: "account_id", label: "Account ID", type: "text", placeholder: "32-character hexadecimal Cloudflare account ID" },
       { name: "api_token", label: "API Token", type: "secret", placeholder: "Cloudflare API token" },
       { name: "initial_backfill_seconds", label: "Initial Backfill (seconds)", type: "number", defaultValue: 3600, min: 60, max: 604800, help: "Only the selected bounded window is sampled when the connector is first added (60 to 604800 seconds)." },
-      { name: "initial_record_limit", label: "Records per poll", type: "number", defaultValue: 1000, help: "Up to 5000 metadata-only AI Gateway logs per import. Tally splits busy time windows and catches up from its cursor." }
+      { name: "initial_record_limit", label: "Records per poll", type: "number", defaultValue: 1000, min: 1, max: 5000, help: "Up to 5000 metadata-only AI Gateway logs per import. Tally splits busy time windows and catches up from its cursor." }
     ]
   },
   rapid7_edr: {
@@ -234,7 +234,7 @@ export const CONNECTOR_SCHEMAS: Record<ConnectorSchemaId, ConnectorSchema> = {
     source_kind: "rapid7_edr",
     permissions: ["Insight platform API key with read-only Log Search access to the selected DNS Query log. DNS telemetry must already be collected in InsightIDR; an endpoint agent alone does not supply this log."],
     fields: [
-      { name: "region", label: "Rapid7 region", type: "text", defaultValue: "us", help: "Supported regions: us, us2, us3, eu, ca, au, ap." },
+      { name: "region", label: "Rapid7 region", type: "select", defaultValue: "us", options: ["us", "us2", "us3", "eu", "ca", "au", "ap"].map(value => ({ value, label: value })) },
       { name: "log_id", label: "DNS Query log ID", type: "text", placeholder: "Log UUID from InsightIDR Log Search", help: "Select a normalized DNS Query log. Raw Endpoint Agent process logs are not supported." },
       { name: "api_key", label: "Insight API key", type: "secret" },
       { name: "initial_backfill_seconds", label: "Initial Backfill (seconds)", type: "number", defaultValue: 3600, min: 60, max: 604800, help: "Reads a bounded window, then resumes from saved pages. Recent events settle for five minutes." },
@@ -245,7 +245,7 @@ export const CONNECTOR_SCHEMAS: Record<ConnectorSchemaId, ConnectorSchema> = {
     source_kind: "rapid7_processes",
     permissions: ["Insight platform API key with read-only Log Search access to the selected Process Start log. Endpoint Activity telemetry and the required Rapid7 license must already exist. Tally installs and configures no endpoint agents."],
     fields: [
-      { name: "region", label: "Rapid7 region", type: "text", defaultValue: "us", help: "Supported regions: us, us2, us3, eu, ca, au, ap." },
+      { name: "region", label: "Rapid7 region", type: "select", defaultValue: "us", options: ["us", "us2", "us3", "eu", "ca", "au", "ap"].map(value => ({ value, label: value })) },
       { name: "log_id", label: "Process Start log ID", type: "text", placeholder: "Log UUID from InsightIDR Log Search", help: "Select the Endpoint Activity Process Start log. This connection is separate from DNS discovery." },
       { name: "api_key", label: "Insight API key", type: "secret" },
       { name: "initial_backfill_seconds", label: "Initial Backfill (seconds)", type: "number", defaultValue: 3600, min: 60, max: 604800, help: "Reads a bounded window, then resumes from saved pages. Recent events settle for five minutes." },
@@ -257,7 +257,10 @@ export const CONNECTOR_SCHEMAS: Record<ConnectorSchemaId, ConnectorSchema> = {
     permissions: ["REST API v2 token with Read access to /api/v2/events/data/page or /api/v2/events/data/application, matching the selected event type."],
     fields: [
       { name: "tenant_url", label: "Netskope tenant URL", type: "text", placeholder: "https://company.goskope.com", help: "Use your commercial goskope.com tenant origin, without an API path." },
-      { name: "event_type", label: "Event type", type: "text", defaultValue: "page", help: "Use page for web access or application for cloud app activity. Add a separate connection for each type." },
+      { name: "event_type", label: "Event type", type: "select", defaultValue: "page", options: [
+        { value: "page", label: "Page (web access)" },
+        { value: "application", label: "Application (cloud app activity)" },
+      ], help: "Add a separate connection for each event type." },
       { name: "api_token", label: "REST API v2 token", type: "secret" },
       { name: "initial_backfill_seconds", label: "Initial Backfill (seconds)", type: "number", defaultValue: 3600, min: 60, max: 604800, help: "Reads a bounded window, then resumes from saved pages. Recent events settle for five minutes." },
     ],
@@ -274,10 +277,9 @@ export const CONNECTOR_SCHEMAS: Record<ConnectorSchemaId, ConnectorSchema> = {
       {
         name: "cloud",
         label: "Falcon Cloud",
-        type: "text",
+        type: "select",
         defaultValue: "us-1",
-        placeholder: "us-1",
-        help: "Supported commercial clouds: us-1, us-2, and eu-1. Custom API origins are not accepted.",
+        options: ["us-1", "us-2", "eu-1"].map(value => ({ value, label: value })),
       },
       {
         name: "client_id",
@@ -305,6 +307,8 @@ export const CONNECTOR_SCHEMAS: Record<ConnectorSchemaId, ConnectorSchema> = {
         label: "DNS events per poll",
         type: "number",
         defaultValue: 1000,
+        min: 1,
+        max: 5000,
         help: "Up to 5000 DNS events per import. Tally splits busy time windows and catches up from its durable cursor; recent events settle for five minutes.",
       },
     ],
@@ -314,7 +318,7 @@ export const CONNECTOR_SCHEMAS: Record<ConnectorSchemaId, ConnectorSchema> = {
     source_kind: "casb_api",
     permissions: ["Zero Trust Read"],
     fields: [
-      { name: "account_id", label: "Account ID", type: "text", placeholder: "Cloudflare account ID" },
+      { name: "account_id", label: "Account ID", type: "text", placeholder: "32-character hexadecimal Cloudflare account ID" },
       { name: "api_token", label: "API Token", type: "secret", placeholder: "Cloudflare API token" }
     ]
   },
@@ -329,14 +333,14 @@ export const CONNECTOR_SCHEMAS: Record<ConnectorSchemaId, ConnectorSchema> = {
     fields: [
       { name: "account_id", label: "Cloudflare Account ID", type: "text", placeholder: "32-character Cloudflare account ID", section: "Default Gateway analytics" },
       { name: "api_token", label: "Cloudflare API Token", type: "secret", placeholder: "Cloudflare API token", section: "Default Gateway analytics" },
-      { name: "window_seconds", label: "API Window (seconds)", type: "number", defaultValue: 3600, section: "Default Gateway analytics", help: "Reads at most 1000 aggregate HTTP groups and 1000 aggregate DNS groups from closed minute buckets (60 to 604800 seconds). HTTP groups preserve the destination host plus Cloudflare-supplied email, user ID, device ID, and source-internal IP. DNS groups are empty when the account is not using Gateway DNS policies." },
+      { name: "window_seconds", label: "API Window (seconds)", type: "number", defaultValue: 3600, min: 60, max: 604800, section: "Default Gateway analytics", help: "Reads at most 1000 aggregate HTTP groups and 1000 aggregate DNS groups from closed minute buckets (60 to 604800 seconds). HTTP groups preserve the destination host plus Cloudflare-supplied email, user ID, device ID, and source-internal IP. DNS groups are empty when the account is not using Gateway DNS policies." },
       { name: "endpoint_url", label: "S3-compatible Endpoint", type: "text", placeholder: "https://<ACCOUNT_ID>.r2.cloudflarestorage.com", optional: true, section: "Optional Gateway Logpush", help: "Leave the endpoint, bucket, access key, and secret blank to use the default HTTP and DNS analytics API. If enabled, the bucket must receive gateway_http or zero_trust_network_sessions logs. Network sessions supply sent/received byte counters; HTTP and DNS analytics do not. AI Gateway logs use the separate AI Gateway connector." },
       { name: "bucket", label: "Bucket", type: "text", placeholder: "gateway-http-logs", optional: true, section: "Optional Gateway Logpush" },
       { name: "prefix", label: "Object Prefix", type: "text", placeholder: "tally/gateway-http/", optional: true, section: "Optional Gateway Logpush", help: "Use a dedicated prefix containing only gateway_http and/or zero_trust_network_sessions records so Tally never reads unrelated objects." },
       { name: "region", label: "Signing Region", type: "text", defaultValue: "auto", optional: true, section: "Optional Gateway Logpush", help: "Cloudflare R2 uses auto. Use the configured region for another S3-compatible service." },
       { name: "access_key_id", label: "Access Key ID", type: "secret", placeholder: "S3-compatible access key ID", optional: true, section: "Optional Gateway Logpush" },
       { name: "secret_access_key", label: "Secret Access Key", type: "secret", placeholder: "S3-compatible secret access key", optional: true, section: "Optional Gateway Logpush" },
-      { name: "object_limit", label: "Objects per Poll", type: "number", defaultValue: 32, optional: true, section: "Optional Gateway Logpush", help: "Reads 1 to 128 objects in key order and resumes after the last successfully normalized object." },
+      { name: "object_limit", label: "Objects per Poll", type: "number", defaultValue: 32, min: 1, max: 128, optional: true, section: "Optional Gateway Logpush", help: "Reads 1 to 128 objects in key order and resumes after the last successfully normalized object." },
     ]
   },
   aws_bedrock: {
@@ -584,7 +588,7 @@ export const CONNECTOR_SCHEMAS: Record<ConnectorSchemaId, ConnectorSchema> = {
       { name: "client_id", label: "Client ID", type: "text", placeholder: "App Registration Client ID" },
       { name: "client_secret", label: "Client Secret", type: "secret", placeholder: "App Registration Client Secret" },
       { name: "initial_backfill_seconds", label: "Initial Backfill (seconds)", type: "number", defaultValue: 3600, min: 60, max: 604800, help: "Reads only the selected metadata window on first setup (60 to 604800 seconds)." },
-      { name: "initial_record_limit", label: "Records per poll", type: "number", defaultValue: 1000, help: "Up to 5000 source records per import. Tally splits busy time windows and catches up from its durable cursor; recent events settle for five minutes." }
+      { name: "initial_record_limit", label: "Records per poll", type: "number", defaultValue: 1000, min: 1, max: 5000, help: "Up to 5000 source records per import. Tally splits busy time windows and catches up from its durable cursor; recent events settle for five minutes." }
     ]
   },
   cato_networks: {
@@ -634,7 +638,20 @@ interface ConnectorConfigModalProps {
    * the only authentication mode offered.
    */
   collectorIdentityAvailable?: boolean;
+  organizationTemplates?: Record<string, { console_url: string | null; public_url: string }>;
 }
+
+const organizationProviders = {
+  aws_agentcore_inventory: "aws", aws_bedrock: "aws", aws_vpc_flow_logs: "aws",
+  azure_openai: "azure", azure_vnet_flow_logs: "azure",
+  vertex_agent_inventory: "gcp", gcp_vertex: "gcp", gcp_vpc_flow_logs: "gcp",
+} as const;
+const organizationSetup = {
+  aws: { label: "Management account ID", file: "tally-aws-organization.yaml", help: "Deploy the CloudFormation template in the management account with StackSets trusted access. Supply the worker IAM role ARN or the IAM user ARN for your access keys. Grant that principal sts:AssumeRole on the discovery role in the stack outputs." },
+  azure: { label: "Management group ID", file: "tally-azure-organization.bicep", help: "Deploy the Bicep file at the management group with the object ID of the worker identity or service principal. Child subscriptions inherit the access." },
+  gcp: { label: "Organization number", file: "tally-gcp-organization.tf", help: "Apply the Terraform file with the organization number and worker service account email. Enable the Cloud Asset API in the calling project." },
+};
+const individualScopeFields = new Set(["account_id","project_number","scope_id","network_id","log_group","workspace_resource"]);
 
 type FieldValue = string | number;
 type ManagedCloudAuthenticationMode = "credentials" | "collector_identity";
@@ -662,11 +679,17 @@ export function ConnectorConfigModal({
   permissionsOverride,
   permissionTitle,
   onConfigured,
+  organizationTemplates,
   collectorIdentityAvailable = true,
 }: ConnectorConfigModalProps) {
   const schema = schemaId ? CONNECTOR_SCHEMAS[schemaId] : null;
 
   const [formData, setFormData] = React.useState<Record<string, FieldValue>>({});
+  const [organizationMode, setOrganizationMode] = React.useState(false);
+  const provider = schemaId && schemaId in organizationProviders ? organizationProviders[schemaId as keyof typeof organizationProviders] : null;
+  const organization = provider ? organizationSetup[provider] : null;
+  const organizationActive = Boolean(organization && organizationMode);
+  const template = organization ? organizationTemplates?.[organization.file] : undefined;
   const [friendlyName, setFriendlyName] = React.useState("");
   const [revealed, setRevealed] = React.useState<Record<string, boolean>>({});
   const [interval, setIntervalVal] = React.useState(300);
@@ -711,8 +734,10 @@ export function ConnectorConfigModal({
           initial[field.name] = value;
         }
       }
+      initial.organization_scope = existingConfiguration?.organization_scope ?? "";
       // The modal's open transition initializes one coherent form snapshot.
       // eslint-disable-next-line react-hooks/set-state-in-effect
+      setOrganizationMode(existingConfiguration?.deployment_scope === "organization");
       setFormData(initial);
       // New connections start with a useful, editable name. Legacy unnamed connections also get
       // the connector type as a safe default when they are next edited.
@@ -749,11 +774,19 @@ export function ConnectorConfigModal({
 
   if (!schema) return null;
 
-  const visibleFields = schema.fields.filter(
+  const organizationFields: ConnectorSchemaField[] = organizationActive && organization ? [
+    {name: "organization_scope", label: organization.label, type: "text"},
+    ...schema.fields.filter(field => !individualScopeFields.has(field.name)),
+    ...(provider === "aws" && !schema.fields.some(field => field.name === "aws_session_token") ? [
+      {name: "aws_session_token", label: "Session token for temporary access keys", type: "secret" as const, optional: true},
+      {name: "clear_session_token", label: "Clear saved session token", type: "boolean" as const, optional: true},
+    ] : []),
+  ] : schema.fields;
+  const visibleFields = organizationFields.filter(
     (field) =>
       !field.hidden && field.name !== "platform" && (!cloudAuthentication ||
       authenticationMode === "credentials" ||
-      !cloudAuthentication.credentialFields.includes(field.name)),
+      (!cloudAuthentication.credentialFields.includes(field.name) && field.name !== "aws_session_token" && field.name !== "clear_session_token")),
   );
 
   const handleAuthenticationModeChange = (mode: ManagedCloudAuthenticationMode) => {
@@ -792,7 +825,7 @@ export function ConnectorConfigModal({
     // The API flattens the source into the request body: source_kind and its fields sit
     // alongside the schedule fields, and any unknown key is rejected outright.
     const payload: Record<string, unknown> = {
-      source_kind: schema.source_kind,
+      source_kind: organizationActive ? "cloud_organization" : schema.source_kind,
       interval_seconds: interval,
       paused,
       acknowledge_source_access: true,
@@ -803,7 +836,12 @@ export function ConnectorConfigModal({
       payload.adapter = schema.adapter;
     }
 
-    schema.fields.forEach((field) => {
+    if (organizationActive) {
+      payload.adapter = schema.adapter ?? schema.source_kind;
+      payload.use_collector_identity = authenticationMode === "collector_identity";
+    }
+    const submittedFields = organizationActive ? visibleFields : schema.fields;
+    submittedFields.forEach((field) => {
       const value = formData[field.name];
       if (value === undefined || value === "") return;
       payload[field.name] = field.type === "boolean" ? value === "true" : value;
@@ -832,7 +870,7 @@ export function ConnectorConfigModal({
   };
 
   const handleFieldChange = (name: string, value: string, type: string) => {
-    const normalized = type === "number" ? Number(value) : value;
+    const normalized = type === "number" && value !== "" ? Number(value) : value;
     setFormData((previous) => ({ ...previous, [name]: normalized }));
   };
 
@@ -1014,13 +1052,6 @@ export function ConnectorConfigModal({
             {credentialReentryRequired && <div role="alert" className="mb-6 rounded-lg border border-warning/30 bg-warning/10 p-3 text-sm leading-5">
               Tally cannot read this connector&apos;s saved credentials. Enter fresh credentials below and save the connection before retrying the Gate upgrade. The old encrypted values will be replaced only after a valid submission.
             </div>}
-            {error && (
-              <div className="mb-6 rounded-lg bg-destructive/10 p-3 text-sm text-destructive flex items-center gap-2">
-                <AlertCircle className="size-4" />
-                {error}
-              </div>
-            )}
-
             <div className="space-y-4">
               <div>
                 <label
@@ -1050,6 +1081,21 @@ export function ConnectorConfigModal({
                 </p>
               </div>
 
+              {organization && <div className="space-y-2">
+                <Select label="Deployment scope" disabled={formDisabled || Boolean(existingConnectorId)} value={organizationMode ? "organization" : "single"} onChange={scope => setOrganizationMode(scope === "organization")} options={[
+                  { value: "single", label: provider === "azure" ? "Single subscription" : provider === "gcp" ? "Single project" : "Single account" },
+                  { value: "organization", label: "Organization" },
+                ]}/>
+                {existingConnectorId && <p className="text-xs text-muted-foreground">Create a separate connection to use another deployment scope.</p>}
+                {organizationActive && <div className="space-y-2 rounded-md border p-3 text-xs">
+                  <p>{organization.help}</p>
+                  <div className="flex flex-wrap gap-4">
+                    <a className="underline" href={template?.public_url ?? `https://dl.godel-labs.ai/godel-gate/mdm/0.5/${organization.file}`} target="_blank" rel="noopener noreferrer">Download public template</a>
+                    {template?.console_url && <a className="underline" href={template.console_url}>Download from this Console</a>}
+                  </div>
+                  {organizationTemplates && !template?.console_url && <p className="text-muted-foreground">Console hosting requires a saved Console URL and a synchronized production template.</p>}
+                </div>}
+              </div>}
               {uploadMode ? (
                 <div className="space-y-3 rounded-lg border border-border bg-card p-4">
                   <label className="text-xs font-semibold text-foreground block">
@@ -1277,6 +1323,12 @@ export function ConnectorConfigModal({
           </div>
 
           <div className="p-4 bg-muted/40 border-t border-border mt-auto shrink-0 space-y-4">
+            {error && (
+              <div role="alert" className="flex items-center gap-2 rounded-lg bg-destructive/10 p-3 text-sm text-destructive">
+                <AlertCircle className="size-4 shrink-0" aria-hidden="true" />
+                {error}
+              </div>
+            )}
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
                 {canWrite ? "Cancel" : "Close"}

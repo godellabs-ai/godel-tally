@@ -1517,8 +1517,8 @@
     "optional": false,
     "hidden": false,
     "section": null,
-    "min": null,
-    "max": null,
+    "min": 1,
+    "max": 1000,
     "max_bytes": null
    }
   ]
@@ -1539,7 +1539,7 @@
     "options": [],
     "default": null,
     "help": null,
-    "placeholder": "Cloudflare account ID",
+    "placeholder": "32-character hexadecimal Cloudflare account ID",
     "optional": false,
     "hidden": false,
     "section": null,
@@ -1588,8 +1588,8 @@
     "optional": false,
     "hidden": false,
     "section": null,
-    "min": null,
-    "max": null,
+    "min": 1,
+    "max": 5000,
     "max_bytes": null
    }
   ]
@@ -1606,10 +1606,39 @@
    {
     "name": "region",
     "label": "Rapid7 region",
-    "type": "text",
-    "options": [],
+    "type": "select",
+    "options": [
+     {
+      "value": "us",
+      "label": "us"
+     },
+     {
+      "value": "us2",
+      "label": "us2"
+     },
+     {
+      "value": "us3",
+      "label": "us3"
+     },
+     {
+      "value": "eu",
+      "label": "eu"
+     },
+     {
+      "value": "ca",
+      "label": "ca"
+     },
+     {
+      "value": "au",
+      "label": "au"
+     },
+     {
+      "value": "ap",
+      "label": "ap"
+     }
+    ],
     "default": "us",
-    "help": "Supported regions: us, us2, us3, eu, ca, au, ap.",
+    "help": null,
     "placeholder": null,
     "optional": false,
     "hidden": false,
@@ -1677,10 +1706,39 @@
    {
     "name": "region",
     "label": "Rapid7 region",
-    "type": "text",
-    "options": [],
+    "type": "select",
+    "options": [
+     {
+      "value": "us",
+      "label": "us"
+     },
+     {
+      "value": "us2",
+      "label": "us2"
+     },
+     {
+      "value": "us3",
+      "label": "us3"
+     },
+     {
+      "value": "eu",
+      "label": "eu"
+     },
+     {
+      "value": "ca",
+      "label": "ca"
+     },
+     {
+      "value": "au",
+      "label": "au"
+     },
+     {
+      "value": "ap",
+      "label": "ap"
+     }
+    ],
     "default": "us",
-    "help": "Supported regions: us, us2, us3, eu, ca, au, ap.",
+    "help": null,
     "placeholder": null,
     "optional": false,
     "hidden": false,
@@ -1763,10 +1821,19 @@
    {
     "name": "event_type",
     "label": "Event type",
-    "type": "text",
-    "options": [],
+    "type": "select",
+    "options": [
+     {
+      "value": "page",
+      "label": "Page (web access)"
+     },
+     {
+      "value": "application",
+      "label": "Application (cloud app activity)"
+     }
+    ],
     "default": "page",
-    "help": "Use page for web access or application for cloud app activity. Add a separate connection for each type.",
+    "help": "Add a separate connection for each event type.",
     "placeholder": null,
     "optional": false,
     "hidden": false,
@@ -1821,11 +1888,24 @@
    {
     "name": "cloud",
     "label": "Falcon Cloud",
-    "type": "text",
-    "options": [],
+    "type": "select",
+    "options": [
+     {
+      "value": "us-1",
+      "label": "us-1"
+     },
+     {
+      "value": "us-2",
+      "label": "us-2"
+     },
+     {
+      "value": "eu-1",
+      "label": "eu-1"
+     }
+    ],
     "default": "us-1",
-    "help": "Supported commercial clouds: us-1, us-2, and eu-1. Custom API origins are not accepted.",
-    "placeholder": "us-1",
+    "help": null,
+    "placeholder": null,
     "optional": false,
     "hidden": false,
     "section": null,
@@ -1889,8 +1969,8 @@
     "optional": false,
     "hidden": false,
     "section": null,
-    "min": null,
-    "max": null,
+    "min": 1,
+    "max": 5000,
     "max_bytes": null
    }
   ]
@@ -1911,7 +1991,7 @@
     "options": [],
     "default": null,
     "help": null,
-    "placeholder": "Cloudflare account ID",
+    "placeholder": "32-character hexadecimal Cloudflare account ID",
     "optional": false,
     "hidden": false,
     "section": null,
@@ -1988,8 +2068,8 @@
     "optional": false,
     "hidden": false,
     "section": "Default Gateway analytics",
-    "min": null,
-    "max": null,
+    "min": 60,
+    "max": 604800,
     "max_bytes": null
    },
    {
@@ -2093,8 +2173,8 @@
     "optional": true,
     "hidden": false,
     "section": "Optional Gateway Logpush",
-    "min": null,
-    "max": null,
+    "min": 1,
+    "max": 128,
     "max_bytes": null
    }
   ]
@@ -2118,8 +2198,8 @@
     "aws_secret_access_key"
    ],
    "credentialLabel": "Access keys",
-   "collectorIdentityLabel": "VM service account",
-   "collectorIdentityHelp": "Uses the IAM role attached to the Tally collector VM."
+   "collectorIdentityLabel": "Collector IAM identity",
+   "collectorIdentityHelp": "Uses the AWS credential chain of the Tally collector, including workload or instance roles."
   },
   "fields": [
    {
@@ -2198,8 +2278,8 @@
     "aws_secret_access_key"
    ],
    "credentialLabel": "Access keys",
-   "collectorIdentityLabel": "VM service account",
-   "collectorIdentityHelp": "Uses the IAM role attached to the Tally collector VM."
+   "collectorIdentityLabel": "Collector IAM identity",
+   "collectorIdentityHelp": "Uses the AWS credential chain of the Tally collector, including workload or instance roles."
   },
   "fields": [
    {
@@ -2968,8 +3048,8 @@
     "optional": false,
     "hidden": false,
     "section": null,
-    "min": null,
-    "max": null,
+    "min": 1,
+    "max": 5000,
     "max_bytes": null
    }
   ]
