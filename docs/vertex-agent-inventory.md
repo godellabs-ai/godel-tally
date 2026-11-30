@@ -1,6 +1,6 @@
 # Google Vertex Agent Engine runtime inventory
 
-Use **Connectors → AI agents & platforms → Google Vertex Agent Engine runtimes**. Configure the immutable numeric **project number** and one region. The connector lists `reasoningEngines` through the regional Vertex AI v1 control plane. Google's current documentation calls this service Agent Runtime within Gemini Enterprise Agent Platform; the resource API remains `aiplatform.googleapis.com`.
+Use **Connectors → Cloud AI platforms → Google Vertex Agent Engine runtimes**. Configure the immutable numeric **project number** and one region. The connector lists `reasoningEngines` through the regional Vertex AI v1 control plane. Google's current documentation calls this service Agent Runtime within Gemini Enterprise Agent Platform; the resource API remains `aiplatform.googleapis.com`.
 
 Enable the Vertex AI API and grant `aiplatform.reasoningEngines.list` on the selected project. Use the collector's existing Google application default credentials, or an encrypted service-account JSON key. A service account can be granted access to a different project; the resource's configured project number scopes inventory, not the credential's home project. Supplied keys must use Google's `https://oauth2.googleapis.com/token` endpoint. Blank fields retain a saved key; switching to **Collector Google identity** removes it. Project or region changes require a new connection. Credential files and tokens are never returned by configuration reads.
 

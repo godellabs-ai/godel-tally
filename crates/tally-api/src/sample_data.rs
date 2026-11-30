@@ -148,11 +148,17 @@ const KINDS: [ObservationKind; 16] = [
     ObservationKind::OAuthSignIn,
     ObservationKind::ProcessStart,
 ];
-const CATEGORIES: [&str; 4] = [
-    "AI platforms",
-    "AI gateways",
-    "Internet security",
-    "Infrastructure",
+const CATEGORIES: &[&str] = &[
+    "AI agents & workflows",
+    "Cloud AI platforms",
+    "AI gateways & proxies",
+    "MCP servers & gateways",
+    "Device management (MDM)",
+    "Identity & OAuth",
+    "SaaS apps & licenses",
+    "Endpoint security",
+    "DNS & network security",
+    "Infrastructure discovery",
 ];
 
 fn sample_kind(connector: &str) -> ObservationKind {
@@ -1387,19 +1393,17 @@ mod tests {
                 .collect::<BTreeSet<_>>(),
             "new event kinds need sample coverage"
         );
-        let categories = catalog
-            .split("category: \"")
-            .skip(1)
-            .filter_map(|s| s.split('"').next())
-            .collect::<BTreeSet<_>>();
+        let catalog_values = |field: &str| {
+            catalog
+                .split(field)
+                .skip(1)
+                .filter_map(|s| s.split('"').next())
+                .collect::<BTreeSet<_>>()
+        };
+        assert_eq!(catalog_values("category: \""), catalog_values("id: \""));
         assert_eq!(
-            categories,
-            BTreeSet::from([
-                "ai-platforms",
-                "ai-gateways",
-                "internet-security",
-                "infrastructure"
-            ])
+            catalog_values("label: \""),
+            CATEGORIES.iter().copied().collect()
         );
         assert_eq!(plan.rows["ai_providers"].len(), PROVIDERS.len());
         assert_eq!(plan.rows["ai_models"].len(), MODELS.len());

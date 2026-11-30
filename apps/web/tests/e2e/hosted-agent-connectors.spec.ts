@@ -19,7 +19,7 @@ for (const provider of [
       return route.fulfill({ json: { items: [], jobs: [], records: [], next_cursor: null } });
     });
     await page.goto("/connectors");
-    await page.getByRole("tab", { name: /AI agents & platforms/ }).click();
+    await page.getByRole("tab", { name: /AI agents & workflows/ }).click();
     await page.getByText(provider.title, { exact: true }).click();
     const dialog = page.getByRole("dialog");
     await expect(dialog.getByRole("heading", { name: `Configure ${provider.title}` })).toBeVisible();

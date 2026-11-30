@@ -44,6 +44,7 @@ test("GitHub acquired seats remain inventory and setup saves sealed credentials"
   await page.screenshot({ path: "/tmp/tally-github-browser/inventory.png", fullPage: true });
   await drawer.getByRole("button", { name: "Close", exact: true }).click();
   await page.goto("/connectors");
+  await page.getByRole("tab", { name: /SaaS apps & licenses/ }).click();
   await page.getByRole("heading", { name: "GitHub Apps & Copilot seats", exact: true }).click();
   await page.getByRole("dialog").getByRole("button", { name: "New", exact: true }).click();
   await expect(page.getByLabel("Collect billed Copilot seat assignments", { exact: true })).not.toBeChecked();

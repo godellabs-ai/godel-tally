@@ -40,7 +40,7 @@ test("passive DNS and proxy evidence keeps source meaning through the public UI"
   }
 
   await page.goto("/connectors");
-  await page.getByRole("tab", { name: /^Internet access & security/ }).click();
+  await page.getByRole("tab", { name: /^DNS & network security/ }).click();
   for (const name of ["Route 53 Resolver logs", "Corporate DNS logs", "Corporate proxy logs"]) {
     await page.getByRole("heading", { name, exact: true }).click();
     const dialog = page.getByRole("dialog");

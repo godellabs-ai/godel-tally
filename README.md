@@ -303,10 +303,16 @@ removal for legacy package-based installations may use sudo. Private downloads n
 
 | Category | Sources |
 | --- | --- |
-| **AI agents & platforms** | Microsoft Teams installed apps, GitHub Apps / Copilot seats, typed SaaS metadata imports; ServiceNow AI Agents, n8n, Microsoft Copilot Studio, LangSmith / LangGraph, Dify; Amazon Bedrock / SageMaker, Azure OpenAI / AI Foundry, Google Vertex AI |
-| **AI gateways & proxies** | LiteLLM, Cloudflare AI Gateway |
-| **Internet access & security** | Microsoft Defender streaming and API sources, CrowdStrike, Zscaler, Palo Alto, NextDNS, Cato Networks, Cloudflare Gateway / Zero Trust and CASB |
-| **Infrastructure discovery** | AWS, Azure, and GCP network flows and resource mappings; Kubernetes |
+| **AI agents & workflows** | Gemini AI Studio, Claude, OpenAI, ServiceNow, n8n, Microsoft Copilot Studio, LangSmith / LangGraph, Dify |
+| **Cloud AI platforms** | AWS Bedrock / SageMaker and AgentCore, Azure OpenAI / Foundry, Google Vertex AI and Vertex Agent Engine |
+| **AI gateways & proxies** | Cloudflare AI Gateway, LiteLLM |
+| **MCP servers & gateways** | Cloudflare MCP Portal, Kong, MCPX, Docker MCP |
+| **Device management (MDM)** | Microsoft Intune, Jamf, Addigy, Iru |
+| **Identity & OAuth** | Microsoft Entra, Okta, Google Workspace |
+| **SaaS apps & licenses** | GitHub Apps and Copilot seats, Microsoft Teams apps, SaaS inventory imports, Cloudflare CASB integrations |
+| **Endpoint security** | Microsoft Defender API and event stream, CrowdStrike Falcon, Rapid7 InsightIDR DNS and process activity |
+| **DNS & network security** | Corporate DNS and proxy logs, Route 53 Resolver, NextDNS, Cloudflare Zero Trust, Netskope, Zscaler, Palo Alto Networks, Cato Networks |
+| **Infrastructure discovery** | AWS, Azure and Google Cloud network flows, Kubernetes workloads |
 
 Different sources expose different evidence. A managed-agent inventory shows configuration; DNS
 and flow logs show network activity; supported request signatures can identify AI usage. Network

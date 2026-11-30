@@ -2652,26 +2652,24 @@ mod tests {
         app.loaded(json!({"items":[{"connector_instance_id":"a","friendly_name":"Jamf prod","health":"healthy","connector_type":"jamf_inventory_v1"}],"jobs":[]}));
         let text = screen(&mut app);
         for expected in [
-            "AI agents & platforms 16",
-            "Infrastructure discovery 11",
+            "AI agents & workflows 8",
+            "Device management (MDM) 4",
+            "Infrastructure discovery 4",
             "Sync all",
             "Ready to connect",
             "Connect →",
         ] {
             assert!(text.contains(expected), "missing {expected:?} in\n{text}");
         }
-        let infrastructure = pages::CATALOG
+        let mdm = pages::CATALOG
             .categories
             .iter()
-            .position(|c| c.id == "infrastructure")
+            .position(|c| c.id == "mdm")
             .unwrap();
-        assert_eq!(
-            click(&mut app, Click::Category(infrastructure)),
-            Pointer::Nothing
-        );
+        assert_eq!(click(&mut app, Click::Category(mdm)), Pointer::Nothing);
         let text = screen(&mut app);
         assert!(text.contains("Jamf Platform inventory") && text.contains("✓ 1 configured"));
-        let jamf = pages::category_items(infrastructure)
+        let jamf = pages::category_items(mdm)
             .iter()
             .position(|i| pages::CATALOG.items[*i].title == "Jamf Platform inventory")
             .unwrap();

@@ -136,7 +136,7 @@ test("MCP servers appear in the inventory and map and can be reviewed in Authori
 
 test("Connectors offers the four passive MCP intake options", async ({ page }) => {
   await setup(page); await page.goto("/connectors");
-  await page.getByRole("tab", { name: /AI gateways & proxies/ }).click();
+  await page.getByRole("tab", { name: /MCP servers & gateways/ }).click();
   for (const name of ["Cloudflare MCP Portal logs", "Kong MCP audit logs", "MCPX audit logs", "Docker MCP inventory"]) await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
   await expect(page.getByText("Native Scanner", { exact: true })).toHaveCount(0);
 });

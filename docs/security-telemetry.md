@@ -140,7 +140,7 @@ sources. Local fixtures do not certify a live Zscaler or Palo Alto tenant.
 ## Existing EDR process telemetry
 
 No Tally endpoint component is required. Configure these connections in
-**Connectors → Internet access & security**, using the organization's existing
+**Connectors → Endpoint security**, using the organization's existing
 licensed telemetry and read-only API access.
 
 | Source | Collection and permissions | Evidence and limits |

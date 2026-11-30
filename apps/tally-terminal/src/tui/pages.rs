@@ -1514,27 +1514,27 @@ pub(super) fn configured<'a>(data: &'a Value, item: &Integration) -> Vec<&'a Val
 
 /// Connectors: category tabs with counts, Sync all, and a grid of integration cards.
 pub(super) fn connectors(frame: &mut Frame, app: &mut App, area: Rect) {
-    let [tabs, heading, grid] = Layout::vertical([
-        Constraint::Length(1),
-        Constraint::Length(4),
-        Constraint::Min(4),
-    ])
-    .areas(area);
-
-    let mut x = tabs.x;
+    let (mut x, mut y) = (area.x, area.y);
+    let mut right = area.right().saturating_sub(16); // Keep Sync all on the first row.
     for (index, category) in CATALOG.categories.iter().enumerate() {
         let count = CATALOG
             .items
             .iter()
             .filter(|i| i.category == category.id)
             .count();
+        let label = format!("{} {count}", category.label);
+        if x + width(&label) + 4 > right {
+            x = area.x;
+            y += 1;
+            right = area.right();
+        }
         x = chip(
             frame,
             app,
             x,
-            tabs.y,
-            tabs.right().saturating_sub(16),
-            &format!("{} {count}", category.label),
+            y,
+            right,
+            &label,
             app.hub_category == index,
             Click::Category(index),
         );
@@ -1542,13 +1542,19 @@ pub(super) fn connectors(frame: &mut Frame, app: &mut App, area: Rect) {
     chip(
         frame,
         app,
-        tabs.right().saturating_sub(14),
-        tabs.y,
-        tabs.right(),
+        area.right().saturating_sub(14),
+        area.y,
+        area.right(),
         "Sync all",
         false,
         Click::Key(crossterm::event::KeyCode::Char('S')),
     );
+    let [_, heading, grid] = Layout::vertical([
+        Constraint::Length(y - area.y + 1),
+        Constraint::Length(4),
+        Constraint::Min(4),
+    ])
+    .areas(area);
     let category = &CATALOG.categories[app.hub_category.min(CATALOG.categories.len() - 1)];
     let sample = app.data["items"]
         .as_array()
