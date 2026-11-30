@@ -105,31 +105,19 @@ enum Command {
         #[arg(long)]
         password_stdin: bool,
     },
-    /// Check the server address, the connection and your sign-in, in one go.
-    Status,
-    /// Show the signed-in account, its role and when the session expires.
-    Whoami,
     /// Sign out and remove the saved session.
     Logout,
+    /// Check the server address, the connection and your sign-in, in one go.
+    Status,
     /// Summary of your AI estate: decisions, providers, users and connectors.
     Overview,
-    /// List the AI found across your estate, one row per AI and location.
-    AiInventory(AiInventoryArgs),
-    /// Show one AI item's evidence, identities and timeline.
-    AiItem {
-        key: String,
-        #[arg(long, default_value_t=30, value_parser = in_range::<u16>(1, 365))]
-        window_days: u16,
-    },
-    /// AI use by provider and model, with its decision.
-    Findings,
+    /// List the AI found across your estate by surface, or show one item's evidence.
+    #[command(
+        after_help = "Examples:\n  tally ai\n  tally ai --surface coding,models\n  tally ai --query cursor --review unsanctioned\n  tally ai 3f9c1a7e2b4d    (a KEY from the list: its evidence and timeline)\n\nSurfaces: coding, models, browser, framework, apps."
+    )]
+    Ai(AiArgs),
     /// Search the activity events Tally has kept.
     Events(EventArgs),
-    /// List providers, models or MCP servers and their decisions.
-    Registry {
-        #[arg(value_enum)]
-        kind: RegistryKind,
-    },
     /// List connectors; also show, delete, or start a new configuration.
     #[command(
         after_help = "Examples:\n  tally connectors\n  tally connectors show 361e89bb\n  tally connectors template litellm > litellm.json\n  tally connectors delete \"Old proxy\""
@@ -138,8 +126,187 @@ enum Command {
         #[command(subcommand)]
         action: Option<ConnectorAction>,
     },
+    /// Sanction or unsanction a provider or model, or allow or deny an MCP server.
+    #[command(
+        after_help = "Examples:\n  tally decide provider openai allow\n  tally decide model gpt-4o deny\n  tally decide mcp github deny\n  tally decide mcp github allow --tool create_issue\n  tally decide mcp github clear\n\nList the names to use: tally registry providers | models | mcp."
+    )]
+    Decide {
+        #[arg(value_enum)]
+        kind: DecisionKind,
+        /// Registry key (for example `openai`), exact name or UUID; for `mcp`, the server name.
+        id: String,
+        #[arg(value_enum)]
+        decision: Decision,
+        /// MCP only: decide for one tool of the server instead of the whole server.
+        #[arg(long)]
+        tool: Option<String>,
+    },
+    /// Find AI on this computer and send it to Tally (asks before reading anything).
+    Scan {
+        /// Print the exact request that would be sent, without sending it.
+        #[arg(long)]
+        dry_run: bool,
+        /// Name shown for this computer in Tally; defaults to the hostname.
+        #[arg(long)]
+        label: Option<String>,
+        /// Exit after the first scan instead of watching.
+        #[arg(long, conflicts_with_all = ["watch", "install"])]
+        once: bool,
+        /// Watch for changes (the default; kept for scripts and the background service).
+        #[arg(long, visible_alias = "live")]
+        watch: bool,
+        /// Seconds between scans while watching.
+        #[arg(long, default_value_t = 60, value_parser = in_range::<u64>(15, 3600))]
+        interval: u64,
+        /// Keep watching in the background: a systemd user service or a macOS `LaunchAgent`.
+        #[arg(long, conflicts_with = "uninstall")]
+        install: bool,
+        /// Remove the background service. The credential stays until revoked in Tally.
+        #[arg(long)]
+        uninstall: bool,
+    },
+    /// Open the interactive terminal console.
+    Tui {
+        #[arg(long, default_value_t=15, value_parser = in_range::<u64>(5, 3600))]
+        refresh_seconds: u64,
+    },
+    #[command(hide = true)]
+    /// Show the signed-in account, its role and when the session expires.
+    Whoami,
+    #[command(hide = true)]
+    /// List the AI found across your estate, one row per AI and location.
+    AiInventory(AiInventoryArgs),
+    #[command(hide = true)]
+    /// Show one AI item's evidence, identities and timeline.
+    AiItem {
+        key: String,
+        #[arg(long, default_value_t=30, value_parser = in_range::<u16>(1, 365))]
+        window_days: u16,
+    },
+    #[command(hide = true)]
+    /// AI use by provider and model, with its decision.
+    Findings,
+    #[command(hide = true)]
+    /// List providers, models or MCP servers and their decisions.
+    Registry {
+        #[arg(value_enum)]
+        kind: RegistryKind,
+    },
+    #[command(hide = true)]
     /// Run a connector now (or all of them); --wait shows the result.
     #[command(after_help = "Examples:\n  tally sync 361e89bb --wait\n  tally sync --all")]
+    Sync {
+        /// Connector ID (the first 8 characters are enough) or its name.
+        connector: Option<String>,
+        #[arg(long, conflicts_with = "connector")]
+        all: bool,
+        /// Wait for the run to finish and print its outcome.
+        #[arg(long, requires = "connector")]
+        wait: bool,
+        /// Seconds to wait with --wait.
+        #[arg(long, default_value_t = 120, value_parser = in_range::<u64>(10, 1800), requires = "wait")]
+        timeout: u64,
+    },
+    #[command(hide = true)]
+    /// Show a connector's recent runs: when, outcome, records read, and any error.
+    History {
+        /// Connector ID (the first 8 characters are enough) or its name.
+        connector: String,
+        #[arg(long, default_value_t=100, value_parser = in_range::<u16>(1, 500))]
+        limit: u16,
+        /// `next_cursor` from a previous page.
+        #[arg(long, alias = "before")]
+        cursor: Option<String>,
+    },
+    #[command(hide = true)]
+    /// Pause a connector's schedule (any unfinished paged collection is cancelled).
+    Pause {
+        /// Connector ID (the first 8 characters are enough) or its name.
+        connector: String,
+    },
+    #[command(hide = true)]
+    /// Resume a paused connector's schedule.
+    Resume {
+        /// Connector ID (the first 8 characters are enough) or its name.
+        connector: String,
+    },
+    #[command(hide = true)]
+    /// Create or update a connector from a JSON file (start from `connectors template`).
+    #[command(
+        after_help = "Examples:\n  tally connectors template litellm > litellm.json\n  tally configure --file litellm.json --dry-run\n  tally configure --file litellm.json"
+    )]
+    Configure {
+        #[arg(long)]
+        file: PathBuf,
+        /// Check the file and show what would be saved, without saving it.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    #[command(hide = true)]
+    /// List the connector types this server can run.
+    Capabilities,
+    #[command(hide = true)]
+    /// Allow, deny or clear the decision for an MCP server or tool.
+    McpDecide {
+        server: String,
+        #[arg(long)]
+        tool: Option<String>,
+        #[arg(value_enum)]
+        decision: McpDecision,
+    },
+    #[command(hide = true)]
+    /// Raw estate records (nodes and edges) for integrations.
+    Inventory {
+        #[arg(long, default_value_t=100, value_parser = in_range::<u16>(1, 2000))]
+        limit: u16,
+        /// `next_cursor` from a previous page.
+        #[arg(long, alias = "after")]
+        cursor: Option<String>,
+    },
+    #[command(hide = true)]
+    /// Use a session from a host such as Gödel Gate (Cookie header on stdin).
+    SessionImport {
+        #[arg(long, default_value_t=1, value_parser = in_range::<u16>(1, 12))]
+        hours: u16,
+    },
+    #[command(hide = true)]
+    /// Remove the saved session from this computer only (it stays valid on the server).
+    SessionForget,
+    #[command(hide = true)]
+    /// Print a shell completion script, e.g. `source <(tally completions bash)`.
+    #[command(
+        after_help = "Turn on Tab completion now:\n  source <(tally completions bash)\n\nKeep it for every new shell by adding that line to ~/.bashrc\n(zsh: ~/.zshrc with `source <(tally completions zsh)`)."
+    )]
+    Completions {
+        #[arg(value_enum)]
+        shell: clap_complete::Shell,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum ConnectorAction {
+    /// List connectors and their health (the default).
+    #[command(visible_alias = "ls")]
+    List,
+    /// Show one connector's saved configuration (secrets are never returned).
+    Show {
+        /// Connector ID (the first 8 characters are enough) or its name.
+        connector: String,
+    },
+    /// Delete a connector. Evidence it already collected is kept.
+    Delete {
+        /// Connector ID (the first 8 characters are enough) or its name.
+        connector: String,
+    },
+    /// Print a starting `configure` file for a connector type; without a type, list the types.
+    Template {
+        /// A connector type from the list, e.g. `litellm`.
+        kind: Option<String>,
+    },
+    /// Run a connector now (or all of them); --wait shows the result.
+    #[command(
+        after_help = "Examples:\n  tally connectors sync 361e89bb --wait\n  tally connectors sync --all"
+    )]
     Sync {
         /// Connector ID (the first 8 characters are enough) or its name.
         connector: Option<String>,
@@ -174,7 +341,7 @@ enum Command {
     },
     /// Create or update a connector from a JSON file (start from `connectors template`).
     #[command(
-        after_help = "Examples:\n  tally connectors template litellm > litellm.json\n  tally configure --file litellm.json --dry-run\n  tally configure --file litellm.json"
+        after_help = "Examples:\n  tally connectors template litellm > litellm.json\n  tally connectors configure --file litellm.json --dry-run\n  tally connectors configure --file litellm.json"
     )]
     Configure {
         #[arg(long)]
@@ -182,99 +349,6 @@ enum Command {
         /// Check the file and show what would be saved, without saving it.
         #[arg(long)]
         dry_run: bool,
-    },
-    /// List the connector types this server can run.
-    Capabilities,
-    /// Sanction or unsanction a provider or model.
-    Decide {
-        #[arg(value_enum)]
-        kind: DecisionKind,
-        /// Registry key (for example `openai`), exact name, or UUID.
-        id: String,
-        #[arg(value_enum)]
-        decision: Decision,
-    },
-    /// Allow, deny or clear the decision for an MCP server or tool.
-    McpDecide {
-        server: String,
-        #[arg(long)]
-        tool: Option<String>,
-        #[arg(value_enum)]
-        decision: McpDecision,
-    },
-    /// Find AI on this computer and send it to Tally (asks before reading anything).
-    Scan {
-        /// Print the exact request that would be sent, without sending it.
-        #[arg(long)]
-        dry_run: bool,
-        /// Name shown for this computer in Tally; defaults to the hostname.
-        #[arg(long)]
-        label: Option<String>,
-        /// Exit after the first scan instead of watching.
-        #[arg(long, conflicts_with_all = ["watch", "install"])]
-        once: bool,
-        /// Watch for changes (the default; kept for scripts and the background service).
-        #[arg(long, visible_alias = "live")]
-        watch: bool,
-        /// Seconds between scans while watching.
-        #[arg(long, default_value_t = 60, value_parser = in_range::<u64>(15, 3600))]
-        interval: u64,
-        /// Keep watching in the background: a systemd user service or a macOS `LaunchAgent`.
-        #[arg(long, conflicts_with = "uninstall")]
-        install: bool,
-        /// Remove the background service. The credential stays until revoked in Tally.
-        #[arg(long)]
-        uninstall: bool,
-    },
-    /// Open the interactive terminal console.
-    Tui {
-        #[arg(long, default_value_t=15, value_parser = in_range::<u64>(5, 3600))]
-        refresh_seconds: u64,
-    },
-    /// Raw estate records (nodes and edges) for integrations.
-    Inventory {
-        #[arg(long, default_value_t=100, value_parser = in_range::<u16>(1, 2000))]
-        limit: u16,
-        /// `next_cursor` from a previous page.
-        #[arg(long, alias = "after")]
-        cursor: Option<String>,
-    },
-    /// Use a session from a host such as Gödel Gate (Cookie header on stdin).
-    SessionImport {
-        #[arg(long, default_value_t=1, value_parser = in_range::<u16>(1, 12))]
-        hours: u16,
-    },
-    /// Remove the saved session from this computer only (it stays valid on the server).
-    SessionForget,
-    /// Print a shell completion script, e.g. `source <(tally completions bash)`.
-    #[command(
-        after_help = "Turn on Tab completion now:\n  source <(tally completions bash)\n\nKeep it for every new shell by adding that line to ~/.bashrc\n(zsh: ~/.zshrc with `source <(tally completions zsh)`)."
-    )]
-    Completions {
-        #[arg(value_enum)]
-        shell: clap_complete::Shell,
-    },
-}
-
-#[derive(Debug, Subcommand)]
-enum ConnectorAction {
-    /// List connectors and their health (the default).
-    #[command(visible_alias = "ls")]
-    List,
-    /// Show one connector's saved configuration (secrets are never returned).
-    Show {
-        /// Connector ID (the first 8 characters are enough) or its name.
-        connector: String,
-    },
-    /// Delete a connector. Evidence it already collected is kept.
-    Delete {
-        /// Connector ID (the first 8 characters are enough) or its name.
-        connector: String,
-    },
-    /// Print a starting `configure` file for a connector type; without a type, list the types.
-    Template {
-        /// A connector type from the list, e.g. `litellm`.
-        kind: Option<String>,
     },
 }
 
@@ -288,11 +362,14 @@ enum RegistryKind {
 enum DecisionKind {
     Provider,
     Model,
+    Mcp,
 }
 #[derive(Debug, Clone, Copy, ValueEnum)]
 enum Decision {
     Allow,
     Deny,
+    /// MCP only: remove the decision.
+    Clear,
 }
 #[derive(Debug, Clone, Copy, ValueEnum)]
 enum McpDecision {
@@ -332,6 +409,45 @@ struct EventArgs {
     snapshot: Option<i64>,
 }
 
+/// The surfaces AI is grouped under, as the Overview names them.
+const SURFACES: [&str; 5] = ["coding", "models", "browser", "framework", "apps"];
+
+fn surfaces(text: &str) -> std::result::Result<String, String> {
+    for part in text.split(',') {
+        if !SURFACES.contains(&part.trim()) {
+            return Err(format!(
+                "`{part}` is not a surface; use {}",
+                SURFACES.join(", ")
+            ));
+        }
+    }
+    Ok(text.replace(' ', ""))
+}
+
+#[derive(Debug, Args)]
+struct AiArgs {
+    /// An AI item's KEY from the list: show its evidence, identities and timeline.
+    key: Option<String>,
+    /// Search AI, location, provider, source name or reported identity.
+    #[arg(long)]
+    query: Option<String>,
+    /// Comma-separated surfaces: coding, models, browser, framework, apps.
+    #[arg(long, value_parser = surfaces)]
+    surface: Option<String>,
+    /// Comma-separated evidence states, e.g. `installed,request_observed`.
+    #[arg(long)]
+    evidence: Option<String>,
+    #[arg(long, value_parser=["sanctioned","unsanctioned","authorization_queue","unreviewed","flagged"])]
+    review: Option<String>,
+    #[arg(long, default_value_t=30, value_parser = in_range::<u16>(1, 365))]
+    window_days: u16,
+    #[arg(long, default_value_t=50, value_parser = in_range::<u16>(1, 100))]
+    limit: u16,
+    /// `next_cursor` from a previous response.
+    #[arg(long)]
+    cursor: Option<String>,
+}
+
 #[derive(Debug, Args)]
 struct AiInventoryArgs {
     /// Search AI, location, provider, source name or reported identity.
@@ -352,6 +468,9 @@ struct AiInventoryArgs {
     /// `next_cursor` from a previous response.
     #[arg(long)]
     cursor: Option<String>,
+    /// Set by `tally ai --surface`; not a flag of its own.
+    #[arg(skip)]
+    category: Option<String>,
 }
 
 impl AiInventoryArgs {
@@ -363,6 +482,7 @@ impl AiInventoryArgs {
         for (key, value) in [
             ("q", &self.query),
             ("surface", &self.surface),
+            ("category", &self.category),
             ("evidence", &self.evidence),
             ("review", &self.review),
             ("cursor", &self.cursor),
@@ -741,8 +861,12 @@ async fn login(
         lines.push(String::new());
         lines.push(format!("  {}", o.bold("Try next")));
         for (command, what) in [
+            (
+                "scan",
+                "find AI on this computer (asks before reading anything)",
+            ),
             ("overview", "your AI estate at a glance"),
-            ("ai-inventory", "the AI found across your estate"),
+            ("ai", "the AI found across your estate"),
             ("connectors", "your sources and their health"),
             ("tui", "the interactive console"),
         ] {
@@ -789,9 +913,10 @@ async fn welcome(
         lines.push(String::new());
         lines.push(format!("  {}", out.bold("Try")));
         for (command, what) in [
+            ("scan", "find AI on this computer"),
             ("overview", "your AI estate at a glance"),
-            ("ai-inventory", "the AI found across your estate"),
-            ("findings", "AI use by provider and model, with decisions"),
+            ("ai", "the AI found across your estate, by surface"),
+            ("events", "what Tally has seen happen"),
             ("connectors", "your sources and their health"),
             ("status", "connection and sign-in check"),
             ("tui", "the interactive console"),
@@ -844,13 +969,81 @@ impl std::error::Error for Exit {}
 /// The "Get started" block under `--help`, naming the command as it was invoked.
 fn after_help(name: &str) -> String {
     format!(
-        "Get started:\n  {name} login --url https://tally.example.com --email you@example.com\n  {name} status\n  {name} overview\n\nOutput is readable in a terminal and JSON when piped (add --json to force JSON).\nExit codes: 0 ok · 1 error · 2 usage · 3 cannot reach the server · 4 not signed in · 5 rejected by the server"
+        "Get started:\n  {name} login --url https://tally.example.com --email you@example.com\n  {name} scan                 # find AI on this computer first\n  {name} overview\n\nOutput is readable in a terminal and JSON when piped (add --json to force JSON).\nExit codes: 0 ok · 1 error · 2 usage · 3 cannot reach the server · 4 not signed in · 5 rejected by the server"
     )
 }
 
 fn top_level_command() -> clap::Command {
     let name = client::cli_name();
     Cli::command().bin_name(name).after_help(after_help(name))
+}
+
+/// Rewrites the simpler commands (`ai`, `connectors sync`, `decide mcp`) into the ones that do
+/// the work, so each action has one implementation.
+fn canonical(command: Command) -> Command {
+    match command {
+        Command::Ai(args) => match args.key {
+            Some(key) => Command::AiItem {
+                key,
+                window_days: args.window_days,
+            },
+            None => Command::AiInventory(AiInventoryArgs {
+                query: args.query,
+                surface: None,
+                category: args.surface,
+                evidence: args.evidence,
+                review: args.review,
+                window_days: args.window_days,
+                limit: args.limit,
+                cursor: args.cursor,
+            }),
+        },
+        Command::Connectors {
+            action: Some(action),
+        } => match action {
+            ConnectorAction::Sync {
+                connector,
+                all,
+                wait,
+                timeout,
+            } => Command::Sync {
+                connector,
+                all,
+                wait,
+                timeout,
+            },
+            ConnectorAction::History {
+                connector,
+                limit,
+                cursor,
+            } => Command::History {
+                connector,
+                limit,
+                cursor,
+            },
+            ConnectorAction::Pause { connector } => Command::Pause { connector },
+            ConnectorAction::Resume { connector } => Command::Resume { connector },
+            ConnectorAction::Configure { file, dry_run } => Command::Configure { file, dry_run },
+            other => Command::Connectors {
+                action: Some(other),
+            },
+        },
+        Command::Decide {
+            kind: DecisionKind::Mcp,
+            id,
+            decision,
+            tool,
+        } => Command::McpDecide {
+            server: id,
+            tool,
+            decision: match decision {
+                Decision::Allow => McpDecision::Allow,
+                Decision::Deny => McpDecision::Deny,
+                Decision::Clear => McpDecision::Clear,
+            },
+        },
+        other => other,
+    }
 }
 
 #[allow(clippy::too_many_lines)]
@@ -867,7 +1060,7 @@ async fn run(cli: Cli) -> Result<()> {
     let out = Out::detect(json);
     let cli = client::cli_name();
     let command = match command {
-        Some(command) => command,
+        Some(command) => canonical(command),
         // With no terminal there is nobody to drive the console, so explain the command line.
         None if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() => {
             return top_level_command()
@@ -1021,7 +1214,8 @@ async fn run(cli: Cli) -> Result<()> {
         | Command::Scan { .. }
         | Command::Tui { .. }
         | Command::Status
-        | Command::Completions { .. } => unreachable!(),
+        | Command::Completions { .. }
+        | Command::Ai(_) => unreachable!(),
         Command::Logout => {
             api.post("/api/v1/auth/logout", None).await?;
             Session::remove(&session_file)?;
@@ -1095,7 +1289,12 @@ async fn run(cli: Cli) -> Result<()> {
                     ))
                 })
             }
-            ConnectorAction::Template { .. } => unreachable!(),
+            ConnectorAction::Template { .. }
+            | ConnectorAction::Sync { .. }
+            | ConnectorAction::History { .. }
+            | ConnectorAction::Pause { .. }
+            | ConnectorAction::Resume { .. }
+            | ConnectorAction::Configure { .. } => unreachable!("rewritten before dispatch"),
         },
         Command::Capabilities => {
             let value = api
@@ -1175,12 +1374,26 @@ async fn run(cli: Cli) -> Result<()> {
         Command::Pause { connector } => set_paused(&out, &api, yes, &connector, true).await,
         Command::Resume { connector } => set_paused(&out, &api, yes, &connector, false).await,
         Command::Configure { file, dry_run } => configure(&out, &api, yes, &file, dry_run).await,
-        Command::Decide { kind, id, decision } => {
+        Command::Decide {
+            kind,
+            id,
+            decision,
+            tool,
+        } => {
+            ensure!(
+                !matches!(decision, Decision::Clear),
+                "Only an MCP server's decision can be cleared: tally decide mcp <server> clear"
+            );
+            ensure!(
+                tool.is_none(),
+                "--tool applies to MCP servers: tally decide mcp <server> allow --tool <tool>"
+            );
             let allowed = matches!(decision, Decision::Allow);
             let (id, label) = resolve_registry_id(&api, kind, &id).await?;
             let noun = match kind {
                 DecisionKind::Provider => "provider",
                 DecisionKind::Model => "model",
+                DecisionKind::Mcp => unreachable!("rewritten to mcp-decide"),
             };
             confirm(
                 yes,
@@ -1370,7 +1583,7 @@ async fn set_paused(out: &Out, api: &Api, yes: bool, connector: &str, paused: bo
     out.emit(&value, |o, _| {
         if paused {
             o.ok(&format!(
-                "Paused {name}. Resume it with `{cli} resume {}`.",
+                "Paused {name}. Resume it with `{cli} connectors resume {}`.",
                 output::short_id(&id.to_string())
             ))
         } else {
@@ -1408,7 +1621,7 @@ async fn wait_for_poll(
                 eprint!("\r\x1b[2K");
             }
             anyhow::bail!(
-                "{name} has not finished after {timeout} seconds. Check later with `{cli} history {short}`."
+                "{name} has not finished after {timeout} seconds. Check later with `{cli} connectors history {short}`."
             );
         }
         if spinner {
@@ -1467,7 +1680,7 @@ async fn sync(
                 "{}\n{}",
                 o.ok(&format!("Sync queued for {name}.")),
                 o.hint(&format!(
-                    "See the outcome: {cli} sync {short} --wait  ·  {cli} history {short}"
+                    "See the outcome: {cli} connectors sync {short} --wait  ·  {cli} connectors history {short}"
                 ))
             )
         });
@@ -1502,7 +1715,7 @@ async fn sync(
             print_json(&result)?;
         }
         anyhow::bail!(
-            "{name}: the sync failed{} after {seconds}s. Details: `{cli} history {short}`.",
+            "{name}: the sync failed{} after {seconds}s. Details: `{cli} connectors history {short}`.",
             error_code.map(|c| format!(" ({c})")).unwrap_or_default()
         );
     }
@@ -1728,7 +1941,7 @@ async fn configure(
                 "Each type has one default connector. To add another, put a new UUID in \"connector_instance_id\".",
             ));
         }
-        lines.push(o.hint(&format!("Test it now: {cli} sync {id} --wait")));
+        lines.push(o.hint(&format!("Test it now: {cli} connectors sync {id} --wait")));
         lines.join("\n")
     })
 }
@@ -1852,7 +2065,7 @@ fn connector_template(out: &Out, kind: Option<&str>) -> Result<()> {
             "{}\n\n{}",
             out.table(&["TYPE", "NAME", "CATEGORY"], &rows, &[1, 2]),
             out.hint(&format!(
-                "Create one: {cli} connectors template <TYPE> > connector.json, fill it in, then {cli} configure --file connector.json"
+                "Create one: {cli} connectors template <TYPE> > connector.json, fill it in, then {cli} connectors configure --file connector.json"
             ))
         ));
     };
@@ -1971,6 +2184,9 @@ async fn resolve_registry_id(
             "provider_id",
         ),
         DecisionKind::Model => ("model", "/api/v1/tally/registry/models", "model_id"),
+        DecisionKind::Mcp => {
+            unreachable!("MCP decisions do not use the provider or model registry")
+        }
     };
     let list = api.get(path, &[]).await?;
     let matches: Vec<(Uuid, String)> = list

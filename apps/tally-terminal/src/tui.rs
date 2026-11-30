@@ -317,7 +317,7 @@ impl App {
                 ];
                 for (key, value) in [
                     ("q", Some(&self.filter).filter(|f| !f.is_empty())),
-                    ("surface", self.surface.as_ref()),
+                    ("category", self.surface.as_ref()),
                     ("evidence", self.evidence.as_ref()),
                     ("review", self.review.as_ref()),
                 ] {
@@ -959,7 +959,7 @@ fn click_action(app: &mut App, click: Click) -> Pointer {
             match filter {
                 Filter::Surface | Filter::Evidence => {
                     let facet = if filter == Filter::Surface {
-                        "surface"
+                        "category"
                     } else {
                         "evidence"
                     };
@@ -1388,7 +1388,7 @@ fn handle_key(app: &mut App, key: KeyEvent, mutating: bool) -> Fetch {
             return Fetch::List;
         }
         KeyCode::Char('f') if app.tab == Tab::Inventory => {
-            app.surface = app.cycle("surface", app.surface.as_ref());
+            app.surface = app.cycle("category", app.surface.as_ref());
             app.reset_page();
             return Fetch::List;
         }
@@ -2236,14 +2236,14 @@ mod tests {
         text
     }
     fn item(key: &str, name: &str, surface: &str, state: &str, summary: &str) -> Value {
-        json!({"key":key,"name":name,"surface":{"value":surface,"label":"Device apps"},"location":{"display":"MBP-017","kind":"device","hostname_keyed":false},
+        json!({"key":key,"name":name,"category":{"value":surface,"label":"AI apps"},"location":{"display":"MBP-017","kind":"device","hostname_keyed":false},
             "state":{"value":state,"label":"Installed","summary":summary,"activity":false},"lifecycle":{"value":"current","label":"Currently reported"},
             "identity":{"summary":{"kind":"single","label":"Bob","detail":"Assigned device owner, not a proven user · Intune"},"associations":[{"role":"assigned_owner","role_label":"assigned device owner","label":"Bob","status":"correlated","basis":"Bob is associated with MBP-017 as its assigned device owner according to Intune."}]},
             "review":{"sanctioned":null,"flagged":false,"status":"authorization_queue"},"ai_ids":["record-1"],"last_activity":1_793_260_000_000_i64})
     }
     fn page() -> Value {
-        json!({"total":42,"items":[item("claude","Claude","device_app","installed","Installed; execution unknown"),item("cursor","Cursor","device_app","installed","Installed"),item("copilot","Copilot","device_app","installed","Installed")],"next_cursor":"c1",
-            "facets":{"surface":[{"value":"device_app","label":"Device apps","count":30},{"value":"network","label":"Network / browser","count":12},{"value":"mcp","label":"MCP","count":0}],
+        json!({"total":42,"items":[item("claude","Claude","apps","installed","Installed; execution unknown"),item("cursor","Cursor","apps","installed","Installed"),item("copilot","Copilot","apps","installed","Installed")],"next_cursor":"c1",
+            "facets":{"category":[{"value":"apps","label":"AI apps","count":30},{"value":"browser","label":"Browsers","count":12},{"value":"models","label":"Models","count":0}],
                       "evidence":[{"value":"installed","label":"Installed","count":30},{"value":"dns_lookup","label":"DNS lookup","count":12}],
                       "review":[{"value":"sanctioned","label":"Sanctioned","count":9},{"value":"unsanctioned","label":"Unsanctioned","count":2},{"value":"authorization_queue","label":"Awaiting decision","count":5}]}})
     }
@@ -2305,7 +2305,7 @@ mod tests {
             "ASSOCIATED IDENTITY",
             "LAST EVIDENCE",
             "Claude",
-            "Device apps · MBP-017",
+            "AI apps · MBP-017",
             "Installed; execution unknown",
             "Bob",
             "Showing 1–3 of 42 AI items",
@@ -2352,12 +2352,12 @@ mod tests {
         let mut app = overview();
         app.loaded(page());
         assert_eq!(press(&mut app, KeyCode::Char('f')), Fetch::List);
-        assert_eq!(app.surface.as_deref(), Some("device_app"));
+        assert_eq!(app.surface.as_deref(), Some("apps"));
         app.loaded(page());
         press(&mut app, KeyCode::Char('f'));
         assert_eq!(
             app.surface.as_deref(),
-            Some("network"),
+            Some("browser"),
             "empty facets are skipped"
         );
         app.loaded(page());
@@ -2418,17 +2418,17 @@ mod tests {
         press(&mut app, KeyCode::Char('F'));
         assert!(app.filters_open);
         let text = screen(&mut app);
-        assert!(text.contains("Device apps 30") && text.contains("Last 90 days"));
-        assert!(!text.contains("MCP 0"), "empty surfaces are not offered");
+        assert!(text.contains("AI apps 30") && text.contains("Last 90 days"));
+        assert!(!text.contains("Models 0"), "empty surfaces are not offered");
         assert_eq!(
             click(&mut app, Click::Facet(Filter::Surface, 1)),
             Pointer::Fetch(Fetch::List)
         );
-        assert_eq!(app.surface.as_deref(), Some("network"));
+        assert_eq!(app.surface.as_deref(), Some("browser"));
         assert_eq!(press(&mut app, KeyCode::Esc), Fetch::None);
         assert!(!app.filters_open);
         app.loaded(page());
-        assert!(screen(&mut app).contains("Network / browser ✕"));
+        assert!(screen(&mut app).contains("Browsers ✕"));
         assert_eq!(
             click(&mut app, Click::Clear(Filter::Surface)),
             Pointer::Fetch(Fetch::List)
@@ -2487,7 +2487,7 @@ mod tests {
         );
         let record = json!({"id":"record-1","detail":{"kind":"provider","name":"OpenAI"},"registry_id":"provider-openai","flagged":false});
         app.detail.as_mut().unwrap().data = Some(json!({
-            "item": item("claude","Claude","device_app","installed","Installed; execution unknown"),
+            "item": item("claude","Claude","apps","installed","Installed; execution unknown"),
             "evidence":[{"state":{"label":"Installed"},"in_scope":true,"sentence":"Jamf reports this application installed on MBP-017.","observation_id":"obs-1","first_seen":1,"last_seen":2}],
             "records":[record], "related_items":[], "creator":{"reported":false,"label":"Not reported"},
             "timeline":{"first_observed":1,"last_observed":2,"notes":["First observed is the earliest retained evidence."]}

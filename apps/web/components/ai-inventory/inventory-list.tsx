@@ -55,7 +55,7 @@ function Row({ item, onOpen }: { item: InventoryItem; onOpen: (key: string) => v
         <AiMark name={item.name} surface={item.surface.value} className="size-10"/>
         <div className="min-w-0">
           <button type="button" onClick={event => { event.stopPropagation(); onOpen(item.key); }} className="block max-w-full truncate text-left text-sm font-semibold hover:text-primary focus-visible:outline-2 focus-visible:outline-primary" title={item.name}>{item.name}</button>
-          <p className="mt-1 truncate text-xs text-muted-foreground" title={`${item.surface.label} · ${item.location?.display ?? "Location not reported"}`}>{item.surface.label} · {item.location?.display ?? "Location not reported"}</p>
+          <p className="mt-1 truncate text-xs text-muted-foreground" title={`${item.category.label} · ${item.location?.full ?? item.location?.display ?? "Location not reported"}`}>{item.category.label} · {item.location?.display ?? "Location not reported"}</p>
         </div>
       </div>
     </td>

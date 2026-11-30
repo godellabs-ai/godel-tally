@@ -1,16 +1,23 @@
 <div align="center">
 
-# Gödel Tally
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/godel-tally-dark.svg">
+  <img alt="Gödel Tally" src=".github/assets/godel-tally-light.svg" width="360">
+</picture>
 
 ### Know which AI is in your organization. Know who is using it.
 
-Open-source AI discovery, inventory, and governance — without storing prompts or responses.
+Open-source AI discovery, inventory, and governance, without storing prompts or responses.
+
 
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-7051ff.svg)](LICENSE)
 [![Status: Alpha](https://img.shields.io/badge/Status-Alpha-f59e0b.svg)](CHANGELOG.md)
 [![Built with Rust](https://img.shields.io/badge/Built_with-Rust-171717.svg)](Cargo.toml)
+[![Discord](https://img.shields.io/badge/Discord-join-5865f2.svg)](https://discord.com/invite/HGXeCxJ532)
 
-[Try it](#try-tally) · [Connectors](#connect-the-sources-you-already-have) · [How it works](#how-it-works) · [Docs](https://godel-labs.ai/docs/tally) · [Discord](https://discord.com/invite/HGXeCxJ532) · [Contribute](CONTRIBUTING.md)
+[Try it](#try-tally) · [Three ways in](#three-ways-in) · [Command line](#command-line) · [Connectors](#connect-the-sources-you-already-have) · [How it works](#how-it-works) · [Docs](https://godel-labs.ai/docs/tally) · [Contribute](CONTRIBUTING.md)
+
+<img src=".github/assets/posters/poster-start.webp" alt="Gödel Tally: the web console, the command line and the terminal console" width="100%">
 
 </div>
 
@@ -21,26 +28,116 @@ assistant to company tools. Your approved vendor list sees none of it.
 Follow the relationships between people, devices, agents, MCP servers, providers, and models. See
 what is sanctioned, what needs review, and which source supplied the evidence.
 
-![Tally overview showing people, authorization states, agents, and data sources in the evaluation workspace](.github/assets/tally-overview.png)
+<div align="center">
+<img src=".github/assets/works-with.png" alt="Works with OpenAI, Anthropic, Gemini, Microsoft, AWS, Azure, Google Cloud, Cloudflare, Okta, Entra, Intune, Jamf, Kong, Docker, Kubernetes, Palo Alto Networks, Zscaler, GitHub Copilot, Ollama, LiteLLM, LangGraph and n8n" width="92%">
+<br><sub>Some of the sources and AI that Tally reads. Product names and logos belong to their owners. <a href="https://godel-labs.ai/docs/tally/connectors">See every connector</a>.</sub>
+</div>
 
-*The built-in evaluation workspace. Real product names and realistic enterprise activity, generated for evaluation. No vendor connections are required.*
+## Start with your own computer
 
-The standalone overview is a backend-grouped [AI inventory](docs/ai-inventory.md): which AI is present or observed, where, on what evidence, and which identities sources associate with it, with an investigation drawer, a top-down map and the raw event stream one click away.
+<img src=".github/assets/posters/poster-scan.webp" alt="Tally's welcome screen in a terminal, with tally scan as the first suggested command, and the Scan this computer button on Connectors" width="100%">
 
-**See AI on your own computer first.** On an empty Overview, press **Scan this computer**
-(native installs), or run `tallyd cli scan` on any macOS or Linux computer. Tally finds AI
-used in the browser, AI apps and extensions, running agents, local models and MCP servers.
-Browser history is reduced on the computer to AI products and days; see
-[what is read, sent and stored](docs/local-host-privacy.md).
+You do not need a connector to see your first results. Run `tally scan`, or press **Scan this
+computer** on an empty Overview. Tally finds AI used in the browser, AI apps and extensions,
+running agents, local models and MCP servers. It **asks before it reads anything**, and browser
+history is reduced on the computer to AI products and days. See
+[what is read, sent and stored](docs/local-host-privacy.md). Until there is data, the web
+console, `tally overview`, `tally ai` and the terminal console say so and point to the scan.
 
-The [Rust TUI and command line](docs/terminal.md) operate the same inventory, evidence,
-connector jobs and governance APIs: run `tallyd tui` (or the standalone `tally tui`), sign in or create the first administrator on its first screen, and connect sources from the Connectors page, with the keyboard or the mouse.
+## Three ways in
 
-[Passive MCP discovery](docs/mcp-discovery.md) adds a dedicated **AI Registry → MCP** tab,
-server decisions with tool overrides, and MCP server/tool nodes on the canvas. Existing
-proxy, EDR and Kubernetes evidence is matched against a dated 177-server catalog;
-Cloudflare MCP Portal, Kong and MCPX logs plus Docker configuration projections supply
-additional metadata through imports or the existing authenticated collector receiver.
+The web console, the command line and the terminal console use the same inventory, evidence,
+connector and governance APIs, so what you see in one is what the others show.
+
+| | Web console | Command line | Terminal console |
+| --- | --- | --- | --- |
+| **Open it** | `https://localhost:2357` | `tally` | `tally tui` |
+| **Best for** | Exploring the map, investigating evidence, connecting sources | Quick answers, scripts and automation | Working over SSH, keyboard first |
+| **Output** | Map, list, events and drawers | Readable tables; JSON when piped | The web console, drawn in your terminal |
+
+### 1. The map
+
+<img src=".github/assets/posters/poster-map.webp" alt="The Overview map: the AI estate, its surfaces, the locations and the AI found there" width="100%">
+
+The Overview **Map** reads left to right: the AI estate, then its **surface**, then the
+**location** where the AI was found, then each AI item. Every item sits under one of five surfaces:
+
+| Surface | What it holds |
+| --- | --- |
+| **Coding agents** | Local coding agents such as Claude Code, Codex and Cursor, and the MCP servers they use |
+| **Models** | Local models and hosted model endpoints |
+| **Browsers** | Browser AI and AI sites seen in browser history, proxy or DNS records |
+| **Framework agents** | Managed and framework-built agents, agents on cloud workloads, and cloud AI such as Bedrock, Vertex and Azure AI |
+| **AI apps** | Desktop, SaaS and OAuth AI applications |
+
+A location reads `Device · name` for a computer, `Cloud · name` for a cloud or SaaS tenant and
+`Network · address` for an address with no device behind it (a proxy or NAT can hide many
+computers). Counts are exact; long branches link to the list.
+
+### 2. The evidence
+
+<img src=".github/assets/posters/poster-investigate.webp" alt="An AI item's details: what each source reported, the associated identities and the timeline" width="100%">
+
+Open any item to see what each source reported, which identities sources associate with it, and
+when. An installed application, a configured agent, a network connection, and an inference request
+are different evidence, and Tally keeps them apart. An owner, a user who consented, or a seat
+assignee is an association, not proof that the person used the AI. See
+[AI inventory](docs/ai-inventory.md).
+
+### 3. The sources
+
+<img src=".github/assets/posters/poster-connect.webp" alt="The Connectors page: category tabs and connector cards" width="100%">
+
+[Connect the sources you already have](#connect-the-sources-you-already-have): cloud AI platforms,
+gateways, endpoint security, identity, SaaS, MDM, DNS and network security. Every connector is
+read-only and keeps metadata, not prompts.
+
+## Command line
+
+<img src=".github/assets/posters/poster-cli.webp" alt="tally --help listing the ten commands, and tally ai listing AI by surface" width="100%">
+
+Ten commands cover everyday use. In a terminal they print readable tables and summaries; piped or
+redirected, they print the API's JSON unchanged, with exit codes a script can trust. Inside the
+installed binary, write `tallyd cli <command>` and `tallyd tui` in place of `tally`.
+
+| Command | What it does |
+| --- | --- |
+| `tally login` · `logout` · `status` | Sign in (guided), sign out, check the server and your account |
+| `tally scan` | Find AI on this computer. Asks before reading anything |
+| `tally overview` | Your AI estate at a glance |
+| `tally ai` | The AI found, by surface. `tally ai KEY` shows one item's evidence |
+| `tally events` | The activity events Tally has kept |
+| `tally connectors` | List connectors; `sync`, `history`, `pause`, `resume`, `configure`, `show`, `delete` |
+| `tally decide` | Sanction a provider or model, or allow or deny an MCP server |
+| `tally tui` | The interactive terminal console |
+
+```bash
+tally login --url https://localhost:2357 --email you@example.com
+tally scan
+tally ai --surface coding,models --review unsanctioned
+tally connectors sync "Corporate proxy" --wait
+tally decide mcp github deny --tool create_issue
+```
+
+Every earlier command name still works in scripts. See the [command line guide](docs/terminal.md#command-line).
+
+## Terminal console
+
+<img src=".github/assets/posters/poster-tui.webp" alt="The terminal console: the Overview inventory filtered to Coding agents, with the estate summary" width="100%">
+
+`tally tui` is the web console in your terminal: Start, Overview, Connectors and AI Registry,
+with the keyboard or the mouse. It follows your terminal's light or dark background, signs in (or
+creates the first administrator) on its first screen, and connects sources from the Connectors
+page. See the [terminal guide](docs/terminal.md).
+
+## More inside
+
+- **Passive MCP discovery** adds a dedicated **AI Registry → MCP** tab, server decisions with tool
+  overrides, and MCP nodes on the map. Existing proxy, EDR and Kubernetes evidence is matched
+  against a dated 177-server catalog; Cloudflare MCP Portal, Kong and MCPX logs plus Docker
+  configuration projections supply more metadata. See [MCP discovery](docs/mcp-discovery.md).
+- **A standalone [AI inventory](docs/ai-inventory.md)** backed by the server: which AI is present or
+  observed, where, on what evidence, and which identities sources associate with it.
 
 ## What can you answer?
 

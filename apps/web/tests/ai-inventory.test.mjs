@@ -18,7 +18,7 @@ test('earlier overview links keep their meaning', () => {
 });
 
 test('filters round-trip through the URL and invalid values fall back to defaults', () => {
- const filters={q:'cursor',surface:['device_app','network'],evidence:['installed'],review:'unreviewed',window:7};
+ const filters={q:'cursor',category:['device','browser'],surface:['device_app','network'],evidence:['installed'],review:'unreviewed',window:7};
  const parsed=readOverviewParams(new URLSearchParams(overviewSearch(filters,'list','abc').slice(1)));
  assert.deepEqual(parsed.filters,filters); assert.equal(parsed.view,'list'); assert.equal(parsed.item,'abc');
  assert.equal(overviewSearch(defaultFilters,'map'),'');
@@ -31,7 +31,9 @@ test('filters round-trip through the URL and invalid values fall back to default
 test('API queries carry the window and only selected filters', () => {
  assert.equal(inventoryQuery(defaultFilters),'window_days=30');
  assert.equal(inventoryQuery({...defaultFilters,q:'  claude ',surface:['mcp']},{cursor:'1~a',limit:'50'}),'window_days=30&q=claude&surface=mcp&cursor=1%7Ea&limit=50');
+ assert.equal(inventoryQuery({...defaultFilters,category:['cloud','network']}),'window_days=30&category=cloud%2Cnetwork');
  assert.equal(activeFilterCount({...defaultFilters,surface:['mcp','network'],window:90}),3);
+ assert.equal(activeFilterCount({...defaultFilters,category:['device'],surface:['mcp']}),2);
 });
 
 test('unknown review status is never shown as unsanctioned', () => {

@@ -88,12 +88,12 @@ export function InventoryDrawer({ itemKey, detail, preview, loading, error, onCl
       <div ref={scroller} {...scrollProps} className="relative min-w-0 flex-1 overflow-y-auto">
         <header data-sec="overview" className="space-y-3 px-5 py-4 pr-12">
           <div className="flex min-w-0 items-start gap-3"><AiMark name={item.name} surface={item.surface.value} className="size-10"/>
-            <div className="min-w-0"><DrawerTitle>{item.name}</DrawerTitle><DrawerDescription>{item.surface.label} · {item.location?.display ?? "Location not reported"}</DrawerDescription></div>
+            <div className="min-w-0"><DrawerTitle>{item.name}</DrawerTitle><DrawerDescription>{item.category.label} · {item.location?.display ?? "Location not reported"}</DrawerDescription></div>
           </div>
           <div className="flex flex-wrap gap-1.5"><StateBadge state={item.state.label} value={item.state.value} activity={item.state.activity}/><LifecycleBadge lifecycle={item.lifecycle}/><span className="inline-flex items-center rounded-full border border-border px-2 py-0.5 text-[11px] font-semibold text-muted-foreground">{reviewLabel(item.review)}{item.review.flagged ? " · Flagged" : ""}</span></div>
           <dl className="grid gap-2 rounded-lg border border-border bg-muted/30 p-3 text-sm sm:grid-cols-[110px_1fr]">
             <dt className="text-muted-foreground">Evidence</dt><dd>{item.state.summary}</dd>
-            <dt className="text-muted-foreground">Where</dt><dd>{item.location?.display ?? "Location not reported"}{item.location?.hostname_keyed ? <span className="block text-xs text-muted-foreground">Device matched by the hostname the source reported.</span> : null}</dd>
+            <dt className="text-muted-foreground">Where</dt><dd>{item.location?.display ?? "Location not reported"}{item.location?.full ? <span className="block break-all text-xs text-muted-foreground">{item.location.full}</span> : null}{item.location?.note ? <span className="block text-xs text-muted-foreground">{item.location.note}</span> : null}{item.location?.hostname_keyed ? <span className="block text-xs text-muted-foreground">Device matched by the hostname the source reported.</span> : null}</dd>
             <dt className="text-muted-foreground">Identity</dt><dd><span className="font-medium">{item.identity.summary.label}</span><span className="block text-xs text-muted-foreground">{item.identity.summary.detail}</span></dd>
           </dl>
           {detail?.meaning ? <div className="rounded-lg border border-primary/30 bg-primary/5 p-3 text-sm leading-relaxed"><p className="mb-1 text-xs font-semibold text-primary">What this means</p>{detail.meaning}</div> : null}

@@ -155,6 +155,55 @@ impl Surface {
     }
 }
 
+/// The surface an AI item belongs to, the top level of the estate map: coding agents, models,
+/// browsers, framework agents or AI apps. It groups the finer [`Surface`] (the kind of record)
+/// the way people think about AI, whatever connector reported it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Category {
+    Coding,
+    Models,
+    Browser,
+    Framework,
+    Apps,
+}
+
+impl Category {
+    pub const ALL: [Self; 5] = [
+        Self::Coding,
+        Self::Models,
+        Self::Browser,
+        Self::Framework,
+        Self::Apps,
+    ];
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Coding => "coding",
+            Self::Models => "models",
+            Self::Browser => "browser",
+            Self::Framework => "framework",
+            Self::Apps => "apps",
+        }
+    }
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Coding => "Coding agents",
+            Self::Models => "Models",
+            Self::Browser => "Browsers",
+            Self::Framework => "Framework agents",
+            Self::Apps => "AI apps",
+        }
+    }
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|category| category.as_str() == value)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Location {
     pub id: Option<Uuid>,
@@ -214,6 +263,27 @@ pub struct Row {
 }
 
 impl Row {
+    /// The surface it is shown under; see [`Category`].
+    #[must_use]
+    pub fn category(&self) -> Category {
+        match self.surface {
+            // An agent running on a cloud workload is a framework agent, not a coding agent.
+            Surface::Agent if self.location.as_ref().is_some_and(|l| l.kind == "workload") => {
+                Category::Framework
+            }
+            // Agents on a computer, and the MCP servers they use wherever they were seen.
+            Surface::Agent | Surface::Mcp => Category::Coding,
+            Surface::LocalModel => Category::Models,
+            // AI reached over the network: a hosted model endpoint is a model; a site or
+            // product seen in proxy, DNS or browser records is a browser surface.
+            Surface::Network if matches!(self.ai_kind.as_str(), "endpoint" | "model") => {
+                Category::Models
+            }
+            Surface::Network => Category::Browser,
+            Surface::ManagedAgent | Surface::CloudResource => Category::Framework,
+            Surface::DeviceApp | Surface::SaasApp | Surface::OauthApp => Category::Apps,
+        }
+    }
     /// Strongest state among evidence that is in scope for `since` (activity) or current (inventory).
     #[must_use]
     pub fn state(&self, since: i64) -> Option<EvidenceState> {

@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { Check, ChevronDown, Copy, Laptop, LoaderCircle, ScanSearch } from "lucide-react";
+import { Laptop, LoaderCircle, ScanSearch } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { relativeTime } from "../lib/ai-inventory";
@@ -19,10 +19,7 @@ export function LocalHostScan({ empty = false, isAdmin, onScanned }: { empty?: b
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState("");
-  const [copied, setCopied] = useState(false);
   const [revision, setRevision] = useState(0);
-  const origin = typeof window === "undefined" ? "https://your-tally" : window.location.origin;
-  const commands = `tallyd cli --url ${origin} login --email you@example.com\ntallyd cli --url ${origin} scan`;
   useEffect(() => {
     let cancelled = false;
     void getLocalHostSelfScan().then(data => { if (!cancelled) setStatus(data); });
@@ -35,7 +32,7 @@ export function LocalHostScan({ empty = false, isAdmin, onScanned }: { empty?: b
     const result = await runLocalHostSelfScan(); setPending(false);
     if (!result.ok) { setError(result.error); return; }
     const watching = await startLocalHostWatching(result.data.source_id);
-    setMessage(`${result.data.records ? `Found ${result.data.records} AI item${result.data.records === 1 ? "" : "s"} on this computer, including ${result.data.browser_products} used in the browser.` : "No AI found on this computer for this account."}${watching ? " Tally keeps watching it for changes every minute." : ""}`);
+    setMessage(`${result.data.records ? `Found ${result.data.records} AI item${result.data.records === 1 ? "" : "s"} on this computer, including ${result.data.browser_products} used in the browser.` : "No AI found on this computer for this account. Connect a source in Connectors to see the AI your people use elsewhere."}${watching ? " Tally keeps watching it for changes every minute." : ""}`);
     setRevision(value => value + 1); onScanned?.();
   }
   async function stop(sourceId: string) {
@@ -45,11 +42,7 @@ export function LocalHostScan({ empty = false, isAdmin, onScanned }: { empty?: b
     setMessage("Scanning stopped. The computer's watcher stops at its next check; what it found stays until you delete it in Connectors.");
     setRevision(value => value + 1);
   }
-  async function copy() {
-    try { await navigator.clipboard.writeText(commands); setCopied(true); window.setTimeout(() => setCopied(false), 1500); } catch { /* the commands stay visible */ }
-  }
   const selfScan = isAdmin && status?.available;
-  const [another, setAnother] = useState(false);
   return <Card id="scan-this-computer" className={`gap-0 p-0 scroll-mt-4 ${empty ? "border-primary/25" : ""}`} aria-label="Scan a computer">
     <div className="flex flex-wrap items-center gap-x-4 gap-y-3 px-4 py-3">
       <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary"><ScanSearch className="size-4.5" /></span>
@@ -58,18 +51,9 @@ export function LocalHostScan({ empty = false, isAdmin, onScanned }: { empty?: b
         <p className="text-xs leading-relaxed text-muted-foreground">Finds AI used in the browser (90 days), apps and extensions, running agents, local models and MCP servers. No connector or credentials needed. <a className="text-primary underline underline-offset-2" href={PRIVACY_URL} target="_blank" rel="noreferrer">What is read and sent</a></p>
       </div>
       <div className="flex shrink-0 items-center gap-2">
-        {selfScan ? <Button size="sm" onClick={() => void scan()} disabled={pending}>{pending ? <LoaderCircle className="size-3.5 animate-spin" /> : <Laptop className="size-3.5" />}{pending ? "Scanning this computer…" : "Scan this computer"}</Button> : null}
-        <Button size="sm" variant="outline" aria-expanded={another} onClick={() => setAnother(value => !value)}>{selfScan ? "Scan another computer" : "Scan a computer"}<ChevronDown className={`size-3.5 transition-transform ${another ? "rotate-180" : ""}`} /></Button>
+        {selfScan ? <Button size="sm" onClick={() => void scan()} disabled={pending}>{pending ? <LoaderCircle className="size-3.5 animate-spin" /> : <Laptop className="size-3.5" />}{pending ? "Scanning this computer…" : "Scan this computer"}</Button> : <span className="text-xs text-muted-foreground">From a terminal: <code className="rounded bg-muted px-1.5 py-0.5 font-mono">tally scan</code></span>}
       </div>
     </div>
-    {another ? <div className="space-y-2 border-t border-border px-4 py-3">
-      <p className="text-xs font-medium">{selfScan ? "Scan another computer (macOS or Linux)" : "Run on the computer you want to scan (macOS or Linux)"}</p>
-      <div className="relative rounded-md border border-border bg-muted/50 px-3 py-2 pr-10 font-mono text-xs leading-relaxed">
-        <pre className="whitespace-pre-wrap break-all">{commands}</pre>
-        <button type="button" aria-label="Copy commands" onClick={() => void copy()} className="absolute right-1.5 top-1.5 rounded-md p-1.5 text-muted-foreground hover:bg-background hover:text-foreground">{copied ? <Check className="size-4 text-emerald-600" /> : <Copy className="size-4" />}</button>
-      </div>
-      <p className="text-xs text-muted-foreground">It asks once before reading anything, then keeps watching and sends only changes. Add <code>--install</code> to keep watching in the background, <code>--once</code> to scan once, or <code>--dry-run</code> to see what would be sent.</p>
-    </div> : null}
     <div className="space-y-2 border-t border-border px-4 py-3 empty:hidden">
     {computers.length ? <div className="mt-4 space-y-1.5" aria-label="Scanned computers">
       <p className="text-xs font-medium">Scanned computers</p>

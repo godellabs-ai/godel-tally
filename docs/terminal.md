@@ -140,16 +140,32 @@ redirected they print the API's JSON unchanged, so scripts keep working; `--json
 in a terminal too. Colour is used only in a terminal and is turned off by `NO_COLOR`.
 Responses keep their pagination and coverage metadata; one page is not a whole-tenant export.
 
+Ten commands cover everyday use (`tally --help` lists them):
+
+| Command | What it does |
+| --- | --- |
+| `login`, `logout`, `status` | Sign in (guided), sign out, and check the server, connection and account |
+| `scan` | Find AI on this computer and send it to Tally; asks before reading anything |
+| `overview` | Your AI estate at a glance |
+| `ai` | The AI found, by surface; `tally ai KEY` shows one item's evidence |
+| `events` | The activity events Tally has kept |
+| `connectors` | List connectors; `sync`, `history`, `pause`, `resume`, `configure`, `show`, `delete`, `template` |
+| `decide` | Sanction a provider or model, or allow or deny an MCP server |
+| `tui` | The interactive console |
+
 ```sh
 tally status
 tally overview
-tally ai-inventory --review sanctioned --limit 20
-tally ai-item ITEM_KEY
-tally findings
+tally ai --surface coding,models --review unsanctioned --limit 20
+tally ai ITEM_KEY
 tally events --kind process_start --page-size 50
-tally registry providers          # also: models, mcp
-tally findings --json > findings.json
+tally ai --json > ai.json
 ```
+
+`--surface` takes the five surfaces the Overview map uses: `coding`, `models`, `browser`,
+`framework` and `apps`. The earlier command names (`ai-inventory`, `ai-item`, `whoami`, `sync`,
+`history`, `pause`, `resume`, `configure`, `mcp-decide`, `findings`, `registry`, `inventory`,
+`capabilities`) still work in scripts but are hidden from help.
 
 Connectors can be named by full ID, by the first characters of the ID (8 are shown in lists,
 4 are enough when unique), by exact name, or by a unique part of the name. A name or prefix
@@ -158,20 +174,21 @@ that matches more than one connector is refused and the matches are listed.
 ```sh
 tally connectors                          # health, last run, records, last error
 tally connectors show 361e89bb            # schedule and saved settings (never secrets)
-tally sync "Corporate proxy" --wait       # run now and print the outcome
-tally history 361e89bb                    # recent runs with their errors
-tally pause proxy -y && tally resume proxy -y
+tally connectors sync "Corporate proxy" --wait   # run now and print the outcome
+tally connectors sync --all               # run every connector
+tally connectors history 361e89bb         # recent runs with their errors
+tally connectors pause proxy -y && tally connectors resume proxy -y
 tally connectors delete 361e89bb          # evidence already collected is kept
-tally decide provider anthropic allow
-tally mcp-decide mcp.github deny --tool create_issue
+tally decide provider anthropic allow     # also: decide model <name> deny
+tally decide mcp mcp.github deny --tool create_issue   # allow | deny | clear
 ```
 
 Commands that change something ask first. `--yes` (`-y`) skips the question; without a
 terminal to ask in, they stop and say to add `--yes`. Declining changes nothing.
 
-`sync --wait` follows the run until the connector reports a new poll (default limit 120
+`connectors sync --wait` follows the run until the connector reports a new poll (default limit 120
 seconds, `--timeout` to change it) and prints the records read and accepted. A failed run
-exits 1 with its error code; `history` shows the details.
+exits 1 with its error code; `connectors history` shows the details.
 
 ### Create a connector
 
@@ -179,12 +196,12 @@ exits 1 with its error code; `history` shows the details.
 tally connectors template                  # every type; file-import types say to use the TUI
 tally connectors template litellm > litellm.json
 # fill in the values shown as <…>
-tally configure --file litellm.json --dry-run
-tally configure --file litellm.json
+tally connectors configure --file litellm.json --dry-run
+tally connectors configure --file litellm.json
 ```
 
 The template is built from the web console's own form definitions: defaults are filled in and
-anything you must supply is shown as `<…>`. `configure` checks the file first (`source_kind`,
+anything you must supply is shown as `<…>`. `connectors configure` checks the file first (`source_kind`,
 `interval_seconds`, `acknowledge_source_access: true`, no placeholders left), shows what it will
 save with secrets hidden, then asks. `--dry-run` only checks, and needs no server or sign-in.
 Without `connector_instance_id` the server uses the type's default connector, so saving can
@@ -197,7 +214,7 @@ server; keep the file private and delete it afterwards. Sources imported from ex
 
 ### Paging
 
-`ai-inventory`, `inventory` and `history` all take `--cursor` with the `next_cursor` from the
+`ai` and `connectors history` take `--cursor` with the `next_cursor` from the
 previous page (`--after` and `--before` are still accepted); in a terminal the footer prints
 the exact command for the next page. `events` pages by number: pass the response's `snapshot`
 back with `--snapshot` and `--page` to keep a fixed receipt-time cutoff. Event filters also
@@ -222,7 +239,7 @@ exits with a code that says what kind of failure it was:
 | 3 | Could not reach the server: connection refused, name not found, TLS certificate problem, wrong protocol, or a timeout. |
 | 4 | Not signed in, or the session expired or was revoked. Run `tally login`. |
 | 5 | The server answered and rejected the request (any other HTTP error). |
-| 141 | The output pipe was closed early (`tally findings \| head`), which ends quietly like other Unix tools. |
+| 141 | The output pipe was closed early (`tally ai \| head`), which ends quietly like other Unix tools. |
 
 `--json-errors` (or `TALLY_JSON_ERRORS=1`) prints the failure as one JSON object on stderr
 instead of text; usage errors keep the parser's text. `kind` is `connect`, `auth`, `server`
@@ -265,6 +282,10 @@ The last button in the sidebar (or the `T` key) switches between the light and t
 `tally scan` (or `tallyd cli scan`) finds AI on the macOS or Linux computer it runs on
 and sends it to Tally. It asks once before reading anything; see
 [local-host-privacy.md](local-host-privacy.md) for what it reads and sends.
+
+It is the first thing to do on a new installation. Before there is any data, `tally overview`,
+`tally ai` and the console's inventory say so and point to `tally scan` (or a connector)
+instead of showing an empty table. To scan another computer, run the same command there.
 
 ```sh
 tallyd cli --url https://tally.example login --email you@example.com

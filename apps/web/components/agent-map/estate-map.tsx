@@ -25,18 +25,22 @@ const ICON = {
   more: "M5 12h.01M12 12h.01M19 12h.01",
   pin: "M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11zM12 12a2 2 0 1 0 0-4 2 2 0 0 0 0 4z",
   stack: "M12 3l9 5-9 5-9-5 9-5zM3 13l9 5 9-5M3 17.5l9 5 9-5",
+  window: "M3 5h18v14H3zM3 9h18M6.5 7h.01M9.5 7h.01",
 } as const;
 export const SURFACE_ICON: Record<string, string> = { device_app: ICON.laptop, agent: ICON.agent, network: ICON.internet, saas_app: ICON.saas, oauth_app: ICON.api, managed_agent: ICON.agent, cloud_resource: ICON.cloud, mcp: ICON.mcp, local_model: ICON.model };
-const TINT = { estate: "#6366f1", surface: "#10b981", device: "#64748b", workload: "#1687c8", location: "#0c9b8e", item: "#0c9b8e" };
+/** Coding agents, Models, Browsers, Framework agents and AI apps: the surfaces AI is grouped under. */
+export const CATEGORY_ICON: Record<string, string> = { coding: ICON.agent, models: ICON.model, browser: ICON.window, framework: ICON.cloud, apps: ICON.saas };
+const TINT = { estate: "#6366f1", category: "#10b981", device: "#64748b", workload: "#1687c8", location: "#0c9b8e", item: "#0c9b8e" };
 const DECISION = { unsanctioned: "#d93b4c", authorization_queue: "#c87513", sanctioned: "#10b981" } as const;
-const HEAD_LABEL: Record<string, string> = { estate: "AI estate", surface: "Surface", location: "Location", item: "AI" };
-const HEAD_COLOR: Record<string, string> = { estate: "#6366f1", surface: "#10b981", location: "#0c9b8e", item: "#0c9b8e" };
+const HEAD_LABEL: Record<string, string> = { estate: "AI estate", category: "Surface", location: "Location", item: "AI" };
+const HEAD_COLOR: Record<string, string> = { estate: "#6366f1", category: "#10b981", location: "#0c9b8e", item: "#0c9b8e" };
 const DETAILS = "M-1.5 -3.5L2 0L-1.5 3.5";
 
 export const nodeIcon = (node: InventoryGraphNode) => node.kind === "estate" ? ICON.org
+  : node.kind === "category" ? CATEGORY_ICON[node.category ?? ""] ?? ICON.stack
   : node.kind === "location" ? node.location_kind === "device" ? ICON.laptop : node.location_kind === "workload" ? ICON.cloud : ICON.pin
   : SURFACE_ICON[node.surface ?? ""] ?? ICON.agent;
-export const nodeTint = (node: InventoryGraphNode) => node.kind === "estate" ? TINT.estate : node.kind === "surface" ? TINT.surface
+export const nodeTint = (node: InventoryGraphNode) => node.kind === "estate" ? TINT.estate : node.kind === "category" ? TINT.category
   : node.kind === "location" ? node.location_kind === "device" ? TINT.device : node.location_kind === "workload" ? TINT.workload : TINT.location : TINT.item;
 
 const decisionText = { sanctioned: "Sanctioned", unsanctioned: "Unsanctioned", authorization_queue: "Awaiting decision" } as const;
@@ -58,7 +62,7 @@ export function nodeDetail(node: InventoryGraphNode) {
 export interface StubInfo { owner: InventoryGraphNode; list: InventoryGraphNode[]; left: number; more: number; noun: string }
 interface MNode { id: string; node: InventoryGraphNode; parent?: InventoryGraphNode; stub?: StubInfo; children?: MNode[] }
 export const LIMIT = 5;
-const NOUN: Record<string, string> = { surface: "surfaces", location: "locations", item: "AI items" };
+const NOUN: Record<string, string> = { category: "surfaces", location: "locations", item: "AI items" };
 const riskScore = (n: InventoryGraphNode) => n.kind === "item"
   ? [n.decision === "unsanctioned" ? 1 : 0, n.decision === "authorization_queue" ? 1 : 0, 1]
   : [n.review?.unsanctioned ?? 0, n.review?.authorization_queue ?? 0, n.count ?? 0];
@@ -96,7 +100,7 @@ export interface EstateMapHandlers {
   onExpandAll: () => void;
   onCollapseAll: () => void;
 }
-export interface EstateMapSummary { total: number; surfaces: InventoryFacet[]; activeSurfaces: string[]; onSurfaces: (surfaces: string[]) => void }
+export interface EstateMapSummary { total: number; categories: InventoryFacet[]; activeCategories: string[]; onCategories: (categories: string[]) => void }
 
 type Live = { current: { handlers: EstateMapHandlers; selected: string | null; openFinder: (id: string) => void } };
 function drawNode(g: Selection<SVGGElement, unknown, null, undefined>, d: HNode, isSel: boolean, isOpen: boolean, live: Live) {
@@ -109,9 +113,9 @@ function drawNode(g: Selection<SVGGElement, unknown, null, undefined>, d: HNode,
   g.attr("data-map-kind", stub ? "more" : node.kind).attr("data-type", node.kind);
   if (isItem && node.decision) g.attr("data-decision", node.decision); else g.attr("data-decision", null);
   g.attr("aria-label", stub ? `Search all ${stub.list.length} ${stub.noun}${stub.more ? `, ${stub.more} more in the list` : ""}`
-    : `${node.label}. ${nodeDetail(node)}`);
+    : `${node.full ?? node.label}. ${nodeDetail(node)}`);
   if (group) g.attr("aria-expanded", node.children.length ? isOpen : null); else g.attr("aria-expanded", null);
-  g.append("title").text(stub ? `Search all ${stub.list.length} ${stub.noun}` : `${node.label} — ${nodeDetail(node)}`);
+  g.append("title").text(stub ? `Search all ${stub.list.length} ${stub.noun}` : `${node.full ?? node.label} — ${nodeDetail(node)}${node.note ? `. ${node.note}` : ""}`);
   g.append("rect").attr("class", "hit").attr("x", 0).attr("y", -4).attr("width", W).attr("height", TILE + 40);
   if (stub) {
     const f = g.append("g").attr("class", "sfield");
@@ -293,7 +297,7 @@ export function EstateMapStage({ root, open, picks, selected, focus, summary, ha
       exit => T(exit.attr("pointer-events", "none")).attr("opacity", 0).remove(),
     ).attr("pointer-events", null).each(function (d) {
       const n = d.data.node, isSel = d.data.id === selected, isOpen = open1(d);
-      const sig = [d.data.id, isSel, isOpen, n.label, n.count, n.more, n.decision, n.state?.label, n.review?.unsanctioned, n.review?.authorization_queue, n.children.length, d.data.stub?.left, d.data.stub?.list.length].join("|");
+      const sig = [d.data.id, isSel, isOpen, n.label, n.full, n.count, n.more, n.decision, n.state?.label, n.review?.unsanctioned, n.review?.authorization_queue, n.children.length, d.data.stub?.left, d.data.stub?.list.length].join("|");
       const g = select(this);
       if (g.attr("data-sig") === sig) return;
       g.attr("data-sig", sig);
@@ -373,16 +377,16 @@ export function EstateMapStage({ root, open, picks, selected, focus, summary, ha
             <Icon d={pinned ? "M18 6L6 18M6 6l12 12" : "M12 17v5M9 3h6l-1 6 3 3H7l3-3z"} size={14}/>
           </button>
         </div>
-        <p className={styles.ksub}>{summary.total.toLocaleString("en-US")} AI items{summary.surfaces.length ? ` across ${summary.surfaces.length} surfaces` : ""}</p>
-        {summary.surfaces.length ? <div role="group" aria-label="Surfaces" className={styles.ksurf}>
+        <p className={styles.ksub}>{summary.total.toLocaleString("en-US")} AI items{summary.categories.length ? ` across ${summary.categories.length} surfaces` : ""}</p>
+        {summary.categories.length ? <div role="group" aria-label="Surfaces" className={styles.ksurf}>
           <div className={styles.kcap}>Surfaces</div>
-          <button type="button" className={styles.ksr} aria-pressed={!summary.activeSurfaces.length} onClick={() => summary.onSurfaces([])}>
+          <button type="button" className={styles.ksr} aria-pressed={!summary.activeCategories.length} onClick={() => summary.onCategories([])}>
             <span className={styles.kl}>All surfaces</span><b>{summary.total.toLocaleString("en-US")}</b><Icon d="M5 12l4 4 10-10" size={14} sw={2.4}/>
           </button>
-          {summary.surfaces.map(surface => {
-            const on = summary.activeSurfaces.includes(surface.value);
+          {summary.categories.map(surface => {
+            const on = summary.activeCategories.includes(surface.value);
             return <button key={surface.value} type="button" className={styles.ksr} aria-pressed={on}
-              onClick={() => summary.onSurfaces(on ? summary.activeSurfaces.filter(value => value !== surface.value) : [...summary.activeSurfaces, surface.value])}>
+              onClick={() => summary.onCategories(on ? summary.activeCategories.filter(value => value !== surface.value) : [...summary.activeCategories, surface.value])}>
               <span className={styles.kl}>{surface.label}</span><b>{surface.count.toLocaleString("en-US")}</b><Icon d="M5 12l4 4 10-10" size={14} sw={2.4}/>
             </button>;
           })}

@@ -15,15 +15,17 @@ const SHOW: Array<Omit<StatusChip, "count">> = [
 const reviewOptions = [{ value: "", label: "Any status" }, ...Object.entries(reviewLabels).map(([value, label]) => ({ value, label }))];
 
 /** One compact row: leading controls (the view tabs), search, and a Filters popover of dropdowns. */
-export function InventoryToolbar({ filters, query, onQuery, onChange, surfaces, evidence, reviewCounts, leading, trailing }: {
+export function InventoryToolbar({ filters, query, onQuery, onChange, categories = [], surfaces, evidence, reviewCounts, leading, trailing }: {
   filters: InventoryFilters; query: string; onQuery: (value: string) => void; onChange: (next: InventoryFilters) => void;
-  surfaces: InventoryFacet[]; evidence: InventoryFacet[]; reviewCounts?: InventoryFacet[]; leading?: ReactNode; trailing?: ReactNode;
+  categories?: InventoryFacet[]; surfaces: InventoryFacet[]; evidence: InventoryFacet[]; reviewCounts?: InventoryFacet[]; leading?: ReactNode; trailing?: ReactNode;
 }) {
-  const count = filters.surface.length + filters.evidence.length + (filters.review ? 1 : 0) + (filters.window !== 30 ? 1 : 0);
+  const count = filters.category.length + filters.surface.length + filters.evidence.length + (filters.review ? 1 : 0) + (filters.window !== 30 ? 1 : 0);
+  const categoryOptions = categories.filter(facet => facet.count > 0 || filters.category.includes(facet.value)).map(facet => ({ value: facet.value, label: facet.label, count: facet.count }));
   const surfaceOptions = surfaces.filter(facet => facet.count > 0 || filters.surface.includes(facet.value)).map(facet => ({ value: facet.value, label: facet.label, count: facet.count }));
   const label = (facets: InventoryFacet[], value: string) => facets.find(facet => facet.value === value)?.label ?? value.replaceAll("_", " ");
   const active: Array<{ key: string; text: string; clear: () => void }> = [
     ...(filters.q ? [{ key: "q", text: `Search: ${filters.q}`, clear: () => { onQuery(""); onChange({ ...filters, q: "" }); } }] : []),
+    ...filters.category.map(value => ({ key: `c:${value}`, text: label(categories, value), clear: () => onChange({ ...filters, category: filters.category.filter(item => item !== value) }) })),
     ...filters.surface.map(value => ({ key: `s:${value}`, text: label(surfaces, value), clear: () => onChange({ ...filters, surface: filters.surface.filter(item => item !== value) }) })),
     ...filters.evidence.map(value => ({ key: `e:${value}`, text: label(evidence, value), clear: () => onChange({ ...filters, evidence: filters.evidence.filter(item => item !== value) }) })),
     ...(filters.review ? [{ key: "r", text: reviewLabels[filters.review], clear: () => onChange({ ...filters, review: "" as InventoryReview }) }] : []),
@@ -49,7 +51,7 @@ export function InventoryToolbar({ filters, query, onQuery, onChange, surfaces, 
       {/* Always takes its width, so the filters beside it do not move when the counts arrive. */}
       <span className="hidden min-w-[6.5rem] whitespace-nowrap text-xs text-muted-foreground 2xl:inline-block" title="Inventory items no authorization decision applies to; they are part of All.">{inventoryOnlyCount(reviewCounts) > 0 ? `+ ${inventoryOnlyCount(reviewCounts)} inventory only` : "\u00a0"}</span>
       <FilterPopover count={count} panelId="inventory-filters">{close => <>
-        <Select multiple label="Surface" placeholder="All surfaces" options={surfaceOptions} value={filters.surface} onChange={surface => onChange({ ...filters, surface })}/>
+        <Select multiple label="Surface" placeholder="All surfaces" options={categoryOptions} value={filters.category} onChange={category => onChange({ ...filters, category })}/>
         <Select multiple label="Evidence" placeholder="Any evidence" options={evidence.map(facet => ({ value: facet.value, label: facet.label, count: facet.count }))} value={filters.evidence} onChange={next => onChange({ ...filters, evidence: next })}/>
         <Select label="Review status" options={reviewOptions} value={filters.review} onChange={review => onChange({ ...filters, review: review as InventoryReview })}/>
         <div className="grid gap-1.5">
@@ -57,7 +59,7 @@ export function InventoryToolbar({ filters, query, onQuery, onChange, surfaces, 
           <span className="text-xs text-muted-foreground">Installed, configured, seat and access evidence is not limited by this window.</span>
         </div>
         <div className="flex items-center justify-between border-t border-border pt-3">
-          <button type="button" disabled={!count} onClick={() => onChange({ ...filters, surface: [], evidence: [], review: "", window: 30 })} className="text-xs font-semibold text-primary hover:underline disabled:text-muted-foreground disabled:no-underline">Clear filters</button>
+          <button type="button" disabled={!count} onClick={() => onChange({ ...filters, category: [], surface: [], evidence: [], review: "", window: 30 })} className="text-xs font-semibold text-primary hover:underline disabled:text-muted-foreground disabled:no-underline">Clear filters</button>
           <button type="button" onClick={close} className="h-7 rounded-md bg-primary px-3 text-xs font-semibold text-primary-foreground hover:brightness-110">Done</button>
         </div>
       </>}</FilterPopover>
