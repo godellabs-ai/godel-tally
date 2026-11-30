@@ -46,6 +46,7 @@ pub(crate) async fn pull_inventory(
     subscription_id: &str,
     account_resource_id: &str,
     workspace_resource: Option<&str>,
+    discover_workspaces: bool,
     static_credentials: Option<&AzureServicePrincipalCredentials>,
 ) -> Result<NativeCloudSnapshot> {
     inventory::pull_azure(
@@ -53,6 +54,7 @@ pub(crate) async fn pull_inventory(
         subscription_id,
         account_resource_id,
         workspace_resource,
+        discover_workspaces,
         static_credentials,
     )
     .await
@@ -73,6 +75,54 @@ pub(crate) async fn pull_network(
     network::pull_azure(request, client).await
 }
 
+pub(crate) use inventory::azure_access_token_with_credentials as organization_token;
+
+async fn diagnostic_workspaces(
+    client: &reqwest::Client,
+    token: &str,
+    resource: &str,
+    subscription: &str,
+) -> Result<Vec<String>> {
+    let mut url = reqwest::Url::parse("https://management.azure.com")?;
+    url.set_path(&format!(
+        "{resource}/providers/Microsoft.Insights/diagnosticSettings"
+    ));
+    url.query_pairs_mut()
+        .append_pair("api-version", "2021-05-01-preview");
+    let page =
+        crate::organization::json_page(client.get(url).bearer_auth(token).send().await?).await?;
+    let mut workspaces = std::collections::BTreeSet::new();
+    for setting in page["value"]
+        .as_array()
+        .context("missing diagnostic settings")?
+    {
+        let properties = &setting["properties"];
+        // The existing Azure inventory collector reads the AzureDiagnostics table.
+        if properties["logAnalyticsDestinationType"] == "Dedicated" {
+            continue;
+        }
+        let eligible = properties["logs"].as_array().is_some_and(|logs| {
+            logs.iter().any(|log| {
+                log["enabled"] == true
+                    && (matches!(
+                        log["category"].as_str(),
+                        Some("AzureOpenAIRequestUsage" | "RequestResponse")
+                    ) || log["categoryGroup"] == "allLogs")
+            })
+        });
+        if eligible
+            && let Some(id) = properties["workspaceId"].as_str()
+            && id
+                .split('/')
+                .nth(2)
+                .is_some_and(|value| value.eq_ignore_ascii_case(subscription))
+        {
+            workspaces.insert(id.to_ascii_lowercase());
+        }
+    }
+    Ok(workspaces.into_iter().collect())
+}
+
 mod inventory {
     use super::{
         AZURE_API_VERSION, AZURE_LOGS_SCOPE, AZURE_SCOPE, AZURE_WORKSPACE_API_VERSION,
@@ -88,6 +138,7 @@ mod inventory {
         subscription_id: &str,
         account_resource_id: &str,
         workspace_resource: Option<&str>,
+        discover_workspaces: bool,
         static_credentials: Option<&AzureServicePrincipalCredentials>,
     ) -> Result<NativeCloudSnapshot> {
         let mut next = azure_deployments_url(subscription_id, account_resource_id)?;
@@ -129,19 +180,31 @@ mod inventory {
             credential.token.secret(),
         )
         .await;
-        let invocations = match workspace_resource {
-            Some(workspace) => {
+        let workspaces = if discover_workspaces {
+            super::diagnostic_workspaces(
+                client,
+                credential.token.secret(),
+                account_resource_id,
+                subscription_id,
+            )
+            .await?
+        } else {
+            workspace_resource.map(str::to_owned).into_iter().collect()
+        };
+        let mut invocations = Vec::new();
+        for workspace in workspaces {
+            invocations.extend(
                 azure_openai_invocations(
                     client,
                     subscription_id,
                     account_resource_id,
-                    workspace,
+                    &workspace,
                     static_credentials,
                 )
-                .await?
-            }
-            None => Vec::new(),
-        };
+                .await?,
+            );
+            enforce_resource_cap(invocations.len(), "Azure invocation logs")?;
+        }
         let record_count = deployments.len().saturating_add(invocations.len());
         let mut snapshot = serialize_snapshot(
             &AzureEnvelope {
@@ -154,7 +217,7 @@ mod inventory {
         Ok(snapshot)
     }
 
-    pub(super) async fn azure_access_token_with_credentials(
+    pub(crate) async fn azure_access_token_with_credentials(
         scope: &str,
         static_credentials: Option<&AzureServicePrincipalCredentials>,
     ) -> Result<azure_core::credentials::AccessToken> {

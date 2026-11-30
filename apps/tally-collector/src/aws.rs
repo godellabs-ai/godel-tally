@@ -958,6 +958,8 @@ mod inventory {
     }
 }
 
+pub(crate) use network::organization_networks;
+
 mod network {
     use super::{
         AWS_CURSOR_PREFIX, AWS_DEFAULT_FLOW_FORMAT, AWS_EC2_API_VERSION, BTreeMap, Context,
@@ -1093,6 +1095,93 @@ mod network {
         )
         .await?;
         bounded_xml(response, operation).await
+    }
+
+    pub(crate) async fn organization_networks(
+        client: &reqwest::Client,
+        shared: &aws_config::SdkConfig,
+        region: &str,
+        adapter: VendorAdapter,
+    ) -> Result<Vec<(String, Option<String>)>> {
+        #[derive(Deserialize, Default)]
+        struct Vpcs {
+            #[serde(rename = "item", default)]
+            items: Vec<Vpc>,
+        }
+        #[derive(Deserialize)]
+        struct Vpc {
+            #[serde(rename = "vpcId")]
+            id: String,
+        }
+        #[derive(Deserialize)]
+        struct Page {
+            #[serde(rename = "nextToken")]
+            next: Option<String>,
+            #[serde(rename = "vpcSet", default)]
+            vpcs: Vpcs,
+            #[serde(rename = "flowLogSet", default)]
+            logs: AwsFlowLogSet,
+        }
+        let flows = matches!(adapter, VendorAdapter::AwsCloudFlowApi);
+        let mut result = Vec::new();
+        let mut next = None::<String>;
+        let mut seen = HashSet::new();
+        for _ in 0..MAX_PROVIDER_PAGES {
+            let mut args = vec![
+                (
+                    "Action",
+                    if flows {
+                        "DescribeFlowLogs"
+                    } else {
+                        "DescribeVpcs"
+                    },
+                ),
+                ("Version", AWS_EC2_API_VERSION),
+                ("MaxResults", "1000"),
+            ];
+            if let Some(token) = next.as_deref() {
+                args.push(("NextToken", token));
+            }
+            let page: Page = aws_ec2_query(
+                client,
+                shared,
+                region,
+                &args,
+                "AWS organization VPC discovery",
+            )
+            .await?;
+            if flows {
+                result.extend(
+                    page.logs
+                        .items
+                        .into_iter()
+                        .filter(|l| {
+                            l.log_destination_type.as_deref() == Some("cloud-watch-logs")
+                                && l.flow_log_status.as_deref() == Some("ACTIVE")
+                                && l.deliver_logs_status.as_deref() == Some("SUCCESS")
+                                && l.log_format.as_deref() == Some(AWS_DEFAULT_FLOW_FORMAT)
+                        })
+                        .filter_map(|l| {
+                            Some((
+                                l.resource_id.filter(|id| id.starts_with("vpc-"))?,
+                                Some(l.log_group_name?),
+                            ))
+                        }),
+                );
+            } else {
+                result.extend(page.vpcs.items.into_iter().map(|v| (v.id, None)));
+            }
+            ensure!(
+                result.len() <= MAX_PROVIDER_RECORDS,
+                "AWS organization VPC limit"
+            );
+            next = page.next;
+            let Some(token) = &next else {
+                return Ok(result);
+            };
+            ensure!(seen.insert(token.clone()), "AWS VPC pagination repeated");
+        }
+        bail!("AWS VPC discovery exceeded page limit")
     }
 
     async fn verify_aws_flow_log(

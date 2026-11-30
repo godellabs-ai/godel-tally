@@ -12,6 +12,10 @@ export interface ConnectorErrorReason {
 }
 
 const REASONS: Record<string, ConnectorErrorReason> = {
+  organization_discovery_failed: {
+    message: "Organization discovery was incomplete. Check the worker identity, the deployment permissions and the individual source histories. Successfully collected scopes retain their results.",
+    severity: "error",
+  },
   source_credentials_rejected: {
     message:
       "The source rejected the credentials. Check that the key ID and secret (or client secret, or service-account key) belong together and are not expired or deleted.",

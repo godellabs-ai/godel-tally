@@ -11337,6 +11337,27 @@
       "ConnectorScheduleSourceInput": {
         "oneOf": [
           {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/OrganizationSource"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "source_kind"
+                ],
+                "properties": {
+                  "source_kind": {
+                    "type": "string",
+                    "enum": [
+                      "cloud_organization"
+                    ]
+                  }
+                }
+              }
+            ]
+          },
+          {
             "type": "object",
             "required": [
               "project_number",
@@ -12281,6 +12302,13 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "organization_parent_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
           },
           "polled_through": {
             "type": [
@@ -16033,6 +16061,64 @@
           "registry_pull",
           "connector_health"
         ]
+      },
+      "OrganizationSource": {
+        "type": "object",
+        "required": [
+          "adapter",
+          "organization_scope",
+          "use_collector_identity"
+        ],
+        "properties": {
+          "adapter": {
+            "$ref": "#/components/schemas/ImportAdapterInput"
+          },
+          "aws_access_key_id": {
+            "type": "string"
+          },
+          "aws_secret_access_key": {
+            "type": "string"
+          },
+          "aws_session_token": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "azure_client_id": {
+            "type": "string"
+          },
+          "azure_client_secret": {
+            "type": "string"
+          },
+          "azure_tenant_id": {
+            "type": "string"
+          },
+          "clear_session_token": {
+            "type": "boolean"
+          },
+          "gcp_service_account_json": {
+            "type": "string"
+          },
+          "initial_backfill_seconds": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "organization_scope": {
+            "type": "string"
+          },
+          "region": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "use_collector_identity": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
       },
       "OutcomeObservation": {
         "type": "object",

@@ -3598,16 +3598,23 @@ async fn upsert_connector_schedule(
     axum::extract::State(state): axum::extract::State<AppState>,
     Json(body): Json<ConnectorScheduleRequest>,
 ) -> Result<Json<ConnectorJobResponse>, ApiError> {
-    if !body.acknowledge_source_access
-        || !(60..=86_400).contains(&body.interval_seconds)
-        || !body
-            .friendly_name
-            .as_deref()
-            .is_none_or(safe_connector_friendly_name)
+    if !body.acknowledge_source_access {
+        return Err(schedule_invalid_detail(
+            "Acknowledge access to the source before saving the schedule.",
+        ));
+    }
+    if !(60..=86_400).contains(&body.interval_seconds) {
+        return Err(schedule_invalid_detail(
+            "interval_seconds must be between 60 and 86400.",
+        ));
+    }
+    if !body
+        .friendly_name
+        .as_deref()
+        .is_none_or(safe_connector_friendly_name)
     {
-        return Err(ApiError::new(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "connector_schedule_invalid",
+        return Err(schedule_invalid_detail(
+            "friendly_name must be at most 120 characters with no surrounding whitespace or control characters.",
         ));
     }
     let identity = state
@@ -3615,11 +3622,8 @@ async fn upsert_connector_schedule(
         .get_or_create_installation_identity()
         .await
         .map_err(ApiError::dependency)?;
-    if let Some(id) = body.connector_instance_id {
-        sample_data::require_live_connector(&state, id).await?;
-    }
     let (existing_credentials, credential_reentry_required) =
-        existing_connector_credentials(&state, body.connector_instance_id).await?;
+        existing_connector_credentials(&state, &body).await?;
     let plan =
         connector_schedule_source_with_existing(&body.source, existing_credentials.as_ref())?;
     if credential_reentry_required && plan.credentials.is_empty() {
@@ -3696,13 +3700,34 @@ async fn upsert_connector_schedule(
     Ok(Json(ConnectorJobResponse::from(job)))
 }
 
+async fn require_independent_connector(state: &AppState, id: uuid::Uuid) -> Result<(), ApiError> {
+    if state
+        .postgres
+        .is_organization_scope(id)
+        .await
+        .map_err(ApiError::dependency)?
+    {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "connector_managed_by_organization",
+        ));
+    }
+    Ok(())
+}
+
 async fn existing_connector_credentials(
     state: &AppState,
-    connector_instance_id: Option<uuid::Uuid>,
+    body: &ConnectorScheduleRequest,
 ) -> Result<(Option<BTreeMap<String, String>>, bool), ApiError> {
-    let Some(connector_instance_id) = connector_instance_id else {
+    let Some(connector_instance_id) = body.connector_instance_id else {
         return Ok((None, false));
     };
+    sample_data::require_live_connector(state, connector_instance_id).await?;
+    require_independent_connector(state, connector_instance_id).await?;
+    let organization = matches!(
+        &body.source,
+        ConnectorScheduleSourceInput::CloudOrganization(_)
+    );
     let job = state
         .postgres
         .connector_job_edit_view(connector_instance_id)
@@ -3710,6 +3735,12 @@ async fn existing_connector_credentials(
         .map_err(ApiError::dependency)?;
     Ok(match job {
         Some(job) => {
+            if (job.config_refs["kind"] == "cloud_organization_v1") != organization {
+                return Err(ApiError::new(
+                    StatusCode::CONFLICT,
+                    "connector_deployment_scope_changed",
+                ));
+            }
             match unseal_connector_credentials(&state.secret_cipher, job.credentials.as_ref()) {
                 Ok(credentials) => (Some(credentials), false),
                 Err(_) => (None, true),
@@ -3803,6 +3834,7 @@ async fn delete_connector(
     axum::extract::State(state): axum::extract::State<AppState>,
     Path(connector_instance_id): Path<uuid::Uuid>,
 ) -> Result<Json<ConnectorDeleteResponse>, ApiError> {
+    require_independent_connector(&state, connector_instance_id).await?;
     let installation_id = state
         .postgres
         .get_or_create_installation_identity()
@@ -3934,6 +3966,14 @@ fn schedule_invalid() -> ApiError {
     )
 }
 
+/// Only include field names and validation rules in client-facing schedule errors.
+fn schedule_invalid_detail(detail: impl Into<String>) -> ApiError {
+    ApiError {
+        detail: Some(detail.into()),
+        ..schedule_invalid()
+    }
+}
+
 /// Digests the identifying credential values into a short, stable instance suffix.
 fn credential_identity(parts: &[&str]) -> String {
     let material = parts.join("\u{1f}");
@@ -3995,12 +4035,15 @@ fn connector_schedule_source_with_existing(
         } => {
             let key =
                 retained_credential(private_key_pem, existing_credentials, "private_key_pem")?;
+            let origin = tally_connectors::oauth::okta_origin(base_url).ok_or_else(|| {
+                schedule_invalid_detail("base_url must be the HTTPS origin of your organization on okta.com, oktapreview.com, or okta-emea.com.")
+            })?;
             if !tally_connectors::oauth::valid_okta_configuration(base_url, client_id, key_id, &key)
             {
-                return Err(schedule_invalid());
+                return Err(schedule_invalid_detail(
+                    "Check the Okta client_id, key_id, and RSA private_key_pem.",
+                ));
             }
-            let origin =
-                tally_connectors::oauth::okta_origin(base_url).ok_or_else(schedule_invalid)?;
             let credentials = credential_bundle([
                 ("base_url", origin.as_str()),
                 ("client_id", client_id.as_str()),
@@ -4044,6 +4087,9 @@ fn connector_schedule_source_with_existing(
                 credentials,
                 identity_suffix: Some(credential_identity(&["google_workspace", customer_id])),
             })
+        }
+        ConnectorScheduleSourceInput::CloudOrganization(source) => {
+            source.plan(existing_credentials)
         }
         ConnectorScheduleSourceInput::VertexAgentInventory {
             project_number,
@@ -4282,8 +4328,22 @@ fn connector_schedule_source_with_existing(
             client_id,
             client_secret,
         } => {
-            if !tally_connectors::valid_mdm_origin(*provider, base_url)
-                || tenant_id.is_empty()
+            if !tally_connectors::valid_mdm_origin(*provider, base_url) {
+                let expected = match provider {
+                    tally_connectors::MdmProvider::Iru => {
+                        "https://tenant.api.kandji.io or https://tenant.api.eu.kandji.io"
+                    }
+                    tally_connectors::MdmProvider::Addigy => "https://api.addigy.com",
+                    tally_connectors::MdmProvider::Intune => "https://graph.microsoft.com",
+                    tally_connectors::MdmProvider::Jamf => {
+                        "your regional origin, such as https://us.api.jamfcloud.com"
+                    }
+                };
+                return Err(schedule_invalid_detail(format!(
+                    "Use {expected} for base_url, without an API path."
+                )));
+            }
+            if tenant_id.is_empty()
                 || tenant_id.len() > 256
                 || !tenant_id
                     .bytes()
@@ -4461,6 +4521,7 @@ fn connector_schedule_source_with_existing(
             api_token,
         } => {
             let api_token = retained_credential(api_token, existing_credentials, "api_token")?;
+            validate_cloudflare_credentials(account_id, &api_token)?;
             connector_enterprise_schedule(
                 ImportAdapterInput::CloudflareCasbApi,
                 account_id,
@@ -4473,6 +4534,11 @@ fn connector_schedule_source_with_existing(
             bearer_token,
             ca_pem,
         } => {
+            if !safe_connector_origin(api_url, false) {
+                return Err(schedule_invalid_detail(
+                    "api_url must be the Kubernetes HTTPS origin, such as https://cluster.example:6443, without an API path.",
+                ));
+            }
             let existing_credentials =
                 credentials_bound_to_endpoint(existing_credentials, "api_url", api_url);
             let bearer_token =
@@ -4510,6 +4576,11 @@ fn connector_schedule_source_with_existing(
             let existing_credentials =
                 credentials_bound_to_endpoint(existing_credentials, "base_url", base_url);
             let api_key = retained_credential(api_key, existing_credentials, "api_key")?;
+            if !safe_connector_origin(base_url, true) {
+                return Err(schedule_invalid_detail(
+                    "base_url must be the service origin without an API path. Use HTTPS or a loopback HTTP address.",
+                ));
+            }
             if !matches!(
                 platform.as_str(),
                 "servicenow"
@@ -4527,7 +4598,6 @@ fn connector_schedule_source_with_existing(
                     .is_none())
                 || (platform != "dify" && app_id.is_some())
                 || !safe_credential_value(&api_key)
-                || !safe_managed_origin(base_url)
                 || !tally_connectors::managed_agents_scope_valid(
                     platform,
                     base_url,
@@ -4648,13 +4718,23 @@ fn connector_schedule_source_with_existing(
             initial_backfill_seconds,
         } => {
             let api_token = retained_credential(api_token, existing_credentials, "api_token")?;
-            let origin =
-                tally_connectors::netskope_api_origin(tenant_url).ok_or_else(schedule_invalid)?;
-            if !matches!(event_type.as_str(), "page" | "application")
-                || !safe_credential_value(&api_token)
-                || !valid_initial_backfill_seconds(*initial_backfill_seconds)
-            {
-                return Err(schedule_invalid());
+            let origin = tally_connectors::netskope_api_origin(tenant_url).ok_or_else(|| {
+                schedule_invalid_detail("tenant_url must be a Netskope HTTPS tenant origin such as https://company.goskope.com, without an API path, credentials, query, or fragment.")
+            })?;
+            if !matches!(event_type.as_str(), "page" | "application") {
+                return Err(schedule_invalid_detail(
+                    "event_type must be page or application.",
+                ));
+            }
+            if !safe_credential_value(&api_token) {
+                return Err(schedule_invalid_detail(
+                    "Enter an api_token of at most 4096 bytes with no surrounding whitespace or control characters.",
+                ));
+            }
+            if !valid_initial_backfill_seconds(*initial_backfill_seconds) {
+                return Err(schedule_invalid_detail(
+                    "initial_backfill_seconds must be between 60 and 604800.",
+                ));
             }
             Ok(ConnectorSchedulePlan {
                 descriptor: tally_connectors::SecurityLogSource::Netskope.descriptor(),
@@ -4790,7 +4870,7 @@ fn credentials_bound_to_endpoint<'a>(
 fn retained_credential(
     submitted: &str,
     existing_credentials: Option<&BTreeMap<String, String>>,
-    name: &str,
+    name: &'static str,
 ) -> Result<String, ApiError> {
     if !submitted.is_empty() {
         return Ok(submitted.to_owned());
@@ -4798,7 +4878,7 @@ fn retained_credential(
     existing_credentials
         .and_then(|credentials| credentials.get(name))
         .cloned()
-        .ok_or_else(schedule_invalid)
+        .ok_or_else(|| schedule_invalid_detail(format!("Enter {name} to save this connection.")))
 }
 
 fn retained_optional_credential(
@@ -4848,9 +4928,8 @@ fn connector_ai_gateway_schedule(
     initial_backfill_seconds: u32,
     initial_record_limit: u32,
 ) -> Result<ConnectorSchedulePlan, ApiError> {
-    if !safe_credential_value(account_id)
-        || !safe_credential_value(api_token)
-        || !valid_initial_backfill_seconds(initial_backfill_seconds)
+    validate_cloudflare_credentials(account_id, api_token)?;
+    if !valid_initial_backfill_seconds(initial_backfill_seconds)
         || !(1..=5_000).contains(&initial_record_limit)
     {
         return Err(schedule_invalid());
@@ -4996,9 +5075,8 @@ fn connector_cloudflare_zero_trust_gateway_schedule(
     secret_access_key: Option<&str>,
     object_limit: u32,
 ) -> Result<ConnectorSchedulePlan, ApiError> {
-    if !safe_cloudflare_account_id(account_id)
-        || !safe_credential_value(api_token)
-        || !(60..=604_800).contains(&window_seconds)
+    validate_cloudflare_credentials(account_id, api_token)?;
+    if !(60..=604_800).contains(&window_seconds)
         || !safe_cloud_region(region)
         || !(1..=128).contains(&object_limit)
     {
@@ -5053,8 +5131,20 @@ fn connector_cloudflare_zero_trust_gateway_schedule(
     })
 }
 
-fn safe_cloudflare_account_id(value: &str) -> bool {
-    value.len() == 32 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+fn validate_cloudflare_credentials(account_id: &str, api_token: &str) -> Result<(), ApiError> {
+    if !tally_connectors::valid_cloudflare_account_id(account_id) {
+        return Err(schedule_invalid_detail(
+            "account_id must be the 32-character hexadecimal Cloudflare account ID.",
+        ));
+    }
+    if !safe_credential_value(api_token)
+        || !tally_connectors::valid_cloudflare_token_length(api_token)
+    {
+        return Err(schedule_invalid_detail(
+            "Enter a Cloudflare api_token of at most 2048 bytes with no surrounding whitespace or control characters.",
+        ));
+    }
+    Ok(())
 }
 
 fn safe_s3_endpoint(value: &str) -> Option<Url> {
@@ -5130,6 +5220,11 @@ fn connector_litellm_schedule(
     initial_backfill_seconds: u32,
     initial_record_limit: u32,
 ) -> Result<ConnectorSchedulePlan, ApiError> {
+    if !safe_connector_origin(base_url, true) {
+        return Err(schedule_invalid_detail(
+            "base_url must be the LiteLLM HTTPS origin without an API path. HTTP is supported for loopback addresses.",
+        ));
+    }
     if !valid_initial_backfill_seconds(initial_backfill_seconds)
         || !(1..=5_000).contains(&initial_record_limit)
     {
@@ -6128,6 +6223,22 @@ fn connector_form_configuration(
                 "record_limit",
                 "initial_record_limit",
             );
+        }
+        "cloud_organization_v1" => {
+            add_reference_fields(&mut fields, config_refs, &["adapter", "region"]);
+            add_renamed_reference_field(
+                &mut fields,
+                config_refs,
+                "backfill_seconds",
+                "initial_backfill_seconds",
+            );
+            add_cloud_credential_mode(&mut fields, credentials);
+            add_credential_fields(
+                &mut fields,
+                credentials,
+                &["organization_scope", "azure_tenant_id", "azure_client_id"],
+            );
+            fields.insert("deployment_scope".into(), "organization".into());
         }
         "cloud_api_v1" => {
             add_reference_fields(&mut fields, config_refs, &["adapter", "region"]);
@@ -9498,6 +9609,7 @@ pub struct ConnectorScheduleRequest {
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 #[serde(tag = "source_kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ConnectorScheduleSourceInput {
+    CloudOrganization(cloud_organization::OrganizationSource),
     VertexAgentInventory {
         project_number: String,
         region: String,
@@ -10106,6 +10218,8 @@ pub struct ImportCommitResponse {
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct ConnectorStateResponse {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub organization_parent_id: Option<uuid::Uuid>,
     /// Illustrative sample connector; it has no credentials or polling schedule.
     pub sample: bool,
     pub connector_instance_id: uuid::Uuid,
@@ -10392,6 +10506,7 @@ impl From<tally_store_postgres::ConnectorStateView> for ConnectorStateResponse {
         let backlog_seconds = value.backlog_seconds(Utc::now());
         Self {
             sample: false,
+            organization_parent_id: value.organization_parent_id,
             connector_instance_id: value.connector_instance_id,
             connector_type: value.connector_type,
             friendly_name: optional_friendly_name(&value.friendly_name),
@@ -10795,12 +10910,15 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
     document
 }
 
-fn safe_managed_origin(value: &str) -> bool {
+fn safe_connector_origin(value: &str, allow_http_loopback: bool) -> bool {
     Url::parse(value).is_ok_and(|url| {
         (url.scheme() == "https"
-            || (url.scheme() == "http"
-                && url.host_str().is_some_and(|host| {
-                    host == "localhost" || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+            || (allow_http_loopback
+                && url.scheme() == "http"
+                && url.host().is_some_and(|host| match host {
+                    url::Host::Domain(name) => name == "localhost",
+                    url::Host::Ipv4(address) => address.is_loopback(),
+                    url::Host::Ipv6(address) => address.is_loopback(),
                 })))
             && url.host_str().is_some()
             && url.username().is_empty()
@@ -12052,6 +12170,7 @@ mod tests {
     fn connector_contribution_drops_descriptor_and_credentials() {
         let now = Utc::now();
         let connector = ConnectorStateView {
+            organization_parent_id: None,
             connector_instance_id: uuid::Uuid::now_v7(),
             connector_type: "aws_managed_ai_inventory_api_v1".to_owned(),
             display_name: "AWS managed AI inventory".to_owned(),
@@ -12096,6 +12215,7 @@ mod tests {
         let now: DateTime<Utc> = "2026-08-14T10:00:00Z".parse().expect("timestamp");
         let connector_instance_id = uuid::Uuid::now_v7();
         let mut connector = ConnectorStateView {
+            organization_parent_id: None,
             connector_instance_id,
             connector_type: "aws_vpc_flow_api_v1".to_owned(),
             display_name: "AWS flow evidence".to_owned(),
@@ -12435,7 +12555,12 @@ mod tests {
 
         let schedules = [
             connector_nextdns_api_schedule("abc123", "nextdns-key", 604_800, 1_000),
-            connector_ai_gateway_schedule("account-id", "api-token", 604_800, 1_000),
+            connector_ai_gateway_schedule(
+                "0123456789abcdef0123456789abcdef",
+                "api-token",
+                604_800,
+                1_000,
+            ),
             connector_crowdstrike_edr_schedule(
                 "us-1",
                 "client-id",
@@ -12920,7 +13045,7 @@ mod tests {
     #[test]
     fn native_enterprise_schedules_seal_endpoints_and_tokens() {
         let plan = connector_schedule_source(&ConnectorScheduleSourceInput::CasbApi {
-            account_id: "casb-account-canary".into(),
+            account_id: "ab0123456789abcdef0123456789cdef".into(),
             api_token: "casb-token-canary".into(),
         })
         .expect("valid native CASB schedule");
@@ -12931,7 +13056,7 @@ mod tests {
         assert_eq!(plan.config_refs["kind"], "casb_api_v1");
         assert_config_refs_hide(
             &plan.config_refs,
-            &["casb-account-canary", "casb-token-canary"],
+            &["ab0123456789abcdef0123456789cdef", "casb-token-canary"],
         );
 
         let plan = connector_schedule_source(&ConnectorScheduleSourceInput::KubernetesApi {
@@ -12984,7 +13109,7 @@ mod tests {
         );
 
         let plan = connector_schedule_source(&ConnectorScheduleSourceInput::AiGatewayApi {
-            account_id: "aigw-account-canary".into(),
+            account_id: "0123456789abcdef0123456789abcdef".into(),
             api_token: "aigw-token-canary".into(),
             initial_backfill_seconds: 3_600,
             initial_record_limit: 1_000,
@@ -12997,19 +13122,73 @@ mod tests {
         assert_eq!(plan.config_refs["kind"], "ai_gateway_api_v1");
         assert_config_refs_hide(
             &plan.config_refs,
-            &["aigw-account-canary", "aigw-token-canary"],
+            &["0123456789abcdef0123456789abcdef", "aigw-token-canary"],
         );
 
         // A newline in a credential would let the value forge an HTTP header downstream.
         assert!(
             connector_schedule_source(&ConnectorScheduleSourceInput::AiGatewayApi {
-                account_id: "aigw-account-canary".into(),
+                account_id: "0123456789abcdef0123456789abcdef".into(),
                 api_token: "token\nX-Injected: 1".into(),
                 initial_backfill_seconds: 3_600,
                 initial_record_limit: 1_000,
             })
             .is_err()
         );
+    }
+
+    #[test]
+    fn schedules_reject_identifiers_and_origins_the_collector_cannot_use() {
+        for (source, field) in [
+            (
+                serde_json::json!({"source_kind":"casb_api","account_id":"example","api_token":"test"}),
+                "account_id",
+            ),
+            (
+                serde_json::json!({"source_kind":"ai_gateway_api","account_id":"example","api_token":"test"}),
+                "account_id",
+            ),
+            (
+                serde_json::json!({"source_kind":"kubernetes_api","api_url":"http://cluster.example","bearer_token":"test"}),
+                "api_url",
+            ),
+            (
+                serde_json::json!({"source_kind":"litellm_api","base_url":"https://litellm.example/admin","api_key":"test"}),
+                "base_url",
+            ),
+        ] {
+            let source = serde_json::from_value(source).unwrap();
+            let error = connector_schedule_source(&source)
+                .err()
+                .expect("unusable configuration");
+            assert_eq!(error.code, "connector_schedule_invalid");
+            assert!(error.detail.unwrap().contains(field));
+        }
+        assert!(safe_connector_origin("http://[::1]:4000", true));
+    }
+
+    #[test]
+    fn netskope_schedule_explains_an_invalid_tenant_and_accepts_the_corrected_request() {
+        let mut body = serde_json::json!({
+            "source_kind": "netskope", "interval_seconds": 300, "paused": false,
+            "acknowledge_source_access": true, "friendly_name": "Netskope",
+            "tenant_url": "https://a.com", "event_type": "page", "api_token": "aaa",
+            "initial_backfill_seconds": 3600
+        });
+        let request: ConnectorScheduleRequest = serde_json::from_value(body.clone()).unwrap();
+        let error = connector_schedule_source(&request.source)
+            .err()
+            .expect("invalid tenant");
+        assert_eq!(error.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(error.code, "connector_schedule_invalid");
+        let detail = error.detail.unwrap();
+        assert!(detail.contains("tenant_url") && detail.contains(".goskope.com"));
+        assert!(!detail.contains("https://a.com") && !detail.contains("aaa"));
+
+        body["tenant_url"] = "https://company.goskope.com".into();
+        let request: ConnectorScheduleRequest = serde_json::from_value(body).unwrap();
+        let plan = connector_schedule_source(&request.source).expect("valid tenant");
+        assert_eq!(plan.config_refs["event_type"], "page");
     }
 
     #[test]
@@ -13289,14 +13468,14 @@ mod tests {
     #[test]
     fn rotating_a_token_keeps_the_connector_instance_identity() {
         let first = connector_schedule_source(&ConnectorScheduleSourceInput::AiGatewayApi {
-            account_id: "aigw-account-canary".into(),
+            account_id: "0123456789abcdef0123456789abcdef".into(),
             api_token: "aigw-token-original".into(),
             initial_backfill_seconds: 3_600,
             initial_record_limit: 1_000,
         })
         .expect("valid schedule");
         let rotated = connector_schedule_source(&ConnectorScheduleSourceInput::AiGatewayApi {
-            account_id: "aigw-account-canary".into(),
+            account_id: "0123456789abcdef0123456789abcdef".into(),
             api_token: "aigw-token-rotated".into(),
             initial_backfill_seconds: 3_600,
             initial_record_limit: 1_000,
@@ -13304,7 +13483,7 @@ mod tests {
         .expect("valid schedule");
         let other_account =
             connector_schedule_source(&ConnectorScheduleSourceInput::AiGatewayApi {
-                account_id: "aigw-other-account".into(),
+                account_id: "fedcba9876543210fedcba9876543210".into(),
                 api_token: "aigw-token-original".into(),
                 initial_backfill_seconds: 3_600,
                 initial_record_limit: 1_000,
@@ -13317,12 +13496,12 @@ mod tests {
     #[test]
     fn connector_edit_retains_blank_secrets_and_exposes_only_safe_fields() {
         let existing_credentials = credential_bundle([
-            ("account_id", "aigw-account-canary"),
+            ("account_id", "0123456789abcdef0123456789abcdef"),
             ("api_token", "aigw-token-canary"),
         ]);
         let plan = connector_schedule_source_with_existing(
             &ConnectorScheduleSourceInput::AiGatewayApi {
-                account_id: "aigw-account-canary".into(),
+                account_id: "0123456789abcdef0123456789abcdef".into(),
                 api_token: String::new(),
                 initial_backfill_seconds: 3_600,
                 initial_record_limit: 1_000,
@@ -13335,7 +13514,7 @@ mod tests {
         let fields = connector_form_configuration(&plan.config_refs, &plan.credentials);
         assert_eq!(
             fields.get("account_id"),
-            Some(&"aigw-account-canary".to_owned())
+            Some(&"0123456789abcdef0123456789abcdef".to_owned())
         );
         assert!(!fields.contains_key("api_token"));
 
@@ -13564,7 +13743,7 @@ mod tests {
     fn sealed_credentials_round_trip_and_omit_an_empty_bundle() {
         let cipher = SecretCipher::from_hex(&"11".repeat(32)).expect("cipher");
         let bundle = credential_bundle([
-            ("account_id", "aigw-account-canary"),
+            ("account_id", "0123456789abcdef0123456789abcdef"),
             ("api_token", "aigw-token-canary"),
         ]);
         let sealed = seal_connector_credentials(&cipher, &bundle)
@@ -13922,3 +14101,5 @@ mod credential_rebinding_regression {
         }
     }
 }
+
+mod cloud_organization;

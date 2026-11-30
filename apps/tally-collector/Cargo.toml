@@ -31,6 +31,7 @@ azure_identity.workspace = true
 chrono.workspace = true
 clap.workspace = true
 flate2.workspace = true
+futures-util = "0.3"
 gcp_auth.workspace = true
 hex.workspace = true
 serde.workspace = true

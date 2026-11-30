@@ -293,6 +293,24 @@ impl PostgresStore {
         Ok(())
     }
     /// # Errors
+    /// Returns database errors while checking the committed result for a single inventory run.
+    pub async fn saas_run_complete(
+        &self,
+        installation: Uuid,
+        connector: Uuid,
+        run: Uuid,
+    ) -> Result<bool, PostgresStoreError> {
+        Ok(sqlx::query_scalar(
+            "SELECT r.status = 'complete' AND NOT EXISTS (
+                SELECT 1 FROM saas_snapshot_scopes s
+                WHERE s.installation_id = r.installation_id AND s.connector_instance_id = r.connector_instance_id
+                  AND s.run_id = r.run_id AND s.status <> 'complete'
+            ) FROM saas_collection_runs r
+            WHERE r.installation_id = $1 AND r.connector_instance_id = $2 AND r.run_id = $3"
+        ).bind(installation).bind(connector).bind(run).fetch_one(self.pool()).await?)
+    }
+
+    /// # Errors
     /// Returns a database error. Only an exact durable checkpoint may resume a run.
     pub async fn saas_run_resumable(
         &self,

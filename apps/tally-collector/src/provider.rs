@@ -10,6 +10,7 @@ pub(crate) async fn pull_inventory(
     adapter: VendorAdapter,
     scope: &ManagedCloudScope,
     client: &reqwest::Client,
+    discover_workspaces: bool,
 ) -> Result<NativeCloudSnapshot> {
     match (adapter, scope) {
         (
@@ -35,6 +36,7 @@ pub(crate) async fn pull_inventory(
                 subscription_id,
                 account_resource_id,
                 workspace_resource.as_deref(),
+                discover_workspaces,
                 static_credentials.as_ref(),
             )
             .await

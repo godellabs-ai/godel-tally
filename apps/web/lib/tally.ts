@@ -117,6 +117,7 @@ export interface GovernanceFindingsResponse {
 }
 
 export interface ConnectorState {
+  organization_parent_id?: string;
   sample?: boolean;
   connector_instance_id: string;
   connector_type: string;
@@ -280,7 +281,15 @@ const problemMessages: Record<string, string> = {
 
 async function problemMessage(response: Response) {
   const body = (await response.text()).trim();
-  try { const problem = JSON.parse(body) as { code?: string; title?: string }; const known = problem.code ? problemMessages[problem.code] : undefined; if (known) return known; if (problem.title) return problem.title.replaceAll("_", " "); } catch { /* use safe response text */ }
+  try {
+    const problem = JSON.parse(body) as { code?: string; title?: string; detail?: string };
+    if (problem.code === "connector_schedule_invalid" && typeof problem.detail === "string" && problem.detail) {
+      return problem.detail;
+    }
+    const known = problem.code ? problemMessages[problem.code] : undefined;
+    if (known) return known;
+    if (problem.title) return problem.title.replaceAll("_", " ");
+  } catch { /* use safe response text */ }
   return body.length ? body.slice(0, 300) : `Tally rejected this request (${response.status}).`;
 }
 

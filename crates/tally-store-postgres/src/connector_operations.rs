@@ -4,7 +4,73 @@ use uuid::Uuid;
 
 use crate::{ConnectorJobView, PostgresStore, PostgresStoreError, audit_actor};
 
+/// Receipts reference the instance. Remove them for the parent and its discovered scopes
+/// before deleting the state rows, preserving the foreign-key order within the transaction.
+pub(super) async fn delete_connector_receipts(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    connector_instance_id: Uuid,
+) -> Result<(u64, u64), PostgresStoreError> {
+    let runs_deleted = sqlx::query(
+        "DELETE FROM connector_runs WHERE connector_instance_id IN (
+                    SELECT connector_instance_id FROM connector_states
+                    WHERE connector_instance_id = $1 OR organization_parent_id = $1
+                )",
+    )
+    .bind(connector_instance_id)
+    .execute(&mut **transaction)
+    .await?
+    .rows_affected();
+    let ingestion_batches_deleted = sqlx::query(
+        "DELETE FROM ingestion_batches WHERE connector_instance_id IN (
+                    SELECT connector_instance_id FROM connector_states
+                    WHERE connector_instance_id = $1 OR organization_parent_id = $1
+                )",
+    )
+    .bind(connector_instance_id)
+    .execute(&mut **transaction)
+    .await?
+    .rows_affected();
+    Ok((runs_deleted, ingestion_batches_deleted))
+}
+
 impl PostgresStore {
+    /// Whether a scope is managed through its parent connection.
+    ///
+    /// # Errors
+    /// Returns an error if the state cannot be read.
+    pub async fn is_organization_scope(&self, id: Uuid) -> Result<bool, PostgresStoreError> {
+        Ok(sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM connector_states WHERE connector_instance_id=$1 AND organization_parent_id IS NOT NULL)").bind(id).fetch_one(&self.pool).await?)
+    }
+
+    /// Registers a discovered scope using the descriptor of its leased organization connection.
+    ///
+    /// # Errors
+    /// Returns an error if the parent lease expired or the scope belongs to another parent.
+    pub async fn register_organization_scope(
+        &self,
+        parent: &crate::LeasedConnectorJob,
+        child: Uuid,
+        label: &str,
+    ) -> Result<(), PostgresStoreError> {
+        let inserted = sqlx::query(r"
+            INSERT INTO connector_states (connector_instance_id, installation_id, connector_type,
+                implementation_version, display_name, transport, descriptor, friendly_name, organization_parent_id)
+            SELECT $1, s.installation_id, s.connector_type, s.implementation_version, s.display_name,
+                s.transport, s.descriptor, left(coalesce(nullif(s.friendly_name,''),s.display_name),40) || ' / ' || left($2,76),
+                s.connector_instance_id
+            FROM connector_states s JOIN connector_jobs j USING (connector_instance_id)
+            WHERE s.connector_instance_id=$3 AND s.installation_id=$4 AND j.lease_owner=$5
+                AND j.lease_until > now() AND j.config_refs->>'kind'='cloud_organization_v1'
+            ON CONFLICT (connector_instance_id) DO UPDATE SET friendly_name=EXCLUDED.friendly_name
+                WHERE connector_states.organization_parent_id=EXCLUDED.organization_parent_id")
+            .bind(child).bind(label).bind(parent.connector_instance_id)
+            .bind(parent.installation_id).bind(parent.lease_owner).execute(&self.pool).await?;
+        if inserted.rows_affected() != 1 {
+            return Err(PostgresStoreError::ConnectorJobLeased);
+        }
+        Ok(())
+    }
+
     /// Pause/resume the existing schedule without reading or replacing its credentials.
     /// An active lease is never cancelled behind a worker's back.
     ///

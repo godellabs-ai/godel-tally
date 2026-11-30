@@ -104,6 +104,32 @@ pub(crate) fn cursor_has_more(value: &str) -> bool {
         .is_some_and(|cursor| !cursor.done)
 }
 
+/// Wait for every page, then surface a denied or partial inventory scope to its parent.
+pub(super) async fn organization_snapshot_complete(
+    store: &PostgresStore,
+    job: &LeasedConnectorJob,
+) -> Result<bool> {
+    let checkpoint = store
+        .connector_cursor(job.connector_instance_id)
+        .await?
+        .context("missing committed inventory checkpoint")?;
+    let cursor = RunCursor::decode(&checkpoint)?.context("invalid inventory checkpoint")?;
+    if !cursor.done {
+        return Ok(false);
+    }
+    ensure!(
+        store
+            .saas_run_complete(
+                job.installation_id,
+                job.connector_instance_id,
+                cursor.run_id
+            )
+            .await?,
+        "incomplete organization inventory scope"
+    );
+    Ok(true)
+}
+
 struct Session<'a> {
     store: &'a PostgresStore,
     config: VendorImportConfig,
