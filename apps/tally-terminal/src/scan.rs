@@ -210,6 +210,52 @@ pub(crate) async fn run(
     .await
 }
 
+/// The scan that happens without being asked for: the first time this computer signs in to a
+/// server (`tally login`, or `tally tui` with a saved session), scan it once so there is data
+/// to show. It still asks for the one-time agreement before reading anything, never runs
+/// without a terminal, and never fails the caller. It runs once per server and computer;
+/// `tally scan` does it again, and `TALLY_NO_AUTO_SCAN=1` (or `tally login --no-scan`) turns it
+/// off.
+pub(crate) async fn first_scan(
+    api: Api,
+    origin: &str,
+    session_file: &Path,
+    ca_cert: Option<PathBuf>,
+) {
+    let off = std::env::var_os("TALLY_NO_AUTO_SCAN").is_some_and(|v| !v.is_empty() && v != "0");
+    if off || !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
+        return;
+    }
+    let Ok(dir) = state_dir() else { return };
+    let marker = dir.join(format!(
+        "first-scan-{}",
+        origin
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .collect::<String>()
+    ));
+    if marker.exists() || Credential::load(origin).ok().flatten().is_some() {
+        return;
+    }
+    eprintln!("\n  Finding AI on this computer, so there is something to see.");
+    let args = ScanArgs {
+        run: ScanRun::Once,
+        label: None,
+        yes: false,
+        interval: Duration::from_secs(60),
+        ca_cert,
+    };
+    match run(api, origin, session_file, args).await {
+        Ok(()) => {
+            let _ = crate::session::write_private(&marker, b"done\n");
+            eprintln!("  Run `tally scan --install` to keep this computer up to date.");
+        }
+        Err(error) => eprintln!(
+            "  Skipped the first scan: {error:#}\n  Run `tally scan` to try again, or set TALLY_NO_AUTO_SCAN=1 to turn this off."
+        ),
+    }
+}
+
 /// Findings grouped under the headings the summary prints, in order.
 pub(crate) fn sections(
     snapshot: &LocalHostSnapshot,
