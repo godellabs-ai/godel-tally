@@ -6,15 +6,12 @@
 
 Open-source AI discovery, inventory, and governance, without storing prompts or responses.
 
-
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-7051ff.svg)](LICENSE)
 [![Status: Alpha](https://img.shields.io/badge/Status-Alpha-f59e0b.svg)](CHANGELOG.md)
 [![Built with Rust](https://img.shields.io/badge/Built_with-Rust-171717.svg)](Cargo.toml)
 [![Discord](https://img.shields.io/badge/Discord-join-5865f2.svg)](https://discord.com/invite/HGXeCxJ532)
 
 [Try it](#try-tally) · [Three ways in](#three-ways-in) · [Command line](#command-line) · [Connectors](#connect-the-sources-you-already-have) · [How it works](#how-it-works) · [Docs](https://godel-labs.ai/docs/tally) · [Contribute](CONTRIBUTING.md)
-
-<img src=".github/assets/posters/poster-start.webp" alt="Gödel Tally: the web console, the command line and the terminal console" width="100%">
 
 </div>
 
@@ -99,7 +96,7 @@ so the page always shows where you are.
 
 ## Command line
 
-<img src=".github/assets/posters/poster-cli.webp" alt="tally ai listing AI by surface and location, and tally decide asking to confirm before it changes anything" width="100%">
+<img src=".github/assets/posters/poster-cli.webp" alt="A terminal running tally ai, tally overview and tally status" width="100%">
 
 Ten commands cover everyday use. In a terminal they print readable tables and summaries; piped or
 redirected, they print the API's JSON unchanged, with exit codes a script can trust. Inside the
