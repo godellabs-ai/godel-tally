@@ -29,10 +29,13 @@ what is sanctioned, what needs review, and which source supplied the evidence.
 
 ## Start with your own computer
 
-<img src=".github/assets/posters/poster-scan.webp" alt="Tally's welcome screen in a terminal, with tally scan as the first suggested command, and the Scan this computer button on Connectors" width="100%">
+You do not need a connector to see your first results.
 
-You do not need a connector to see your first results. Run `tally scan`, or press **Scan this
-computer** on an empty Overview. Tally finds AI used in the browser, AI apps and extensions,
+```bash
+tally scan
+```
+
+Or press **Scan this computer** on an empty Overview. Tally finds AI used in the browser, AI apps and extensions,
 running agents, local models and MCP servers. It **asks before it reads anything**, and browser
 history is reduced on the computer to AI products and days. See
 [what is read, sent and stored](docs/local-host-privacy.md). Until there is data, the web
