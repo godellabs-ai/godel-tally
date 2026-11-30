@@ -1,9 +1,6 @@
 <div align="center">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/godel-tally-dark.svg">
-  <img alt="Gödel Tally" src=".github/assets/godel-tally-light.svg" width="360">
-</picture>
+<img src=".github/assets/header.webp" alt="Gödel Tally" width="100%">
 
 ### Know which AI is in your organization. Know who is using it.
 
@@ -92,9 +89,17 @@ assignee is an association, not proof that the person used the AI. See
 gateways, endpoint security, identity, SaaS, MDM, DNS and network security. Every connector is
 read-only and keeps metadata, not prompts.
 
+### 4. The start page
+
+<img src=".github/assets/posters/poster-startpage.webp" alt="The Start page: setup progress and four getting-started steps" width="100%">
+
+New installations open on **Start**: connect a discovery source, scan this computer, review the
+findings, and decide what is sanctioned. Tally marks each step done when what it asks for exists,
+so the page always shows where you are.
+
 ## Command line
 
-<img src=".github/assets/posters/poster-cli.webp" alt="tally --help listing the ten commands, and tally ai listing AI by surface" width="100%">
+<img src=".github/assets/posters/poster-cli.webp" alt="tally ai listing AI by surface and location, and tally decide asking to confirm before it changes anything" width="100%">
 
 Ten commands cover everyday use. In a terminal they print readable tables and summaries; piped or
 redirected, they print the API's JSON unchanged, with exit codes a script can trust. Inside the
@@ -475,13 +480,18 @@ also forgotten, the database operator can look up the enabled administrator in
 
 ```mermaid
 flowchart LR
-    Sources[Cloud · Gateways · Endpoint & network telemetry] --> Normalize[Normalize metadata]
+    Sources["Cloud · Gateways · Endpoint & network telemetry · This computer"] --> Normalize[Normalize metadata]
     Normalize --> Evidence[AI observations & evidence]
     Registry[Provider & model registry] --> Evidence
     Evidence --> Inventory[Inventory & relationships]
     Evidence --> Findings[Findings & governance review]
-    Inventory --> Console[Web console & API]
-    Findings --> Console
+    Inventory --> Surfaces["Five surfaces: coding agents · models · browsers · framework agents · AI apps"]
+    Surfaces --> Web[Web console]
+    Surfaces --> CLI[tally CLI]
+    Surfaces --> TUI[Terminal UI]
+    Findings --> Web
+    Findings --> CLI
+    Findings --> TUI
 ```
 
 The primary production package is **one Rust executable, `tallyd`**, with its web console embedded.
