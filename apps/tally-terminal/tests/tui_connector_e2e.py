@@ -119,7 +119,7 @@ step("signed in and landed on Start")
 # 2. Connectors: open the Corporate DNS logs card and import a file.
 send("3", 1.0)
 wait("Add and manage discovery sources.")
-click("Internet access & security")
+click("DNS & network security")
 wait("Corporate DNS logs")
 click("Corporate DNS logs", dx=3)
 click("Corporate DNS logs", dx=3)
@@ -154,7 +154,7 @@ step("Events lists them with their connector")
 
 # 4. Remove the connection again.
 send("3", 1.0)
-click("Internet access & security")
+click("DNS & network security")
 wait("Corporate DNS logs")
 click("Corporate DNS logs", dx=3)
 click("Corporate DNS logs", dx=3)

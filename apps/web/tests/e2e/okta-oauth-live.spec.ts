@@ -30,6 +30,6 @@ test("HTTP-collected Okta applications and tokens retain distinct evidence", asy
   const token=data.items.find((e:{oauth:{evidence:{type:string}}})=>e.oauth?.evidence.type==="token_metadata");expect(token.actor?.identity).toBeUndefined();
   await page.getByRole("button",{name:`View event ${token.observation_id}`,exact:true}).click();await expect(dialog).toContainText("Token subject (not actor)");await expect(dialog).toContainText("Token expires");await expect(dialog).toContainText("user2");await expect(dialog).not.toContainText("SECRET-CANARY");await expect(dialog.getByRole("button",{name:/Sanction/})).toHaveCount(0);
   await page.screenshot({path:"/tmp/tally-oauth-browser/okta-preview.png",fullPage:true});
-  await page.keyboard.press("Escape");await page.goto("/connectors");await page.getByRole("tab",{name:/Infrastructure discovery/}).click();await page.getByRole("heading",{name:"Okta application discovery",exact:true}).click();await expect(page.getByRole("dialog")).toContainText("okta.appGrants.read");
+  await page.keyboard.press("Escape");await page.goto("/connectors");await page.getByRole("tab",{name:/Identity & OAuth/}).click();await page.getByRole("heading",{name:"Okta application discovery",exact:true}).click();await expect(page.getByRole("dialog")).toContainText("okta.appGrants.read");
 
 });

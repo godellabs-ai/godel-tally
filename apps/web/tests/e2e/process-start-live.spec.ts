@@ -37,7 +37,7 @@ test("EDR process candidates stay neutral in the live map and connector setup", 
     await dialog.getByRole("button", { name: "Close", exact: true }).click();
   }
   await page.goto("/connectors");
-  await page.getByRole("tab", { name: /^Internet access & security/ }).click();
+  await page.getByRole("tab", { name: /^Endpoint security/ }).click();
   await page.getByRole("heading", { name: "Rapid7 Process Start", exact: true }).click();
   await expect(page.getByRole("dialog")).toContainText("Process Start");
   await expect(page.getByRole("dialog")).toContainText("API key");

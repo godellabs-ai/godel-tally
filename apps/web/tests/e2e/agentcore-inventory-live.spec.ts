@@ -37,6 +37,7 @@ test("AgentCore runtimes stay configuration evidence and setup keeps credentials
   await page.screenshot({ path: "/tmp/tally-agentcore-browser/inventory.png", fullPage: true });
   await drawer.getByRole("button", { name: "Close", exact: true }).click();
   await page.goto("/connectors");
+  await page.getByRole("tab", { name: /Cloud AI platforms/ }).click();
   await page.getByRole("heading", { name: "AWS AgentCore runtimes", exact: true }).click();
   await page.getByRole("dialog").getByRole("button", { name: "New", exact: true }).click();
   await expect(page.getByRole("dialog")).toContainText("bedrock-agentcore:ListAgentRuntimes");

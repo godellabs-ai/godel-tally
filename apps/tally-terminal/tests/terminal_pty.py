@@ -49,10 +49,9 @@ try:
     # 3 is Connectors. The fixture is an Okta source: open that category and card.
     send("3")
     wait_for("Add and manage discovery sources.")
-    for _ in range(3):
-        send("]")                      # next catalog category, to "Infrastructure discovery"
-    for _ in range(3):
-        send("\x1b[C")                # right: iru, addigy, entra, then Okta
+    for _ in range(5):
+        send("]")                      # Select Identity & OAuth.
+    send("\x1b[C")                     # Move from Microsoft Entra to Okta.
     send("\r")                         # a configured card lists its connections
     wait_for("New connection")
     send("/" + source_name + "\r")

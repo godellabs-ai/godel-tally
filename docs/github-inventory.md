@@ -1,6 +1,6 @@
 # GitHub Apps and Copilot seat inventory
 
-Use **Connectors → AI agents & platforms → GitHub Apps & Copilot seats**. This connector reads metadata from GitHub.com, with API version `2026-03-10`. GitHub Enterprise Server and regional enterprise API origins are not configured by this connector.
+Use **Connectors → SaaS apps & licenses → GitHub Apps & Copilot seats**. This connector reads metadata from GitHub.com, with API version `2026-03-10`. GitHub Enterprise Server and regional enterprise API origins are not configured by this connector.
 
 Supply the organization login, its stable numeric `id` from `GET https://api.github.com/orgs/{organization}`, and an authorized fine-grained token. Each acquired page verifies the organization login and numeric ID. A renamed organization needs its login updated; a different organization ID must be configured as a new connection. Names alone never join organizations or assigned users. Credentials use Tally's encrypted store; editing with the token blank retains the saved token.
 

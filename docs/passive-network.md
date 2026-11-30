@@ -121,7 +121,7 @@ means invalid input, and `503` with `Retry-After` means retry. Keep source UUIDs
 lineage stable across listener restarts and retain the forwarder's durable retry
 queue. An HTTP listener is not an S3 or CloudWatch subscription endpoint by itself.
 
-In the GUI choose **Internet access & security**, then the connector. Upload a
+In the GUI choose **DNS & network security**, then the connector. Upload a
 metadata JSON file, review the normalization preview and commit it. In the TUI,
 Connectors and Events expose the same source health, history and retained evidence;
 filter Events by source with the JSON CLI's `events --connector SOURCE_UUID`.

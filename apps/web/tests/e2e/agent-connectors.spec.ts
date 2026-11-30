@@ -1,16 +1,10 @@
 import { expect, test } from "@playwright/test";
 
-test("one platform tab includes cloud and managed agents with usable provider setup", async ({ page }) => {
+test("managed agents and workflows offer provider-specific setup", async ({ page }) => {
   await page.goto("/connectors");
-  await expect(page.getByRole("tab", { name: /AI agents & platforms/ })).toBeVisible();
-  await expect(page.getByRole("tab", { name: /Managed AI Agents|Cloud AI platforms/i })).toHaveCount(0);
-  for (const title of ["ServiceNow AI Agents", "n8n AI workflows", "Microsoft Copilot Studio", "LangSmith / LangGraph agents", "Dify AI applications", "AWS Bedrock & SageMaker", "Azure OpenAI & Foundry", "Google Vertex AI"]) {
+  await expect(page.getByRole("tab", { name: /AI agents & workflows/ })).toBeVisible();
+  for (const title of ["ServiceNow AI Agents", "n8n AI workflows", "Microsoft Copilot Studio", "LangSmith / LangGraph agents", "Dify AI applications"]) {
     await expect(page.getByText(title, { exact: true })).toBeVisible();
-  }
-  for (const brand of ["ServiceNow", "n8n", "Microsoft Copilot Studio", "LangSmith / LangGraph", "Dify"]) {
-    const logo = page.getByRole("img", { name: brand, exact: true }).first();
-    await expect(logo).toBeVisible();
-    await expect.poll(() => logo.evaluate(image => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
   }
 
   await page.getByText("Microsoft Copilot Studio", { exact: true }).click();
@@ -31,10 +25,16 @@ test("one platform tab includes cloud and managed agents with usable provider se
 test("every connector category displays loaded brand assets", async ({ page }) => {
   await page.goto("/connectors");
   for (const [category, brands] of [
-    ["AI agents & platforms", ["ServiceNow", "n8n", "Microsoft Copilot Studio", "LangSmith / LangGraph", "Dify", "Amazon Web Services", "Microsoft Azure", "Google Cloud"]],
+    ["AI agents & workflows", ["ServiceNow", "n8n", "Microsoft Copilot Studio", "LangSmith / LangGraph", "Dify"]],
+    ["Cloud AI platforms", ["Amazon Web Services", "Microsoft Azure", "Google Cloud"]],
     ["AI gateways & proxies", ["Cloudflare", "LiteLLM Proxy"]],
-    ["Internet access & security", ["Microsoft", "CrowdStrike", "Rapid7", "Netskope", "Cloudflare", "Cato Networks", "Zscaler", "NextDNS", "Palo Alto Networks"]],
-    ["Infrastructure discovery", ["Amazon Web Services", "Microsoft Azure", "Google Cloud", "Kubernetes", "Gödel Tally"]],
+    ["MCP servers & gateways", ["Cloudflare", "Kong", "MCPX", "Docker"]],
+    ["Device management", ["Microsoft Intune", "Jamf", "Addigy", "Iru"]],
+    ["Identity & OAuth", ["Microsoft Entra", "Okta", "Google Workspace"]],
+    ["SaaS apps & licenses", ["GitHub Copilot", "Microsoft Teams", "Cloudflare"]],
+    ["Endpoint security", ["Microsoft", "CrowdStrike", "Rapid7"]],
+    ["DNS & network security", ["Netskope", "Cloudflare", "Cato Networks", "Zscaler", "NextDNS", "Palo Alto Networks"]],
+    ["Infrastructure discovery", ["Amazon Web Services", "Microsoft Azure", "Google Cloud", "Kubernetes"]],
   ] as const) {
     await page.getByRole("tab", { name: new RegExp(category) }).click();
     for (const brand of brands) {

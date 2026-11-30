@@ -78,7 +78,7 @@ Primary references:
 
 ## Import and continuous collection
 
-In **Connectors → AI gateways & proxies**, choose the appropriate MCP source and import
+In **Connectors → MCP servers & gateways**, choose the appropriate MCP source and import
 an authorized JSON/NDJSON export. Fixture examples are in `testing/fixtures/mcp/`.
 For a Docker configuration projection, emit one JSON line per configured server:
 

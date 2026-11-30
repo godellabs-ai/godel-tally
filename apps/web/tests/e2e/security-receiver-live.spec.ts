@@ -41,7 +41,7 @@ test("continuous proxy and firewall delivery uses the existing map and evidence"
   }
 
   await page.goto("/connectors");
-  await page.getByRole("tab", { name: /^Internet access & security/ }).click();
+  await page.getByRole("tab", { name: /^DNS & network security/ }).click();
   for (const name of ["Zscaler ZIA / NSS", "Palo Alto Networks"]) {
     await page.getByRole("heading", { name, exact: true }).click();
     const dialog = page.getByRole("dialog");

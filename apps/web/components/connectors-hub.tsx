@@ -5,11 +5,7 @@ import {
   AlertCircle,
   ArrowRight,
   CheckCircle2,
-  Cloud,
-  Network,
   RefreshCw,
-  ScanSearch,
-  ShieldCheck,
   Zap,
 } from "lucide-react";
 
@@ -44,6 +40,7 @@ import {
   type ConnectorCategoryId,
   type ConnectorSchemaId,
 } from "../lib/connector-catalog";
+import { CONNECTOR_CATEGORY_ICONS } from "./connector-category-icons";
 import { cn } from "@/lib/utils";
 
 type Notice = { kind: "info" | "error"; message: string };
@@ -61,13 +58,6 @@ interface ConnectorsHubProps {
   /** False on a hosted deployment, whose own cloud identity must not be lent to connectors. */
   collectorIdentityAvailable?: boolean;
 }
-
-const CATEGORY_ICONS = {
-  "ai-platforms": Cloud,
-  "ai-gateways": Network,
-  "internet-security": ShieldCheck,
-  infrastructure: ScanSearch,
-} satisfies Record<ConnectorCategoryId, typeof Cloud>;
 
 function StandaloneScan({ onScanned }: { onScanned: () => void }) {
   const user = useCurrentUser();
@@ -271,7 +261,7 @@ export function ConnectorsHub({
         <Tabs value={activeCategory} defaultValue="ai-platforms">
           {!embedded ? <div className="flex items-stretch gap-2"><TabsList className="flex h-auto min-w-0 flex-1 flex-wrap items-center justify-start gap-1 rounded-lg border border-border bg-card p-1 shadow-xs group-data-[orientation=horizontal]/tabs:h-auto">
             {CONNECTOR_CATEGORIES.map((category) => {
-              const Icon = CATEGORY_ICONS[category.id];
+              const Icon = CONNECTOR_CATEGORY_ICONS[category.id];
               const count =
                 CONNECTOR_CATALOG.filter((item) => item.category === category.id).length;
               return (

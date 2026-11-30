@@ -45,6 +45,7 @@ test("Teams HTTP-acquired installations retain scope, associations and setup per
     expect(removed.ok(), await removed.text()).toBe(true);
   }
   await page.goto("/connectors");
+  await page.getByRole("tab", { name: /SaaS apps & licenses/ }).click();
   await page.getByRole("heading", { name: "Microsoft Teams app inventory", exact: true }).click();
   await page.getByRole("dialog").getByRole("button", { name: "New", exact: true }).click();
   await expect(page.getByLabel("Directory tenant ID", { exact: true })).toBeEnabled();

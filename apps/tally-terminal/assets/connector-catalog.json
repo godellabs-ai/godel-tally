@@ -2,23 +2,53 @@
  "categories": [
   {
    "id": "ai-platforms",
-   "label": "AI agents & platforms",
-   "description": "Discover managed agents, AI workflows, models and deployments from cloud and application platforms."
+   "label": "AI agents & workflows",
+   "description": "Discover agents and AI workflows configured in application workspaces."
+  },
+  {
+   "id": "cloud-ai",
+   "label": "Cloud AI platforms",
+   "description": "Discover model deployments and agent runtimes in AWS, Azure and Google Cloud."
   },
   {
    "id": "ai-gateways",
    "label": "AI gateways & proxies",
-   "description": "Discover model routing and policy boundaries from AI gateway control planes."
+   "description": "Inspect model routing, providers and request activity at AI gateways."
+  },
+  {
+   "id": "mcp",
+   "label": "MCP servers & gateways",
+   "description": "Discover configured MCP servers and tool activity reported by MCP gateways."
+  },
+  {
+   "id": "mdm",
+   "label": "Device management (MDM)",
+   "description": "Inventory managed devices, their assigned users and installed AI applications."
+  },
+  {
+   "id": "identity",
+   "label": "Identity & OAuth",
+   "description": "Discover AI applications, grants and sign-ins reported by identity providers."
+  },
+  {
+   "id": "saas",
+   "label": "SaaS apps & licenses",
+   "description": "Inventory installed SaaS applications, integrations and license assignments."
+  },
+  {
+   "id": "endpoint-security",
+   "label": "Endpoint security",
+   "description": "Collect device, process and network activity from endpoint security tools."
   },
   {
    "id": "internet-security",
-   "label": "Internet access & security",
-   "description": "Observe DNS, secure web gateway, firewall, EDR, CASB, and SASE signals."
+   "label": "DNS & network security",
+   "description": "Observe network destinations in DNS, proxy, firewall and secure web gateway logs."
   },
   {
    "id": "infrastructure",
    "label": "Infrastructure discovery",
-   "description": "Observe cloud network flows and discover workloads or self-hosted AI runtimes on authorized scopes."
+   "description": "Discover Kubernetes workloads and observe network flows in AWS, Azure and Google Cloud."
   }
  ],
  "items": [
@@ -26,7 +56,7 @@
    "schema_id": "vertex_agent_inventory",
    "title": "Google Vertex Agent Engine runtimes",
    "description": "Configured reasoning engines in one Google Cloud project and region, with paged inventory and freshness. Configuration does not establish execution or MCP invocation.",
-   "category": "ai-platforms",
+   "category": "cloud-ai",
    "connector_types": [
     "vertex_agent_inventory_v1"
    ]
@@ -35,7 +65,7 @@
    "schema_id": "aws_agentcore_inventory",
    "title": "AWS AgentCore runtimes",
    "description": "Configured runtimes in one AWS account and region, with paged inventory and freshness. Configuration does not establish execution or MCP invocation.",
-   "category": "ai-platforms",
+   "category": "cloud-ai",
    "connector_types": [
     "aws_agentcore_inventory_v1"
    ]
@@ -53,7 +83,7 @@
    "schema_id": "github_inventory",
    "title": "GitHub Apps & Copilot seats",
    "description": "Installed AI app candidates and optional billed Copilot seat assignments in one GitHub.com organization. Inventory does not establish usage.",
-   "category": "ai-platforms",
+   "category": "saas",
    "connector_types": [
     "github_inventory_v1"
    ]
@@ -62,7 +92,7 @@
    "schema_id": "teams_inventory",
    "title": "Microsoft Teams app inventory",
    "description": "Installed AI application candidates in teams and optional personal user scopes. Installation does not establish usage.",
-   "category": "ai-platforms",
+   "category": "saas",
    "connector_types": [
     "teams_inventory_v1"
    ]
@@ -71,7 +101,7 @@
    "schema_id": "generic_saas_inventory",
    "title": "SaaS inventory metadata",
    "description": "Import authorized app installations, seat assignments and configured agent resources with explicit collection completeness. Inventory does not establish usage.",
-   "category": "ai-platforms",
+   "category": "saas",
    "connector_types": [
     "generic_saas_inventory_v1"
    ]
@@ -98,7 +128,7 @@
    "schema_id": "cloudflare_mcp",
    "title": "Cloudflare MCP Portal logs",
    "description": "Import or stream MCP Portal Logpush metadata: upstream server, reported tools and authenticated user. Separate from AI Gateway model logs.",
-   "category": "ai-gateways",
+   "category": "mcp",
    "connector_types": [
     "cloudflare_mcp_portal_v1"
    ]
@@ -107,7 +137,7 @@
    "schema_id": "kong_mcp",
    "title": "Kong MCP audit logs",
    "description": "Import or stream ai.mcp RPC and denied-tool audit metadata. Tool arguments, payloads and responses are discarded.",
-   "category": "ai-gateways",
+   "category": "mcp",
    "connector_types": [
     "kong_mcp_audit_v1"
    ]
@@ -116,7 +146,7 @@
    "schema_id": "mcpx",
    "title": "MCPX audit logs",
    "description": "Import or stream Lunar.dev MCPX tool_used and server-added audit events. Consumer tags remain client hints, not people.",
-   "category": "ai-gateways",
+   "category": "mcp",
    "connector_types": [
     "mcpx_audit_v1"
    ]
@@ -125,7 +155,7 @@
    "schema_id": "docker_mcp",
    "title": "Docker MCP inventory",
    "description": "Import a metadata-only projection of existing Docker MCP server configuration. Configuration does not prove a tool was invoked.",
-   "category": "ai-gateways",
+   "category": "mcp",
    "connector_types": [
     "docker_mcp_inventory_v1"
    ]
@@ -134,7 +164,7 @@
    "schema_id": "iru_inventory",
    "title": "Iru device inventory",
    "description": "Device and user identities plus AI-capable installed applications from the existing Iru API, with coverage and freshness.",
-   "category": "infrastructure",
+   "category": "mdm",
    "connector_types": [
     "iru_inventory_v1"
    ]
@@ -143,7 +173,7 @@
    "schema_id": "addigy_inventory",
    "title": "Addigy device inventory",
    "description": "Device and user identities plus AI-capable installed applications, with software collection coverage. Installation does not establish AI usage.",
-   "category": "infrastructure",
+   "category": "mdm",
    "connector_types": [
     "addigy_inventory_v1"
    ]
@@ -152,7 +182,7 @@
    "schema_id": "entra_oauth",
    "title": "Microsoft Entra OAuth discovery",
    "description": "AI-capable application candidates, delegated and app-only grants, and optional user sign-ins. Consent and sign-ins do not establish AI usage.",
-   "category": "infrastructure",
+   "category": "identity",
    "connector_types": [
     "entra_oauth_v1"
    ]
@@ -161,7 +191,7 @@
    "schema_id": "okta_oauth",
    "title": "Okta application discovery",
    "description": "AI application candidates across OIDC, SAML and other sign-on protocols, with separate OAuth consent and refresh-token metadata.",
-   "category": "infrastructure",
+   "category": "identity",
    "connector_types": [
     "okta_oauth_v1"
    ]
@@ -170,7 +200,7 @@
    "schema_id": "google_workspace_oauth",
    "title": "Google Workspace OAuth discovery",
    "description": "Per-user OAuth grants and aggregated AI application candidates. Consent does not establish installation or AI usage.",
-   "category": "infrastructure",
+   "category": "identity",
    "connector_types": [
     "google_workspace_oauth_v1"
    ]
@@ -179,7 +209,7 @@
    "schema_id": "intune_inventory",
    "title": "Microsoft Intune inventory",
    "description": "Device and user identities plus AI-capable installed applications, with collection coverage and freshness. Installation does not establish AI usage.",
-   "category": "infrastructure",
+   "category": "mdm",
    "connector_types": [
     "intune_inventory_v1"
    ]
@@ -188,7 +218,7 @@
    "schema_id": "jamf_inventory",
    "title": "Jamf Platform inventory",
    "description": "Device and user identities plus AI-capable installed applications, with software collection coverage. Installation does not establish AI usage.",
-   "category": "infrastructure",
+   "category": "mdm",
    "connector_types": [
     "jamf_inventory_v1"
    ]
@@ -269,7 +299,7 @@
    "schema_id": "defender_stream",
    "title": "Defender event stream",
    "description": "Discover endpoint agents, parent processes and local MCP servers from Defender Streaming API events.",
-   "category": "internet-security",
+   "category": "endpoint-security",
    "connector_types": [
     "microsoft_defender_stream_v1"
    ]
@@ -278,7 +308,7 @@
    "schema_id": "aws_bedrock",
    "title": "AWS Bedrock & SageMaker",
    "description": "Discover Bedrock and SageMaker inventory plus successful Bedrock model invocations from CloudTrail.",
-   "category": "ai-platforms",
+   "category": "cloud-ai",
    "connector_types": [
     "aws_managed_ai_inventory_api_v1",
     "aws_managed_ai_inventory_file_v1"
@@ -318,7 +348,7 @@
    "schema_id": "azure_openai",
    "title": "Azure OpenAI & Foundry",
    "description": "Discover Azure OpenAI and Foundry deployments plus request usage from a scoped Log Analytics workspace.",
-   "category": "ai-platforms",
+   "category": "cloud-ai",
    "connector_types": [
     "azure_managed_ai_inventory_api_v1",
     "azure_managed_ai_inventory_file_v1"
@@ -328,7 +358,7 @@
    "schema_id": "gcp_vertex",
    "title": "Google Vertex AI",
    "description": "Discover Vertex AI models and endpoints plus model invocations from scoped Data Access audit logs.",
-   "category": "ai-platforms",
+   "category": "cloud-ai",
    "connector_types": [
     "gcp_vertex_ai_inventory_api_v1",
     "gcp_vertex_ai_inventory_file_v1"
@@ -358,7 +388,7 @@
    "schema_id": "rapid7_edr",
    "title": "Rapid7 EDR",
    "description": "Continuously discover AI service access from InsightIDR DNS Query logs, with source-supplied user and endpoint attribution.",
-   "category": "internet-security",
+   "category": "endpoint-security",
    "connector_types": [
     "rapid7_edr_insightidr_api_v1"
    ]
@@ -367,7 +397,7 @@
    "schema_id": "rapid7_processes",
    "title": "Rapid7 Process Start",
    "description": "Discover AI and MCP process-start candidates from existing InsightIDR Endpoint Activity logs. Starts do not establish inference or current liveness.",
-   "category": "internet-security",
+   "category": "endpoint-security",
    "connector_types": [
     "rapid7_process_start_api_v1"
    ]
@@ -385,7 +415,7 @@
    "schema_id": "crowdstrike_edr",
    "title": "CrowdStrike Falcon EDR",
    "description": "Discover endpoint access to registry-recognized AI services from Falcon EDR DNS telemetry, with user and endpoint attribution when supplied.",
-   "category": "internet-security",
+   "category": "endpoint-security",
    "connector_types": [
     "crowdstrike_edr_ngsiem_api_v1"
    ]
@@ -431,7 +461,7 @@
    "schema_id": "casb_api",
    "title": "Cloudflare CASB",
    "description": "Discover SaaS integrations from Cloudflare One CASB.",
-   "category": "internet-security",
+   "category": "saas",
    "connector_types": [
     "cloudflare_casb_integrations_api_v1",
     "cloudflare_casb_integrations_file_v1"
@@ -451,7 +481,7 @@
    "schema_id": "microsoft_defender",
    "title": "Microsoft Defender EDR",
    "description": "Collect network events, process-start candidates and device inventory independently from existing Defender telemetry.",
-   "category": "internet-security",
+   "category": "endpoint-security",
    "connector_types": [
     "microsoft_defender_edr_api_v1"
    ]

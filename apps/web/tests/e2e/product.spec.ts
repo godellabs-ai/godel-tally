@@ -51,7 +51,7 @@ test("registry supports provider and model policy workflows", async ({ page }) =
 
 test("endpoint and SASE connectors expose their native pull configuration", async ({ page }) => {
   await page.goto("/connectors");
-  await page.getByRole("tab", { name: /Internet access & security/ }).click();
+  await page.getByRole("tab", { name: /Endpoint security/ }).click();
   await expect(page.getByText("CrowdStrike Falcon EDR", { exact: true })).toBeVisible();
 
   await page.getByText("Microsoft Defender EDR", { exact: true }).click();
@@ -59,9 +59,10 @@ test("endpoint and SASE connectors expose their native pull configuration", asyn
   await expect(page.getByLabel("Tenant ID")).toBeVisible();
   await expect(page.getByLabel("Client ID")).toBeVisible();
   await expect(page.locator("#connector-field-client_secret")).toBeVisible();
-  await expect(page.getByLabel("Network events per poll")).toBeVisible();
+  await expect(page.getByLabel("Records per poll")).toBeVisible();
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
 
+  await page.getByRole("tab", { name: /DNS & network security/ }).click();
   await page.getByText("Cato Networks", { exact: true }).click();
   await expect(page.getByRole("heading", { name: "Configure Cato Networks" })).toBeVisible();
   await expect(page.getByLabel("Account ID")).toBeVisible();
@@ -75,9 +76,10 @@ test("connectors and data removal keep the primary actions close", async ({ page
   await expect(page.getByRole("heading", { name: "Connectors", exact: true })).toHaveCount(1);
   await expect(page.getByRole("button", { name: "Sync All Feeds", exact: true })).toBeVisible();
   await expect(page.getByText("Import vendor metadata", { exact: true })).toHaveCount(0);
-  await expect(page.getByRole("tab", { name: /AI agents & platforms/ })).toBeVisible();
+  await expect(page.getByRole("tab", { name: /AI agents & workflows/ })).toBeVisible();
   await expect(page.getByRole("tab", { name: /AI gateways & proxies/ })).toBeVisible();
-  await expect(page.getByRole("tab", { name: /Internet access & security/ })).toBeVisible();
+  await expect(page.getByRole("tab", { name: /DNS & network security/ })).toBeVisible();
+  await page.getByRole("tab", { name: /Cloud AI platforms/ }).click();
   await expect(page.getByText("AWS Bedrock & SageMaker", { exact: true })).toHaveCount(1);
   await page.getByText("AWS Bedrock & SageMaker", { exact: true }).click();
   await expect(page.getByRole("heading", { name: "Configured", exact: true })).toBeVisible();
@@ -91,8 +93,8 @@ test("connectors and data removal keep the primary actions close", async ({ page
   await expect(page.getByText("1 · Choose scope", { exact: true })).toHaveCount(0);
 
   await page.goto("/settings");
-  await expect(page.getByRole("heading", { name: "Remove Tally data" })).toBeVisible();
-  await expect(page.getByText("Current counts from the Tally API")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Data deletion" })).toBeVisible();
+  await expect(page.getByText("Stored data", { exact: true })).toBeVisible();
   await expect(page.getByText(/privacy contract|deployment contract|data lifecycle|dummy data/i)).toHaveCount(0);
 });
 

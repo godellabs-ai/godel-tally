@@ -1,6 +1,6 @@
 # Microsoft Teams app inventory
 
-Use **Connectors → AI agents & platforms → Microsoft Teams app inventory**. Supply a directory tenant UUID, application client UUID and client secret. Credentials use the existing encrypted connector store. Editing a source with the secret left blank retains the stored secret. The current connector targets the Microsoft Graph **global cloud**; national-cloud endpoints are not configured by this connector.
+Use **Connectors → SaaS apps & licenses → Microsoft Teams app inventory**. Supply a directory tenant UUID, application client UUID and client secret. Credentials use the existing encrypted connector store. Editing a source with the secret left blank retains the stored secret. The current connector targets the Microsoft Graph **global cloud**; national-cloud endpoints are not configured by this connector.
 
 Application permissions need administrator consent:
 
