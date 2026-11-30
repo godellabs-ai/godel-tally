@@ -31,18 +31,18 @@ use tally_connectors::{
     cloudflare_ai_gateway_descriptor, cloudflare_casb_api_descriptor, cloudflare_casb_descriptor,
     cloudflare_gateway_descriptor, cloudflare_gateway_logpush_s3_descriptor,
     cloudflare_zero_trust_gateway_descriptor, crowdstrike_edr_api_descriptor,
-    gcp_vertex_ai_api_descriptor, gcp_vertex_ai_descriptor, import_aws_managed_ai_json,
-    import_azure_managed_ai_json, import_cato_networks_json, import_cloud_flow_api_json,
-    import_cloud_flow_json, import_cloud_mapping_api_json, import_cloud_mapping_json,
-    import_cloudflare_ai_gateway_api_json, import_cloudflare_ai_gateway_json,
-    import_cloudflare_casb_api_json, import_cloudflare_casb_json,
-    import_cloudflare_gateway_logpush_s3_ndjson, import_cloudflare_gateway_ndjson,
-    import_cloudflare_zero_trust_gateway_ndjson, import_crowdstrike_edr_dns_json,
-    import_gcp_vertex_ai_json, import_kubernetes_api_json, import_kubernetes_api_pull_json,
-    import_litellm_model_groups_api_json, import_litellm_model_groups_json,
-    import_microsoft_defender_json, import_nextdns_api_json, import_nextdns_csv,
-    import_palo_alto_ndjson, import_zscaler_ndjson, inspect_nextdns_api_page,
-    kubernetes_api_descriptor, kubernetes_api_pull_descriptor, litellm_model_groups_api_descriptor,
+    filter_nextdns_api_page, gcp_vertex_ai_api_descriptor, gcp_vertex_ai_descriptor,
+    import_aws_managed_ai_json, import_azure_managed_ai_json, import_cato_networks_json,
+    import_cloud_flow_api_json, import_cloud_flow_json, import_cloud_mapping_api_json,
+    import_cloud_mapping_json, import_cloudflare_ai_gateway_api_json,
+    import_cloudflare_ai_gateway_json, import_cloudflare_casb_api_json,
+    import_cloudflare_casb_json, import_cloudflare_gateway_logpush_s3_ndjson,
+    import_cloudflare_gateway_ndjson, import_cloudflare_zero_trust_gateway_ndjson,
+    import_crowdstrike_edr_dns_json, import_gcp_vertex_ai_json, import_kubernetes_api_json,
+    import_kubernetes_api_pull_json, import_litellm_model_groups_api_json,
+    import_litellm_model_groups_json, import_microsoft_defender_json, import_nextdns_api_json,
+    import_nextdns_csv, import_palo_alto_ndjson, import_zscaler_ndjson, kubernetes_api_descriptor,
+    kubernetes_api_pull_descriptor, litellm_model_groups_api_descriptor,
     litellm_model_groups_descriptor, microsoft_defender_edr_api_descriptor, nextdns_api_descriptor,
     nextdns_descriptor, palo_alto_descriptor, zscaler_descriptor,
 };
@@ -61,6 +61,7 @@ mod cato;
 mod cloudflare;
 mod crowdstrike;
 mod defender;
+mod flow_paging;
 mod gcp;
 mod google_oauth;
 mod graph;
@@ -1441,6 +1442,7 @@ struct CommitReceipt {
 
 #[derive(Debug, Serialize)]
 struct ApiImportPreviewRequest<'a> {
+    source_rows_ignored: u32,
     adapter: &'a str,
     connector_instance_id: Uuid,
     source_lineage_id: &'a str,
@@ -1523,6 +1525,7 @@ struct ApiImportCommitRequest<'a> {
 
 #[derive(Debug)]
 struct ApiImportSource<'a> {
+    source_rows_ignored: u32,
     adapter: VendorAdapter,
     connector_instance_id: Uuid,
     source_lineage_id: &'a str,
@@ -1704,6 +1707,7 @@ async fn demo_seed() -> Result<()> {
         );
         let data = dated_demo_fixture(input, anchor)?;
         let preview = ApiImportPreviewRequest {
+            source_rows_ignored: 0,
             adapter: adapter.key(),
             connector_instance_id,
             source_lineage_id: "synthetic_demo_v1",
@@ -2930,6 +2934,7 @@ async fn receive_push(
         &state.client,
         &state.api_base,
         &ApiImportSource {
+            source_rows_ignored: 0,
             adapter: state.adapter,
             connector_instance_id: state.connector_instance_id,
             source_lineage_id: &state.source_lineage_id,
@@ -3029,19 +3034,13 @@ async fn worker(args: WorkerArgs) -> Result<()> {
     let config = TallyConfig::from_env().context("load Tally configuration")?;
     let postgres = connect_postgres().await?;
     let cipher = SecretCipher::from_env().context("load TALLY_SECRET_KEY")?;
+    let state = tally_api::state_from_store(std::sync::Arc::new(postgres), cipher).await?;
     let api_base = tally_api_base(&config)?;
     let client = collector_http_client()?;
     let lease_owner = Uuid::now_v7();
     loop {
-        let claimed = run_due_window(
-            &postgres,
-            &cipher,
-            &client,
-            &api_base,
-            lease_owner,
-            args.lease_seconds,
-        )
-        .await?;
+        let claimed =
+            run_due_window(&state, &client, &api_base, lease_owner, args.lease_seconds).await?;
         if args.once {
             println!("connector worker completed one due window: {claimed} job(s)");
             return Ok(());
@@ -3058,23 +3057,28 @@ async fn worker(args: WorkerArgs) -> Result<()> {
 }
 
 async fn run_due_window(
-    postgres: &PostgresStore,
-    cipher: &SecretCipher,
+    state: &tally_api::AppState,
     client: &reqwest::Client,
     api_base: &Url,
     lease_owner: Uuid,
     lease_seconds: u16,
 ) -> Result<usize> {
+    let postgres = &state.postgres;
     let jobs = postgres
         .lease_due_connector_jobs(lease_owner, Utc::now(), lease_seconds, 4)
         .await
         .context("lease due connector jobs")?;
     let count = jobs.len();
+    if count == 0 {
+        return Ok(0);
+    }
+    tally_api::refresh_registry_overlays(state).await?;
     let mut running = tokio::task::JoinSet::new();
     for job in jobs {
         pull_support::report_due_age(&job, Utc::now());
         let postgres = postgres.clone();
-        let cipher = cipher.clone();
+        let cipher = state.secret_cipher.clone();
+        let registry = state.registry.clone();
         let client = client.clone();
         let api_base = api_base.clone();
         running.spawn(async move {
@@ -3083,7 +3087,7 @@ async fn run_due_window(
                 &postgres,
                 &cipher,
                 &client,
-                ImportDestination::Remote(&api_base),
+                ImportDestination::Remote(&api_base, &registry),
                 &job,
                 started_at,
                 lease_seconds,
@@ -3094,7 +3098,7 @@ async fn run_due_window(
                 tokio::time::Instant::now() + heartbeat_period,
                 heartbeat_period,
             );
-            let result = loop {
+            let (result, catch_up) = loop {
                 tokio::select! {
                     result = &mut execution => break result?,
                     _ = heartbeat.tick() => {
@@ -3107,14 +3111,6 @@ async fn run_due_window(
             let (outcome, error_code) = match result {
                 Ok(outcome) => (outcome, None),
                 Err(code) => (ConnectorRunStatus::Failed, Some(code.to_owned())),
-            };
-            let catch_up = if matches!(
-                outcome,
-                ConnectorRunStatus::Completed | ConnectorRunStatus::Duplicate
-            ) {
-                pull_support::needs_catch_up(&postgres, &job, Utc::now()).await?
-            } else {
-                false
             };
             let view = postgres
                 .complete_connector_job(&ConnectorJobCompletion {
@@ -3159,9 +3155,9 @@ async fn run_due_window(
 
 #[derive(Clone, Copy)]
 enum ImportDestination<'a> {
-    Remote(&'a Url),
+    Remote(&'a Url, &'a tally_api::RegistryRuntime),
     #[allow(dead_code)] // Constructed by the embedded library entry point.
-    Embedded(&'a Router),
+    Embedded(&'a Router, &'a tally_api::RegistryRuntime),
 }
 
 async fn execute_scheduled_job(
@@ -3172,24 +3168,93 @@ async fn execute_scheduled_job(
     job: &LeasedConnectorJob,
     started_at: DateTime<Utc>,
     lease_seconds: u16,
-) -> Result<Result<ConnectorRunStatus, &'static str>> {
-    let result = if job.config_refs["kind"] == "cloud_organization_v1" {
-        organization::run(postgres, cipher, client, destination, job, lease_seconds).await
-    } else {
-        prepare_scheduled_job(postgres, cipher, client, job).await
+) -> Result<(Result<ConnectorRunStatus, &'static str>, bool)> {
+    use pull_support::{Backlog, Paging};
+    let registry = match destination {
+        ImportDestination::Remote(_, r) | ImportDestination::Embedded(_, r) => r,
     };
-    finish_pull(
-        postgres,
-        client,
-        destination,
-        job,
-        started_at,
-        lease_seconds,
-        result,
-    )
-    .await
+    let matches_host = registry.network_host_filter();
+    let kind = job.config_refs["kind"].as_str().unwrap_or_default();
+    let paging = Paging::for_kind(kind);
+    let spacing = if matches!(
+        paging,
+        Some(Paging::SecurityLog(
+            tally_connectors::SecurityLogSource::Netskope
+        ))
+    ) {
+        Duration::from_millis(250)
+    } else {
+        Duration::from_secs(1)
+    };
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let mut page_started_at = started_at;
+    let mut last_cursor = None;
+    let mut page = 1;
+    loop {
+        let request_start = tokio::time::Instant::now();
+        let mut filter = pull_support::NetworkFilter {
+            matches: &matches_host,
+            skipped: 0,
+        };
+        let prepared = if kind == "cloud_organization_v1" {
+            organization::run(postgres, cipher, client, destination, job, lease_seconds).await
+        } else {
+            prepare_scheduled_job(postgres, cipher, client, job, page == 1, &mut filter).await
+        };
+        let outcome = finish_pull(
+            postgres,
+            client,
+            destination,
+            job,
+            page_started_at,
+            lease_seconds,
+            prepared,
+            filter.skipped,
+        )
+        .await?;
+        let Some(ref paging) = paging else {
+            return Ok((outcome, false));
+        };
+        if !matches!(
+            outcome,
+            Ok(ConnectorRunStatus::Completed | ConnectorRunStatus::Duplicate)
+        ) {
+            return Ok((outcome, false));
+        }
+        // Admission, including a duplicate receipt, may leave a different durable position
+        // from the proposed checkpoint. Always resume the committed position.
+        let cursor = postgres.connector_cursor(job.connector_instance_id).await?;
+        let Some(backlog) = cursor
+            .as_deref()
+            .and_then(|c| paging.backlog(c, Utc::now()))
+        else {
+            return Ok((outcome, false));
+        };
+        if backlog == Backlog::HistoricalWindow && job.mode == ConnectorJobMode::OneShot {
+            return Ok((outcome, false));
+        }
+        let next_start = request_start + spacing;
+        if cursor == last_cursor
+            || page == 8
+            || next_start >= deadline
+            || tokio::time::Instant::now() >= deadline
+        {
+            return Ok((outcome, true));
+        }
+        last_cursor = cursor;
+        tokio::time::sleep_until(next_start).await;
+        postgres
+            .renew_connector_job_lease(job.job_id, job.lease_owner, Utc::now(), lease_seconds)
+            .await?;
+        if tokio::time::Instant::now() >= deadline {
+            return Ok((outcome, true));
+        }
+        page += 1;
+        page_started_at = Utc::now();
+    }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn finish_pull(
     postgres: &PostgresStore,
     client: &reqwest::Client,
@@ -3198,6 +3263,7 @@ async fn finish_pull(
     started_at: DateTime<Utc>,
     lease_seconds: u16,
     result: Result<PreparedJob, &'static str>,
+    source_rows_ignored: u32,
 ) -> Result<Result<ConnectorRunStatus, &'static str>> {
     let prepared = match result {
         Ok(value) => value,
@@ -3222,6 +3288,7 @@ async fn finish_pull(
                 .await
                 .context("renew connector job lease before admission")?;
             let source = ApiImportSource {
+                source_rows_ignored,
                 adapter,
                 connector_instance_id: job.connector_instance_id,
                 source_lineage_id: &source_lineage_id,
@@ -3232,8 +3299,10 @@ async fn finish_pull(
                 casb_account_id: casb_account_id.as_deref(),
             };
             let result = match destination {
-                ImportDestination::Remote(base) => commit_through_api(client, base, &source).await,
-                ImportDestination::Embedded(routes) => {
+                ImportDestination::Remote(base, _) => {
+                    commit_through_api(client, base, &source).await
+                }
+                ImportDestination::Embedded(routes, _) => {
                     import_destination::commit_through_in_process_api(routes, &source).await
                 }
             };
@@ -3267,6 +3336,7 @@ async fn finish_pull(
                 descriptor,
                 cursor_before,
                 cursor_after,
+                source_rows_ignored,
             )
             .await?;
             Ok(Ok(ConnectorRunStatus::Completed))
@@ -3279,6 +3349,8 @@ async fn prepare_scheduled_job(
     cipher: &SecretCipher,
     client: &reqwest::Client,
     job: &LeasedConnectorJob,
+    first_page: bool,
+    filter: &mut pull_support::NetworkFilter<'_>,
 ) -> Result<PreparedJob, &'static str> {
     let kind = job
         .config_refs
@@ -3299,7 +3371,7 @@ async fn prepare_scheduled_job(
         "oauth_inventory_v1" => oauth::prepare(postgres, &credentials, client, job).await,
         "saas_inventory_v1" => saas_paging::prepare(postgres, &credentials, client, job).await,
         "file_env_v1" => prepare_scheduled_file(postgres, &credentials, job).await,
-        "nextdns_api_v1" => prepare_nextdns_api(postgres, &credentials, client, job).await,
+        "nextdns_api_v1" => prepare_nextdns_api(postgres, &credentials, client, job, filter).await,
         "cloud_api_v1" => prepare_scheduled_cloud(postgres, &credentials, client, job, false).await,
         "cloud_network_api_v1" => {
             prepare_scheduled_cloud_network(postgres, &credentials, client, job).await
@@ -3318,6 +3390,7 @@ async fn prepare_scheduled_job(
                 client,
                 job,
                 tally_connectors::SecurityLogSource::Rapid7Edr,
+                filter,
             )
             .await
         }
@@ -3328,6 +3401,7 @@ async fn prepare_scheduled_job(
                 client,
                 job,
                 tally_connectors::SecurityLogSource::Rapid7Processes,
+                filter,
             )
             .await
         }
@@ -3338,24 +3412,32 @@ async fn prepare_scheduled_job(
                 client,
                 job,
                 tally_connectors::SecurityLogSource::Netskope,
+                filter,
             )
             .await
         }
         "crowdstrike_edr_ngsiem_api_v1" => {
-            prepare_scheduled_crowdstrike_edr(postgres, &credentials, client, job).await
+            prepare_scheduled_crowdstrike_edr(postgres, &credentials, client, job, filter).await
         }
         "microsoft_defender_graph_hunting_v1" => {
-            prepare_scheduled_microsoft_defender(postgres, &credentials, client, job).await
+            prepare_scheduled_microsoft_defender(postgres, &credentials, client, job, filter).await
         }
         "cato_networks_events_feed_v1" => {
-            prepare_scheduled_cato_networks(postgres, &credentials, client, job).await
+            prepare_scheduled_cato_networks(postgres, &credentials, client, job, filter).await
         }
         "cloudflare_zero_trust_gateway_v1" => {
-            prepare_scheduled_cloudflare_zero_trust_gateway(postgres, &credentials, client, job)
-                .await
+            prepare_scheduled_cloudflare_zero_trust_gateway(
+                postgres,
+                &credentials,
+                client,
+                job,
+                first_page,
+                filter,
+            )
+            .await
         }
         "cloudflare_gateway_logpush_s3_v1" => {
-            prepare_scheduled_cloudflare_gateway_logpush(postgres, &credentials, job).await
+            prepare_scheduled_cloudflare_gateway_logpush(postgres, &credentials, job, filter).await
         }
         _ => Err("connector_config_invalid"),
     }
@@ -3367,6 +3449,7 @@ async fn prepare_scheduled_microsoft_defender(
     credentials: &JobCredentials,
     client: &reqwest::Client,
     job: &LeasedConnectorJob,
+    filter: &mut pull_support::NetworkFilter<'_>,
 ) -> Result<PreparedJob, &'static str> {
     let config: ScheduledMicrosoftDefenderConfig =
         serde_json::from_value(job.config_refs.clone()).map_err(|_| "connector_config_invalid")?;
@@ -3444,12 +3527,10 @@ async fn prepare_scheduled_microsoft_defender(
             window_end,
             record_limit,
             client,
+            filter,
         )
         .await
-        .map_err(|error| {
-            eprintln!("microsoft_defender_pull_failed: {error:?}");
-            "microsoft_defender_pull_failed"
-        })?;
+        .map_err(|error| pull_failure::code(&error, "microsoft_defender_pull_failed"))?;
         if !pull.result_limit_reached {
             break pull;
         }
@@ -3502,6 +3583,7 @@ async fn prepare_scheduled_cato_networks(
     credentials: &JobCredentials,
     client: &reqwest::Client,
     job: &LeasedConnectorJob,
+    filter: &mut pull_support::NetworkFilter<'_>,
 ) -> Result<PreparedJob, &'static str> {
     let config: ScheduledCatoNetworksConfig =
         serde_json::from_value(job.config_refs.clone()).map_err(|_| "connector_config_invalid")?;
@@ -3572,12 +3654,10 @@ async fn prepare_scheduled_cato_networks(
         window_end,
         record_limit,
         client,
+        filter,
     )
     .await
-    .map_err(|error| {
-        eprintln!("cato_networks_pull_failed: {error:?}");
-        "cato_networks_pull_failed"
-    })?;
+    .map_err(|error| pull_failure::code(&error, "cato_networks_pull_failed"))?;
     let marker_after = pull
         .marker_after
         .or_else(|| previous.as_ref().and_then(|cursor| cursor.marker.clone()));
@@ -3628,6 +3708,7 @@ async fn prepare_scheduled_crowdstrike_edr(
     credentials: &JobCredentials,
     client: &reqwest::Client,
     job: &LeasedConnectorJob,
+    filter: &mut pull_support::NetworkFilter<'_>,
 ) -> Result<PreparedJob, &'static str> {
     let config: ScheduledCrowdstrikeEdrConfig =
         serde_json::from_value(job.config_refs.clone()).map_err(|_| "connector_config_invalid")?;
@@ -3694,12 +3775,10 @@ async fn prepare_scheduled_crowdstrike_edr(
             window_end,
             record_limit,
             client,
+            filter,
         )
         .await
-        .map_err(|error| {
-            eprintln!("crowdstrike_edr_pull_failed: {error:?}");
-            "crowdstrike_edr_pull_failed"
-        })?;
+        .map_err(|error| pull_failure::code(&error, "crowdstrike_edr_pull_failed"))?;
         if !pull.result_limit_reached {
             break pull;
         }
@@ -3750,6 +3829,7 @@ async fn prepare_scheduled_cloudflare_gateway_logpush(
     postgres: &PostgresStore,
     credentials: &JobCredentials,
     job: &LeasedConnectorJob,
+    filter: &mut pull_support::NetworkFilter<'_>,
 ) -> Result<PreparedJob, &'static str> {
     let config: ScheduledCloudflareGatewayLogpushS3Config =
         serde_json::from_value(job.config_refs.clone()).map_err(|_| "connector_config_invalid")?;
@@ -3808,13 +3888,12 @@ async fn prepare_scheduled_cloudflare_gateway_logpush(
         cursor_before: &cursor_before,
     })
     .await
-    .map_err(|error| {
-        eprintln!("cloudflare_gateway_logpush_pull_failed: {error:?}");
-        "cloudflare_gateway_logpush_pull_failed"
-    })?;
+    .map_err(|error| pull_failure::code(&error, "cloudflare_gateway_logpush_pull_failed"))?;
     let checkpoint = pull.cursor_after;
-    let snapshot = pull.snapshot;
-    if snapshot.record_count == 0 {
+    let mut snapshot = pull.snapshot;
+    let skipped = tally_connectors::filter_gateway_feed(&mut snapshot.data, false, filter.matches);
+    filter.count_skipped(skipped);
+    if snapshot.record_count == skipped {
         drop(snapshot.data);
         return Ok(PreparedJob::EmptyPoll {
             descriptor,
@@ -3882,6 +3961,8 @@ async fn prepare_scheduled_cloudflare_zero_trust_gateway(
     credentials: &JobCredentials,
     client: &reqwest::Client,
     job: &LeasedConnectorJob,
+    first_page: bool,
+    filter: &mut pull_support::NetworkFilter<'_>,
 ) -> Result<PreparedJob, &'static str> {
     let config: ScheduledCloudflareZeroTrustGatewayConfig =
         serde_json::from_value(job.config_refs.clone()).map_err(|_| "connector_config_invalid")?;
@@ -3942,14 +4023,15 @@ async fn prepare_scheduled_cloudflare_zero_trust_gateway(
         .map_err(|_| "connector_cursor_unavailable")?
         .unwrap_or_default();
     let s3_cursor_before = cloudflare_gateway_s3_cursor(&cursor_before)?;
-    let dns_snapshot = cloudflare::pull_zt_gateway(account_id, api_token, window_seconds, client)
-        .await
-        .map_err(|error| {
-            eprintln!("cloudflare_gateway_dns_pull_failed: {error:?}");
-            "cloudflare_gateway_dns_pull_failed"
-        })?;
-    let mut input = dns_snapshot.data;
-    let mut record_count = dns_snapshot.record_count;
+    // DNS analytics is a rolling snapshot. Fetch it once per lease while draining S3 pages.
+    let (mut input, mut record_count) = if first_page {
+        let snapshot = cloudflare::pull_zt_gateway(account_id, api_token, window_seconds, client)
+            .await
+            .map_err(|error| pull_failure::code(&error, "cloudflare_gateway_dns_pull_failed"))?;
+        (snapshot.data, snapshot.record_count)
+    } else {
+        (Vec::new(), 0)
+    };
     let mut s3_cursor_after = String::new();
     if s3_enabled {
         let access_key_id = credentials
@@ -3969,10 +4051,7 @@ async fn prepare_scheduled_cloudflare_zero_trust_gateway(
             cursor_before: s3_cursor_before,
         })
         .await
-        .map_err(|error| {
-            eprintln!("cloudflare_gateway_logpush_pull_failed: {error:?}");
-            "cloudflare_gateway_logpush_pull_failed"
-        })?;
+        .map_err(|error| pull_failure::code(&error, "cloudflare_gateway_logpush_pull_failed"))?;
         let separator = usize::from(!input.is_empty() && !input.ends_with(b"\n"));
         if input
             .len()
@@ -3989,8 +4068,10 @@ async fn prepare_scheduled_cloudflare_zero_trust_gateway(
         record_count = record_count.saturating_add(pull.snapshot.record_count);
         s3_cursor_after = pull.cursor_after;
     }
+    let skipped = tally_connectors::filter_gateway_feed(&mut input, true, filter.matches);
+    filter.count_skipped(skipped);
     let checkpoint = format!("cfzt1:{s3_cursor_after}");
-    if record_count == 0 {
+    if record_count == skipped {
         drop(input);
         return Ok(PreparedJob::EmptyPoll {
             descriptor,
@@ -4105,10 +4186,7 @@ async fn prepare_scheduled_ai_gateway(
             client,
         )
         .await
-        .map_err(|e| {
-            eprintln!("ai_gateway_inventory_pull_failed: {e:?}");
-            "ai_gateway_inventory_pull_failed"
-        })?;
+        .map_err(|error| pull_failure::code(&error, "ai_gateway_inventory_pull_failed"))?;
         if !pull.usage_truncated {
             break pull;
         }
@@ -4223,10 +4301,7 @@ async fn prepare_scheduled_litellm(
             client,
         )
         .await
-        .map_err(|error| {
-            eprintln!("litellm_gateway_pull_failed: {error:?}");
-            "litellm_gateway_pull_failed"
-        })?;
+        .map_err(|error| pull_failure::code(&error, "litellm_gateway_pull_failed"))?;
         if !pull.usage_truncated {
             break pull;
         }
@@ -4303,7 +4378,7 @@ async fn prepare_scheduled_casb(
         .map_err(|_| "secret_ref_unavailable")?;
     let snapshot = cloudflare::pull_casb(account_id, api_token, client)
         .await
-        .map_err(|_| "casb_inventory_pull_failed")?;
+        .map_err(|error| pull_failure::code(&error, "casb_inventory_pull_failed"))?;
     let cursor_before = postgres
         .connector_cursor(job.connector_instance_id)
         .await
@@ -4432,7 +4507,7 @@ async fn prepare_scheduled_kubernetes(
     drop(ca_pem);
     let snapshot = kubernetes::pull_kubernetes(&api_base, &bearer_token, &client)
         .await
-        .map_err(|_| "kubernetes_inventory_pull_failed")?;
+        .map_err(|error| pull_failure::code(&error, "kubernetes_inventory_pull_failed"))?;
     let cursor_before = postgres
         .connector_cursor(job.connector_instance_id)
         .await
@@ -4858,6 +4933,7 @@ async fn prepare_nextdns_api(
     credentials: &JobCredentials,
     client: &reqwest::Client,
     job: &LeasedConnectorJob,
+    filter: &mut pull_support::NetworkFilter<'_>,
 ) -> Result<PreparedJob, &'static str> {
     let config: ScheduledNextDnsApiConfig =
         serde_json::from_value(job.config_refs.clone()).map_err(|_| "connector_config_invalid")?;
@@ -4898,6 +4974,7 @@ async fn prepare_nextdns_api(
     let now = Utc::now();
     let pull_cursor = if cursor_before.is_empty() {
         nextdns::NextDnsPullCursor {
+            last_read_millis: None,
             from_millis: (now - chrono::Duration::seconds(i64::from(backfill_seconds)))
                 .timestamp_millis(),
             page_cursor: None,
@@ -4908,7 +4985,7 @@ async fn prepare_nextdns_api(
     let api_key = credentials
         .require("api_key")
         .map_err(|_| "secret_ref_unavailable")?;
-    let input = nextdns::fetch_page(
+    let mut input = nextdns::fetch_page(
         api_key,
         client,
         &config.profile_id,
@@ -4916,14 +4993,22 @@ async fn prepare_nextdns_api(
         record_limit,
     )
     .await?;
-    let page = inspect_nextdns_api_page(&input).map_err(|_| "source_normalization_failed")?;
+    let (page, remaining) = filter_nextdns_api_page(&mut input, filter.matches)
+        .map_err(|_| "source_normalization_failed")?;
+    filter.count_skipped(page.record_count - remaining);
+    if page.record_count > 0
+        && pull_cursor.page_cursor.is_some()
+        && page.next_page_cursor == pull_cursor.page_cursor
+    {
+        return Err("connector_cursor_invalid");
+    }
     if page.record_count == 0 && page.next_page_cursor.is_some() {
         eprintln!(
             "nextdns_empty_page_cursor_discarded connector_instance_id={}",
             job.connector_instance_id
         );
     }
-    let last_source_at = if page.record_count == 0 {
+    let last_source_at = if page.record_count == 0 && pull_cursor.last_read_millis.is_none() {
         postgres
             .connector_last_source_at(job.connector_instance_id)
             .await
@@ -4933,7 +5018,7 @@ async fn prepare_nextdns_api(
     };
     let next_cursor = nextdns::next_cursor(&pull_cursor, &page, now, last_source_at);
     let checkpoint = nextdns::encode_cursor(&next_cursor);
-    if page.record_count == 0 {
+    if remaining == 0 {
         drop(input);
         return Ok(PreparedJob::EmptyPoll {
             descriptor,
@@ -5015,6 +5100,7 @@ async fn record_empty_poll(
     descriptor: ConnectorDescriptor,
     cursor_before: String,
     cursor_after: String,
+    source_rows_ignored: u32,
 ) -> Result<()> {
     postgres
         .register_connector(job.installation_id, job.connector_instance_id, &descriptor)
@@ -5048,9 +5134,9 @@ async fn record_empty_poll(
             cursor_after,
             first_source_at: None,
             last_source_at: None,
-            records_read: 0,
+            records_read: u64::from(source_rows_ignored),
             accepted: 0,
-            ignored: 0,
+            ignored: u64::from(source_rows_ignored),
             rejected: 0,
             deduplicated: 0,
             batch_id: None,
@@ -5075,6 +5161,7 @@ async fn commit_through_api(
     );
     let data = std::str::from_utf8(source.input).context("connector source must be UTF-8")?;
     let preview_request = ApiImportPreviewRequest {
+        source_rows_ignored: source.source_rows_ignored,
         adapter: source.adapter.key(),
         connector_instance_id: source.connector_instance_id,
         source_lineage_id: source.source_lineage_id,
@@ -5786,7 +5873,7 @@ fn encode_cato_networks_cursor(
 
 fn parse_cato_networks_cursor(value: &str) -> Option<CatoNetworksCursor> {
     let encoded = value.strip_prefix("cato-events-v1:")?;
-    if encoded.is_empty() || encoded.len() > 8_192 {
+    if encoded.is_empty() || encoded.len() > 16_384 {
         return None;
     }
     let bytes = hex::decode(encoded).ok()?;
@@ -5843,6 +5930,7 @@ async fn run_file(args: RunFileArgs) -> Result<()> {
         &collector_http_client()?,
         &api_base,
         &ApiImportSource {
+            source_rows_ignored: 0,
             adapter: args.adapter,
             connector_instance_id: args.connector_instance_id,
             source_lineage_id: args

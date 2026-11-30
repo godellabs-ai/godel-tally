@@ -192,7 +192,7 @@ const FINDING_LIST_ITEMS: i64 = 25;
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations/postgres");
 
 /// Latest `PostgreSQL` schema version understood by this Tally binary.
-pub const POSTGRES_MIGRATION_HEAD: i64 = 25;
+pub const POSTGRES_MIGRATION_HEAD: i64 = 26;
 
 const RELATIONSHIP_JSON_SELECT: &str = r"
     SELECT jsonb_build_object(
@@ -2411,9 +2411,9 @@ impl PostgresStore {
             return Err(PostgresStoreError::UnsafeConnectorJob);
         }
         let mut transaction = self.pool.begin().await?;
-        let current = sqlx::query_as::<_, (String, Option<i64>, i64, Option<String>)>(
+        let current = sqlx::query_as::<_, (String, Option<i64>, i64)>(
             r"
-            SELECT mode, schedule_seconds, consecutive_failures, config_refs->>'kind'
+            SELECT mode, schedule_seconds, consecutive_failures
             FROM connector_jobs
             WHERE job_id = $1 AND lease_owner = $2
             FOR UPDATE
@@ -2438,13 +2438,8 @@ impl PostgresStore {
             )
         {
             let continuation = completion.finished_at + chrono::Duration::seconds(15);
-            if current.0 == "one_shot"
-                && matches!(
-                    current.3.as_deref(),
-                    Some("oauth_inventory_v1" | "saas_inventory_v1")
-                )
-            {
-                // One inventory run spans pages; its job pauses only after the final step.
+            if current.0 == "one_shot" {
+                // The worker requests one-shot continuation only for pages of the same run.
                 status = "enabled";
                 next_run_at = Some(continuation);
             } else if let Some(next) = next_run_at.as_mut() {
@@ -6111,6 +6106,7 @@ impl PostgresStore {
     pub async fn record_usage(&self, usage: &ObservedUsage) -> Result<Uuid, PostgresStoreError> {
         let mut transaction = self.pool.begin().await?;
         let finding_id = Self::record_usage_in_transaction(&mut transaction, usage).await?;
+        Self::refresh_finding_counts(&mut transaction, &[finding_id]).await?;
         transaction.commit().await?;
         Ok(finding_id)
     }
@@ -6128,12 +6124,9 @@ impl PostgresStore {
         usages: &[ObservedUsage],
     ) -> Result<usize, PostgresStoreError> {
         let mut transaction = self.pool.begin().await?;
-        let mut finding_ids = BTreeSet::new();
-        for usage in usages {
-            finding_ids.insert(Self::record_usage_in_transaction(&mut transaction, usage).await?);
-        }
+        let findings = Self::record_batch_usages(&mut transaction, usages).await?;
         transaction.commit().await?;
-        Ok(finding_ids.len())
+        Ok(findings)
     }
 
     /// Writes every finding derived from one admitted receipt and finalizes that receipt in the
@@ -6150,15 +6143,43 @@ impl PostgresStore {
         usages: &[ObservedUsage],
     ) -> Result<usize, PostgresStoreError> {
         let mut transaction = self.pool.begin().await?;
-        let mut finding_ids = BTreeSet::new();
-        for usage in usages {
-            finding_ids.insert(Self::record_usage_in_transaction(&mut transaction, usage).await?);
-        }
+        let findings = Self::record_batch_usages(&mut transaction, usages).await?;
         if !Self::complete_ingestion_in_transaction(&mut transaction, batch_id).await? {
             return Err(PostgresStoreError::IngestionStateConflict);
         }
         transaction.commit().await?;
-        Ok(finding_ids.len())
+        Ok(findings)
+    }
+
+    async fn record_batch_usages(
+        transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        usages: &[ObservedUsage],
+    ) -> Result<usize, PostgresStoreError> {
+        let mut ids = BTreeSet::new();
+        for usage in usages {
+            ids.insert(Self::record_usage_in_transaction(transaction, usage).await?);
+        }
+        let ids = Vec::from_iter(ids);
+        Self::refresh_finding_counts(transaction, &ids).await?;
+        Ok(ids.len())
+    }
+
+    // Resolve replay and reclassification from the durable evidence after all writes. Counting
+    // once per finding avoids rescanning a busy provider's entire history for each incoming row.
+    async fn refresh_finding_counts(
+        transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        ids: &[Uuid],
+    ) -> Result<(), PostgresStoreError> {
+        if !ids.is_empty() {
+            sqlx::query(
+                "UPDATE findings f SET usage_count = (SELECT count(*) FROM finding_observations o
+                WHERE o.finding_id=f.finding_id AND o.counts_as_usage) WHERE f.finding_id=ANY($1)",
+            )
+            .bind(ids)
+            .execute(&mut **transaction)
+            .await?;
+        }
+        Ok(())
     }
 
     #[allow(clippy::too_many_lines)]
@@ -6279,7 +6300,7 @@ impl PostgresStore {
         .await?;
 
         let context = FindingObservationContext::from(usage);
-        Self::record_finding_context(transaction, finding_id, &context).await?;
+        Self::write_finding_context(transaction, finding_id, &context).await?;
         Ok(finding_id)
     }
 
@@ -6288,12 +6309,22 @@ impl PostgresStore {
     /// # Errors
     ///
     /// Returns [`PostgresStoreError`] when any observation or attribution write fails.
-    #[allow(clippy::too_many_lines)] // Keep the atomic attribution transaction easy to audit.
     pub async fn record_finding_context(
         transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
         finding_id: Uuid,
         usage: &FindingObservationContext,
     ) -> Result<Uuid, PostgresStoreError> {
+        Self::write_finding_context(transaction, finding_id, usage).await?;
+        Self::refresh_finding_counts(transaction, &[finding_id]).await?;
+        Ok(finding_id)
+    }
+
+    #[allow(clippy::too_many_lines)] // Keep the atomic attribution transaction easy to audit.
+    async fn write_finding_context(
+        transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        finding_id: Uuid,
+        usage: &FindingObservationContext,
+    ) -> Result<(), PostgresStoreError> {
         sqlx::query(
             r"
             INSERT INTO finding_observations (
@@ -6317,10 +6348,6 @@ impl PostgresStore {
                                      ELSE first_used_at END,
                 last_used_at = CASE WHEN $3 THEN GREATEST(last_used_at, $2)
                                     ELSE last_used_at END,
-                usage_count = (
-                    SELECT count(*) FROM finding_observations
-                    WHERE finding_id = $1 AND counts_as_usage
-                ),
                 updated_at = now()
             WHERE finding_id = $1
             ",
@@ -6439,7 +6466,7 @@ impl PostgresStore {
             .execute(&mut **transaction)
             .await?;
         }
-        Ok(finding_id)
+        Ok(())
     }
 
     /// Lists providers with observed usage and available-model counts.

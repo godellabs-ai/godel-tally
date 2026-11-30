@@ -41,6 +41,7 @@ struct Config {
 
 struct Page {
     records: PageRecords,
+    rows_read: usize,
     next: Option<String>,
     more: bool,
 }
@@ -78,20 +79,16 @@ fn decode_page(source: SecurityLogSource, cursor: &str) -> Result<PageCursor> {
     ensure!(encoded.len() <= 32_768, "oversized cursor");
     let page: PageCursor = serde_json::from_slice(&hex::decode(encoded)?)?;
     ensure!(
-        page.start < page.end && page.end - page.start <= 3_600_000 && page.offset <= 10_000_000,
+        page.start < page.end
+            && page.end.saturating_sub(page.start) <= 3_600_000
+            && page.offset <= 10_000_000,
         "invalid cursor bounds"
     );
     Ok(page)
 }
 
-pub(crate) fn cursor_has_more(source: SecurityLogSource, cursor: &str, now: DateTime<Utc>) -> bool {
-    if decode_page(source, cursor).is_ok() {
-        return true;
-    }
-    cursor
-        .strip_prefix(source.cursor_prefix())
-        .and_then(|value| value.parse::<i64>().ok())
-        .is_some_and(|through| now.timestamp_millis() - through > 360_000)
+pub(crate) fn has_page(source: SecurityLogSource, cursor: &str) -> bool {
+    decode_page(source, cursor).is_ok()
 }
 
 pub(crate) async fn prepare(
@@ -100,10 +97,11 @@ pub(crate) async fn prepare(
     client: &reqwest::Client,
     job: &LeasedConnectorJob,
     source: SecurityLogSource,
+    filter: &mut crate::pull_support::NetworkFilter<'_>,
 ) -> Result<PreparedJob, &'static str> {
-    prepare_inner(postgres, credentials, client, job, source)
+    prepare_inner(postgres, credentials, client, job, source, filter)
         .await
-        .map_err(|_| "security_log_pull_failed")
+        .map_err(|error| crate::pull_failure::code(&error, "security_log_pull_failed"))
 }
 
 async fn prepare_inner(
@@ -112,6 +110,7 @@ async fn prepare_inner(
     client: &reqwest::Client,
     job: &LeasedConnectorJob,
     source: SecurityLogSource,
+    filter: &mut crate::pull_support::NetworkFilter<'_>,
 ) -> Result<PreparedJob> {
     let config: Config = serde_json::from_value(job.config_refs.clone())?;
     ensure!(
@@ -133,7 +132,15 @@ async fn prepare_inner(
         });
     };
     ensure!(cursor.end <= Utc::now().timestamp_millis(), "future cursor");
-    let page = fetch_page(&config, credentials, client, source, &cursor).await?;
+    let page = fetch_page(
+        &config,
+        credentials,
+        client,
+        source,
+        &cursor,
+        filter.matches,
+    )
+    .await?;
     let checkpoint = if page.more {
         encode_page(
             source,
@@ -149,6 +156,7 @@ async fn prepare_inner(
     } else {
         format!("{}{}", source.cursor_prefix(), cursor.end)
     };
+    filter.count_skipped(page.rows_read - page.records.len());
     if page.records.is_empty() {
         return Ok(PreparedJob::EmptyPoll {
             descriptor,
@@ -232,6 +240,7 @@ async fn fetch_page(
     client: &reqwest::Client,
     source: SecurityLogSource,
     cursor: &PageCursor,
+    matches_host: &(dyn Fn(&str) -> bool + Sync),
 ) -> Result<Page> {
     Ok(match source {
         SecurityLogSource::Rapid7Edr | SecurityLogSource::Rapid7Processes => {
@@ -255,6 +264,7 @@ async fn fetch_page(
                 log_id,
                 credentials.require("api_key").map_err(anyhow::Error::msg)?,
                 cursor,
+                matches_host,
             )
             .await?
         }
@@ -279,6 +289,7 @@ async fn fetch_page(
                     .require("api_token")
                     .map_err(anyhow::Error::msg)?,
                 cursor,
+                matches_host,
             )
             .await?
         }
@@ -333,6 +344,7 @@ async fn pull_rapid7_page(
     log_id: &str,
     key: &str,
     cursor: &PageCursor,
+    matches_host: &(dyn Fn(&str) -> bool + Sync),
 ) -> Result<Page> {
     let mut url = if let Some(next) = &cursor.next {
         rapid7_link(base, next)?
@@ -404,12 +416,13 @@ async fn pull_rapid7_page(
             PageRecords::Network(
                 data.events
                     .iter()
-                    .map(project_rapid7)
+                    .filter_map(|event| project_rapid7(event, matches_host).transpose())
                     .collect::<Result<Vec<_>>>()?,
             )
         };
         return Ok(Page {
             records,
+            rows_read: data.events.len(),
             more: next.is_some(),
             next,
         });
@@ -428,6 +441,7 @@ async fn pull_netskope_page(
     event_type: &str,
     token: &str,
     cursor: &PageCursor,
+    matches_host: &(dyn Fn(&str) -> bool + Sync),
 ) -> Result<Page> {
     let mut url = base.join(&format!("/api/v2/events/data/{event_type}"))?;
     url.query_pairs_mut()
@@ -441,7 +455,7 @@ async fn pull_netskope_page(
         .header(reqwest::header::ACCEPT, "application/json")
         .send()
         .await
-        .context("Netskope request failed")?;
+        .map_err(|error| crate::pull_failure::transport(&error, "Netskope request failed"))?;
     let data: NetskopeResponse =
         serde_json::from_slice(&bounded_response(response, "Netskope Events").await?)
             .context("invalid Netskope response")?;
@@ -449,17 +463,16 @@ async fn pull_netskope_page(
         data.ok == 1 && data.result.len() <= PAGE_SIZE,
         "Netskope query failed or exceeded page limit"
     );
-    let more = data.result.len() == PAGE_SIZE;
+    let rows_read = data.result.len();
+    let more = rows_read == PAGE_SIZE;
     let records = data
         .result
         .into_iter()
-        .map(|value| project_netskope(&value))
-        .collect::<Result<Vec<_>>>()?
-        .into_iter()
-        .flatten()
-        .collect();
+        .filter_map(|value| project_netskope(&value, matches_host).transpose())
+        .collect::<Result<Vec<_>>>()?;
     Ok(Page {
         records: PageRecords::Network(records),
+        rows_read,
         next: None,
         more,
     })
@@ -583,7 +596,10 @@ fn project_rapid7_process(event: &Rapid7Event) -> Result<Option<Rapid7ProcessRec
     }))
 }
 
-fn project_rapid7(event: &Rapid7Event) -> Result<SecurityLogRecord> {
+fn project_rapid7(
+    event: &Rapid7Event,
+    matches_host: &dyn Fn(&str) -> bool,
+) -> Result<Option<SecurityLogRecord>> {
     ensure!(
         event.message.len() <= tally_connectors::MAX_RECORD_BYTES,
         "oversized Rapid7 event"
@@ -593,6 +609,9 @@ fn project_rapid7(event: &Rapid7Event) -> Result<SecurityLogRecord> {
     let domain = text(&value, "query")
         .and_then(|value| host(&value))
         .context("expected DNS Query destination")?;
+    if !matches_host(&domain) {
+        return Ok(None);
+    }
     let id = text(&value, "entry_id")
         .or_else(|| {
             event
@@ -601,7 +620,7 @@ fn project_rapid7(event: &Rapid7Event) -> Result<SecurityLogRecord> {
                 .and_then(|value| text(&serde_json::json!({"id":value}), "id"))
         })
         .context("missing event identity")?;
-    Ok(SecurityLogRecord {
+    Ok(Some(SecurityLogRecord {
         id,
         observed_at: value
             .get("timestamp")
@@ -628,15 +647,21 @@ fn project_rapid7(event: &Rapid7Event) -> Result<SecurityLogRecord> {
             })
             .map(str::to_owned),
         count: count(&value, "observation_count")?,
-    })
+    }))
 }
-fn project_netskope(value: &Value) -> Result<Option<SecurityLogRecord>> {
+fn project_netskope(
+    value: &Value,
+    matches_host: &dyn Fn(&str) -> bool,
+) -> Result<Option<SecurityLogRecord>> {
     let Some(domain) = text(value, "url")
         .and_then(|value| host(&value))
         .or_else(|| text(value, "domain").and_then(|value| host(&value)))
     else {
         return Ok(None);
     };
+    if !matches_host(&domain) {
+        return Ok(None);
+    }
     let observed_at = value
         .get("timestamp")
         .and_then(timestamp)
@@ -743,6 +768,7 @@ mod tests {
             "log-1",
             "fixture",
             &cursor,
+            &|_| true,
         )
         .await
         .unwrap();
@@ -772,22 +798,31 @@ mod tests {
             "log-1",
             "fixture",
             &resumed,
+            &|_| true,
         )
         .await
         .unwrap();
         assert!(last.records.is_empty() && !last.more);
-        for key in ["denied", "throttled", "outside"] {
-            assert!(
-                pull_rapid7_page(
-                    SecurityLogSource::Rapid7Processes,
-                    &client,
-                    &base,
-                    "log-1",
-                    key,
-                    &cursor
-                )
-                .await
-                .is_err()
+        for (key, expected) in [
+            ("denied", "source_permission_denied"),
+            ("throttled", "source_rate_limited"),
+            ("outside", "security_log_pull_failed"),
+        ] {
+            let error = pull_rapid7_page(
+                SecurityLogSource::Rapid7Processes,
+                &client,
+                &base,
+                "log-1",
+                key,
+                &cursor,
+                &|_| true,
+            )
+            .await
+            .err()
+            .expect("failed pull");
+            assert_eq!(
+                crate::pull_failure::code(&error, "security_log_pull_failed"),
+                expected
             );
         }
         task.abort();
@@ -809,11 +844,7 @@ mod tests {
             500
         );
         assert!(decode_page(SecurityLogSource::Rapid7Edr, &encoded).is_err());
-        assert!(cursor_has_more(
-            SecurityLogSource::Netskope,
-            &encoded,
-            Utc::now()
-        ));
+        assert!(has_page(SecurityLogSource::Netskope, &encoded));
         let base = Url::parse("https://us.api.insight.rapid7.com").unwrap();
         for value in [
             "https://evil.test/log_search/query/next",
@@ -852,23 +883,24 @@ mod tests {
         let event = Rapid7Event { timestamp: 1_792_213_200_000, sequence_number: Some(1.into()), message: serde_json::json!({
             "query":"api.openai.com", "asset":"LAPTOP-42", "user":"person@example.com", "observation_count":"3", "query_blocked":"true", "source_data":"SECRET", "custom_data":{"command_line":"SECRET"}
         }).to_string() };
-        let record = project_rapid7(&event).unwrap();
+        let record = project_rapid7(&event, &|_| true).unwrap().unwrap();
         assert_eq!(record.action.as_deref(), Some("block"));
         assert_eq!(record.count, 3);
         assert_eq!(record.hostname.as_deref(), Some("laptop-42"));
         assert!(!serde_json::to_string(&record).unwrap().contains("SECRET"));
         let netskope = serde_json::json!({"_id":"event-1", "timestamp":1_792_213_200, "url":"https://api.openai.com/v1/responses?prompt=SECRET", "object":"SECRET", "user":"person@example.com"});
-        let record = project_netskope(&netskope).unwrap().unwrap();
+        let record = project_netskope(&netskope, &|_| true).unwrap().unwrap();
         assert_eq!(record.host, "api.openai.com");
         assert!(!serde_json::to_string(&record).unwrap().contains("SECRET"));
         assert!(
-            project_netskope(&serde_json::json!({"app":"Offline app"}))
+            project_netskope(&serde_json::json!({"app":"Offline app"}), &|_| true)
                 .unwrap()
                 .is_none()
         );
         assert!(
             project_netskope(
-                &serde_json::json!({"url":"https://api.openai.com", "timestamp":1_792_213_200})
+                &serde_json::json!({"url":"https://api.openai.com", "timestamp":1_792_213_200}),
+                &|_| true
             )
             .is_err()
         );
@@ -879,6 +911,7 @@ mod tests {
     // TALLY_SECURITY_SIM_URL=http://127.0.0.1:4909 cargo test -p tally-collector --lib security_logs_http_simulation -- --ignored
     #[tokio::test]
     #[ignore = "requires the local Postman security-logs simulation"]
+    #[allow(clippy::too_many_lines)]
     async fn security_logs_http_simulation() {
         let base =
             Url::parse(&std::env::var("TALLY_SECURITY_SIM_URL").expect("simulation URL")).unwrap();
@@ -903,6 +936,7 @@ mod tests {
             "00000000-0000-0000-0000-000000000001",
             "fixture-key",
             &cursor,
+            &|_| true,
         )
         .await
         .unwrap();
@@ -924,12 +958,16 @@ mod tests {
             "00000000-0000-0000-0000-000000000001",
             "fixture-key",
             &next_cursor,
+            &|_| true,
         )
         .await
         .unwrap();
         assert!(next.records.is_empty() && !next.more);
         for event_type in ["page", "application"] {
-            let page = pull_netskope_page(&client, &base, event_type, "fixture-key", &cursor)
+            let page =
+                pull_netskope_page(&client, &base, event_type, "fixture-key", &cursor, &|_| {
+                    true
+                })
                 .await
                 .unwrap();
             assert_eq!(page.records.len(), 500);
@@ -948,6 +986,7 @@ mod tests {
                     offset: 500,
                     ..cursor.clone()
                 },
+                &|_| true,
             )
             .await
             .unwrap();
@@ -955,7 +994,7 @@ mod tests {
         }
         for key in ["unauthorized", "rate-limited", "unavailable"] {
             assert!(
-                pull_netskope_page(&client, &base, "page", key, &cursor)
+                pull_netskope_page(&client, &base, "page", key, &cursor, &|_| true)
                     .await
                     .is_err()
             );
@@ -966,7 +1005,8 @@ mod tests {
                     &base,
                     "00000000-0000-0000-0000-000000000001",
                     key,
-                    &cursor
+                    &cursor,
+                    &|_| true
                 )
                 .await
                 .is_err()

@@ -26,7 +26,6 @@ const MAX_PROVIDER_RESOURCES: usize = 10_000;
 const MAX_PROVIDER_RECORDS: usize = 10_000;
 const MAX_PAGE_BYTES: usize = 16 * 1_024 * 1_024;
 const FLOW_INGESTION_DELAY_MINUTES: i64 = 5;
-const FLOW_OVERLAP_MINUTES: i64 = 5;
 const MAPPING_LOOKBACK_MINUTES: i64 = 10;
 const MAPPING_FUTURE_MINUTES: i64 = 5;
 const AWS_CURSOR_PREFIX: &str = "aws-network-v1:";
@@ -964,11 +963,11 @@ mod network {
     use super::{
         AWS_CURSOR_PREFIX, AWS_DEFAULT_FLOW_FORMAT, AWS_EC2_API_VERSION, BTreeMap, Context,
         Credentials, DateTime, Deserialize, DeserializeOwned, Duration,
-        FLOW_INGESTION_DELAY_MINUTES, FLOW_OVERLAP_MINUTES, HashSet, Hostname, IpAddr,
-        MAPPING_FUTURE_MINUTES, MAPPING_LOOKBACK_MINUTES, MAX_IMPORT_BYTES, MAX_PAGE_BYTES,
-        MAX_PROVIDER_PAGES, MAX_PROVIDER_RECORDS, NativeNetworkPull, NativeNetworkSnapshot,
-        Response, Result, Serialize, SignedPost, StdDuration, Utc, VendorAdapter, anyhow, bail,
-        ensure, header, signed_post,
+        FLOW_INGESTION_DELAY_MINUTES, HashSet, Hostname, IpAddr, MAPPING_FUTURE_MINUTES,
+        MAPPING_LOOKBACK_MINUTES, MAX_IMPORT_BYTES, MAX_PAGE_BYTES, MAX_PROVIDER_PAGES,
+        MAX_PROVIDER_RECORDS, NativeNetworkPull, NativeNetworkSnapshot, Response, Result,
+        Serialize, SignedPost, StdDuration, Utc, VendorAdapter, anyhow, bail, ensure, header,
+        signed_post,
     };
     pub(super) async fn pull_aws(
         request: &NativeNetworkPull<'_>,
@@ -1263,29 +1262,23 @@ mod network {
         request: &NativeNetworkPull<'_>,
         log_group: &str,
     ) -> Result<NativeNetworkSnapshot> {
-        let end = request.now - Duration::minutes(FLOW_INGESTION_DELAY_MINUTES);
-        let start = if request.cursor_before.is_empty() {
-            end - Duration::seconds(i64::from(request.initial_lookback_seconds))
-        } else {
-            parse_cursor(request.cursor_before, AWS_CURSOR_PREFIX, "AWS")?
-                - Duration::minutes(FLOW_OVERLAP_MINUTES)
-        };
-        let cursor_after = format!("{AWS_CURSOR_PREFIX}{}", end.timestamp_millis());
-        if start >= end {
-            return serialize_snapshot(
-                &FlowEnvelope {
-                    provider: "aws",
-                    account_id: request.account_id,
-                    region: request.region,
-                    network_id: request.network_id,
-                    ignored_records: 0,
-                    records: Vec::new(),
-                },
-                0,
-                cursor_after,
-            );
-        }
+        crate::flow_paging::collect(
+            AWS_CURSOR_PREFIX,
+            request.cursor_before,
+            request.now - Duration::minutes(FLOW_INGESTION_DELAY_MINUTES),
+            request.initial_lookback_seconds,
+            |start, end| fetch_aws_flows(client, request, log_group, start, end),
+        )
+        .await
+    }
 
+    async fn fetch_aws_flows(
+        client: &aws_sdk_cloudwatchlogs::Client,
+        request: &NativeNetworkPull<'_>,
+        log_group: &str,
+        start: DateTime<Utc>,
+        end: DateTime<Utc>,
+    ) -> Result<NativeNetworkSnapshot> {
         let mut records = Vec::new();
         let mut ignored_records = 0_u64;
         let mut page_token = None;
@@ -1296,7 +1289,7 @@ mod network {
                 .filter_log_events()
                 .log_group_name(log_group)
                 .start_time(start.timestamp_millis())
-                .end_time(end.timestamp_millis())
+                .end_time(end.timestamp_millis() - 1)
                 .limit(10_000)
                 .unmask(false)
                 .set_next_token(page_token.take())
@@ -1316,7 +1309,10 @@ mod network {
                 let total = records
                     .len()
                     .saturating_add(usize::try_from(ignored_records).unwrap_or(usize::MAX));
-                enforce_record_cap(total, "AWS VPC flow-log")?;
+                ensure!(
+                    total <= MAX_PROVIDER_RECORDS,
+                    crate::flow_paging::WindowTooLarge
+                );
             }
             page_token = checked_page_token(output.next_token(), &mut seen_tokens)?;
             if page_token.is_none() {
@@ -1324,7 +1320,7 @@ mod network {
                 break;
             }
         }
-        ensure!(exhausted, "AWS VPC flow-log exceeded the page cap");
+        ensure!(exhausted, crate::flow_paging::WindowTooLarge);
         let count = records
             .len()
             .saturating_add(usize::try_from(ignored_records).unwrap_or(usize::MAX));
@@ -1338,7 +1334,7 @@ mod network {
                 records,
             },
             count,
-            cursor_after,
+            String::new(),
         )
     }
 
@@ -1692,15 +1688,6 @@ mod network {
         Ok(())
     }
 
-    fn parse_cursor(value: &str, prefix: &str, provider: &str) -> Result<DateTime<Utc>> {
-        let millis = value
-            .strip_prefix(prefix)
-            .and_then(|value| value.parse::<i64>().ok())
-            .ok_or_else(|| anyhow!("{provider} network cursor is invalid"))?;
-        DateTime::from_timestamp_millis(millis)
-            .ok_or_else(|| anyhow!("{provider} network cursor is invalid"))
-    }
-
     async fn bounded_xml<T: DeserializeOwned>(
         mut response: Response,
         operation: &str,
@@ -1793,7 +1780,7 @@ mod network {
             serde_json::to_vec(value).context("serialize minimal cloud-network projection")?;
         ensure!(
             !data.is_empty() && data.len() <= MAX_IMPORT_BYTES,
-            "minimal cloud-network projection exceeded the import byte cap"
+            crate::flow_paging::WindowTooLarge
         );
         Ok(NativeNetworkSnapshot {
             data,
@@ -1872,6 +1859,77 @@ mod network {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        #[tokio::test]
+        async fn dense_cloudwatch_pages_split_then_resume_at_the_exclusive_boundary() -> Result<()>
+        {
+            use axum::{Json, Router, routing::post};
+            use serde_json::{Value, json};
+            let start = 1_800_000_000_000_i64;
+            let settled = DateTime::from_timestamp_millis(start + 60_000).unwrap();
+            let fixture = Router::new().route("/", post(move |bytes: axum::body::Bytes| async move {
+                let query: Value = serde_json::from_slice(&bytes).unwrap();
+                let from = query["startTime"].as_i64().unwrap();
+                let end_inclusive = query["endTime"].as_i64().unwrap();
+                let offset = query["nextToken"].as_str().map_or(0, |v| v.parse::<usize>().unwrap());
+                // One event every four milliseconds, at most 1,000 per provider response.
+                let ids = (0..15_000_i64).filter(|i| (from..=end_inclusive).contains(&(start+4*i)));
+                let events = ids.clone().skip(offset).take(1000).map(|i| json!({
+                    "timestamp":start+4*i,
+                    "message":format!("2 111122223333 eni-12345678 10.0.0.4 10.0.0.8 {} 443 6 2 128 1800000000 1800000060 ACCEPT OK", i+1),
+                })).collect::<Vec<_>>();
+                let consumed = offset + events.len();
+                let mut body = json!({"events":events});
+                if consumed < ids.count() { body["nextToken"] = json!(consumed.to_string()); }
+                Json(body)
+            }));
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+            let endpoint = format!("http://{}", listener.local_addr()?);
+            let server = tokio::spawn(async move { axum::serve(listener, fixture).await.unwrap() });
+            let config = aws_sdk_cloudwatchlogs::Config::builder()
+                .behavior_version_latest()
+                .region(aws_config::Region::new("us-east-1"))
+                .endpoint_url(endpoint)
+                .credentials_provider(Credentials::new(
+                    "fixture", "fixture", None, None, "fixture",
+                ))
+                .build();
+            let client = aws_sdk_cloudwatchlogs::Client::from_conf(config);
+            let mut cursor = String::new();
+            let mut ports = Vec::new();
+            for expected in [7500, 7500] {
+                let request = NativeNetworkPull {
+                    adapter: VendorAdapter::AwsCloudFlowApi,
+                    account_id: "111122223333",
+                    network_id: "vpc-12345678",
+                    region: "us-east-1",
+                    log_group: Some("fixture"),
+                    workspace_resource: None,
+                    cursor_before: &cursor,
+                    initial_lookback_seconds: 60,
+                    now: settled + Duration::minutes(FLOW_INGESTION_DELAY_MINUTES),
+                    credentials: crate::pull_support::NativeNetworkCredentials::default(),
+                };
+                let snapshot = pull_aws_flows(&client, &request, "fixture").await?;
+                assert_eq!(snapshot.record_count, expected);
+                let data: Value = serde_json::from_slice(&snapshot.data)?;
+                ports.extend(
+                    data["records"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|r| r["source_port"].as_u64().unwrap()),
+                );
+                cursor = snapshot.cursor_after;
+            }
+            assert_eq!(ports, (1..=15_000_u64).collect::<Vec<_>>());
+            assert_eq!(
+                cursor,
+                format!("{AWS_CURSOR_PREFIX}{}", settled.timestamp_millis())
+            );
+            server.abort();
+            Ok(())
+        }
 
         #[test]
         fn aws_mapping_retains_only_the_valid_private_hostname() {

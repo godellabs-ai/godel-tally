@@ -128,7 +128,7 @@ pub(crate) struct EdrDnsPullOutcome {
     pub result_limit_reached: bool,
 }
 
-#[allow(clippy::too_many_lines)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub(crate) async fn pull_edr_dns(
     cloud: FalconCloud,
     client_id: &str,
@@ -137,6 +137,7 @@ pub(crate) async fn pull_edr_dns(
     window_end: DateTime<Utc>,
     record_limit: usize,
     client: &reqwest::Client,
+    filter: &mut crate::pull_support::NetworkFilter<'_>,
 ) -> Result<EdrDnsPullOutcome> {
     ensure!(
         safe_credential(client_id, 512) && safe_credential(client_secret, 2_048),
@@ -216,8 +217,17 @@ pub(crate) async fn pull_edr_dns(
         .iter()
         .take(record_limit)
         .filter_map(|event| project_event(event, window_start, window_end))
+        .filter(|e| {
+            e.candidate.is_some()
+                || e.destination_domain
+                    .as_deref()
+                    .is_some_and(|h| filter.matches_vendor_host(h))
+        })
         .collect::<Vec<_>>();
     let record_count = projected.len();
+    if !result_limit_reached {
+        filter.count_skipped(events.len() - record_count);
+    }
     let customer_ref = customer_ref(cloud, client_id);
     let data = serde_json::to_vec(&EdrDnsProjection {
         schema_version: CROWDSTRIKE_EDR_DNS_PROJECTION_SCHEMA_VERSION,

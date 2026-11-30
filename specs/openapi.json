@@ -13482,6 +13482,7 @@
           "netskope",
           "microsoft_defender_api",
           "cato_networks_api",
+          "cloudflare_gateway_logpush_s3",
           "cloudflare_zero_trust_gateway"
         ]
       },
@@ -13710,6 +13711,12 @@
               "string",
               "null"
             ]
+          },
+          "source_rows_ignored": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Aggregate source rows discarded by a scheduled collector before normalization.",
+            "minimum": 0
           }
         },
         "additionalProperties": false

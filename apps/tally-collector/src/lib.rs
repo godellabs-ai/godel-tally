@@ -71,7 +71,7 @@ pub async fn run_due_connector_jobs(
                 &state.postgres,
                 &state.secret_cipher,
                 &client,
-                ImportDestination::Embedded(&routes),
+                ImportDestination::Embedded(&routes, &state.registry),
                 &job,
                 Utc::now(),
                 lease_seconds,
@@ -82,7 +82,7 @@ pub async fn run_due_connector_jobs(
                 tokio::time::Instant::now() + heartbeat_period,
                 heartbeat_period,
             );
-            let result = loop {
+            let (result, catch_up) = loop {
                 tokio::select! {
                     result = &mut execution => break result?,
                     _ = heartbeat.tick() => {
@@ -107,12 +107,7 @@ pub async fn run_due_connector_jobs(
                     outcome,
                     error_code,
                     finished_at: Utc::now(),
-                    catch_up: if outcome == ConnectorRunStatus::Completed {
-                        crate::pull_support::needs_catch_up(&state.postgres, &job, Utc::now())
-                            .await?
-                    } else {
-                        false
-                    },
+                    catch_up,
                 })
                 .await
                 .context("complete Tally connector schedule attempt")?;
@@ -134,6 +129,9 @@ pub async fn run_due_connector_jobs(
     }
     Ok(count)
 }
+
+#[cfg(test)]
+mod scheduled_paging_tests;
 
 // Keep the standalone implementation as the single source for provider pulls and normalization.
 // Rust item order is irrelevant, and placing the include last keeps its test module last as well.

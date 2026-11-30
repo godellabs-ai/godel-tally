@@ -24,7 +24,6 @@ const MAX_PROVIDER_RESOURCES: usize = 10_000;
 const MAX_PROVIDER_RECORDS: usize = 10_000;
 const MAX_PAGE_BYTES: usize = 16 * 1_024 * 1_024;
 const FLOW_INGESTION_DELAY_MINUTES: i64 = 5;
-const FLOW_OVERLAP_MINUTES: i64 = 5;
 const MAPPING_LOOKBACK_MINUTES: i64 = 10;
 const MAPPING_FUTURE_MINUTES: i64 = 5;
 const GCP_CURSOR_PREFIX: &str = "gcp-network-v1:";
@@ -732,11 +731,11 @@ mod inventory {
 mod network {
     use super::{
         Context, DateTime, Deserialize, DeserializeOwned, Duration, FLOW_INGESTION_DELAY_MINUTES,
-        FLOW_OVERLAP_MINUTES, GCP_COMPUTE_SCOPE, GCP_CURSOR_PREFIX, GCP_LOGGING_SCOPE, HashMap,
-        HashSet, Hostname, IpAddr, MAPPING_FUTURE_MINUTES, MAPPING_LOOKBACK_MINUTES,
-        MAX_IMPORT_BYTES, MAX_PAGE_BYTES, MAX_PROVIDER_PAGES, MAX_PROVIDER_RECORDS,
-        NativeNetworkPull, NativeNetworkSnapshot, Response, Result, SecondsFormat, Serialize,
-        TokenProvider, Url, Utc, VendorAdapter, anyhow, bail, ensure, header,
+        GCP_COMPUTE_SCOPE, GCP_CURSOR_PREFIX, GCP_LOGGING_SCOPE, HashMap, HashSet, Hostname,
+        IpAddr, MAPPING_FUTURE_MINUTES, MAPPING_LOOKBACK_MINUTES, MAX_IMPORT_BYTES, MAX_PAGE_BYTES,
+        MAX_PROVIDER_PAGES, MAX_PROVIDER_RECORDS, NativeNetworkPull, NativeNetworkSnapshot,
+        Response, Result, SecondsFormat, Serialize, TokenProvider, Url, Utc, VendorAdapter, anyhow,
+        bail, ensure, header,
     };
     pub(super) async fn pull_gcp(
         request: &NativeNetworkPull<'_>,
@@ -799,29 +798,24 @@ mod network {
         initial_lookback_seconds: u32,
         now: DateTime<Utc>,
     ) -> Result<NativeNetworkSnapshot> {
-        let end = now - Duration::minutes(FLOW_INGESTION_DELAY_MINUTES);
-        let start = if cursor_before.is_empty() {
-            end - Duration::seconds(i64::from(initial_lookback_seconds))
-        } else {
-            parse_cursor(cursor_before, GCP_CURSOR_PREFIX, "Google Cloud")?
-                - Duration::minutes(FLOW_OVERLAP_MINUTES)
-        };
-        let cursor_after = format!("{GCP_CURSOR_PREFIX}{}", end.timestamp_millis());
-        if start >= end {
-            return serialize_snapshot(
-                &FlowEnvelope {
-                    provider: "gcp",
-                    account_id: project_id,
-                    region: "global",
-                    network_id,
-                    ignored_records: 0,
-                    records: Vec::new(),
-                },
-                0,
-                cursor_after,
-            );
-        }
+        crate::flow_paging::collect(
+            GCP_CURSOR_PREFIX,
+            cursor_before,
+            now - Duration::minutes(FLOW_INGESTION_DELAY_MINUTES),
+            initial_lookback_seconds,
+            |start, end| fetch_gcp_flows(client, token, project_id, network_id, start, end),
+        )
+        .await
+    }
 
+    async fn fetch_gcp_flows(
+        client: &reqwest::Client,
+        token: &str,
+        project_id: &str,
+        network_id: &str,
+        start: DateTime<Utc>,
+        end: DateTime<Utc>,
+    ) -> Result<NativeNetworkSnapshot> {
         let filter = gcp_flow_filter(project_id, network_id, start, end)?;
         let mut records = Vec::new();
         let mut page_token = None;
@@ -848,7 +842,10 @@ mod network {
             let page: LoggingListResponse = bounded_json(response, "Google Cloud flow-log").await?;
             for entry in page.entries {
                 records.push(entry.minimal(network_id)?);
-                enforce_record_cap(records.len(), "Google Cloud flow-log")?;
+                ensure!(
+                    records.len() <= MAX_PROVIDER_RECORDS,
+                    crate::flow_paging::WindowTooLarge
+                );
             }
             page_token = checked_page_token(page.next_page_token.as_deref(), &mut seen_tokens)?;
             if page_token.is_none() {
@@ -856,7 +853,7 @@ mod network {
                 break;
             }
         }
-        ensure!(exhausted, "Google Cloud flow-log exceeded the page cap");
+        ensure!(exhausted, crate::flow_paging::WindowTooLarge);
         let count = records.len();
         serialize_snapshot(
             &FlowEnvelope {
@@ -868,7 +865,7 @@ mod network {
                 records,
             },
             count,
-            cursor_after,
+            String::new(),
         )
     }
 
@@ -1020,15 +1017,6 @@ mod network {
         Ok(())
     }
 
-    fn parse_cursor(value: &str, prefix: &str, provider: &str) -> Result<DateTime<Utc>> {
-        let millis = value
-            .strip_prefix(prefix)
-            .and_then(|value| value.parse::<i64>().ok())
-            .ok_or_else(|| anyhow!("{provider} network cursor is invalid"))?;
-        DateTime::from_timestamp_millis(millis)
-            .ok_or_else(|| anyhow!("{provider} network cursor is invalid"))
-    }
-
     async fn bounded_json<T: DeserializeOwned>(
         mut response: Response,
         operation: &str,
@@ -1048,7 +1036,7 @@ mod network {
         if let Some(length) = response.content_length() {
             ensure!(
                 length <= u64::try_from(MAX_PAGE_BYTES).unwrap_or(u64::MAX),
-                "{operation} response exceeded the page byte cap"
+                crate::flow_paging::WindowTooLarge
             );
         }
         let mut bytes = Vec::new();
@@ -1059,7 +1047,7 @@ mod network {
         {
             ensure!(
                 bytes.len().saturating_add(chunk.len()) <= MAX_PAGE_BYTES,
-                "{operation} response exceeded the page byte cap"
+                crate::flow_paging::WindowTooLarge
             );
             bytes.extend_from_slice(&chunk);
         }
@@ -1107,7 +1095,7 @@ mod network {
             serde_json::to_vec(value).context("serialize minimal cloud-network projection")?;
         ensure!(
             !data.is_empty() && data.len() <= MAX_IMPORT_BYTES,
-            "minimal cloud-network projection exceeded the import byte cap"
+            crate::flow_paging::WindowTooLarge
         );
         Ok(NativeNetworkSnapshot {
             data,

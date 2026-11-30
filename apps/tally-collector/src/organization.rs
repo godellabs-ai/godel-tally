@@ -123,6 +123,7 @@ impl Run<'_> {
                 started,
                 self.lease_seconds,
                 prepared,
+                0,
             )
             .await?;
             ensure!(
@@ -132,7 +133,18 @@ impl Run<'_> {
                 ),
                 "target pull failed: {outcome:?}"
             );
-            if !paged || saas_paging::organization_snapshot_complete(self.store, &job).await? {
+            let more = if paged {
+                !saas_paging::organization_snapshot_complete(self.store, &job).await?
+            } else if self.adapter.is_native_cloud_network() {
+                self.store
+                    .connector_cursor(job.connector_instance_id)
+                    .await?
+                    .as_deref()
+                    .is_some_and(crate::flow_paging::has_more)
+            } else {
+                false
+            };
+            if !more {
                 return Ok(());
             }
         }
@@ -210,7 +222,7 @@ pub(super) async fn run(
             "organization discovery {}: {error}",
             parent.connector_instance_id
         );
-        "organization_discovery_failed"
+        crate::pull_failure::code(&error, "organization_discovery_failed")
     })?;
     let cursor_before = store
         .connector_cursor(parent.connector_instance_id)
@@ -272,6 +284,7 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "requires TALLY_POSTGRES_URL pointing at a disposable database"]
+    #[allow(clippy::too_many_lines)]
     async fn organization_children_follow_parent_lease_and_lifecycle() {
         use super::super::{
             ConnectorJobCompletion, ConnectorJobMode, ConnectorJobSpec, ConnectorJobStatus,
@@ -337,6 +350,7 @@ mod tests {
                 VendorAdapter::AwsCloudFlowApi.descriptor(),
                 String::new(),
                 checkpoint.into(),
+                0,
             )
             .await
             .unwrap();

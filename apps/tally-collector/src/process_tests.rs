@@ -92,6 +92,7 @@ async fn process_native_admission_replay_identity_and_neutral_filters() {
                 &client,
                 &base.join("/api/v1/tally/").unwrap(),
                 &ApiImportSource {
+                    source_rows_ignored: 0,
                     adapter,
                     connector_instance_id: source,
                     source_lineage_id: lineage,
