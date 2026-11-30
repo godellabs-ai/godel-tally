@@ -203,6 +203,15 @@ async fn inventory_pages_search_and_details_are_backend_grouped_and_honest() {
         .map(|surface| surface["count"].as_u64().unwrap())
         .sum();
     assert_eq!(sum, 4);
+    assert!(
+        graph["root"]["children"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|category| category["kind"] == "category"
+                && category["children"][0]["kind"] == "location"),
+        "the map is estate, surface, location, item: {graph:#}"
+    );
 
     for bad in [
         "/api/v1/tally/ai-inventory?surface=nope",

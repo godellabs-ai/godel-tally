@@ -5,7 +5,7 @@ use tally_core::{Hostname, IpAddress, Observation, ObservationKind};
 use tally_observation_buffer::estate::{EstateRecord, project};
 use uuid::Uuid;
 
-use super::model::{self, EvidenceState, Surface};
+use super::model::{self, Category, EvidenceState, Surface};
 
 const INSTALLATION: Uuid = Uuid::from_u128(9);
 
@@ -290,6 +290,11 @@ fn dns_lookups_blocked_outcomes_and_source_addresses_stay_distinct() {
     assert_eq!(rows.len(), 1, "{rows:#?}");
     assert!(rows[0].location.is_none());
     assert_eq!(rows[0].surface, Surface::Network);
+    assert_eq!(
+        rows[0].category(),
+        Category::Browser,
+        "web AI seen in a lookup is a browser surface"
+    );
     assert_eq!(rows[0].state(0), Some(EvidenceState::DnsLookup));
 }
 
@@ -464,6 +469,11 @@ fn mcp_calls_and_configuration_keep_their_distinct_states() {
         .find(|r| r.surface == Surface::Mcp)
         .expect("MCP row");
     assert_eq!(server.state(0), Some(EvidenceState::RequestObserved));
+    assert_eq!(
+        server.category(),
+        Category::Coding,
+        "MCP servers sit with the coding agents that use them"
+    );
     assert!(
         server.reported_identities.is_empty(),
         "no person is invented"
@@ -475,6 +485,11 @@ fn mcp_calls_and_configuration_keep_their_distinct_states() {
     let rows = model::group(&estate(vec![mcp("configuration")]));
     let config = rows.iter().find(|r| r.surface == Surface::Mcp).unwrap();
     assert_eq!(config.state(0), Some(EvidenceState::Configured));
+    assert_eq!(
+        config.category(),
+        Category::Coding,
+        "found in configuration"
+    );
     let rows = model::group(&estate(vec![mcp("tool_denied")]));
     let denied = rows.iter().find(|r| r.surface == Surface::Mcp).unwrap();
     assert!(
@@ -608,6 +623,14 @@ fn a_local_host_scan_is_one_computer_and_only_what_ran_is_running() {
     let chatgpt = by_name("app.openai.chatgpt");
     assert_eq!(chatgpt.surface, Surface::Network);
     assert_eq!(chatgpt.evidence[0].state, EvidenceState::BrowserVisit);
+    assert_eq!(
+        chatgpt.category(),
+        Category::Browser,
+        "a recorded browser visit"
+    );
+    assert_eq!(by_name("Cursor").category(), Category::Apps);
+    assert_eq!(by_name("Claude Code").category(), Category::Coding);
+    assert_eq!(by_name("Ollama server").category(), Category::Models);
     assert_eq!(
         chatgpt.reported_identities[0].label, "jdoe",
         "the account whose history this is"
@@ -815,6 +838,13 @@ fn one_agent_on_one_device_is_one_row_whether_started_or_seen_running() {
             .count(),
         2,
         "{workload_rows:#?}"
+    );
+    assert!(
+        workload_rows
+            .iter()
+            .filter(|r| r.name == "Support bot")
+            .all(|r| r.category() == Category::Framework),
+        "an agent on a cloud workload is a framework agent: {workload_rows:#?}"
     );
 }
 

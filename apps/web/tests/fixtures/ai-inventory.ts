@@ -7,6 +7,15 @@ const activity = new Set(["request_observed", "network_contact", "dns_lookup", "
 const states: Record<string, string> = { request_observed: "Request observed", network_contact: "Network contact", dns_lookup: "DNS lookup", process_start: "Process start reported", configured: "Configured", installed: "Installed", seat_assigned: "Seat assigned", access_granted: "Access granted" };
 const surfaces: Record<string, string> = { device_app: "Device apps", agent: "Local agents", network: "Network / browser", saas_app: "SaaS apps", oauth_app: "OAuth apps", managed_agent: "Managed agents", cloud_resource: "Cloud AI", mcp: "MCP" };
 
+const categories: Record<string, string> = { coding: "Coding agents", models: "Models", browser: "Browsers", framework: "Framework agents", apps: "AI apps" };
+/** Mirrors the server: the surface an item is shown under, from its kind of record. */
+function categoryOf(surface: string, aiKind: string) {
+  if (surface === "agent" || surface === "mcp") return "coding";
+  if (surface === "local_model") return "models";
+  if (surface === "network") return ["endpoint", "model"].includes(aiKind) ? "models" : "browser";
+  return ["managed_agent", "cloud_resource"].includes(surface) ? "framework" : "apps";
+}
+
 function association(label: string | null, role: string, role_label: string, source: string, basis: string, status = "observed"): InventoryAssociation {
   return { label, role, role_label, status, source, basis, valid_until: null, observation_id: null };
 }
@@ -19,8 +28,9 @@ export function review(sanctioned: boolean | null, decidable: boolean, flagged =
 function item(key: string, name: string, surface: string, location: [string, string] | null, state: string, summary: string, identity: InventoryItem["identity"]["summary"], extra: Partial<InventoryItem> = {}): InventoryItem {
   return {
     key, name, ai_kind: "agent", ai_ids: [`record-${key}`], product: null,
+    category: { value: categoryOf(surface, extra.ai_kind ?? "agent"), label: categories[categoryOf(surface, extra.ai_kind ?? "agent")] },
     surface: { value: surface, label: surfaces[surface] },
-    location: location ? { id: `location-${location[1]}`, kind: location[0], label: location[1], display: location[0] === "source_address" ? `${location[1]} (source address, not a unique device)` : location[1], hostname_keyed: location[0] === "device" } : null,
+    location: location ? { id: `location-${location[1]}`, kind: location[0], label: location[1], display: location[0] === "source_address" ? `Unidentified source · ${location[1]}` : location[1], note: location[0] === "source_address" ? "A network address can be a proxy or NAT; it does not identify one device." : null, hostname_keyed: location[0] === "device" } : null,
     state: { value: state, label: states[state], summary, activity: activity.has(state) }, states: [{ value: state, label: states[state] }],
     lifecycle: { value: "current", label: "Currently reported", source_state: null },
     evidence_sentence: null, outcome: null, sources: [{ connector_id: `source-${key}`, connector_type: "fixture", name: "Fixture source", states: [state] }],
@@ -61,6 +71,7 @@ export function inventoryPage(params: URLSearchParams, items = inventoryItems())
   const list = (name: string) => (params.get(name) ?? "").split(",").filter(Boolean);
   const decision = params.get("review");
   const admits = (row: InventoryItem, skip?: string) => (!q || [row.name, row.location?.display, row.identity.summary.label, ...row.sources.map(source => source.name)].some(value => value?.toLowerCase().includes(q)))
+    && (skip === "category" || !list("category").length || list("category").includes(row.category.value))
     && (skip === "surface" || !list("surface").length || list("surface").includes(row.surface.value))
     && (skip === "evidence" || !list("evidence").length || list("evidence").includes(row.state.value))
     && (skip === "review" || !decision || (decision === "unreviewed" ? row.review.sanctioned === null : decision === "flagged" ? row.review.flagged : row.review.status === decision));
@@ -70,7 +81,7 @@ export function inventoryPage(params: URLSearchParams, items = inventoryItems())
   const count = (facet: string, value: (row: InventoryItem) => string) => (labels: Record<string, string>) => Object.entries(labels).map(([key, label]) => ({ value: key, label, count: items.filter(row => admits(row, facet) && value(row) === key).length }));
   return {
     as_of: now, total: matching.length, items: matching.slice(start, start + limit), next_cursor: start + limit < matching.length ? String(start + limit) : null,
-    facets: { surface: count("surface", row => row.surface.value)(surfaces), evidence: count("evidence", row => row.state.value)(states), review: [
+    facets: { category: count("category", row => row.category.value)(categories), surface: count("surface", row => row.surface.value)(surfaces), evidence: count("evidence", row => row.state.value)(states), review: [
       { value: "", label: "All AI", count: items.filter(row => admits(row, "review")).length },
       ...count("review", row => row.review.status)({ sanctioned: "Sanctioned", unsanctioned: "Unsanctioned", authorization_queue: "Authorization queue" }),
       { value: "flagged", label: "Flagged", count: items.filter(row => admits(row, "review") && row.review.flagged).length },
@@ -95,14 +106,29 @@ export function inventoryDetail(key: string, items = inventoryItems()): Inventor
 
 const decisions = (rows: InventoryItem[]) => rows.reduce<Record<string, number>>((counts, row) => ({ ...counts, [row.review.status]: (counts[row.review.status] ?? 0) + 1 }), {});
 
+/** Mirrors the server: a word for the kind of place, then its name, for the map\'s Location column. */
+function mapLabel(kind: string | undefined, raw: string | undefined, fallback: string) {
+  if (!kind || !raw) return fallback;
+  if (kind === "device") return /^[\d.:]+$/.test(raw) ? `Network · ${raw}` : `Device · ${raw}`;
+  if (kind === "source_address") return `Network · ${raw}`;
+  if (kind === "tenant") return `Cloud · ${raw.replace(/\btenant\b\s*/i, "")}`;
+  return fallback;
+}
+
 export function inventoryGraph(params: URLSearchParams, items = inventoryItems()): InventoryGraph {
   const rows = inventoryPage(new URLSearchParams({ ...Object.fromEntries(params), limit: "1000" }), items).items;
-  const bySurface = new Map<string, InventoryItem[]>();
-  for (const row of rows) bySurface.set(row.surface.value, [...(bySurface.get(row.surface.value) ?? []), row]);
-  const children: InventoryGraphNode[] = [...bySurface].map(([surface, list]) => {
-    const locations = new Map<string, InventoryItem[]>();
-    for (const row of list) locations.set(row.location?.display ?? "Location not reported", [...(locations.get(row.location?.display ?? "Location not reported") ?? []), row]);
-    return { id: `surface:${surface}`, kind: "surface", surface, label: surfaces[surface], count: list.length, review: decisions(list), more: 0, children: [...locations].map(([label, items]) => ({ id: `location:${surface}:${label}`, kind: "location", location_kind: items[0].location?.kind ?? "none", label, count: items.length, review: decisions(items), more: 0, children: items.map(row => ({ id: `item:${row.key}`, kind: "item", key: row.key, label: row.name, surface, state: { value: row.state.value, label: row.state.label }, sanctioned: row.review.sanctioned, decision: row.review.status, children: [] })) })) };
-  });
+  const group = <T,>(list: InventoryItem[], key: (row: InventoryItem) => string, make: (id: string, rows: InventoryItem[]) => T) => {
+    const map = new Map<string, InventoryItem[]>();
+    for (const row of list) map.set(key(row), [...(map.get(key(row)) ?? []), row]);
+    return [...map].map(([id, rows]) => make(id, rows));
+  };
+  const children: InventoryGraphNode[] = group<InventoryGraphNode>(rows, row => row.category.value, (category, inCategory) => ({
+    id: `category:${category}`, kind: "category", category, label: categories[category], count: inCategory.length, review: decisions(inCategory), more: 0,
+    children: group<InventoryGraphNode>(inCategory, row => row.location?.display ?? "Location not reported", (label, items) => ({
+      id: `location:${category}:${label}`, kind: "location", category, location_kind: items[0].location?.kind ?? "none", label: mapLabel(items[0].location?.kind, items[0].location?.label, label), search: items[0].location?.label ?? null, note: items[0].location?.note ?? null,
+      count: items.length, review: decisions(items), more: 0,
+      children: items.map(row => ({ id: `item:${row.key}`, kind: "item", key: row.key, label: row.name, category, surface: row.surface.value, state: { value: row.state.value, label: row.state.label }, sanctioned: row.review.sanctioned, decision: row.review.status, children: [] })),
+    })),
+  }));
   return { as_of: now, total: rows.length, scan_limited: false, scope, root: { id: "estate", kind: "estate", label: "AI estate", count: rows.length, review: decisions(rows), more: 0, children } };
 }

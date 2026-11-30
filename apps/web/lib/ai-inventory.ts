@@ -2,7 +2,8 @@ import type { EstateRecord } from "./estate";
 
 /** Backend-grouped AI inventory. Wording, grouping, totals and identity come from the server. */
 export interface Labelled { value: string; label: string }
-export interface InventoryLocation { id: string | null; kind: string; label: string; display: string; hostname_keyed: boolean }
+/** `display` is the short name shown on cards and lists; `full` is the longer name behind it, when there is one. */
+export interface InventoryLocation { id: string | null; kind: string; label: string; display: string; full?: string | null; note?: string | null; hostname_keyed: boolean }
 export interface InventoryAssociation { role: string; role_label: string; label: string | null; status: string; source: string | null; basis: string; valid_until: string | null; observation_id: string | null }
 export interface InventoryIdentity {
   summary: { kind: "single" | "multiple" | "ambiguous" | "unknown" | "expired"; label: string; detail: string };
@@ -13,7 +14,8 @@ export interface InventoryIdentity {
 }
 export interface InventoryItem {
   key: string; name: string; ai_kind: string; ai_ids: string[]; product: string | null;
-  surface: Labelled; location: InventoryLocation | null;
+  /** The surface it is shown under (coding agents, models, browsers, framework agents, AI apps); `surface` is the finer kind of record. */
+  category: Labelled; surface: Labelled; location: InventoryLocation | null;
   state: Labelled & { summary: string; activity: boolean }; states: Labelled[];
   lifecycle: Labelled & { source_state: string | null };
   evidence_sentence: string | null; outcome: string | null;
@@ -26,7 +28,7 @@ export interface InventoryScope { window_days: number; since: number; activity: 
 export interface InventoryFacet extends Labelled { count: number }
 export interface InventoryPage {
   as_of: number; total: number; items: InventoryItem[]; next_cursor: string | null;
-  facets: { surface: InventoryFacet[]; evidence: InventoryFacet[]; review: InventoryFacet[] }; scope: InventoryScope; scan_limited: boolean; limits: string[];
+  facets: { category: InventoryFacet[]; surface: InventoryFacet[]; evidence: InventoryFacet[]; review: InventoryFacet[] }; scope: InventoryScope; scan_limited: boolean; limits: string[];
 }
 export interface InventoryEvidence {
   state: Labelled; in_scope: boolean; count?: number; sentence: string; source: string; connector_id: string; connector_type: string; relationship: string;
@@ -41,8 +43,11 @@ export interface InventoryDetail {
   scope: InventoryScope;
 }
 export interface InventoryGraphNode {
-  id: string; kind: "estate" | "surface" | "location" | "item"; label: string; count?: number; more?: number;
-  surface?: string; location_kind?: string; key?: string; ai_kind?: string; state?: Labelled; sanctioned?: boolean | null;
+  id: string; kind: "estate" | "category" | "location" | "item"; label: string; count?: number; more?: number;
+  /** Surface: coding, models, browser, framework or apps. Items also carry their finer `surface`. */
+  category?: string; surface?: string; location_kind?: string;
+  /** Location nodes: the longer name behind `label`, the raw text to search for, and a caution about what it identifies. */
+  full?: string | null; search?: string | null; note?: string | null; key?: string; ai_kind?: string; state?: Labelled; sanctioned?: boolean | null;
   /** Item nodes: this item's decision. Other nodes: decision counts underneath. */
   decision?: ReviewStatus; review?: Partial<Record<ReviewStatus, number>>;
   children: InventoryGraphNode[];
@@ -52,10 +57,10 @@ export interface InventoryGraph { as_of: number; total: number; scan_limited: bo
 /** `authorization_queue` is AI that takes a sanction decision and has none; `not_applicable` is neutral inventory. */
 export type ReviewStatus = "sanctioned" | "unsanctioned" | "authorization_queue" | "not_applicable";
 export type InventoryReview = "" | "sanctioned" | "unsanctioned" | "authorization_queue" | "unreviewed" | "flagged";
-export interface InventoryFilters { q: string; surface: string[]; evidence: string[]; review: InventoryReview; window: number }
+export interface InventoryFilters { q: string; category: string[]; surface: string[]; evidence: string[]; review: InventoryReview; window: number }
 export type OverviewView = "map" | "list" | "events";
 export const windowOptions = [7, 30, 90] as const;
-export const defaultFilters: InventoryFilters = { q: "", surface: [], evidence: [], review: "", window: 30 };
+export const defaultFilters: InventoryFilters = { q: "", category: [], surface: [], evidence: [], review: "", window: 30 };
 const reviews: InventoryReview[] = ["sanctioned", "unsanctioned", "authorization_queue", "unreviewed", "flagged"];
 const list = (value: string | null) => (value ?? "").split(",").map(item => item.trim()).filter(Boolean).slice(0, 16);
 
@@ -73,7 +78,7 @@ export function readOverviewParams(params: URLSearchParams, hash = "") {
   // In the event stream the legacy value is its authorization status, not an inventory filter.
   const review = (params.get("review") ?? (events ? "" : decision)) as InventoryReview;
   const filters: InventoryFilters = {
-    q: (params.get("q") ?? "").slice(0, 256), surface: list(params.get("surface")), evidence: list(params.get("evidence")),
+    q: (params.get("q") ?? "").slice(0, 256), category: list(params.get("category")), surface: list(params.get("surface")), evidence: list(params.get("evidence")),
     review: reviews.includes(review) ? review : "", window: windowOptions.includes(days as typeof windowOptions[number]) ? days : 30,
   };
   const status = legacy === "authorization" || legacy === "authorization_queue" ? "authorization_queue" : legacy === "sanctioned" || legacy === "unsanctioned" ? legacy : "all";
@@ -85,6 +90,7 @@ export function readOverviewParams(params: URLSearchParams, hash = "") {
 export function overviewSearch(filters: InventoryFilters, view: OverviewView, item?: string | null) {
   const params = new URLSearchParams();
   if (filters.q) params.set("q", filters.q);
+  if (filters.category.length) params.set("category", filters.category.join(","));
   if (filters.surface.length) params.set("surface", filters.surface.join(","));
   if (filters.evidence.length) params.set("evidence", filters.evidence.join(","));
   if (filters.review) params.set("review", filters.review);
@@ -100,6 +106,7 @@ export function overviewSearch(filters: InventoryFilters, view: OverviewView, it
 export function inventoryQuery(filters: InventoryFilters, extra: Record<string, string | undefined> = {}) {
   const params = new URLSearchParams({ window_days: String(filters.window) });
   if (filters.q.trim()) params.set("q", filters.q.trim());
+  if (filters.category.length) params.set("category", filters.category.join(","));
   if (filters.surface.length) params.set("surface", filters.surface.join(","));
   if (filters.evidence.length) params.set("evidence", filters.evidence.join(","));
   if (filters.review) params.set("review", filters.review);
@@ -108,7 +115,7 @@ export function inventoryQuery(filters: InventoryFilters, extra: Record<string, 
 }
 
 export function activeFilterCount(filters: InventoryFilters) {
-  return (filters.q ? 1 : 0) + filters.surface.length + filters.evidence.length + (filters.review ? 1 : 0) + (filters.window !== 30 ? 1 : 0);
+  return (filters.q ? 1 : 0) + filters.category.length + filters.surface.length + filters.evidence.length + (filters.review ? 1 : 0) + (filters.window !== 30 ? 1 : 0);
 }
 
 /** Items no decision applies to (neutral inventory): All minus the three decision chips. */

@@ -14,7 +14,7 @@ export interface StartStep { id: "connect" | "scan" | "review" | "decide"; title
 
 const DEFINITIONS: Array<Omit<StartStep, "done"> & { admin: boolean }> = [
   { id: "connect", admin: true, title: "Connect a discovery source", text: "Okta, Microsoft, Google, your network or an MDM.", href: "/connectors" },
-  { id: "scan", admin: true, title: "Scan this computer", text: "Find installed AI apps, local models and MCP configuration on this computer. Another one can run `tallyd cli scan`.", href: "/connectors#scan-this-computer" },
+  { id: "scan", admin: true, title: "Scan this computer", text: "Find installed AI apps, local models and MCP configuration on this computer. To scan another computer, run `tally scan` on it.", href: "/connectors#scan-this-computer" },
   { id: "review", admin: false, title: "Review findings", text: "The map, list and events for your AI estate.", href: "/" },
   { id: "decide", admin: true, title: "Decide what is sanctioned", text: "Approve providers and models. Flag the rest.", href: "/registry" },
 ];

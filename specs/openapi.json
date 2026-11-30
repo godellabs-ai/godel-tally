@@ -5013,9 +5013,18 @@
             }
           },
           {
+            "name": "category",
+            "in": "query",
+            "description": "Comma-separated categories (where the AI was found): `device`, `cloud`, `browser`,\n`network`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "surface",
             "in": "query",
-            "description": "Comma-separated surfaces, e.g. `device_app,network`.",
+            "description": "Comma-separated surfaces (the kind of AI), e.g. `device_app,network`.",
             "required": false,
             "schema": {
               "type": "string"
@@ -5158,7 +5167,7 @@
         "tags": [
           "ai_inventory"
         ],
-        "summary": "Top-down view: estate, surface, location, AI item. Counts are exact; children are bounded.",
+        "summary": "Top-down view: estate, surface (coding agents, models, browsers, framework agents, AI apps),\nlocation, AI item. Counts are exact; children are bounded.",
         "operationId": "ai_inventory_graph",
         "parameters": [
           {
@@ -5171,9 +5180,18 @@
             }
           },
           {
+            "name": "category",
+            "in": "query",
+            "description": "Comma-separated categories (where the AI was found): `device`, `cloud`, `browser`,\n`network`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "surface",
             "in": "query",
-            "description": "Comma-separated surfaces, e.g. `device_app,network`.",
+            "description": "Comma-separated surfaces (the kind of AI), e.g. `device_app,network`.",
             "required": false,
             "schema": {
               "type": "string"
@@ -5344,9 +5362,18 @@
             }
           },
           {
+            "name": "category",
+            "in": "query",
+            "description": "Comma-separated categories (where the AI was found): `device`, `cloud`, `browser`,\n`network`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "surface",
             "in": "query",
-            "description": "Comma-separated surfaces, e.g. `device_app,network`.",
+            "description": "Comma-separated surfaces (the kind of AI), e.g. `device_app,network`.",
             "required": false,
             "schema": {
               "type": "string"

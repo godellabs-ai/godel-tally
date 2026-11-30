@@ -380,7 +380,7 @@ fn friendly_code(code: &str) -> Option<String> {
             "That connector is running right now; wait for it to finish, then try again".to_owned()
         }
         "connector_job_paused" => format!(
-            "That connector's schedule is paused; resume it with `{cli} resume <connector>`"
+            "That connector's schedule is paused; resume it with `{cli} connectors resume <connector>`"
         ),
         "connector_schedule_invalid" => {
             "The connector file was not accepted; check that acknowledge_source_access is true, interval_seconds is 60 to 86400, friendly_name is plain text and the source fields are valid".to_owned()
@@ -398,7 +398,7 @@ fn friendly_code(code: &str) -> Option<String> {
             "That connector is sample data and cannot be changed".to_owned()
         }
         "inventory_item_not_found" => format!(
-            "That AI inventory item was not found; find its key with `{cli} ai-inventory`"
+            "That AI inventory item was not found; find its key with `{cli} ai`"
         ),
         "estate_entity_not_found" => format!(
             "That estate record was not found; list records with `{cli} inventory`"
@@ -407,7 +407,7 @@ fn friendly_code(code: &str) -> Option<String> {
             "That finding was not found; list findings with `{cli} findings`"
         ),
         "system_not_found" => format!(
-            "That AI system was not found; list items with `{cli} ai-inventory`"
+            "That AI system was not found; list items with `{cli} ai`"
         ),
         "registry_provider_domain_missing" => {
             "That provider has no domain recorded in Tally's registry, so a decision cannot be applied to it; add a domain to the provider first".to_owned()
@@ -418,7 +418,7 @@ fn friendly_code(code: &str) -> Option<String> {
         "invalid_mcp_decision" => format!(
             "That MCP decision was not accepted; name a server Tally has seen (`{cli} registry mcp`) and use allow, deny or clear"
         ),
-        "use_mcp_registry_decisions" => format!("Record MCP decisions with `{cli} mcp-decide`"),
+        "use_mcp_registry_decisions" => format!("Record MCP decisions with `{cli} decide mcp <server> allow|deny|clear`"),
         "use_registry_sanctions_for_models_and_providers" => {
             format!("Record provider and model decisions with `{cli} decide`")
         }
@@ -430,7 +430,7 @@ fn friendly_code(code: &str) -> Option<String> {
             "Tally did not accept those event filters; check them with `{cli} events --help`"
         ),
         "invalid_evidence_state" | "invalid_surface" | "invalid_review_filter" => format!(
-            "Tally did not accept that filter value; see `{cli} ai-inventory --help`"
+            "Tally did not accept that filter value; see `{cli} ai --help`"
         ),
         "invalid_run_history_limit" => {
             "That --limit is outside what Tally accepts for history".to_owned()

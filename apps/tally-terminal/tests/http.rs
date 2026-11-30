@@ -673,7 +673,7 @@ async fn server_codes_are_translated_with_the_status_and_unknown_codes_stay_raw(
     sign_in(&origin, directory.path().join("session.json").as_path()).await;
     let id = "11111111-1111-4111-8111-111111111111";
     let provider = "6d46aaaa-0000-4000-8000-000000000001";
-    let cases: [Case; 7] = [
+    let cases: [Case; 8] = [
         (
             &["sync", id],
             "HTTP 404",
@@ -696,9 +696,15 @@ async fn server_codes_are_translated_with_the_status_and_unknown_codes_stay_raw(
             &["job"],
         ),
         (
+            &["ai", "nope"],
+            "HTTP 404",
+            &["That AI inventory item was not found", "tally ai`"],
+            &[],
+        ),
+        (
             &["ai-item", "nope"],
             "HTTP 404",
-            &["That AI inventory item was not found", "tally ai-inventory"],
+            &["That AI inventory item was not found", "tally ai`"],
             &[],
         ),
         (
@@ -1772,4 +1778,52 @@ async fn connectors_resolve_by_prefix_or_name_and_sync_waits_for_the_outcome() {
         text(&out.stderr)
     );
     server.abort();
+}
+
+/// The help lists the commands people use, and nothing else; every older name still works.
+#[tokio::test]
+async fn help_lists_only_the_essential_commands_and_old_names_still_run() {
+    let help = text(&tally(&["--help"], &[], None).await.stdout);
+    let commands: Vec<&str> = help
+        .lines()
+        .skip_while(|line| !line.starts_with("Commands:"))
+        .skip(1)
+        .take_while(|line| line.starts_with("  "))
+        .filter_map(|line| line.split_whitespace().next())
+        .collect();
+    assert_eq!(
+        commands,
+        [
+            "login",
+            "logout",
+            "status",
+            "overview",
+            "ai",
+            "events",
+            "connectors",
+            "decide",
+            "scan",
+            "tui",
+            "help"
+        ],
+        "{help}"
+    );
+    for hidden in [
+        "ai-inventory",
+        "mcp-decide",
+        "whoami",
+        "history",
+        "findings",
+    ] {
+        let out = tally(&[hidden, "--help"], &[], None).await;
+        assert!(out.status.success(), "{hidden} must still exist");
+    }
+    let sync = text(
+        &tally(&["connectors", "sync", "--help"], &[], None)
+            .await
+            .stdout,
+    );
+    assert!(sync.contains("--wait"), "{sync}");
+    let decide = text(&tally(&["decide", "--help"], &[], None).await.stdout);
+    assert!(decide.contains("mcp"), "{decide}");
 }

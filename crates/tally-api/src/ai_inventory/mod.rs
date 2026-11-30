@@ -26,7 +26,7 @@ use tokio::sync::Mutex;
 use utoipa::IntoParams;
 use uuid::Uuid;
 
-use model::{EvidenceState, Row, Surface};
+use model::{Category, EvidenceState, Row, Surface};
 use text::Association;
 
 use super::{ApiError, AppState, Json, StatusCode};
@@ -447,7 +447,10 @@ pub(super) struct InventoryQuery {
     /// Matches AI name, location, provider, product, related destinations, sources and
     /// source-reported identities.
     q: Option<String>,
-    /// Comma-separated surfaces, e.g. `device_app,network`.
+    /// Comma-separated categories (where the AI was found): `device`, `cloud`, `browser`,
+    /// `network`.
+    category: Option<String>,
+    /// Comma-separated surfaces (the kind of AI), e.g. `device_app,network`.
     surface: Option<String>,
     /// Comma-separated evidence states; a row matches when any in-scope evidence has the state.
     evidence: Option<String>,
@@ -464,6 +467,7 @@ pub(super) struct InventoryQuery {
 
 struct Filter {
     term: String,
+    categories: Vec<Category>,
     surfaces: Vec<Surface>,
     states: Vec<EvidenceState>,
     review: Option<String>,
@@ -483,6 +487,11 @@ impl Filter {
                 .map(str::to_owned)
                 .collect::<Vec<_>>()
         };
+        let categories = list(&query.category)
+            .iter()
+            .map(|v| Category::parse(v))
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "invalid_category"))?;
         let surfaces = list(&query.surface)
             .iter()
             .map(|v| Surface::parse(v))
@@ -516,6 +525,7 @@ impl Filter {
                 .take(256)
                 .collect::<String>()
                 .to_lowercase(),
+            categories,
             surfaces,
             states,
             review,
@@ -530,6 +540,9 @@ impl Filter {
             return false;
         };
         row.matches(&self.term)
+            && (skip == Some("category")
+                || self.categories.is_empty()
+                || self.categories.contains(&row.category()))
             && (skip == Some("surface")
                 || self.surfaces.is_empty()
                 || self.surfaces.contains(&row.surface))
@@ -572,6 +585,7 @@ fn matching<'a>(snapshot: &'a Snapshot, filter: &Filter) -> Vec<&'a Row> {
 }
 
 fn facets(snapshot: &Snapshot, filter: &Filter) -> Value {
+    let mut categories = BTreeMap::<&str, usize>::new();
     let mut surfaces = BTreeMap::<&str, usize>::new();
     let mut states = BTreeMap::<&str, usize>::new();
     let mut reviews = BTreeMap::<&str, usize>::new();
@@ -583,6 +597,9 @@ fn facets(snapshot: &Snapshot, filter: &Filter) -> Value {
             flagged += usize::from(review.flagged);
             *reviews.entry(review.status.as_str()).or_default() += 1;
         }
+        if filter.admits(row, review, Some("category")) {
+            *categories.entry(row.category().as_str()).or_default() += 1;
+        }
         if filter.admits(row, review, Some("surface")) {
             *surfaces.entry(row.surface.as_str()).or_default() += 1;
         }
@@ -593,6 +610,7 @@ fn facets(snapshot: &Snapshot, filter: &Filter) -> Value {
         }
     }
     json!({
+        "category": Category::ALL.iter().map(|c| json!({"value": c.as_str(), "label": c.label(), "count": categories.get(c.as_str()).copied().unwrap_or(0)})).collect::<Vec<_>>(),
         "surface": Surface::ALL.iter().map(|s| json!({"value": s.as_str(), "label": s.label(), "count": surfaces.get(s.as_str()).copied().unwrap_or(0)})).collect::<Vec<_>>(),
         "evidence": EvidenceState::ALL.iter().map(|s| json!({"value": s.as_str(), "label": text::state_label(*s), "count": states.get(s.as_str()).copied().unwrap_or(0)})).collect::<Vec<_>>(),
         // Counts under every other filter; "all" includes neutral inventory with no decision.
@@ -1058,8 +1076,9 @@ fn row_view(
         "ai_kind": row.ai_kind,
         "ai_ids": row.ai_ids,
         "product": row.product,
+        "category": {"value": row.category().as_str(), "label": row.category().label()},
         "surface": {"value": row.surface.as_str(), "label": row.surface.label()},
-        "location": row.location.as_ref().map(|l| json!({"id": l.id, "kind": l.kind, "label": l.label, "display": text::location_display(l.kind, &l.label), "hostname_keyed": l.hostname_keyed})),
+        "location": row.location.as_ref().map(|l| json!({"id": l.id, "kind": l.kind, "label": l.label, "display": text::location_display(l.kind, &l.label), "full": text::location_full(l.kind, &l.label), "note": text::location_note(l.kind), "hostname_keyed": l.hostname_keyed})),
         "state": {"value": state.as_str(), "label": text::state_label(state), "summary": text::evidence_summary(state, lifecycle), "activity": state.is_activity()},
         "states": states.iter().map(|s| json!({"value": s.as_str(), "label": text::state_label(*s)})).collect::<Vec<_>>(),
         "lifecycle": {"value": lifecycle, "label": text::lifecycle_label(lifecycle), "source_state": inventory_state},
@@ -1423,7 +1442,119 @@ pub(super) async fn identities(
     })))
 }
 
-/// Top-down view: estate, surface, location, AI item. Counts are exact; children are bounded.
+/// Decision counts let the map show where unsanctioned and undecided AI sits.
+fn decision_counts<'a>(snapshot: &Snapshot, rows: impl IntoIterator<Item = &'a &'a Row>) -> Value {
+    let mut counts = BTreeMap::<&str, usize>::new();
+    for row in rows {
+        let status = snapshot
+            .review
+            .get(&row.key)
+            .copied()
+            .unwrap_or_default()
+            .status;
+        *counts.entry(status.as_str()).or_default() += 1;
+    }
+    json!(counts)
+}
+
+type Locations<'a> = BTreeMap<String, (Value, Vec<&'a Row>)>;
+
+fn location_node(
+    snapshot: &Snapshot,
+    since: i64,
+    category: Category,
+    key: &str,
+    (location, rows): &(Value, Vec<&Row>),
+) -> Value {
+    json!({
+        "id": format!("location:{}:{key}", category.as_str()),
+        "kind": "location",
+        "category": category.as_str(),
+        "location_kind": location["kind"],
+        "label": location["label"],
+        "full": location["full"],
+        "search": location["search"],
+        "note": location["note"],
+        "count": rows.len(),
+        "review": decision_counts(snapshot, rows.iter()),
+        "more": rows.len().saturating_sub(GRAPH_ITEMS),
+        "children": rows.iter().take(GRAPH_ITEMS).map(|row| {
+            let state = row.state(since).unwrap_or(EvidenceState::Reported);
+            let review = snapshot.review.get(&row.key).copied().unwrap_or_default();
+            json!({"id": format!("item:{}", row.key), "kind": "item", "key": row.key, "label": row.name, "ai_kind": row.ai_kind, "category": category.as_str(), "surface": row.surface.as_str(), "state": {"value": state.as_str(), "label": text::state_label(state)}, "sanctioned": review.sanctioned, "decision": review.status.as_str(), "children": []})
+        }).collect::<Vec<_>>(),
+    })
+}
+
+/// Locations of one surface, busiest first, bounded for the map.
+fn surface_node(
+    snapshot: &Snapshot,
+    since: i64,
+    category: Category,
+    locations: Locations<'_>,
+) -> Value {
+    let count: usize = locations.values().map(|(_, rows)| rows.len()).sum();
+    let review = decision_counts(
+        snapshot,
+        locations.values().flat_map(|(_, rows)| rows.iter()),
+    );
+    let mut locations: Vec<(String, (Value, Vec<&Row>))> = locations.into_iter().collect();
+    locations.sort_by(|a, b| {
+        let last = |rows: &Vec<&Row>| rows.iter().map(|r| r.last_activity(since)).max();
+        last(&b.1.1).cmp(&last(&a.1.1)).then_with(|| a.0.cmp(&b.0))
+    });
+    json!({
+        "id": format!("category:{}", category.as_str()),
+        "kind": "category",
+        "category": category.as_str(),
+        "label": category.label(),
+        "count": count,
+        "review": review,
+        "more": locations.len().saturating_sub(GRAPH_LOCATIONS),
+        "children": locations.iter().take(GRAPH_LOCATIONS).map(|(key, place)| location_node(snapshot, since, category, key, place)).collect::<Vec<_>>(),
+    })
+}
+
+/// Groups rows as surface (coding agents, models, browsers, framework agents, AI apps), then
+/// location.
+fn graph_children(snapshot: &Snapshot, filter: &Filter, rows: &[&Row]) -> Vec<Value> {
+    let mut tree = BTreeMap::<Category, Locations>::new();
+    for row in rows {
+        let (location_key, location) = match &row.location {
+            Some(l) => (
+                // One computer reported by several sources has one device id per source; the map
+                // shows it once, by name.
+                match l.id {
+                    Some(id) if l.kind != "device" => id.to_string(),
+                    _ => format!("{}:{}", l.kind, l.label.to_lowercase()),
+                },
+                json!({
+                    "kind": l.kind,
+                    "label": text::map_label(l.kind, &l.label),
+                    "full": text::location_full(l.kind, &l.label),
+                    "search": l.label,
+                    "note": text::location_note(l.kind),
+                }),
+            ),
+            None => (
+                "none".into(),
+                json!({"kind": "none", "label": "Location not reported"}),
+            ),
+        };
+        tree.entry(row.category())
+            .or_default()
+            .entry(location_key)
+            .or_insert_with(|| (location, Vec::new()))
+            .1
+            .push(row);
+    }
+    tree.into_iter()
+        .map(|(category, locations)| surface_node(snapshot, filter.since, category, locations))
+        .collect()
+}
+
+/// Top-down view: estate, surface (coding agents, models, browsers, framework agents, AI apps),
+/// location, AI item. Counts are exact; children are bounded.
 #[utoipa::path(get, path = "/api/v1/tally/ai-inventory/graph", operation_id = "ai_inventory_graph", params(InventoryQuery), responses((status = 200, body = serde_json::Value)))]
 pub(super) async fn graph(
     State(state): State<AppState>,
@@ -1432,82 +1563,13 @@ pub(super) async fn graph(
     let snapshot = snapshot(&state, query.fresh.unwrap_or(false)).await?;
     let filter = Filter::parse(&query, snapshot.as_of)?;
     let rows = matching(&snapshot, &filter);
-    let mut surfaces = BTreeMap::<Surface, BTreeMap<String, (Value, Vec<&Row>)>>::new();
-    for row in &rows {
-        let (location_key, location) = match &row.location {
-            Some(l) => (
-                l.id.map_or_else(|| format!("{}:{}", l.kind, l.label), |id| id.to_string()),
-                json!({"kind": l.kind, "label": text::location_display(l.kind, &l.label)}),
-            ),
-            None => (
-                "none".into(),
-                json!({"kind": "none", "label": "Location not reported"}),
-            ),
-        };
-        surfaces
-            .entry(row.surface)
-            .or_default()
-            .entry(location_key)
-            .or_insert_with(|| (location, Vec::new()))
-            .1
-            .push(row);
-    }
-    // Decision counts let the map show where unsanctioned and undecided AI sits.
-    let decisions = |rows: &mut dyn Iterator<Item = &&Row>| {
-        let mut counts = BTreeMap::<&str, usize>::new();
-        for row in rows {
-            let status = snapshot
-                .review
-                .get(&row.key)
-                .copied()
-                .unwrap_or_default()
-                .status;
-            *counts.entry(status.as_str()).or_default() += 1;
-        }
-        json!(counts)
-    };
-    let children: Vec<Value> = surfaces
-        .into_iter()
-        .map(|(surface, locations)| {
-            let count: usize = locations.values().map(|(_, rows)| rows.len()).sum();
-            let review = decisions(&mut locations.values().flat_map(|(_, rows)| rows.iter()));
-            let mut locations: Vec<(String, (Value, Vec<&Row>))> = locations.into_iter().collect();
-            locations.sort_by(|a, b| {
-                let last = |rows: &Vec<&Row>| rows.iter().map(|r| r.last_activity(filter.since)).max();
-                last(&b.1.1).cmp(&last(&a.1.1)).then_with(|| a.0.cmp(&b.0))
-            });
-            let more = locations.len().saturating_sub(GRAPH_LOCATIONS);
-            json!({
-                "id": format!("surface:{}", surface.as_str()),
-                "kind": "surface",
-                "surface": surface.as_str(),
-                "label": surface.label(),
-                "count": count,
-                "review": review,
-                "more": more,
-                "children": locations.into_iter().take(GRAPH_LOCATIONS).map(|(key, (location, rows))| json!({
-                    "id": format!("location:{}:{key}", surface.as_str()),
-                    "kind": "location",
-                    "location_kind": location["kind"],
-                    "label": location["label"],
-                    "count": rows.len(),
-                    "review": decisions(&mut rows.iter()),
-                    "more": rows.len().saturating_sub(GRAPH_ITEMS),
-                    "children": rows.iter().take(GRAPH_ITEMS).map(|row| {
-                        let state = row.state(filter.since).unwrap_or(EvidenceState::Reported);
-                        let review = snapshot.review.get(&row.key).copied().unwrap_or_default();
-                        json!({"id": format!("item:{}", row.key), "kind": "item", "key": row.key, "label": row.name, "ai_kind": row.ai_kind, "surface": surface.as_str(), "state": {"value": state.as_str(), "label": text::state_label(state)}, "sanctioned": review.sanctioned, "decision": review.status.as_str(), "children": []})
-                    }).collect::<Vec<_>>(),
-                })).collect::<Vec<_>>(),
-            })
-        })
-        .collect();
+    let children = graph_children(&snapshot, &filter, &rows);
     Ok(Json(json!({
         "as_of": snapshot.as_of,
         "total": rows.len(),
         "scan_limited": snapshot.scan_limited,
         "scope": filter.scope(),
-        "root": {"id": "estate", "kind": "estate", "label": "AI estate", "count": rows.len(), "review": decisions(&mut rows.iter()), "more": 0, "children": children},
+        "root": {"id": "estate", "kind": "estate", "label": "AI estate", "count": rows.len(), "review": decision_counts(&snapshot, rows.iter()), "more": 0, "children": children},
     })))
 }
 

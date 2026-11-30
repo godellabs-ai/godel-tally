@@ -24,7 +24,7 @@ test("MDM installation evidence and incomplete coverage are visible without inve
   });
   await page.goto("/?layout=list");
   const row = page.getByRole("region", { name: "AI inventory", exact: true }).locator('[data-inventory-key="cursor-mdm"]');
-  await expect(row).toContainText("Device apps · mdm-laptop");
+  await expect(row).toContainText("AI apps · mdm-laptop");
   await expect(row).toContainText("Installed; execution unknown (incomplete coverage)");
   await expect(row).toContainText("Incomplete coverage");
   await expect(row).not.toContainText(/Running|Request observed/);

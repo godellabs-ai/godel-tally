@@ -396,15 +396,96 @@ pub fn identity_summary(
     }
 }
 
-/// A source address can be a proxy or NAT; it never identifies a unique device.
+/// The name shown for a place AI was found. A bare address is called what it is, an unidentified
+/// source, instead of posing as a device; a computer's fully qualified name is shortened to its
+/// host name (the full name stays in the detail view); cloud and tenant names are shown as given.
 #[must_use]
 pub fn location_display(kind: &str, label: &str) -> String {
-    match (kind, label.trim()) {
-        ("source_address", "") => "Source address".into(),
-        ("source_address", label) => format!("{label} (source address, not a unique device)"),
+    let label = label.trim();
+    match (kind, label) {
+        ("source_address", "") => "Unidentified source".into(),
+        ("source_address", label) => format!("Unidentified source · {label}"),
         (_, "") => "Location not reported".into(),
+        ("device", label) if label.parse::<std::net::IpAddr>().is_ok() => {
+            format!("Unidentified source · {label}")
+        }
+        ("device", label) => short_host(label).to_owned(),
+        ("tenant", label) => short_tenant(label),
         (_, label) => label.to_owned(),
     }
+}
+
+/// The place as the map's Location column words it: a word for the kind of place, then its name
+/// (`Device · nw-lt-1000`, `Cloud · Microsoft Entra · 734a9822…`, `Network · 10.100.12.41`).
+#[must_use]
+pub fn map_label(kind: &str, label: &str) -> String {
+    let label = label.trim();
+    let shown = location_display(kind, label);
+    let ip = label.parse::<std::net::IpAddr>().is_ok();
+    match kind {
+        "source_address" if label.is_empty() => "Network".into(),
+        "source_address" => format!("Network · {label}"),
+        "device" if ip => format!("Network · {label}"),
+        "device" if label.is_empty() => shown,
+        "device" => format!("Device · {shown}"),
+        "tenant" if !label.is_empty() => {
+            let name: Vec<&str> = shown
+                .split_whitespace()
+                .filter(|word| !word.eq_ignore_ascii_case("tenant"))
+                .collect();
+            format!("Cloud · {}", name.join(" "))
+        }
+        _ => shown,
+    }
+}
+
+/// A tenant name as people read it: a repeated word is dropped ("GitHub · tenant tenant" is
+/// "GitHub · tenant") and a long native ID is cut to its first characters.
+fn short_tenant(label: &str) -> String {
+    let mut words: Vec<String> = Vec::new();
+    for word in label.split_whitespace() {
+        let id_like = word.len() > 16 && word.chars().all(|c| c.is_ascii_hexdigit() || c == '-');
+        let word = if id_like {
+            format!("{}…", word.chars().take(8).collect::<String>())
+        } else {
+            word.to_owned()
+        };
+        if words
+            .last()
+            .is_none_or(|last| !last.eq_ignore_ascii_case(&word))
+        {
+            words.push(word);
+        }
+    }
+    words.join(" ")
+}
+
+/// `nw-lt-1000.corp.example.com` shows as `nw-lt-1000`. Anything with spaces, or that starts with a
+/// number (an address), is not a host name and is left alone.
+fn short_host(label: &str) -> &str {
+    let host = label.split('.').next().unwrap_or(label);
+    if label.contains(char::is_whitespace)
+        || host.is_empty()
+        || host.chars().all(|c| c.is_ascii_digit())
+    {
+        label
+    } else {
+        host
+    }
+}
+
+/// The full name behind a shortened display name, for a tooltip or detail view.
+#[must_use]
+pub fn location_full(kind: &str, label: &str) -> Option<String> {
+    let label = label.trim();
+    (location_display(kind, label) != label && !label.is_empty()).then(|| label.to_owned())
+}
+
+/// A source address can be a proxy or NAT; it never identifies a unique device.
+#[must_use]
+pub fn location_note(kind: &str) -> Option<&'static str> {
+    (kind == "source_address")
+        .then_some("A network address can be a proxy or NAT; it does not identify one device.")
 }
 
 fn capitalise(value: &str) -> String {
@@ -647,9 +728,68 @@ mod tests {
     fn source_addresses_are_not_devices() {
         assert_eq!(
             location_display("source_address", "10.0.0.5"),
-            "10.0.0.5 (source address, not a unique device)"
+            "Unidentified source · 10.0.0.5"
+        );
+        assert_eq!(
+            location_display("device", "10.0.0.5"),
+            "Unidentified source · 10.0.0.5"
         );
         assert_eq!(location_display("device", "  "), "Location not reported");
+        assert!(location_note("source_address").is_some() && location_note("device").is_none());
+    }
+
+    #[test]
+    fn computers_show_their_short_host_name() {
+        assert_eq!(
+            location_display("device", "nw-lt-1000.corp.example.com"),
+            "nw-lt-1000"
+        );
+        assert_eq!(
+            location_full("device", "nw-lt-1000.corp.example.com").as_deref(),
+            Some("nw-lt-1000.corp.example.com")
+        );
+        assert_eq!(location_display("device", "MBP-017"), "MBP-017");
+        assert_eq!(location_full("device", "MBP-017"), None);
+        assert_eq!(
+            location_display("device", "AWS instance at 10.100.12.41"),
+            "AWS instance at 10.100.12.41"
+        );
+        assert_eq!(
+            location_display("account", "AWS · us-east-1"),
+            "AWS · us-east-1"
+        );
+        assert_eq!(
+            location_display("tenant", "AWS AgentCore · tenant runtimes:us-east-1"),
+            "AWS AgentCore · tenant runtimes:us-east-1"
+        );
+        assert_eq!(
+            location_display(
+                "tenant",
+                "Microsoft Entra · tenant 734a9822-652b-4efe-a23e-13afcb6e5578"
+            ),
+            "Microsoft Entra · tenant 734a9822…"
+        );
+        assert_eq!(
+            map_label("device", "nw-lt-1000.corp.example.com"),
+            "Device · nw-lt-1000"
+        );
+        assert_eq!(map_label("device", "10.0.0.5"), "Network · 10.0.0.5");
+        assert_eq!(
+            map_label("source_address", "10.0.0.5"),
+            "Network · 10.0.0.5"
+        );
+        assert_eq!(map_label("device", ""), "Location not reported");
+        assert_eq!(
+            map_label(
+                "tenant",
+                "Microsoft Entra · tenant 734a9822-652b-4efe-a23e-13afcb6e5578"
+            ),
+            "Cloud · Microsoft Entra · 734a9822…"
+        );
+        assert_eq!(
+            map_label("tenant", "SaaS inventory · tenant northwind.example"),
+            "Cloud · SaaS inventory · northwind.example"
+        );
     }
 
     #[test]

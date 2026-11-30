@@ -92,9 +92,9 @@ test("refresh requests collection, keeps filters, and checks actual results late
   await page.clock.install(); await page.goto("/?layout=list");
   await page.getByRole("button", { name: /^Filters/ }).click();
   await page.getByRole("group", { name: "More filters" }).getByRole("button", { name: "Surface", exact: true }).click();
-  await page.getByRole("option", { name: /Network \/ browser/ }).click();
+  await page.getByRole("option", { name: /Browsers/ }).click();
   await page.keyboard.press("Escape");
-  await expect.poll(() => state.inventoryRequests.at(-1)?.get("surface")).toBe("network");
+  await expect.poll(() => state.inventoryRequests.at(-1)?.get("category")).toBe("browser");
   await freshness(page).getByRole("button", { name: "Refresh data", exact: true }).click();
   expect(state.syncs).toBe(1);
   await expect(freshness(page).getByRole("status")).toContainText("Refresh requested for 1 source");
@@ -104,9 +104,9 @@ test("refresh requests collection, keeps filters, and checks actual results late
   await page.clock.fastForward(8_000);
   await expect.poll(() => state.reads).toBeGreaterThan(before);
   await expect(freshness(page).locator('time[datetime="2026-10-29T07:59:00.000Z"]')).toBeVisible();
-  expect(state.inventoryRequests.at(-1)?.get("surface")).toBe("network");
+  expect(state.inventoryRequests.at(-1)?.get("category")).toBe("browser");
   expect(state.inventoryRequests.at(-1)?.get("fresh")).toBe("true");
-  await expect(page.getByLabel("Active filters")).toContainText("Network / browser");
+  await expect(page.getByLabel("Active filters")).toContainText("Browsers");
   const syncs = state.syncs;
   await freshness(page).getByRole("button", { name: "Refresh overview" }).click();
   expect(state.syncs).toBe(syncs);

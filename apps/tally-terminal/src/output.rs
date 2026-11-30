@@ -349,6 +349,18 @@ fn decision(sanctioned: Option<bool>) -> Cell {
 
 pub(crate) fn overview(out: &Out, v: &Value, server: &str) -> String {
     let row = |label: &str, value: String| format!("  {label:<20}{value}");
+    let empty = [
+        "sanctioned",
+        "unsanctioned",
+        "authorization_queue",
+        "providers_observed",
+        "models_observed",
+        "users",
+        "hosts",
+        "connectors",
+    ]
+    .iter()
+    .all(|key| number(v, key) == 0);
     [
         out.title(&format!("AI estate on {server}")),
         row(
@@ -378,10 +390,17 @@ pub(crate) fn overview(out: &Out, v: &Value, server: &str) -> String {
         row("Connectors", number(v, "connectors").to_string()),
         row("Last activity", ago(time(v.get("last_used_at")))),
         String::new(),
-        out.hint(&format!(
-            "Next: {0} ai-inventory · {0} connectors · {0} findings",
-            cli_name()
-        )),
+        if empty {
+            out.hint(&format!(
+                "No AI found yet. Find AI on this computer with `{0} scan` (it asks before reading anything),\nor connect a source with `{0} connectors`.",
+                cli_name()
+            ))
+        } else {
+            out.hint(&format!(
+                "Next: {0} ai · {0} connectors · {0} events",
+                cli_name()
+            ))
+        },
     ]
     .join("\n")
 }
@@ -510,7 +529,8 @@ pub(crate) fn ai_inventory(out: &Out, v: &Value) -> String {
             let review = item.pointer("/review/sanctioned").and_then(Value::as_bool);
             vec![
                 cell(field(item, &["name"])),
-                cell(field(item, &["surface", "label"])),
+                cell(field(item, &["category", "label"])),
+                cell(field(item, &["location", "display"])),
                 cell(field(item, &["state", "label"])),
                 decision(review),
                 cell(ago(time(item.get("last_seen")))),
@@ -519,20 +539,34 @@ pub(crate) fn ai_inventory(out: &Out, v: &Value) -> String {
         })
         .collect();
     let next = v.get("next_cursor").and_then(Value::as_str);
+    if rows.is_empty() && v.get("total").and_then(Value::as_u64) == Some(0) {
+        return out.hint(&format!(
+            "No AI found yet.\nFind AI on this computer with `{0} scan` (it asks before reading anything),\nor connect a source with `{0} connectors`.",
+            cli_name()
+        ));
+    }
     format!(
         "{}\n\n{}",
         out.table(
-            &["AI", "SURFACE", "EVIDENCE", "DECISION", "LAST SEEN", "KEY"],
+            &[
+                "AI",
+                "SURFACE",
+                "LOCATION",
+                "EVIDENCE",
+                "DECISION",
+                "LAST SEEN",
+                "KEY"
+            ],
             &rows,
-            &[0, 2, 5],
+            &[0, 2, 3, 6],
         ),
         next_page(
             out,
             rows.len(),
             v.get("total").and_then(Value::as_u64),
             next,
-            "ai-inventory"
-        ) + &out.hint(&format!("\nDetails: {} ai-item <KEY>", cli_name()))
+            "ai"
+        ) + &out.hint(&format!("\nDetails: {} ai <KEY>", cli_name()))
     )
 }
 
@@ -542,7 +576,12 @@ pub(crate) fn ai_item(out: &Out, v: &Value) -> String {
     let review = decision(review);
     let mut lines = vec![
         out.title(&field(item, &["name"])),
-        format!("  {:<12}{}", "Surface", field(item, &["surface", "label"])),
+        format!("  {:<12}{}", "Surface", field(item, &["category", "label"])),
+        format!(
+            "  {:<12}{}",
+            "Location",
+            field(item, &["location", "display"])
+        ),
         format!("  {:<12}{}", "Evidence", field(item, &["state", "label"])),
         format!(
             "  {:<12}{}",
@@ -750,7 +789,7 @@ pub(crate) fn registry_mcp(out: &Out, v: &Value) -> String {
             &[0, 1],
         ),
         out.hint(&format!(
-            "{} servers · decide: {} mcp-decide <KEY> allow|deny|clear",
+            "{} servers · decide: {} decide mcp <KEY> allow|deny|clear",
             rows.len(),
             cli_name()
         ))

@@ -15,9 +15,9 @@ function index(node: InventoryGraphNode, parent: InventoryGraphNode | undefined,
 }
 
 /** The AI estate map: the Estate map canvas (camera, level of detail, summary drawer) fed by the backend graph. */
-export function InventoryMap({ graph, facets, surfaceFilter, onSurfaceFilter, loading, error, filtered, onOpen, onShowAll, onRetry }: {
-  graph?: InventoryGraph; facets?: { surface: InventoryFacet[]; evidence: InventoryFacet[] };
-  surfaceFilter: string[]; onSurfaceFilter: (surface: string[]) => void; loading: boolean; error?: string; filtered: boolean; onOpen: (key: string) => void;
+export function InventoryMap({ graph, facets, categoryFilter, onCategoryFilter, loading, error, filtered, onOpen, onShowAll, onRetry }: {
+  graph?: InventoryGraph; facets?: { category: InventoryFacet[]; surface: InventoryFacet[]; evidence: InventoryFacet[] };
+  categoryFilter: string[]; onCategoryFilter: (category: string[]) => void; loading: boolean; error?: string; filtered: boolean; onOpen: (key: string) => void;
   onShowAll: (node: InventoryGraphNode, parent?: InventoryGraphNode) => void; onRetry: () => void;
 }) {
   const root = graph?.root;
@@ -56,14 +56,14 @@ export function InventoryMap({ graph, facets, surfaceFilter, onSurfaceFilter, lo
     onCollapseAll() { setExpanded(new Set(["estate"])); setSelected(null); setPanel(null); },
   };
   const panelNode = panel ? nodes.get(panel) : undefined;
-  const summary = { total: graph?.total ?? 0, surfaces: (facets?.surface ?? []).filter(facet => facet.count > 0 || surfaceFilter.includes(facet.value)), activeSurfaces: surfaceFilter, onSurfaces: onSurfaceFilter };
+  const summary = { total: graph?.total ?? 0, categories: (facets?.category ?? []).filter(facet => facet.count > 0 || categoryFilter.includes(facet.value)), activeCategories: categoryFilter, onCategories: onCategoryFilter };
   const empty = Boolean(root && !root.children.length);
 
   return <>
     <EstateMapStage busy={loading} root={root ?? placeholder} open={open} picks={picks} selected={selected} focus={focus} summary={summary} handlers={handlers}>
       {error ? <div role="alert" className={`${styles.msg} bg-card`}>{error}<button className="underline" onClick={onRetry}>Retry</button></div> : null}
       {!error && !root ? <p role="status" className={`${styles.msg} bg-card`}>Loading the AI estate map…</p> : null}
-      {!error && empty ? <div className={`${styles.msg} bg-card`}><EmptyState variant="inline" icon={filtered ? SearchX : Radar} title={filtered ? "No AI matches the current filters" : "No AI evidence from connected sources yet"} description={filtered ? "Try removing a filter or widening your search." : "This reflects what connected sources report, not proof that no AI is present. Connect a source to start mapping your AI estate."} /></div> : null}
+      {!error && empty ? <div className={`${styles.msg} bg-card`}><EmptyState variant="inline" icon={filtered ? SearchX : Radar} title={filtered ? "No AI matches the current filters" : "No AI evidence from connected sources yet"} description={filtered ? "Try removing a filter or widening your search." : "Scan this computer above, or connect a source in Connectors, to start mapping your AI estate. This reflects what sources report, not proof that no AI is present."} /></div> : null}
     </EstateMapStage>
     {panelNode && root ? <MapPanel root={root} node={panelNode.node} facets={facets} onClose={() => setPanel(null)}
       onPick={child => { const next = new Set(open); next.add(panelNode.node.id); setExpanded(next); setPicks(old => ({ ...old, [panelNode.node.id]: child.id })); setPanel(null); select(child.id); }}

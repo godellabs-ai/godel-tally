@@ -352,7 +352,7 @@ pub(super) fn start(frame: &mut Frame, app: &mut App, area: Rect) {
         + data["overview"]["unsanctioned"].as_u64().unwrap_or(0);
     let steps: Vec<Step> = [
         Step { title: "Connect a discovery source", text: "Okta, Microsoft, Google, your network or an MDM.", target: Tab::Connectors, admin: true, done: sources },
-        Step { title: "Scan this computer", text: "Find installed AI apps, local models and MCP configuration. Another computer can run `tallyd cli scan`.", target: Tab::Connectors, admin: true, done: scanned },
+        Step { title: "Scan this computer", text: "Find installed AI apps, local models and MCP configuration. Run `tally scan` in a terminal.", target: Tab::Connectors, admin: true, done: scanned },
         Step { title: "Review findings", text: "The list and events for your AI estate.", target: Tab::Inventory, admin: false, done: data["inventory"]["total"].as_u64().unwrap_or(0) > 0 },
         Step { title: "Decide what is sanctioned", text: "Approve providers and models. Flag the rest.", target: Tab::Providers, admin: true, done: decided > 0 },
     ]
@@ -628,7 +628,7 @@ fn estate_panel(frame: &mut Frame, app: &App, area: Rect) {
         lines.push(bar_line(name, n, max, inner.width, color));
     }
     for (title, facet, color) in [
-        ("By surface", "surface", PURPLE_HI),
+        ("By surface", "category", PURPLE_HI),
         ("By evidence", "evidence", Color::Rgb(125, 211, 252)),
     ] {
         let rows: Vec<(String, u64)> = data["facets"][facet]
@@ -872,7 +872,7 @@ pub(super) fn overview_list(frame: &mut Frame, app: &mut App, area: Rect) {
     }
     if let Some(v) = &app.surface {
         items.push((
-            format!("{} ✕", facet_label(app, "surface", v)),
+            format!("{} ✕", facet_label(app, "category", v)),
             Filter::Surface,
         ));
     }
@@ -925,7 +925,7 @@ pub(super) fn overview_list(frame: &mut Frame, app: &mut App, area: Rect) {
                 frame,
                 list,
                 "No AI evidence from connected sources yet",
-                "This reflects what connected sources report, not proof that no AI is present. Connect a source to start building your AI estate.",
+                "No AI found yet. In a terminal run `tally scan` to find AI on this computer, or connect a source on the Connectors tab. This reflects what sources report, not proof that no AI is present.",
             );
         }
         return;
@@ -973,7 +973,7 @@ fn inventory_cells(item: &Value, seen: &str) -> Vec<Text<'static>> {
     let name = s(item, "/name").unwrap_or("—").to_owned();
     let place = format!(
         "{} · {}",
-        s(item, "/surface/label").unwrap_or("—"),
+        s(item, "/category/label").unwrap_or("—"),
         s(item, "/location/display").unwrap_or("Location not reported")
     );
     let mut badges = Vec::new();
@@ -1066,7 +1066,7 @@ pub(super) fn filters_dialog(frame: &mut Frame, app: &mut App) {
     );
     let mut y = inner.y;
     let sections: [Section; 3] = [
-        ("Surface", Filter::Surface, facet_options(app, "surface")),
+        ("Surface", Filter::Surface, facet_options(app, "category")),
         ("Evidence", Filter::Evidence, facet_options(app, "evidence")),
         (
             "Activity window",
@@ -1151,7 +1151,7 @@ pub(super) fn facet_options(app: &App, facet: &str) -> Vec<(String, String)> {
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|f| facet != "surface" || f["count"].as_u64().unwrap_or(0) > 0)
+        .filter(|f| facet != "category" || f["count"].as_u64().unwrap_or(0) > 0)
         .map(|f| {
             let value = f["value"].as_str().unwrap_or_default().to_owned();
             let label = f["label"].as_str().unwrap_or(&value).to_owned();

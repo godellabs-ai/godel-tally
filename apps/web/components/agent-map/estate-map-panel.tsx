@@ -6,7 +6,7 @@ import { TocRail, useSectionSpy } from "../ui/toc-rail";
 import { byRisk, nodeHint, nodeIcon, nodeTint } from "./estate-map";
 import styles from "./estate-map.module.css";
 
-const kindLabel = { estate: "AI estate", surface: "Surface", location: "Device · tenant · workload", item: "AI" } as const;
+const kindLabel = { estate: "AI estate", category: "Surface", location: "Device · tenant · workload", item: "AI" } as const;
 const DECISION = { sanctioned: ["Sanctioned", "#10b981", "ok"], unsanctioned: ["Unsanctioned", "#d93b4c", "risk"], authorization_queue: ["Awaiting decision", "#c87513", "warn"] } as const;
 const SHOWN = 12;
 
@@ -35,7 +35,7 @@ function Bars({ rows, total }: { rows: Array<{ key: string; label: string; count
 
 /** Details for a branch of the map: what is in it, where decisions are outstanding, and each AI item, with a contents rail. */
 export function MapPanel({ root, node, facets, onClose, onPick, onOpenItem, onShowAll }: {
-  root: InventoryGraphNode; node: InventoryGraphNode; facets?: { surface: InventoryFacet[]; evidence: InventoryFacet[] };
+  root: InventoryGraphNode; node: InventoryGraphNode; facets?: { category?: InventoryFacet[]; surface: InventoryFacet[]; evidence: InventoryFacet[] };
   onClose: () => void; onPick: (child: InventoryGraphNode) => void; onOpenItem: (key: string) => void; onShowAll?: () => void;
 }) {
   const close = useRef<HTMLButtonElement>(null);
@@ -69,12 +69,12 @@ export function MapPanel({ root, node, facets, onClose, onPick, onOpenItem, onSh
       <ul className={styles.clist}>{parts.map(part => <li key={part.key}><i style={{ background: part.color }}/>{part.label}<em>{part.n.toLocaleString("en-US")} · {Math.round(part.n / total * 100)}%</em></li>)}</ul>
     </> });
   }
-  const surfaceFacets = facets?.surface.filter(facet => facet.count > 0) ?? [], evidenceFacets = facets?.evidence.filter(facet => facet.count > 0) ?? [];
+  const surfaceFacets = facets?.category?.filter(facet => facet.count > 0) ?? [], evidenceFacets = facets?.evidence.filter(facet => facet.count > 0) ?? [];
   const bySurface = node.kind === "estate" && surfaceFacets.length ? surfaceFacets : null;
   if (bySurface || node.children.length) {
     const rows = bySurface ? bySurface.map(facet => ({ key: facet.value, label: facet.label, count: facet.count, color: "#10b981" }))
       : [...node.children].sort(byRisk).slice(0, SHOWN).map(child => ({ key: child.id, label: child.label, count: child.count ?? 1, color: nodeTint(child), onClick: () => onPick(child) }));
-    sections.push({ id: "breakdown", title: bySurface ? "By surface" : node.kind === "surface" ? "By location" : "Breakdown", body: <Bars rows={rows} total={bySurface ? bySurface.reduce((sum, facet) => sum + facet.count, 0) : total}/> });
+    sections.push({ id: "breakdown", title: bySurface ? "By surface" : node.kind === "category" ? "By location" : "Breakdown", body: <Bars rows={rows} total={bySurface ? bySurface.reduce((sum, facet) => sum + facet.count, 0) : total}/> });
   }
   if (node.kind === "estate" && evidenceFacets.length) {
     sections.push({ id: "evidence", title: "Evidence", body: <Bars rows={evidenceFacets.map(facet => ({ key: facet.value, label: facet.label, count: facet.count, color: "#6366f1" }))} total={0}/> });

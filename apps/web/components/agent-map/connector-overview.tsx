@@ -85,9 +85,9 @@ export function ConnectorOverview() {
   }
   function showEvent(observationId: string) { setItemKey(null); setView("events"); setStatus("all"); setEvents(old => ({ query: observationId, revision: old.revision + 1 })); }
   function showAll(node: InventoryGraphNode, parent?: InventoryGraphNode) {
-    const surface = node.surface ?? parent?.surface;
-    const location = node.kind === "location" && node.location_kind !== "none" ? node.label.replace(/ \(source address, not a unique device\)$/, "") : "";
-    const next = { ...filters, surface: surface ? [surface] : filters.surface, q: location || filters.q };
+    const category = node.category ?? parent?.category;
+    const location = node.kind === "location" && node.location_kind !== "none" ? node.search ?? node.label : "";
+    const next = { ...filters, category: category ? [category] : filters.category, q: location || filters.q };
     setFilters(next); setQuery(next.q); setView("list");
   }
   const clear = () => { setFilters({ ...defaultFilters, window: filters.window }); setQuery(""); };
@@ -112,9 +112,9 @@ export function ConnectorOverview() {
         <EventStream key={events.revision} leading={tabs} initialQuery={events.query} refreshToken={revision} status={status} onStatusChange={setStatus} onReviewed={refetch} onReload={reload}/>
       </section>
     </> : <>
-      <InventoryToolbar leading={tabs} reviewCounts={facets?.review} filters={filters} query={query} onQuery={setQuery} onChange={next => { setFilters(next); setQuery(next.q); }} surfaces={facets?.surface ?? []} evidence={facets?.evidence ?? []}/>
+      <InventoryToolbar leading={tabs} reviewCounts={facets?.review} filters={filters} query={query} onQuery={setQuery} onChange={next => { setFilters(next); setQuery(next.q); }} categories={facets?.category ?? []} surfaces={facets?.surface ?? []} evidence={facets?.evidence ?? []}/>
       {mapView
-        ? <div className="relative min-h-0 flex-1"><InventoryMap graph={graph.data} facets={facets} surfaceFilter={filters.surface} onSurfaceFilter={surface => setFilters(old => ({ ...old, surface }))} loading={graph.loading} error={graph.error} filtered={filtered} onOpen={openItem} onShowAll={showAll} onRetry={reload}/></div>
+        ? <div className="relative min-h-0 flex-1"><InventoryMap graph={graph.data} facets={facets} categoryFilter={filters.category} onCategoryFilter={category => setFilters(old => ({ ...old, category }))} loading={graph.loading} error={graph.error} filtered={filtered} onOpen={openItem} onShowAll={showAll} onRetry={reload}/></div>
         : <InventoryList page={page.data} loading={page.loading} error={page.error} filtered={filtered} pageNumber={page.page} pageSize={page.pageSize} onOpen={openItem} onNext={page.next} onPrevious={page.previous} onRetry={page.retry} onClear={clear}/>}
     </>}
     {slot ? createPortal(statusNode, slot) : <div className="flex justify-end">{statusNode}</div>}
