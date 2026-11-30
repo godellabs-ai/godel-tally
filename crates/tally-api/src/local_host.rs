@@ -31,10 +31,6 @@ pub(crate) fn routes(max_upload_bytes: usize) -> Router<AppState> {
     Router::new()
         .route("/api/v1/tally/local-host/signatures", get(signatures))
         .route(
-            "/api/v1/tally/local-host/self-scan",
-            get(self_scan_status).post(self_scan),
-        )
-        .route(
             "/api/v1/tally/local-host/snapshots",
             post(upload).layer(DefaultBodyLimit::max(max_upload_bytes)),
         )

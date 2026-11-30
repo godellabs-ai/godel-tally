@@ -11,11 +11,16 @@ struct AuthorizationData {
     mcp: String,
 }
 
-fn mcp_authorization_predicate(status: Option<bool>) -> String {
+fn mcp_authorization_predicate(status: Option<bool>, explicit_tool_approval: bool) -> String {
     let tool = "tuple(JSONExtractString(payload,'mcp','server_key'),JSONExtractString(payload,'mcp','tool_name'))";
     let parent = "tuple(JSONExtractString(payload,'mcp','server_key'),'')";
+    let inherit_approval = if explicit_tool_approval {
+        "JSONExtractString(payload,'mcp','tool_name')='' AND "
+    } else {
+        ""
+    };
     let state = format!(
-        "multiIf({tool} IN (SELECT server_key,tool_name FROM mcp_authorization WHERE tool_name!='' AND sanctioned=1),1,{tool} IN (SELECT server_key,tool_name FROM mcp_authorization WHERE tool_name!='' AND sanctioned=0),0,{parent} IN (SELECT server_key,tool_name FROM mcp_authorization WHERE sanctioned=1),1,{parent} IN (SELECT server_key,tool_name FROM mcp_authorization WHERE sanctioned=0),0,2)"
+        "multiIf({tool} IN (SELECT server_key,tool_name FROM mcp_authorization WHERE tool_name!='' AND sanctioned=1),1,{tool} IN (SELECT server_key,tool_name FROM mcp_authorization WHERE tool_name!='' AND sanctioned=0),0,{inherit_approval}{parent} IN (SELECT server_key,tool_name FROM mcp_authorization WHERE sanctioned=1),1,{parent} IN (SELECT server_key,tool_name FROM mcp_authorization WHERE sanctioned=0),0,2)"
     );
     format!("({state})={}", status.map_or(2, u8::from))
 }
@@ -105,7 +110,7 @@ impl ClickHouse {
             } else {
                 "IN"
             };
-            let mcp = mcp_authorization_predicate(authorization.mcp_status);
+            let mcp = mcp_authorization_predicate(authorization.mcp_status, authorization.explicit_tool_approval);
             let _ = write!(predicate, " AND if(JSONExtractString(payload,'mcp','server_key')!='', {mcp}, observation_id {operator} (SELECT observation_id FROM event_authorization))");
             authorization_data(authorization)
         });

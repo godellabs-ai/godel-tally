@@ -210,6 +210,28 @@ export function getTallyAudit(cookie?: string, query = "") { return getTallyJson
 export function getDataInventory(cookie?: string) { return getTallyJson<DataInventory>("/data", cookie); }
 export function getConnectorConfiguration(id: string) { return getTallyJson<ConnectorConfigurationResponse>(`/connectors/${encodeURIComponent(id)}/configuration`); }
 
+export interface ConnectorRun {
+  run_id: string;
+  completed_at: string;
+  status: string;
+  records_read: number;
+  accepted: number;
+  rejected: number;
+  error_code: string | null;
+}
+
+export function getConnectorRuns(id: string, before?: string) {
+  const query = new URLSearchParams({ limit: "20" });
+  if (before) query.set("before", before);
+  return getTallyJson<{ items: ConnectorRun[]; next_cursor: string | null }>(
+    `/connectors/${encodeURIComponent(id)}/runs?${query}`,
+  );
+}
+
+export function setConnectorPaused(id: string, paused: boolean) {
+  return mutateTallyJson<ConnectorJob>(`/connectors/${encodeURIComponent(id)}/schedule-state`, { paused });
+}
+
 export function scheduleConnector(payload: unknown): Promise<TallyMutationResult<ConnectorJob>> {
   return mutateTallyJson<ConnectorJob>("/connectors/schedules", payload);
 }

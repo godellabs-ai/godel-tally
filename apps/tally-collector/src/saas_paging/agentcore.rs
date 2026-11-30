@@ -67,6 +67,7 @@ pub(super) async fn step(
             .load()
             .await
     } else {
+        crate::ambient_identity::ensure_allowed("AWS")?;
         builder.load().await
     };
     // Freeze one resolved identity for both STS and inventory, including an empty page.

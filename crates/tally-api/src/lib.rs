@@ -3,6 +3,11 @@
 #![allow(dead_code)]
 
 mod ai_inventory;
+
+/// Refresh inventory review decisions after an embedded host changes its registry.
+pub fn invalidate_inventory_reviews() {
+    ai_inventory::invalidate();
+}
 mod connector_operations;
 mod data_preview;
 mod estate;
@@ -418,13 +423,17 @@ pub use rejections::as_problem as problem_for_rejections;
 
 /// Standalone Tally router, served through the console's same-origin API proxy.
 pub fn router(state: AppState) -> Router {
-    let mcp_registry = Router::new()
+    let standalone = Router::new()
+        .route(
+            "/api/v1/tally/local-host/self-scan",
+            get(local_host::self_scan_status).post(local_host::self_scan),
+        )
         .route("/api/v1/tally/registry/mcp", get(mcp::registry))
         .route("/api/v1/tally/registry/mcp/sanctions", post(mcp::update))
         .with_state(state.clone())
         .layer(axum::middleware::from_fn(rejections::as_problem));
     routes(state)
-        .merge(mcp_registry)
+        .merge(standalone)
         .layer(TraceLayer::new_for_http())
 }
 

@@ -59,6 +59,8 @@ pub struct EventAuthorizationFilter {
     pub observation_ids: BTreeSet<Uuid>,
     /// Queue filtering excludes decided IDs, retaining unlinked observations for review.
     pub exclude: bool,
+    /// Some embedding hosts require individual approval for previously unknown tools.
+    pub explicit_tool_approval: bool,
     pub mcp_rules: BTreeMap<String, BTreeMap<String, bool>>,
     /// true/false for decided filters; None for Authorization Queue.
     pub mcp_status: Option<bool>,
@@ -145,7 +147,13 @@ fn matches(item: &Observation, filter: &EventStreamFilter) -> bool {
                     .tool_name
                     .as_ref()
                     .and_then(|tool| rules.and_then(|rules| rules.get(tool)))
-                    .or_else(|| rules.and_then(|rules| rules.get("")))
+                    .or_else(|| {
+                        rules.and_then(|rules| rules.get("")).filter(|allowed| {
+                            !authorization.explicit_tool_approval
+                                || mcp.tool_name.is_none()
+                                || !**allowed
+                        })
+                    })
                     .copied();
                 return decision != authorization.mcp_status;
             }
@@ -454,10 +462,13 @@ mod tests {
             "mcp.fixture".into(),
             BTreeMap::from([(String::new(), true), ("write".into(), false)]),
         )]);
-        for (status, expected) in [
-            (Some(true), vec![701, 704]),
-            (Some(false), vec![702]),
-            (None, vec![703]),
+        for (explicit_tool_approval, status, expected) in [
+            (false, Some(true), vec![701, 704]),
+            (false, Some(false), vec![702]),
+            (false, None, vec![703]),
+            (true, Some(true), vec![704]),
+            (true, Some(false), vec![702]),
+            (true, None, vec![701, 703]),
         ] {
             let filter = EventStreamFilter {
                 installation_id: installation,
@@ -472,6 +483,7 @@ mod tests {
                 authorization: Some(EventAuthorizationFilter {
                     observation_ids: BTreeSet::new(),
                     exclude: status.is_none(),
+                    explicit_tool_approval,
                     mcp_rules: rules.clone(),
                     mcp_status: status,
                 }),
@@ -499,6 +511,7 @@ mod tests {
             authorization: Some(EventAuthorizationFilter {
                 observation_ids: BTreeSet::new(),
                 exclude: false,
+                explicit_tool_approval: false,
                 mcp_rules: BTreeMap::from([(
                     "mcp.fixture".into(),
                     BTreeMap::from([(String::new(), false), ("read".into(), true)]),

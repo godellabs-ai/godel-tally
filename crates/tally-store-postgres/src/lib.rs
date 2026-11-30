@@ -5,6 +5,7 @@ mod connector_operations;
 pub mod directory;
 mod event_authorization;
 pub mod identity;
+pub mod mcp_policy;
 pub mod oauth;
 mod resource_identity;
 pub mod saas_inventory;
@@ -303,6 +304,7 @@ const ENTITY_RESOLUTION_STATE_SQL: &str = r"
 #[derive(Debug, Clone)]
 pub struct PostgresStore {
     pool: PgPool,
+    mcp_policy: Option<mcp_policy::HostMcpPolicyLoader>,
     directory_lookup: Option<std::sync::Arc<dyn directory::DirectoryProfileLookup>>,
 }
 
@@ -634,6 +636,7 @@ impl PostgresStore {
         Self {
             pool,
             directory_lookup: None,
+            mcp_policy: None,
         }
     }
 

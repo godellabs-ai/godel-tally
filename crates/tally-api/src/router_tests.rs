@@ -38,6 +38,16 @@ async fn embedded_routes_compose_with_host_mcp_registry_without_a_second_decisio
             "/api/v1/tally/registry/mcp/sanctions",
             StatusCode::NOT_FOUND,
         ),
+        (
+            "GET",
+            "/api/v1/tally/local-host/self-scan",
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            "POST",
+            "/api/v1/tally/local-host/self-scan",
+            StatusCode::NOT_FOUND,
+        ),
         ("GET", "/api/v1/tally/health/live", StatusCode::OK),
     ] {
         let response = app

@@ -49,6 +49,7 @@ pub(super) async fn step(
                 crate::pull_failure::gcp_token(&error, "Vertex authentication failed")
             })?
     } else {
+        crate::ambient_identity::ensure_allowed("Google Cloud")?;
         gcp_auth::provider()
             .await
             .map_err(|_| anyhow::anyhow!("Vertex default credentials unavailable"))?

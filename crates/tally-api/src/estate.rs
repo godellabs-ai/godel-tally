@@ -342,7 +342,7 @@ pub(crate) async fn enrich_records(
     let providers = providers.map_err(ApiError::dependency)?;
     let models = models?;
     let review_rows = estate_reviews(state, &records).await?;
-    let mcp_rules = crate::mcp::rules(state).await?;
+    let mcp_rules = crate::mcp::ObservationPolicy::load(state).await?;
     // Lifecycle contexts are per-record lookups; callers enrich only a bounded page with them.
     let (software_contexts, oauth_contexts, saas_contexts) = if lifecycle {
         (
@@ -415,8 +415,7 @@ pub(crate) async fn enrich_records(
                 sanctioned = Some(decision);
             }
             let mcp_decision = record.detail.mcp_server_key.as_ref().map(|key| {
-                crate::mcp::decision(
-                    &mcp_rules,
+                mcp_rules.decision(
                     key,
                     &record.detail.name,
                     if record.detail.kind == "mcp_tool" {

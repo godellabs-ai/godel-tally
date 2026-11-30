@@ -605,6 +605,7 @@ export const CONNECTOR_SCHEMAS: Record<ConnectorSchemaId, ConnectorSchema> = {
 
 interface ConnectorConfigModalProps {
   open: boolean;
+  canWrite?: boolean;
   onOpenChange: (open: boolean) => void;
   schemaId: ConnectorSchemaId | null;
   existingConnectorId?: string | null;
@@ -643,6 +644,7 @@ const MAX_UPLOAD_BYTES = 64 * 1_024 * 1_024;
 
 export function ConnectorConfigModal({
   open,
+  canWrite = true,
   onOpenChange,
   schemaId,
   existingConnectorId,
@@ -687,7 +689,10 @@ export function ConnectorConfigModal({
     Boolean(existingConnectorId) && !uploadMode && existingConfiguration === undefined;
   const existingConfigurationUnavailable =
     Boolean(existingConnectorId) && !uploadMode && existingConfiguration === null;
-  const formDisabled = existingConfigurationLoading || existingConfigurationUnavailable;
+  const currentJob = jobs.find(job => job.connector_instance_id === existingConnectorId);
+  const scheduleSeconds = currentJob?.schedule_seconds ?? 300;
+  const schedulePaused = currentJob?.status === "paused";
+  const formDisabled = !canWrite || existingConfigurationLoading || existingConfigurationUnavailable;
 
   React.useEffect(() => {
     if (open && schema) {
@@ -714,8 +719,8 @@ export function ConnectorConfigModal({
       setFriendlyName(existingFriendlyName?.trim() || schema.title);
       // Secrets start masked on every open, including a re-open of the same connector.
       setRevealed({});
-      setIntervalVal(300);
-      setPaused(false);
+      setIntervalVal(scheduleSeconds);
+      setPaused(schedulePaused);
       setUploadFile(null);
       setUploadPreview(null);
       setUploadAuthorized(false);
@@ -740,7 +745,7 @@ export function ConnectorConfigModal({
           : "collector_identity",
       );
     }
-  }, [open, schema, existingFriendlyName, existingConfiguration, existingConfigurationUnavailable, cloudAuthentication, credentialReentryRequired, collectorIdentityAvailable]);
+  }, [open, schema, existingFriendlyName, existingConfiguration, existingConfigurationUnavailable, cloudAuthentication, credentialReentryRequired, collectorIdentityAvailable, scheduleSeconds, schedulePaused]);
 
   if (!schema) return null;
 
@@ -947,9 +952,9 @@ export function ConnectorConfigModal({
           <DialogHeader className="shrink-0 border-b border-border px-5 py-4 pr-12">
             <div className="flex items-center gap-3">
               <VendorBadge vendor={getVendorFromIdentifier(schema.vendorIdentifier)} />
-              {existingConnectorId && <Badge variant="secondary" className="text-[10px]">Editing Existing</Badge>}
+              {existingConnectorId && canWrite && <Badge variant="secondary" className="text-[10px]">Editing Existing</Badge>}
             </div>
-            <DialogTitle className="text-xl">{existingConnectorId ? "Edit" : "Configure"} {schema.title}</DialogTitle>
+            <DialogTitle className="text-xl">{!canWrite ? "View" : existingConnectorId ? "Edit" : "Configure"} {schema.title}</DialogTitle>
             <DialogDescription>
               {schema.description}
             </DialogDescription>
@@ -957,7 +962,7 @@ export function ConnectorConfigModal({
           {setupContent && <div className="shrink-0 border-b border-border px-5 py-3">{setupContent}</div>}
 
           <div className="custom-scrollbar grid flex-1 gap-5 overflow-y-auto p-5 lg:grid-cols-[minmax(0,1fr)_320px]">
-            <div className="min-w-0">
+            <fieldset disabled={!canWrite} className="min-w-0">
 
             {/* Help Panel */}
             <div className="mb-6 rounded-lg border border-primary/20 bg-primary/5 p-4 text-sm text-primary">
@@ -1255,7 +1260,7 @@ export function ConnectorConfigModal({
                  </div>
               </div> : null}
             </div>
-            </div>
+            </fieldset>
             <ConfiguredConnectorSidebar
               connectors={configuredConnectors}
               jobs={jobs}
@@ -1274,9 +1279,9 @@ export function ConnectorConfigModal({
           <div className="p-4 bg-muted/40 border-t border-border mt-auto shrink-0 space-y-4">
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
-                Cancel
+                {canWrite ? "Cancel" : "Close"}
               </Button>
-              <Button
+              {canWrite && <Button
                 type="submit"
                 disabled={loading || formDisabled || (uploadMode && Boolean(uploadPreview) && !uploadAuthorized)}
               >
@@ -1293,7 +1298,7 @@ export function ConnectorConfigModal({
                     : existingConnectorId
                       ? "Update Connector"
                       : "Add Connector"}
-              </Button>
+              </Button>}
             </DialogFooter>
           </div>
         </form>

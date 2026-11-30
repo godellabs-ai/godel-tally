@@ -1,4 +1,6 @@
 "use client";
+import { Plug } from "lucide-react";
+import { McpRegistryWorkspace } from "@/components/mcp-registry";
 import { Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import { RegistryWorkspace } from "@/components/registry-workspace";
@@ -10,6 +12,18 @@ async function load() {
 }
 function Registry() {
   const params = useSearchParams();
-  return <PageData load={load}>{data => <RegistryWorkspace initialProviders={data.providers} initialModels={data.models} providerDomains={data.domains} initialTab={params.get("tab") === "mcp" ? "mcp" : undefined} />}</PageData>;
+  return <PageData load={load}>{data => (
+    <RegistryWorkspace
+      initialProviders={data.providers}
+      initialModels={data.models}
+      providerDomains={data.domains}
+      initialTab={params.get("tab") === "mcp" ? "mcp" : undefined}
+      extensions={[{
+        value: "mcp",
+        label: <><Plug className="size-3.5" /> MCP</>,
+        content: <McpRegistryWorkspace />,
+      }]}
+    />
+  )}</PageData>;
 }
 export default function RegistryPage() { return <Suspense><Registry/></Suspense>; }
