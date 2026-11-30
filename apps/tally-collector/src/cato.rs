@@ -113,6 +113,7 @@ pub(crate) async fn pull_events_feed(
     window_end: DateTime<Utc>,
     record_limit: usize,
     client: &reqwest::Client,
+    filter: &mut crate::pull_support::NetworkFilter<'_>,
 ) -> Result<CatoPullOutcome> {
     ensure!(
         !account_id.is_empty()
@@ -178,7 +179,13 @@ pub(crate) async fn pull_events_feed(
     // EventsFeed does not accept a page-size argument. Its marker is the position *after*
     // the entire response, so truncating to the configured legacy limit would lose events.
     // The provider's 3,000-record maximum fits the Tally import cap; consume it atomically.
-    let events = project_records(&records, window_end);
+    let events = project_records(&records, window_end, |e| {
+        e.mcp_path
+            || e.dest_domain
+                .as_deref()
+                .is_some_and(|h| filter.matches_vendor_host(h))
+    });
+    filter.count_skipped(records.len() - events.len());
     let record_count = events.len();
     let data = serde_json::to_vec(&CatoProjection {
         schema_version: CATO_NETWORKS_PROJECTION_SCHEMA_VERSION,
@@ -195,6 +202,10 @@ pub(crate) async fn pull_events_feed(
             .as_deref()
             .is_some_and(|value| safe_value(value, 2_048)),
         "Cato EventsFeed omitted a valid next marker"
+    );
+    ensure!(
+        feed.fetched_count == 0 || feed.marker.as_deref() != marker,
+        "Cato EventsFeed repeated its marker on a nonempty page"
     );
     let marker_after = feed.marker;
     Ok(CatoPullOutcome {
@@ -328,10 +339,15 @@ fn project_record(record: &EventRecord, window_end: DateTime<Utc>) -> Option<Cat
     })
 }
 
-fn project_records(records: &[EventRecord], window_end: DateTime<Utc>) -> Vec<CatoProjectionEvent> {
+fn project_records(
+    records: &[EventRecord],
+    window_end: DateTime<Utc>,
+    keep: impl Fn(&CatoProjectionEvent) -> bool,
+) -> Vec<CatoProjectionEvent> {
     records
         .iter()
         .filter_map(|record| project_record(record, window_end))
+        .filter(keep)
         .collect()
 }
 
@@ -453,7 +469,7 @@ mod tests {
                 .expect("fields"),
             })
             .collect::<Vec<_>>();
-        let projected = project_records(&records, end);
+        let projected = project_records(&records, end, |_| true);
         assert_eq!(projected.len(), 3_000);
         assert_eq!(projected[2_999].id, "event-2999");
     }

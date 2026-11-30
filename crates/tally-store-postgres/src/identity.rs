@@ -609,14 +609,30 @@ impl PostgresStore {
                 }
             }
             if let (Some(device), Some(user)) = (device, user) {
-                let next_relationship: Option<DateTime<Utc>> = sqlx::query_scalar("SELECT min(valid_from) FROM identity_links WHERE installation_id=$1 AND connector_instance_id=$2 AND device_id=$3 AND role=$4 AND valid_from>$5")
-                    .bind(o.installation_id).bind(o.connector.instance_id).bind(device).bind(serde_json::to_value(&role)?.as_str().unwrap_or("associated_user")).bind(o.observed_at).fetch_one(&mut **tx).await?;
-                let link_expiry = next_relationship.map_or(expiry, |next| {
-                    Some(expiry.map_or(next, |end| end.min(next)))
-                });
-                sqlx::query("INSERT INTO identity_links (installation_id, device_id, user_id, role, observation_id, connector_instance_id, valid_from, valid_until) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING")
-                    .bind(o.installation_id).bind(device).bind(user).bind(serde_json::to_value(role)?.as_str().unwrap_or("request_actor"))
-                    .bind(o.observation_id).bind(o.connector.instance_id).bind(o.observed_at).bind(link_expiry).execute(&mut **tx).await?;
+                // Bound an out-of-order relationship by the next known one in the same source.
+                // PostgreSQL LEAST ignores NULL; when both bounds are absent the link is open.
+                sqlx::query(
+                    "INSERT INTO identity_links (installation_id, device_id, user_id, role,
+                         observation_id, connector_instance_id, valid_from, valid_until)
+                     SELECT $1,$2,$3,$4,$5,$6,$7,LEAST($8, min(valid_from))
+                     FROM identity_links WHERE installation_id=$1 AND connector_instance_id=$6
+                       AND device_id=$2 AND role=$4 AND valid_from>$7
+                     ON CONFLICT DO NOTHING",
+                )
+                .bind(o.installation_id)
+                .bind(device)
+                .bind(user)
+                .bind(
+                    serde_json::to_value(&role)?
+                        .as_str()
+                        .unwrap_or("associated_user"),
+                )
+                .bind(o.observation_id)
+                .bind(o.connector.instance_id)
+                .bind(o.observed_at)
+                .bind(expiry)
+                .execute(&mut **tx)
+                .await?;
             }
         }
         // Replace relationships only from the complete snapshot's membership set. Several

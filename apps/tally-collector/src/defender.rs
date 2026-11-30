@@ -83,6 +83,21 @@ struct DefenderProjectionEvent {
     parent_candidate: Option<tally_connectors::ProcessCandidate>,
 }
 
+impl DefenderProjectionEvent {
+    fn has_ai_evidence(&self, filter: &crate::pull_support::NetworkFilter<'_>) -> bool {
+        self.event_table != "DeviceNetworkEvents"
+            || self.candidate.is_some()
+            || self.remote_url.as_deref().is_some_and(|v| {
+                if let Ok(url) = reqwest::Url::parse(v) {
+                    return url
+                        .host_str()
+                        .is_some_and(|h| filter.matches_vendor_host(h));
+                }
+                filter.matches_vendor_host(v)
+            })
+    }
+}
+
 pub(crate) struct DefenderPullOutcome {
     pub snapshot: NativeEnterpriseSnapshot,
     pub window_end: DateTime<Utc>,
@@ -99,6 +114,7 @@ pub(crate) async fn pull_defender_events(
     window_end: DateTime<Utc>,
     record_limit: usize,
     client: &reqwest::Client,
+    filter: &mut crate::pull_support::NetworkFilter<'_>,
 ) -> Result<DefenderPullOutcome> {
     ensure!(
         matches!(dataset, "network" | "process" | "device_info"),
@@ -175,8 +191,12 @@ pub(crate) async fn pull_defender_events(
         .iter()
         .take(record_limit)
         .filter_map(|row| project_row(row, window_start, window_end))
+        .filter(|event| event.has_ai_evidence(filter))
         .collect::<Vec<_>>();
     let record_count = events.len();
+    if !result_limit_reached {
+        filter.count_skipped(hunting.results.len() - record_count);
+    }
     let data = serde_json::to_vec(&DefenderProjection {
         schema_version: MICROSOFT_DEFENDER_PROJECTION_SCHEMA_VERSION,
         customer_ref: tenant_ref(tenant_id),

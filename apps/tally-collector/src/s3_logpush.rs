@@ -37,24 +37,23 @@ pub(crate) struct S3LogpushPull<'a> {
 pub(crate) async fn pull_gateway_http(request: &S3LogpushPull<'_>) -> Result<S3LogpushPullResult> {
     let endpoint = s3_endpoint(request.endpoint_url)?;
     validate_pull(request)?;
-    let start_after = parse_cursor(request.cursor_before)?;
+    let (watermark, start_after) = list_position(request.cursor_before)?;
     let client = s3_client(request, &endpoint).await;
-    let keys = list_object_keys(&client, request, start_after).await?;
-    let mut backlog_hint = keys.len() == request.object_limit;
+    let (keys, truncated) = list_object_keys(&client, request, start_after).await?;
+    let mut backlog_hint = truncated;
     let mut data = Vec::new();
-    let mut cursor_after = request
-        .cursor_before
-        .strip_prefix(BACKLOG_CURSOR_PREFIX)
-        .unwrap_or(request.cursor_before)
-        .to_owned();
+    let mut cursor_after = watermark.to_owned();
+    let mut trailing_probe = None;
     for key in keys {
         validate_object_key(&key)?;
         if key.ends_with('/') {
+            trailing_probe = None;
             cursor_after = encode_cursor(&key);
             continue;
         }
         let decoded = read_logpush_object(&client, request.bucket, &key).await?;
         let Some(object_checkpoint) = logpush_object_checkpoint(&key, &decoded) else {
+            trailing_probe = Some(encode_cursor(&key));
             continue;
         };
         let separator = usize::from(!data.is_empty() && !data.ends_with(b"\n"));
@@ -79,14 +78,21 @@ pub(crate) async fn pull_gateway_http(request: &S3LogpushPull<'_>) -> Result<S3L
         if !data.ends_with(b"\n") {
             data.push(b'\n');
         }
+        trailing_probe = None;
         cursor_after = object_checkpoint;
     }
     let record_count = data
         .split(|byte| *byte == b'\n')
         .filter(|line| !line.iter().all(u8::is_ascii_whitespace))
         .count();
-    if backlog_hint && !cursor_after.is_empty() {
-        cursor_after = format!("{BACKLOG_CURSOR_PREFIX}{cursor_after}");
+    if backlog_hint {
+        if let Some(scan_after) = trailing_probe {
+            // Skip examined probes only during this listing. A later poll must still see
+            // real files inserted before a validation object in the same date prefix.
+            cursor_after = format!("{BACKLOG_CURSOR_PREFIX}{cursor_after}:scan:{scan_after}");
+        } else if cursor_after != watermark {
+            cursor_after = format!("{BACKLOG_CURSOR_PREFIX}{cursor_after}");
+        }
     }
     Ok(S3LogpushPullResult {
         snapshot: NativeEnterpriseSnapshot { data, record_count },
@@ -125,7 +131,7 @@ async fn list_object_keys(
     client: &aws_sdk_s3::Client,
     request: &S3LogpushPull<'_>,
     start_after: Option<String>,
-) -> Result<Vec<String>> {
+) -> Result<(Vec<String>, bool)> {
     let output = client
         .list_objects_v2()
         .bucket(request.bucket)
@@ -134,7 +140,9 @@ async fn list_object_keys(
         .max_keys(i32::try_from(request.object_limit).unwrap_or(i32::MAX))
         .send()
         .await
-        .context("Cloudflare Logpush destination listing failed")?;
+        .map_err(|error| {
+            crate::pull_failure::aws_sdk(&error, "Cloudflare Logpush destination listing failed")
+        })?;
     let mut keys = output
         .contents()
         .iter()
@@ -147,7 +155,8 @@ async fn list_object_keys(
         keys.len() <= request.object_limit,
         "S3 listing exceeded the requested object limit"
     );
-    Ok(keys)
+    let keys_at_limit = keys.len() == request.object_limit;
+    Ok((keys, output.is_truncated().unwrap_or(keys_at_limit)))
 }
 
 async fn read_logpush_object(
@@ -161,7 +170,9 @@ async fn read_logpush_object(
         .key(key)
         .send()
         .await
-        .context("Cloudflare Logpush object read failed")?;
+        .map_err(|error| {
+            crate::pull_failure::aws_sdk(&error, "Cloudflare Logpush object read failed")
+        })?;
     if let Some(length) = object.content_length()
         && (length < 0 || usize::try_from(length).unwrap_or(usize::MAX) > MAX_IMPORT_BYTES)
     {
@@ -234,6 +245,10 @@ fn cloudflare_destination_validation_probe(input: &[u8]) -> bool {
 /// move the monotonic source watermark or future log files could compare before the cursor.
 fn logpush_object_checkpoint(key: &str, input: &[u8]) -> Option<String> {
     (!cloudflare_destination_validation_probe(input)).then(|| encode_cursor(key))
+}
+
+pub(crate) fn cursor_has_more(cursor: &str) -> bool {
+    cursor.starts_with(BACKLOG_CURSOR_PREFIX) && matches!(list_position(cursor), Ok((_, Some(_))))
 }
 
 pub(crate) fn s3_endpoint(value: &str) -> Result<Url> {
@@ -314,6 +329,24 @@ fn encode_cursor(key: &str) -> String {
     format!("{CURSOR_PREFIX}{}", hex::encode(key))
 }
 
+fn list_position(cursor: &str) -> Result<(&str, Option<String>)> {
+    let watermark = cursor.strip_prefix(BACKLOG_CURSOR_PREFIX).unwrap_or(cursor);
+    if let Some((saved, scan)) = watermark.split_once(":scan:") {
+        ensure!(
+            cursor.starts_with(BACKLOG_CURSOR_PREFIX),
+            "invalid Logpush scan cursor"
+        );
+        let after = parse_cursor(scan)?.context("missing Logpush scan position")?;
+        let data_key = parse_cursor(saved)?;
+        ensure!(
+            data_key.is_none_or(|key| key < after),
+            "invalid Logpush scan order"
+        );
+        return Ok((saved, Some(after)));
+    }
+    Ok((watermark, parse_cursor(watermark)?))
+}
+
 fn parse_cursor(value: &str) -> Result<Option<String>> {
     let value = value.strip_prefix(BACKLOG_CURSOR_PREFIX).unwrap_or(value);
     if value.is_empty() {
@@ -344,6 +377,21 @@ mod tests {
         assert!(s3_endpoint("http://object.example").is_err());
         assert!(s3_endpoint("https://user:secret@object.example").is_err());
         assert!(s3_endpoint("https://object.example/bucket").is_err());
+    }
+
+    #[test]
+    fn validation_only_pages_advance_the_listing_without_advancing_the_watermark() {
+        let saved = encode_cursor("logs/a");
+        let probe = encode_cursor("logs/test.gz");
+        for watermark in ["", &saved] {
+            let cursor = format!("{BACKLOG_CURSOR_PREFIX}{watermark}:scan:{probe}");
+            assert!(cursor_has_more(&cursor));
+            assert_eq!(
+                list_position(&cursor).unwrap(),
+                (watermark, Some("logs/test.gz".into()))
+            );
+            assert!(!cursor_has_more(watermark));
+        }
     }
 
     #[test]

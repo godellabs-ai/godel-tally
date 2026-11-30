@@ -2,14 +2,14 @@ use std::collections::BTreeMap;
 
 use anyhow::{Context, Result, bail, ensure};
 use chrono::{DateTime, Utc};
-use reqwest::{Certificate, Response, Url, header::HeaderValue, redirect::Policy};
+use reqwest::{Certificate, Url, header::HeaderValue, redirect::Policy};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tally_connectors::{MAX_BATCH_OBSERVATIONS, MAX_IMPORT_BYTES};
 use tally_core::WorkloadKind;
 
 const MAX_PAGES: usize = 100;
 const KUBERNETES_PAGE_SIZE: usize = 500;
-const MAX_PAGE_BYTES: usize = 16 * 1_024 * 1_024;
+use crate::pull_support::bounded_response;
 
 #[derive(Debug)]
 pub(crate) struct NativeEnterpriseSnapshot {
@@ -455,33 +455,6 @@ async fn kubernetes_list<T: DeserializeOwned>(
         ensure!(page < MAX_PAGES, "Kubernetes page cap exceeded");
     }
     bail!("Kubernetes page cap exceeded")
-}
-
-pub(crate) async fn bounded_response(mut response: Response, source: &str) -> Result<Vec<u8>> {
-    let status = response.status();
-    ensure!(
-        status.is_success(),
-        "{source} request was unsuccessful (HTTP {status})"
-    );
-    if response
-        .content_length()
-        .is_some_and(|length| length > u64::try_from(MAX_PAGE_BYTES).unwrap_or(u64::MAX))
-    {
-        bail!("{source} response is too large");
-    }
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .context("read bounded provider response")?
-    {
-        ensure!(
-            bytes.len().saturating_add(chunk.len()) <= MAX_PAGE_BYTES,
-            "{source} response is too large"
-        );
-        bytes.extend_from_slice(&chunk);
-    }
-    Ok(bytes)
 }
 
 #[cfg(test)]

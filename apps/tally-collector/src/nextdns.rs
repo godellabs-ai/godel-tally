@@ -5,6 +5,7 @@ use tally_connectors::{MAX_IMPORT_BYTES, NextDnsApiPageMetadata};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct NextDnsPullCursor {
     pub(crate) from_millis: i64,
+    pub(crate) last_read_millis: Option<i64>,
     pub(crate) page_cursor: Option<String>,
 }
 
@@ -21,7 +22,7 @@ pub(crate) async fn fetch_page(
     let mut api_key_header = HeaderValue::from_str(api_key).map_err(|_| "secret_ref_invalid")?;
     api_key_header.set_sensitive(true);
     let url = logs_url(profile_id, cursor, record_limit).map_err(|_| "nextdns_endpoint_invalid")?;
-    let response = client
+    let mut response = client
         .get(url)
         .header("X-Api-Key", api_key_header)
         .send()
@@ -40,18 +41,24 @@ pub(crate) async fn fetch_page(
     {
         return Err("source_size_invalid");
     }
-    let input = response
-        .bytes()
+    let mut input = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
         .await
         .map_err(|_| "nextdns_response_failed")?
-        .to_vec();
-    if input.len() > MAX_IMPORT_BYTES {
-        return Err("source_size_invalid");
+    {
+        if input.len().saturating_add(chunk.len()) > MAX_IMPORT_BYTES {
+            return Err("source_size_invalid");
+        }
+        input.extend_from_slice(&chunk);
     }
     Ok(input)
 }
 
 pub(crate) fn encode_cursor(cursor: &NextDnsPullCursor) -> String {
+    if let (Some(last), Some(token)) = (cursor.last_read_millis, cursor.page_cursor.as_deref()) {
+        return format!("nd2:{}:{last}:{token}", cursor.from_millis);
+    }
     format!(
         "nd1:{}:{}",
         cursor.from_millis,
@@ -60,8 +67,16 @@ pub(crate) fn encode_cursor(cursor: &NextDnsPullCursor) -> String {
 }
 
 pub(crate) fn parse_cursor(value: &str) -> Option<NextDnsPullCursor> {
-    let remainder = value.strip_prefix("nd1:")?;
-    let (from_millis, page_cursor) = remainder.split_once(':')?;
+    let (version, remainder) = value.split_once(':')?;
+    let (from_millis, tail) = remainder.split_once(':')?;
+    let (page_cursor, last_read_millis) = match version {
+        "nd1" => (tail, None),
+        "nd2" => {
+            let (last, token) = tail.split_once(':')?;
+            (token, Some(last.parse::<i64>().ok().filter(|v| *v > 0)?))
+        }
+        _ => return None,
+    };
     let from_millis = from_millis.parse::<i64>().ok().filter(|value| *value > 0)?;
     let page_cursor = match page_cursor {
         "-" => None,
@@ -78,6 +93,7 @@ pub(crate) fn parse_cursor(value: &str) -> Option<NextDnsPullCursor> {
     };
     Some(NextDnsPullCursor {
         from_millis,
+        last_read_millis,
         page_cursor,
     })
 }
@@ -91,13 +107,17 @@ pub(crate) fn next_cursor(
     // NextDNS can return a cursor even for an empty page. End pagination on any empty page;
     // first check for logs newer than the last committed timestamp, then move near real time.
     if page.record_count == 0 {
-        let resume_from = last_source_at.map(|at| at.timestamp_millis().saturating_add(1));
+        let resume_from = current
+            .last_read_millis
+            .or_else(|| last_source_at.map(|at| at.timestamp_millis()))
+            .map(|at| at.saturating_add(1));
         let from_millis = match resume_from {
             Some(resume_from) if current.from_millis < resume_from => resume_from,
             _ => (now - chrono::Duration::seconds(5)).timestamp_millis(),
         };
         return NextDnsPullCursor {
             from_millis: current.from_millis.max(from_millis),
+            last_read_millis: None,
             page_cursor: None,
         };
     }
@@ -108,12 +128,18 @@ pub(crate) fn next_cursor(
     {
         return NextDnsPullCursor {
             from_millis: current.from_millis,
+            last_read_millis: current
+                .last_read_millis
+                .max(page.last_observed_at.map(|t| t.timestamp_millis())),
             page_cursor: Some(cursor.clone()),
         };
     }
     if let Some(last_observed_at) = page.last_observed_at {
         return NextDnsPullCursor {
-            from_millis: current.from_millis.max(last_observed_at.timestamp_millis()),
+            from_millis: last_observed_at
+                .timestamp_millis()
+                .max(current.from_millis.saturating_add(1)),
+            last_read_millis: None,
             page_cursor: None,
         };
     }
@@ -121,6 +147,7 @@ pub(crate) fn next_cursor(
         from_millis: current
             .from_millis
             .max((now - chrono::Duration::seconds(5)).timestamp_millis()),
+        last_read_millis: None,
         page_cursor: None,
     }
 }
@@ -166,6 +193,7 @@ mod tests {
     fn cursor_round_trips_and_rejects_content() {
         let cursor = NextDnsPullCursor {
             from_millis: 1_786_615_200_000,
+            last_read_millis: None,
             page_cursor: Some("j2k3zl3b4v".into()),
         };
         assert_eq!(parse_cursor(&encode_cursor(&cursor)), Some(cursor));
@@ -174,11 +202,31 @@ mod tests {
     }
 
     #[test]
+    fn exhausted_timestamp_boundary_advances_after_its_last_page() {
+        let now = Utc::now();
+        let current = NextDnsPullCursor {
+            from_millis: now.timestamp_millis(),
+            last_read_millis: None,
+            page_cursor: None,
+        };
+        let last = NextDnsApiPageMetadata {
+            record_count: 1,
+            last_observed_at: Some(now),
+            next_page_cursor: None,
+        };
+        assert_eq!(
+            next_cursor(&current, &last, now, None).from_millis,
+            current.from_millis + 1
+        );
+    }
+
+    #[test]
     fn request_is_fixed_bounded_and_replay_safe() {
         let url = logs_url(
             "abc123",
             &NextDnsPullCursor {
                 from_millis: 1_786_615_200_000,
+                last_read_millis: None,
                 page_cursor: Some("page_2".into()),
             },
             250,
@@ -198,10 +246,34 @@ mod tests {
     }
 
     #[test]
+    fn empty_page_resumes_after_filtered_rows_in_saved_continuation() {
+        let now = Utc::now();
+        let current = parse_cursor("nd1:1786615200000:first").unwrap();
+        let last = now - chrono::Duration::minutes(30);
+        let page = NextDnsApiPageMetadata {
+            record_count: 100,
+            last_observed_at: Some(last),
+            next_page_cursor: Some("second".into()),
+        };
+        let next = next_cursor(&current, &page, now, None);
+        let restored = parse_cursor(&encode_cursor(&next)).unwrap();
+        let empty = NextDnsApiPageMetadata {
+            record_count: 0,
+            last_observed_at: None,
+            next_page_cursor: None,
+        };
+        assert_eq!(
+            next_cursor(&restored, &empty, now, None).from_millis,
+            last.timestamp_millis() + 1
+        );
+    }
+
+    #[test]
     fn repeated_empty_page_cursor_exits_pagination() {
         let now = DateTime::from_timestamp_millis(1_800_000_000_000).expect("time");
         let current = NextDnsPullCursor {
             from_millis: now.timestamp_millis() - 86_400_000,
+            last_read_millis: None,
             page_cursor: Some("same".into()),
         };
         let page = NextDnsApiPageMetadata {
@@ -213,11 +285,13 @@ mod tests {
             next_cursor(&current, &page, now, Some(now - chrono::Duration::hours(1))),
             NextDnsPullCursor {
                 from_millis: now.timestamp_millis() - 3_600_000 + 1,
+                last_read_millis: None,
                 page_cursor: None,
             }
         );
         let verification = NextDnsPullCursor {
             from_millis: now.timestamp_millis() - 3_600_000 + 1,
+            last_read_millis: None,
             page_cursor: None,
         };
         assert_eq!(
@@ -229,6 +303,7 @@ mod tests {
             ),
             NextDnsPullCursor {
                 from_millis: now.timestamp_millis() - 5_000,
+                last_read_millis: None,
                 page_cursor: None,
             }
         );

@@ -27,6 +27,7 @@ async fn findings_page_bounds_nested_lists_and_detail_returns_them_all() {
         .await
         .unwrap();
     let mut finding_id = None;
+    let mut usages = Vec::new();
     for host in 0..60 {
         let usage = ObservedUsage {
             activity: None,
@@ -58,11 +59,31 @@ async fn findings_page_bounds_nested_lists_and_detail_returns_them_all() {
             request_client: None,
         };
         finding_id = Some(store.record_usage(&usage).await.unwrap());
+        usages.push(usage);
     }
     let finding_id = finding_id.unwrap();
 
+    assert_eq!(store.record_usages(&usages).await.unwrap(), 1);
+    assert_eq!(
+        store
+            .governance_finding(finding_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .usage_count,
+        60
+    );
+    usages[0].counts_as_usage = false;
+    assert_eq!(store.record_usages(&usages).await.unwrap(), 1);
+    usages[0].counts_as_usage = true;
+    assert_eq!(store.record_usages(&usages).await.unwrap(), 1);
+
     let (page, _) = store.list_governance_findings_page(10, 0).await.unwrap();
     let summary = page.iter().find(|f| f.finding_id == finding_id).unwrap();
+    assert_eq!(
+        summary.usage_count, 59,
+        "replay preserves the evidence downgrade"
+    );
     assert_eq!(summary.endpoints.len(), 25, "page lists are bounded");
     assert_eq!(summary.endpoints_total, 60, "the total stays exact");
     assert_eq!(summary.destinations_total, 1);

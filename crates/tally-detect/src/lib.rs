@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 use tally_core::Observation;
-use tally_registry_lib::{MatchHit, RegistryBundle, RegistryError};
+use tally_registry_lib::{IndexedRegistry, MatchHit, RegistryBundle, RegistryError};
 use thiserror::Error;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,6 +34,38 @@ pub fn detect(
     registry: &RegistryBundle,
 ) -> Result<DetectionOutcome, DetectionError> {
     registry.validate()?;
+    classify(
+        observation,
+        &registry.version,
+        |host, hits| {
+            hits.extend(registry.match_host(host)?);
+            Ok(())
+        },
+        |id, hits| hits.extend(registry.match_fingerprint(id)),
+    )
+}
+
+/// Matches using the indexes bound to an immutable registry revision.
+/// # Errors
+/// Returns an error if an observed DNS host is malformed.
+pub fn detect_indexed(
+    observation: &Observation,
+    registry: &IndexedRegistry,
+) -> Result<DetectionOutcome, DetectionError> {
+    classify(
+        observation,
+        &registry.version,
+        |host, hits| registry.collect_host_matches(host, hits),
+        |id, hits| hits.extend(registry.fingerprint_match(id).cloned()),
+    )
+}
+
+fn classify(
+    observation: &Observation,
+    version: &str,
+    match_host: impl Fn(&str, &mut Vec<MatchHit>) -> Result<(), RegistryError>,
+    match_fingerprint: impl Fn(&str, &mut Vec<MatchHit>),
+) -> Result<DetectionOutcome, DetectionError> {
     let hosts = observation
         .destination
         .host
@@ -47,10 +79,10 @@ pub fn detect(
         if !host.contains('.') {
             continue;
         }
-        matches.extend(registry.match_host(host)?);
+        match_host(host, &mut matches)?;
     }
     if let Some(fingerprint_id) = &observation.service.scanner_fingerprint_id {
-        matches.extend(registry.match_fingerprint(fingerprint_id));
+        match_fingerprint(fingerprint_id, &mut matches);
     }
     matches.sort_by(|left, right| {
         right
@@ -72,7 +104,7 @@ pub fn detect(
     };
     Ok(DetectionOutcome {
         observation_id: observation.observation_id,
-        registry_version: registry.version.clone(),
+        registry_version: version.to_owned(),
         matches,
         classification,
     })
@@ -206,6 +238,43 @@ mod tests {
         .compile("fixture")
         .expect("compile")
         .bundle
+    }
+
+    #[test]
+    fn indexed_detection_preserves_exact_suffix_and_fingerprint_evidence() {
+        let mut raw = registry();
+        let entry = raw
+            .entries
+            .iter_mut()
+            .find(|entry| entry.id == "svc.openai.api")
+            .unwrap();
+        let mut suffix = entry.matchers[0].clone();
+        suffix.id = "suffix.api".into();
+        suffix.rule = MatcherRule::HostSuffix {
+            value: "OPENAI.com.".into(),
+        };
+        entry.matchers.push(suffix);
+        let index = IndexedRegistry::new(raw.clone()).expect("valid index");
+        for host in [
+            None,
+            Some("openai.com"),
+            Some("api.openai.com"),
+            Some("x.api.openai.com"),
+            Some("notopenai.com"),
+            Some("workstation"),
+        ] {
+            let mut row = observation(host);
+            row.service.tls_server_name = row.destination.host.clone();
+            for fingerprint in [None, Some("fingerprint.ollama.version_v1"), Some("unknown")] {
+                row.service.scanner_fingerprint_id = fingerprint.map(str::to_owned);
+                assert_eq!(
+                    detect_indexed(&row, &index).unwrap(),
+                    detect(&row, &raw).unwrap()
+                );
+            }
+        }
+        raw.entries.push(raw.entries[0].clone());
+        assert!(IndexedRegistry::new(raw).is_err());
     }
 
     #[test]

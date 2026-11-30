@@ -268,6 +268,7 @@ async fn admit(
         .take(120)
         .collect();
     let preview = ImportPreviewRequest {
+        source_rows_ignored: 0,
         adapter: ImportAdapterInput::LocalHost,
         connector_instance_id: Some(source_id),
         friendly_name: Some(friendly_name.trim().to_owned()),

@@ -318,6 +318,92 @@ impl RegistrySource {
     }
 }
 
+/// Immutable, validated rules for repeated detection against one registry revision.
+#[derive(Debug)]
+pub struct IndexedRegistry {
+    bundle: RegistryBundle,
+    exact: BTreeMap<String, MatchHit>,
+    suffix: BTreeMap<String, MatchHit>,
+    fingerprints: BTreeMap<String, MatchHit>,
+}
+
+impl std::ops::Deref for IndexedRegistry {
+    type Target = RegistryBundle;
+
+    fn deref(&self) -> &Self::Target {
+        &self.bundle
+    }
+}
+
+impl IndexedRegistry {
+    /// # Errors
+    /// Rejects invalid bundles, including duplicate normalized matcher keys.
+    pub fn new(bundle: RegistryBundle) -> Result<Self, RegistryError> {
+        bundle.validate()?;
+        let mut exact = BTreeMap::new();
+        let mut suffix = BTreeMap::new();
+        let mut fingerprints = BTreeMap::new();
+        for entry in &bundle.entries {
+            for matcher in &entry.matchers {
+                let (index, key) = match &matcher.rule {
+                    MatcherRule::HostExact { value } => (&mut exact, normalize_host(value)?),
+                    MatcherRule::HostSuffix { value } => (&mut suffix, normalize_host(value)?),
+                    MatcherRule::ScannerFingerprint { fingerprint_ref } => {
+                        (&mut fingerprints, fingerprint_ref.clone())
+                    }
+                    _ => continue,
+                };
+                index.insert(
+                    key,
+                    MatchHit {
+                        entry_id: entry.id.clone(),
+                        matcher_id: matcher.id.clone(),
+                        confidence_bps: matcher.confidence_bps,
+                        proof: matcher.produces.proof,
+                    },
+                );
+            }
+        }
+        Ok(Self {
+            bundle,
+            exact,
+            suffix,
+            fingerprints,
+        })
+    }
+
+    /// Checks destination-only telemetry without allocating or cloning evidence for every hit.
+    #[must_use]
+    pub fn matches_host(&self, host: &str) -> bool {
+        let Ok(host) = normalize_host(host) else {
+            return false;
+        };
+        self.exact.contains_key(&host)
+            || host_suffixes(&host).any(|name| self.suffix.contains_key(name))
+    }
+
+    /// Adds every exact or label-boundary suffix match. Detection orders all evidence together.
+    /// # Errors
+    /// Returns a registry error if the observed DNS host is invalid.
+    pub fn collect_host_matches(
+        &self,
+        host: &str,
+        hits: &mut Vec<MatchHit>,
+    ) -> Result<(), RegistryError> {
+        let normalized = normalize_host(host)?;
+        hits.extend(self.exact.get(&normalized).cloned());
+        for name in host_suffixes(&normalized) {
+            hits.extend(self.suffix.get(name).cloned());
+        }
+        Ok(())
+    }
+
+    #[must_use]
+    pub fn fingerprint_match(&self, id: &str) -> Option<&MatchHit> {
+        self.fingerprints.get(id)
+    }
+}
+
 impl RegistryBundle {
     /// Checks bundle-level, entry, provenance, and collision invariants.
     ///
@@ -975,6 +1061,12 @@ fn ensure_unique(values: &[String], owner: &str, kind: &str) -> Result<(), Regis
         }
     }
     Ok(())
+}
+
+fn host_suffixes(host: &str) -> impl Iterator<Item = &str> {
+    std::iter::successors(Some(host), |name| {
+        name.split_once('.').map(|(_, parent)| parent)
+    })
 }
 
 fn normalize_host(value: &str) -> Result<String, RegistryError> {
