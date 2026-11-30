@@ -29,17 +29,26 @@ what is sanctioned, what needs review, and which source supplied the evidence.
 
 ## Start with your own computer
 
-You do not need a connector to see your first results.
+Tally scans your own computer **by default**, so there is something to see straight away.
+
+- **`tally login`** scans this computer once after you sign in. It asks for your agreement the
+  first time (`Scan this computer for AI? [Y/n]`) and reads nothing before that. Skip it with
+  `tally login --no-scan`, or set `TALLY_NO_AUTO_SCAN=1`.
+- **`tally tui`** does the same when it starts with a saved session and this computer has not been
+  scanned.
+- **The web console** scans the computer the Tally server runs on when an administrator opens an
+  empty Overview (native installations).
 
 ```bash
-tally scan
+tally scan              # scan again, then keep watching
+tally scan --install    # keep this computer up to date in the background
 ```
 
-Or press **Scan this computer** on an empty Overview. Tally finds AI used in the browser, AI apps and extensions,
-running agents, local models and MCP servers. It **asks before it reads anything**, and browser
-history is reduced on the computer to AI products and days. See
-[what is read, sent and stored](docs/local-host-privacy.md). Until there is data, the web
-console, `tally overview`, `tally ai` and the terminal console say so and point to the scan.
+Tally finds AI used in the browser, AI apps and extensions, running agents, local models and MCP
+servers. Browser history is reduced on the computer to AI products and days. See
+[what is read, sent and stored](docs/local-host-privacy.md). It never runs without a terminal, and
+if there is still no data, the web console, `tally overview`, `tally ai` and the terminal console
+say so and point to the scan.
 
 ## Three ways in
 
