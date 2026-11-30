@@ -247,6 +247,7 @@ pub fn admin_routes(state: AppState) -> Router {
             axum::routing::delete(admin::disable),
         )
         .with_state(state)
+        .layer(axum::middleware::from_fn(crate::rejections::as_problem))
 }
 async fn audit(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,

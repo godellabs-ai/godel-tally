@@ -38,19 +38,30 @@ write_env() {
         printf '%s=%s\n' "$key" "$value"
     done
 }
+# Services of an installation in a non-default TALLY_HOME get a suffix derived from that home, so
+# two installations never share a launchd label or systemd unit and installing one cannot stop or
+# replace the other. The default home keeps the plain names. The value is saved in tally.env as
+# TALLY_SERVICE_SUFFIX (an installation made before this existed saves it empty).
+service_suffix_for_home() {
+    local home="${1%/}" hash
+    [ "$home" != "$HOME/.godel-tally" ] || return 0
+    hash="$({ printf '%s' "$home" | { shasum -a 256 2>/dev/null || sha256sum; }; } | cut -c1-8)"
+    printf -- '-h%s' "$hash"
+}
+service_id() { printf '%s%s' "$1" "${TALLY_SERVICE_SUFFIX:-}"; }
 xml_escape() { local value="$1"; value="${value//&/\&amp;}"; value="${value//</\&lt;}"; value="${value//>/\&gt;}"; value="${value//\"/\&quot;}"; printf '%s' "$value"; }
 # Each service executes a private wrapper; this handles paths with spaces without shell evaluation.
 write_service() {
     local name="$1" command="$2" unit plist keepalive='<true/>'
     if [ "$name" = server ]; then keepalive='<dict><key>SuccessfulExit</key><false/></dict>'; fi
     if [ "$(uname -s)" = Darwin ]; then
-        plist="$HOME/Library/LaunchAgents/ai.godel.tally.$name.plist"
+        plist="$HOME/Library/LaunchAgents/ai.godel.tally.$(service_id "$name").plist"
         mkdir -p "$(dirname "$plist")"
         cat > "$plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>Label</key><string>ai.godel.tally.$name</string>
+<key>Label</key><string>ai.godel.tally.$(service_id "$name")</string>
 <key>ProgramArguments</key><array><string>/bin/bash</string><string>$(xml_escape "$command")</string></array>
 <key>ExitTimeOut</key><integer>90</integer>
 <key>AbandonProcessGroup</key><false/>
@@ -60,7 +71,7 @@ write_service() {
 </dict></plist>
 PLIST
     else
-        unit="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/tally-$name.service"
+        unit="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/tally-$(service_id "$name").service"
         mkdir -p "$(dirname "$unit")"
         # systemd expands % specifiers even inside quotes, and uses C-style escaping.
         command="${command//\\/\\\\}"; command="${command//\"/\\\"}"; command="${command//%/%%}"; command="${command//\$/\$\$}"
@@ -84,7 +95,7 @@ UNIT
 # launchctl bootout returns before the job and its supervised databases have stopped. Until
 # launchd forgets the job, bootstrap fails and kickstart targets the job being removed.
 wait_for_launchd_removal() {
-    local label="gui/$(id -u)/ai.godel.tally.$1" attempt
+    local label="gui/$(id -u)/ai.godel.tally.$(service_id "$1")" attempt
     for attempt in $(seq 1 120); do
         launchctl print "$label" >/dev/null 2>&1 || return 0
         sleep 1
@@ -94,16 +105,16 @@ wait_for_launchd_removal() {
 start_service() {
     local name="$1" attempt
     if [ "$(uname -s)" = Darwin ]; then
-        if ! launchctl print "gui/$(id -u)/ai.godel.tally.$name" >/dev/null 2>&1; then
+        if ! launchctl print "gui/$(id -u)/ai.godel.tally.$(service_id "$name")" >/dev/null 2>&1; then
             for attempt in $(seq 1 10); do
-                launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/ai.godel.tally.$name.plist" 2>/dev/null && break
-                [ "$attempt" != 10 ] || fail "Could not register ai.godel.tally.$name with launchd."
+                launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/ai.godel.tally.$(service_id "$name").plist" 2>/dev/null && break
+                [ "$attempt" != 10 ] || fail "Could not register ai.godel.tally.$(service_id "$name") with launchd."
                 sleep 1
             done
         fi
-        launchctl kickstart "gui/$(id -u)/ai.godel.tally.$name"
+        launchctl kickstart "gui/$(id -u)/ai.godel.tally.$(service_id "$name")"
     else
         systemctl --user daemon-reload
-        systemctl --user enable --now "tally-$name.service"
+        systemctl --user enable --now "tally-$(service_id "$name").service"
     fi
 }

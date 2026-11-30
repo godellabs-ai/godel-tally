@@ -14,6 +14,10 @@ pub struct EstateRecord {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct EstateDetail {
+    #[serde(default)]
+    pub oauth: Option<tally_core::OAuthObservation>,
+    #[serde(default)]
+    pub saas_inventory: Option<tally_core::SaasInventoryObservation>,
     pub kind: String,
     pub name: String,
     pub source: Option<Uuid>,
@@ -47,6 +51,26 @@ pub struct EstateDetail {
     pub model_providers: Option<Vec<String>>,
     pub evidence_sources: Option<Vec<String>>,
     pub additional_source_ips: Option<Vec<String>>,
+    #[serde(default)]
+    pub mcp_server_key: Option<String>,
+    #[serde(default)]
+    pub mcp_tool_name: Option<String>,
+    #[serde(default)]
+    pub mcp_evidence: Option<tally_core::McpEvidence>,
+    #[serde(default)]
+    pub software: Option<tally_core::SoftwareObservation>,
+    #[serde(default)]
+    pub software_device_key: Option<String>,
+    #[serde(default)]
+    pub software_source_scope: Option<String>,
+    /// Latest source-reported action/result, bounded. Absent for records projected before it existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<String>,
+    /// Source observation kind, so evidence without a reported origin keeps its meaning.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observation_kind: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ai_request: bool,
 }
 
 /// Deterministic identities never join people using an IP address. An Entra object ID is used
@@ -58,6 +82,104 @@ pub fn project(observation: &Observation) -> Vec<EstateRecord> {
         observation,
         records: Vec::new(),
     };
+    if let Some(payload) = &observation.saas_inventory {
+        if let tally_core::SaasInventoryEvidence::Record(record) = &payload.evidence {
+            let (kind, name) = match record {
+                tally_core::SaasInventoryRecord::ApplicationInstallation {
+                    application, ..
+                } => ("saas_application", application.name.clone()),
+                tally_core::SaasInventoryRecord::SeatAssignment {
+                    application,
+                    subject,
+                    ..
+                } => (
+                    "saas_seat",
+                    format!(
+                        "{} · assigned to {}",
+                        application.name,
+                        subject
+                            .identity
+                            .as_ref()
+                            .and_then(|i| i.email.as_deref().or(i.display_label.as_deref()))
+                            .unwrap_or(&subject.source_id)
+                    ),
+                ),
+                tally_core::SaasInventoryRecord::ManagedAgent { name, .. } => {
+                    ("managed_agent_inventory", name.clone())
+                }
+            };
+            if let Some(key) = &payload.entity_key {
+                graph.node(
+                    kind,
+                    &format!("{}:{key}", observation.connector.instance_id),
+                    &name,
+                    None,
+                );
+            }
+        }
+        return graph.records;
+    }
+    // Snapshot health stays in coverage/events; authentication stays in events. Neither is a runtime.
+    if let Some(oauth) = &observation.oauth {
+        if let (Some(app), Some(key)) = (&oauth.application, &oauth.application_key) {
+            match &oauth.evidence {
+                tally_core::OAuthEvidence::Application => {
+                    graph.node(
+                        if app.client_id.is_some() {
+                            "oauth_application"
+                        } else {
+                            "identity_application"
+                        },
+                        &format!(
+                            "{}:{}",
+                            observation.connector.instance_id,
+                            oauth.entity_key.as_deref().unwrap_or(key)
+                        ),
+                        &app.name,
+                        None,
+                    );
+                }
+                tally_core::OAuthEvidence::Grant(grant) => {
+                    // Separate source entities prevent grant snapshots overwriting app lifecycle.
+                    graph.node(
+                        "oauth_grant",
+                        &format!(
+                            "{}:{}",
+                            observation.connector.instance_id,
+                            oauth.entity_key.as_deref().unwrap_or(key)
+                        ),
+                        &format!(
+                            "{} · {} consent",
+                            app.name,
+                            if grant.principal.kind == tally_core::OAuthPrincipalKind::Tenant {
+                                "tenant"
+                            } else {
+                                "principal"
+                            }
+                        ),
+                        None,
+                    );
+                }
+                tally_core::OAuthEvidence::TokenMetadata(_) => {
+                    graph.node(
+                        "oauth_token",
+                        &format!(
+                            "{}:{}",
+                            observation.connector.instance_id,
+                            oauth.entity_key.as_deref().unwrap_or(key)
+                        ),
+                        &format!("{} · refresh-token metadata", app.name),
+                        None,
+                    );
+                }
+                tally_core::OAuthEvidence::SignIn(_)
+                | tally_core::OAuthEvidence::Snapshot(_)
+                | tally_core::OAuthEvidence::SnapshotPage(_)
+                | tally_core::OAuthEvidence::CollectionProgress(_) => (),
+            }
+        }
+        return graph.records;
+    }
     let agent = &observation.agent;
     let actor = &observation.actor;
     let person = actor.identity.as_ref().map(|identity| {
@@ -86,17 +208,82 @@ pub fn project(observation: &Observation) -> Vec<EstateRecord> {
     } else {
         actor.source_ip.as_ref()
     };
-    let device_key = local_hostname
-        .map(str::to_lowercase)
-        .or_else(|| actor.device_key.as_deref().map(str::to_lowercase))
-        .or_else(|| local_ip.map(|ip| format!("source-ip:{}", ip.as_str())));
+    // These feeds can aggregate multiple producers/VPCs. Their source-reported identifiers
+    // and address-only candidates must retain that scope in the durable map projection.
+    let passive_network = matches!(
+        observation.connector.connector_type.as_str(),
+        "aws_route53_resolver_v1" | "generic_dns_logs_v1" | "generic_proxy_logs_v1"
+    );
+    let device_key = if passive_network {
+        let scope = observation
+            .network
+            .network_key
+            .as_deref()
+            .or(observation.cloud.scope_key.as_deref())
+            .or(observation.connector.source_lineage_id.as_deref())
+            .unwrap_or("unscoped");
+        actor
+            .device_key
+            .as_deref()
+            .map(|key| format!("{}:device:{key}", observation.connector.instance_id))
+            .or_else(|| {
+                local_hostname.map(|host| {
+                    format!(
+                        "{}:{scope}:hostname:{host}",
+                        observation.connector.instance_id
+                    )
+                })
+            })
+            .or_else(|| {
+                local_ip
+                    .filter(|_| observation.network.network_key.is_some())
+                    .map(|ip| {
+                        format!(
+                            "{}:{scope}:address:{}",
+                            observation.connector.instance_id,
+                            ip.as_str()
+                        )
+                    })
+            })
+    } else if observation.software.is_some() || local_host(observation) {
+        // One computer per local-host source, whatever the evidence kind.
+        actor
+            .device_key
+            .as_ref()
+            .map(|key| format!("{}:{key}", observation.connector.instance_id))
+    } else {
+        local_hostname
+            .map(str::to_lowercase)
+            .or_else(|| actor.device_key.as_deref().map(str::to_lowercase))
+            .or_else(|| local_ip.map(|ip| format!("source-ip:{}", ip.as_str())))
+    };
+    // An inventory source's own device name (for example Intune's "Alice’s MacBook Pro", which
+    // is not a valid hostname) labels the device when there is no hostname. It is a label only:
+    // the device key above never uses it, so it cannot merge two devices.
+    let inventory_name = observation
+        .inventory
+        .display_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty());
+    // A Route 53 query log names the EC2 instance that asked (srcids.instance); the device is keyed
+    // by that instance's pseudonym, so it is one machine, not a shared source address. The raw
+    // instance ID is never shown.
+    let instance_label = (observation.connector.connector_type == "aws_route53_resolver_v1"
+        && local_hostname.is_none()
+        && actor.device_key.is_some())
+    .then(|| local_ip.map(|ip| format!("AWS instance at {}", ip.as_str())))
+    .flatten();
     let device = device_key.as_deref().map(|key| {
         graph.node(
             "device",
             key,
-            local_hostname.unwrap_or_else(|| {
-                local_ip.map_or("Unresolved endpoint", tally_core::IpAddress::as_str)
-            }),
+            local_hostname
+                .or(inventory_name)
+                .or(instance_label.as_deref())
+                .unwrap_or_else(|| {
+                    local_ip.map_or("Unresolved endpoint", tally_core::IpAddress::as_str)
+                }),
             None,
         )
     });
@@ -112,14 +299,56 @@ pub fn project(observation: &Observation) -> Vec<EstateRecord> {
             None,
         )
     });
-    let runtime = agent.key.as_deref().map(|key| {
-        graph.node(
-            agent.kind.as_deref().unwrap_or("agent"),
-            key,
-            agent.name.as_deref().unwrap_or("AI agent"),
+    if let Some(software) = &observation.software {
+        // Model folders found by the local-host scanner are files, not an installed application.
+        let (kind, relationship) =
+            if local_host(observation) && software.match_basis == "model_artifact" {
+                ("model_files", "stores")
+            } else {
+                ("software", "has installed")
+            };
+        let app = graph.node(
+            kind,
+            &format!("{}:{}", observation.connector.instance_id, software.key),
+            &software.name,
             None,
-        )
-    });
+        );
+        if let Some(device) = device {
+            graph.edge(device, app, relationship);
+        }
+    }
+    let runtime = observation
+        .mcp
+        .as_ref()
+        .map(|mcp| {
+            graph.node(
+                "mcp_server",
+                &mcp.server_key,
+                &mcp.server_name,
+                mcp.catalog_id.as_deref(),
+            )
+        })
+        .or_else(|| {
+            agent.key.as_deref().map(|key| {
+                graph.node(
+                    agent.kind.as_deref().unwrap_or("agent"),
+                    key,
+                    agent.name.as_deref().unwrap_or("AI agent"),
+                    None,
+                )
+            })
+        });
+    if let (Some(server), Some(mcp)) = (runtime, observation.mcp.as_ref())
+        && let Some(tool) = &mcp.tool_name
+    {
+        let tool_id = graph.node(
+            "mcp_tool",
+            &format!("{}:{tool}", mcp.server_key),
+            tool,
+            mcp.catalog_id.as_deref(),
+        );
+        graph.edge(server, tool_id, "exposes");
+    }
     let cloud_runtime =
         if runtime.is_none() && observation.cloud.resource_kind == Some(CloudResourceKind::Agent) {
             observation
@@ -143,7 +372,9 @@ pub fn project(observation: &Observation) -> Vec<EstateRecord> {
         graph.edge(
             parent,
             child,
-            if agent.kind.as_deref() == Some("mcp_server") {
+            if observation.kind == tally_core::ObservationKind::ProcessStart {
+                "parent of"
+            } else if observation.mcp.is_some() || agent.kind.as_deref() == Some("mcp_server") {
                 "calls"
             } else {
                 "spawns"
@@ -166,7 +397,11 @@ pub fn project(observation: &Observation) -> Vec<EstateRecord> {
             graph.edge(
                 device,
                 runtime,
-                if agent.platform.as_deref() == Some("remote") {
+                if let Some(relationship) = local_host_runtime(observation) {
+                    relationship
+                } else if observation.kind == tally_core::ObservationKind::ProcessStart {
+                    "reported start"
+                } else if agent.platform.as_deref() == Some("remote") {
                     "connects to"
                 } else if agent.kind.as_deref() == Some("mcp_config") {
                     "declares"
@@ -238,6 +473,11 @@ pub fn project(observation: &Observation) -> Vec<EstateRecord> {
             target,
             if observation.agent.platform.as_deref() == Some("n8n") {
                 "configured to use"
+            } else if passive_network && observation.kind == tally_core::ObservationKind::DnsQuery {
+                "queried"
+            } else if observation.outcome.action.as_deref() == Some("model_invocation_attempted") {
+                // The provider rejected the invocation: contact with the service, not a call.
+                "observed connection"
             } else if observation.service.ai_request {
                 "calls"
             } else {
@@ -258,10 +498,109 @@ pub fn project(observation: &Observation) -> Vec<EstateRecord> {
     if runtime.is_none()
         && let Some(key) = observation.cloud.resource_key.as_deref()
     {
-        let resource = graph.node("workload", key, "Managed AI resource", None);
+        let label = managed_resource_label(observation);
+        let resource = graph.node_with("workload", key, &label, None, |detail| {
+            detail.workload_kind = Some(MANAGED_AI_RESOURCE.to_owned());
+        });
         if let Some(provider) = provider {
             graph.edge(resource, provider, "provided by");
         }
+    }
+    graph.records
+}
+
+/// `workload_kind` of a managed cloud AI resource node (model, deployment, endpoint, agent).
+pub const MANAGED_AI_RESOURCE: &str = "managed_ai_resource";
+
+/// "Vertex AI endpoint · us-central1": service, resource kind and region. Customer-chosen
+/// display names are not used (the importers discard them), so equal labels can be distinct
+/// resources (F-025).
+fn managed_resource_label(o: &Observation) -> String {
+    use tally_core::{CloudProviderService as Service, CloudResourceKind as Kind};
+    let service = match o.cloud.provider_service {
+        Some(Service::AwsBedrock) => "Amazon Bedrock",
+        Some(Service::AwsSagemaker) => "Amazon SageMaker",
+        Some(Service::AzureOpenai) => "Azure OpenAI",
+        Some(Service::AzureAiFoundry) => "Azure AI Foundry",
+        Some(Service::GcpVertexAi) => "Vertex AI",
+        None => "Managed AI",
+    };
+    let kind = match o.cloud.resource_kind {
+        Some(Kind::InferenceEndpoint) => "endpoint",
+        Some(Kind::ModelDeployment) => "deployment",
+        Some(Kind::FoundationModel | Kind::ModelArtifact) => "model",
+        Some(Kind::Agent) => "agent",
+        Some(Kind::KnowledgeBase) => "knowledge base",
+        _ => "resource",
+    };
+    match o
+        .cloud
+        .region
+        .as_deref()
+        .filter(|region| !region.is_empty())
+    {
+        Some(region) => format!("{service} {kind} · {region}"),
+        None => format!("{service} {kind}"),
+    }
+}
+
+fn local_host(o: &Observation) -> bool {
+    o.connector.connector_type == LOCAL_HOST_CONNECTOR_TYPE
+}
+
+pub const LOCAL_HOST_CONNECTOR_TYPE: &str = "local_host_v1";
+
+/// The local-host scanner saw a process or loaded model itself (`is running`), or a model a
+/// local server only lists as available (`stores`). Other sources report starts and activity.
+fn local_host_runtime(o: &Observation) -> Option<&'static str> {
+    if !local_host(o) {
+        return None;
+    }
+    match o.agent.state.as_deref() {
+        Some("running") => Some("is running"),
+        Some("available") => Some("stores"),
+        _ => None,
+    }
+}
+
+/// Browser AI use from the local-host scanner: the computer, its account and the registry
+/// product, linked by `visited`. This is written to inventory only; the observation is never an
+/// event, so no visit timeline exists.
+#[must_use]
+pub fn project_browser_use(observation: &Observation) -> Vec<EstateRecord> {
+    let (Some(device_key), Some(product)) = (
+        observation.actor.device_key.as_deref(),
+        observation.service.vendor_application_id.as_deref(),
+    ) else {
+        return Vec::new();
+    };
+    let mut graph = Projection {
+        observation,
+        records: Vec::new(),
+    };
+    let device = graph.node(
+        "device",
+        &format!("{}:{device_key}", observation.connector.instance_id),
+        observation
+            .actor
+            .hostname
+            .as_deref()
+            .unwrap_or("This computer"),
+        None,
+    );
+    if let Some(identity) = &observation.actor.identity {
+        let label = identity
+            .email
+            .as_deref()
+            .or(identity.source_subject.as_deref())
+            .unwrap_or("Unresolved identity");
+        let person = graph.node("identity", &identity.subject_key, label, None);
+        graph.edge(person, device, "observed on");
+    }
+    let provider = graph.node("provider", product, product, Some(product));
+    graph.edge(device, provider, "visited");
+    for record in &mut graph.records {
+        record.detail.observation_kind = Some("browser_activity".into());
     }
     graph.records
 }
@@ -331,10 +670,41 @@ impl Projection<'_> {
                     .map(|ip| ip.as_str().to_owned())
                     .collect(),
             ),
+            mcp_server_key: o.mcp.as_ref().map(|mcp| mcp.server_key.clone()),
+            mcp_tool_name: o.mcp.as_ref().and_then(|mcp| mcp.tool_name.clone()),
+            mcp_evidence: o.mcp.as_ref().map(|mcp| mcp.evidence),
+            software: o.software.clone(),
+            oauth: o.oauth.clone(),
+            saas_inventory: o.saas_inventory.clone(),
+            software_device_key: o.software.as_ref().and(o.actor.device_key.clone()),
+            observation_kind: serde_json::to_value(o.kind)
+                .ok()
+                .and_then(|kind| kind.as_str().map(str::to_owned)),
+            ai_request: o.service.ai_request,
+            outcome: o
+                .outcome
+                .action
+                .as_deref()
+                .or(o.outcome.result.as_deref())
+                .map(|value| value.chars().take(64).collect()),
+            software_source_scope: o
+                .software
+                .as_ref()
+                .map(|_| o.saas.tenant_key.clone().unwrap_or_else(|| "source".into())),
             ..EstateDetail::default()
         }
     }
     fn node(&mut self, kind: &str, key: &str, name: &str, registry: Option<&str>) -> Uuid {
+        self.node_with(kind, key, name, registry, |_| {})
+    }
+    fn node_with(
+        &mut self,
+        kind: &str,
+        key: &str,
+        name: &str,
+        registry: Option<&str>,
+        adjust: impl FnOnce(&mut EstateDetail),
+    ) -> Uuid {
         let id = Uuid::new_v5(
             &self.observation.installation_id,
             format!("estate:{kind}:{key}").as_bytes(),
@@ -350,6 +720,10 @@ impl Projection<'_> {
         kind.clone_into(&mut detail.kind);
         detail.name = name.chars().take(256).collect();
         detail.registry_entry_id = registry.map(str::to_owned);
+        if kind == "mcp_server" {
+            detail.mcp_tool_name = None;
+        }
+        adjust(&mut detail);
         self.push(id, "node", detail);
         id
     }
@@ -415,11 +789,171 @@ mod tests {
         assert!(records.iter().any(|r| r.detail.kind == "calls"
             && r.detail.source == Some(parent.id)
             && r.detail.target == Some(child.id)));
+        observation.kind = tally_core::ObservationKind::ProcessStart;
+        observation.actor.device_key = Some("device".into());
+        let process_records = project(&observation);
+        assert!(process_records.iter().any(|r| r.detail.kind == "parent of"));
+        assert!(
+            process_records
+                .iter()
+                .any(|r| r.detail.kind == "reported start")
+        );
+        assert!(
+            !process_records
+                .iter()
+                .any(|r| ["calls", "runs", "spawns"].contains(&r.detail.kind.as_str()))
+        );
+        observation.kind = tally_core::ObservationKind::AgentActivity;
         observation.agent.kind = Some("agent".into());
         assert!(
             project(&observation)
                 .iter()
                 .any(|r| r.detail.kind == "spawns")
+        );
+    }
+    #[test]
+    fn a_rejected_cloud_invocation_is_not_drawn_as_a_call() {
+        // F-018: a Bedrock call AWS rejected is an attempt: "observed connection", never "calls".
+        let mut o = Observation::new(
+            Uuid::from_u128(1),
+            chrono::Utc::now(),
+            tally_core::ConnectorRef {
+                instance_id: Uuid::from_u128(2),
+                connector_type: "aws_managed_ai_inventory_api_v1".into(),
+                implementation_version: "test".into(),
+                source_lineage_id: None,
+            },
+            tally_core::ObservationKind::CloudUsage,
+            tally_core::EvidenceReceipt::ExternalPointer {
+                source_record_id: "fixture".into(),
+                location_hint: None,
+            },
+        );
+        o.actor.source_ip = Some(tally_core::IpAddress::parse("198.51.100.7").unwrap());
+        o.destination.host =
+            Some(tally_core::Hostname::parse("bedrock-runtime.us-east-1.amazonaws.com").unwrap());
+        o.service.ai_request = true;
+        o.outcome.action = Some("model_invoked".into());
+        let kinds = |o: &Observation| {
+            project(o)
+                .into_iter()
+                .filter(|r| r.record_type == "edge")
+                .map(|r| r.detail.kind)
+                .collect::<Vec<_>>()
+        };
+        assert!(kinds(&o).contains(&"calls".to_owned()));
+        o.outcome.action = Some("model_invocation_attempted".into());
+        let attempted = kinds(&o);
+        assert!(!attempted.contains(&"calls".to_owned()), "{attempted:?}");
+        assert!(
+            attempted.contains(&"observed connection".to_owned()),
+            "{attempted:?}"
+        );
+    }
+
+    #[test]
+    fn mdm_device_without_a_dns_hostname_keeps_its_inventory_name() {
+        // F-014: Intune reports "Ramanan’s MacBook Pro (2)", which is not a valid hostname, so
+        // the device had no hostname and was drawn as "Unresolved endpoint".
+        let mut o = Observation::new(
+            Uuid::from_u128(1),
+            chrono::Utc::now(),
+            tally_core::ConnectorRef {
+                instance_id: Uuid::from_u128(2),
+                connector_type: "intune_inventory_v1".into(),
+                implementation_version: "test".into(),
+                source_lineage_id: None,
+            },
+            tally_core::ObservationKind::NetworkMapping,
+            tally_core::EvidenceReceipt::ExternalPointer {
+                source_record_id: "fixture".into(),
+                location_hint: None,
+            },
+        );
+        o.actor.device_key = Some("intune-device-1".into());
+        o.inventory.display_name = Some("Ramanan’s MacBook Pro (2)".into());
+        let records = project(&o);
+        let device = records
+            .iter()
+            .find(|r| r.record_type == "node" && r.detail.kind == "device")
+            .expect("device node");
+        assert_eq!(device.detail.name, "Ramanan’s MacBook Pro (2)");
+        // A hostname, when there is one, still names the device; the inventory name is a label
+        // only and never part of the device key.
+        let key = device.id;
+        o.actor.hostname = Some("ramanans-mbp".into());
+        let named = project(&o);
+        let device = named
+            .iter()
+            .find(|r| r.record_type == "node" && r.detail.kind == "device")
+            .unwrap();
+        assert_eq!(device.detail.name, "ramanans-mbp");
+        o.actor.hostname = None;
+        o.inventory.display_name = Some("Someone else’s Mac".into());
+        let renamed = project(&o);
+        assert!(renamed.iter().any(|r| r.id == key), "same device key");
+        // Without any name or address the placeholder stays.
+        o.inventory.display_name = None;
+        assert!(
+            project(&o)
+                .iter()
+                .any(|r| r.detail.kind == "device" && r.detail.name == "Unresolved endpoint")
+        );
+    }
+    #[test]
+    fn passive_dns_map_preserves_scope_and_avoids_unscoped_address_devices() {
+        let mut o = Observation::new(
+            Uuid::from_u128(1),
+            chrono::Utc::now(),
+            tally_core::ConnectorRef {
+                instance_id: Uuid::from_u128(2),
+                connector_type: "aws_route53_resolver_v1".into(),
+                implementation_version: "test".into(),
+                source_lineage_id: None,
+            },
+            tally_core::ObservationKind::DnsQuery,
+            tally_core::EvidenceReceipt::ExternalPointer {
+                source_record_id: "fixture".into(),
+                location_hint: None,
+            },
+        );
+        o.actor.source_ip = Some(tally_core::IpAddress::parse("10.1.2.3").unwrap());
+        o.destination.host = Some(tally_core::Hostname::parse("api.openai.com").unwrap());
+        o.cloud.scope_key = Some("profile-a".into());
+        assert!(!project(&o).iter().any(|r| r.detail.kind == "device"));
+        o.network.network_key = Some("vpc-a".into());
+        let records = project(&o);
+        let device = records
+            .iter()
+            .find(|r| r.detail.kind == "device")
+            .unwrap()
+            .id;
+        assert!(records.iter().any(|r| r.detail.kind == "queried"));
+        assert!(!records.iter().any(|r| r.detail.kind == "calls"));
+        o.network.network_key = Some("vpc-b".into());
+        assert_ne!(
+            project(&o)
+                .iter()
+                .find(|r| r.detail.kind == "device")
+                .unwrap()
+                .id,
+            device
+        );
+        o.actor.device_key = Some("scoped-native-id-a".into());
+        o.actor.hostname = Some("duplicate-hostname".into());
+        let first = project(&o)
+            .iter()
+            .find(|r| r.detail.kind == "device")
+            .unwrap()
+            .id;
+        o.actor.device_key = Some("scoped-native-id-b".into());
+        assert_ne!(
+            project(&o)
+                .iter()
+                .find(|r| r.detail.kind == "device")
+                .unwrap()
+                .id,
+            first
         );
     }
 }

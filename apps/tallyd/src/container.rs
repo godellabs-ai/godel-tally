@@ -61,6 +61,69 @@ fn validate_pair(cert: &Path, key: &Path, host: &str) -> Result<()> {
     Ok(())
 }
 
+/// Days the generated browser certificate is valid for. Apple's platform verifier (used by the
+/// Tally CLI on macOS) rejects server certificates valid for more than 398 days.
+#[cfg(any(target_os = "linux", test))]
+const LEAF_DAYS: i64 = 397;
+#[cfg(any(target_os = "linux", test))]
+const MAX_LEAF_DAYS: u64 = 398;
+/// A generated certificate is replaced this many days before it expires.
+#[cfg(any(target_os = "linux", test))]
+const RENEW_BEFORE_DAYS: u64 = 30;
+
+/// Why a certificate Tally generated earlier must be replaced, or `None` while it is current.
+#[cfg(any(target_os = "linux", test))]
+fn renewal_reason(cert: &Path) -> Result<Option<&'static str>> {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    use x509_cert::der::Decode;
+    let chain = CertificateDer::pem_file_iter(cert)
+        .context("read TLS certificate")?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let leaf = chain.first().context("TLS certificate file is empty")?;
+    let validity = x509_cert::Certificate::from_der(leaf)?
+        .tbs_certificate
+        .validity;
+    let (from, to) = (
+        validity.not_before.to_unix_duration(),
+        validity.not_after.to_unix_duration(),
+    );
+    let day = Duration::from_hours(24);
+    if to.saturating_sub(from) > day * u32::try_from(MAX_LEAF_DAYS)? {
+        return Ok(Some(
+            "the previous certificate was valid for more than 398 days, which macOS and the Tally command line reject",
+        ));
+    }
+    let now = SystemTime::now().duration_since(UNIX_EPOCH)?;
+    if to.saturating_sub(now) < day * u32::try_from(RENEW_BEFORE_DAYS)? {
+        return Ok(Some("the previous certificate expires within 30 days"));
+    }
+    Ok(None)
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn issue_certificate(host: &str, valid_for_days: i64) -> Result<(String, String)> {
+    let mut params = rcgen::CertificateParams::new(vec![
+        host.to_owned(),
+        "localhost".into(),
+        "127.0.0.1".into(),
+        "::1".into(),
+    ])?;
+    params.not_before = time::OffsetDateTime::now_utc() - time::Duration::minutes(5);
+    params.not_after = time::OffsetDateTime::now_utc() + time::Duration::days(valid_for_days);
+    params
+        .distinguished_name
+        .push(rcgen::DnType::CommonName, host);
+    params.distinguished_name.push(
+        rcgen::DnType::OrganizationName,
+        "Godel Tally local certificate",
+    );
+    params.key_usages = vec![rcgen::KeyUsagePurpose::DigitalSignature];
+    params.extended_key_usages = vec![rcgen::ExtendedKeyUsagePurpose::ServerAuth];
+    let pair = rcgen::KeyPair::generate()?;
+    let certificate = params.self_signed(&pair)?;
+    Ok((certificate.pem(), pair.serialize_pem()))
+}
+
 #[cfg(any(target_os = "linux", test))]
 fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
     use std::io::Write;
@@ -103,28 +166,21 @@ fn prepare_tls(data: &Path, supplied: &Path, host: &str) -> Result<(PathBuf, Pat
     }
     let cert = tls.join("tally.crt");
     let key = tls.join("tally.key");
-    if validate_pair(&cert, &key, host).is_err() {
-        let mut params = rcgen::CertificateParams::new(vec![
-            host.to_owned(),
-            "localhost".into(),
-            "127.0.0.1".into(),
-            "::1".into(),
-        ])?;
-        params.not_before = time::OffsetDateTime::now_utc() - time::Duration::minutes(5);
-        params.not_after = time::OffsetDateTime::now_utc() + time::Duration::days(3650);
-        params
-            .distinguished_name
-            .push(rcgen::DnType::CommonName, host);
-        params.key_usages = vec![rcgen::KeyUsagePurpose::DigitalSignature];
-        params.extended_key_usages = vec![rcgen::ExtendedKeyUsagePurpose::ServerAuth];
-        let pair = rcgen::KeyPair::generate()?;
-        let certificate = params.self_signed(&pair)?;
-        write_private(&key, pair.serialize_pem().as_bytes())?;
-        fs::write(&cert, certificate.pem())?;
+    let usable = validate_pair(&cert, &key, host).is_ok();
+    let renewal = if usable { renewal_reason(&cert)? } else { None };
+    if !usable || renewal.is_some() {
+        let (certificate, private_key) = issue_certificate(host, LEAF_DAYS)?;
+        write_private(&key, private_key.as_bytes())?;
+        fs::write(&cert, certificate)?;
         eprintln!(
-            "Created Tally's local browser certificate in {}.",
+            "Created Tally's local browser certificate in {}. It is valid for {LEAF_DAYS} days and renewed automatically when Tally starts.",
             tls.display()
         );
+        if let Some(reason) = renewal {
+            eprintln!(
+                "It replaced the previous certificate because {reason}. Your browser will ask you to accept the new certificate once."
+            );
+        }
     }
     validate_pair(&cert, &key, host)?;
     eprintln!(
@@ -267,6 +323,55 @@ mod tests {
             fs::metadata(&key).unwrap().permissions().mode() & 0o777,
             0o600
         );
+    }
+
+    fn validity_days(cert: &Path) -> (u64, u64) {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        use x509_cert::der::Decode;
+        let chain = CertificateDer::pem_file_iter(cert)
+            .unwrap()
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .unwrap();
+        let validity = x509_cert::Certificate::from_der(&chain[0])
+            .unwrap()
+            .tbs_certificate
+            .validity;
+        let (from, to) = (
+            validity.not_before.to_unix_duration(),
+            validity.not_after.to_unix_duration(),
+        );
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+        (
+            to.saturating_sub(from).as_secs() / 86_400,
+            to.saturating_sub(now).as_secs() / 86_400,
+        )
+    }
+
+    /// BUG-049: macOS' platform verifier rejects server certificates valid for more than 398 days,
+    /// so the CLI could not connect to the old 3650-day default.
+    #[test]
+    fn generated_certificate_is_valid_for_no_more_than_398_days() {
+        let f = Fixture::new();
+        let (cert, _) = f.prepare("localhost").unwrap();
+        let (span, _) = validity_days(&cert);
+        assert!((396..=398).contains(&span), "validity was {span} days");
+    }
+
+    #[test]
+    fn replaces_a_ten_year_certificate_and_one_close_to_expiry() {
+        let f = Fixture::new();
+        let (cert, key) = f.prepare("localhost").unwrap();
+        for (days, reason) in [(3650, "more than 398 days"), (10, "expires within 30 days")] {
+            let (certificate, private_key) = issue_certificate("localhost", days).unwrap();
+            fs::write(&key, private_key).unwrap();
+            fs::write(&cert, &certificate).unwrap();
+            assert!(renewal_reason(&cert).unwrap().unwrap().contains(reason));
+            f.prepare("localhost").unwrap();
+            assert_ne!(fs::read_to_string(&cert).unwrap(), certificate);
+            let (span, _) = validity_days(&cert);
+            assert!(span <= 398, "validity was {span} days");
+            assert!(renewal_reason(&cert).unwrap().is_none());
+        }
     }
 
     #[test]

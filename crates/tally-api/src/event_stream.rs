@@ -116,6 +116,14 @@ pub(super) struct StreamResponse {
     sources: Vec<StreamSource>,
     /// Current registry context linked to the exact events on this page.
     findings: Vec<EventFindingContext>,
+    mcp_decisions: std::collections::BTreeMap<uuid::Uuid, crate::mcp::McpDecision>,
+    saas_inventory_states: std::collections::BTreeMap<
+        uuid::Uuid,
+        tally_store_postgres::saas_inventory::SaasInventoryContext,
+    >,
+    oauth_states: std::collections::BTreeMap<uuid::Uuid, tally_store_postgres::oauth::OAuthContext>,
+    software_states:
+        std::collections::BTreeMap<uuid::Uuid, tally_store_postgres::software::SoftwareContext>,
     #[serde(skip_serializing_if = "Option::is_none")]
     identities: Option<std::collections::BTreeMap<uuid::Uuid, serde_json::Value>>,
 }
@@ -123,6 +131,7 @@ pub(super) struct StreamResponse {
 #[utoipa::path(get, path = "/api/v1/tally/event-stream", params(StreamQuery), responses(
     (status = 200, body = StreamResponse), (status = 400, body = ProblemDetails)
 ))]
+#[allow(clippy::too_many_lines)] // Keep exact paging and the shared authorization snapshot together.
 pub(super) async fn event_stream(
     axum::extract::State(state): axum::extract::State<AppState>,
     Query(query): Query<StreamQuery>,
@@ -133,6 +142,7 @@ pub(super) async fn event_stream(
         .await
         .map_err(ApiError::dependency)?;
     let mut filter = query.filter(identity.installation_id, Utc::now().timestamp_millis())?;
+    let mcp_rules = crate::mcp::rules(&state).await?;
     if let Some(status) = query.authorization_status()? {
         filter.authorization = Some(EventAuthorizationFilter {
             observation_ids: state
@@ -143,6 +153,12 @@ pub(super) async fn event_stream(
                 .into_iter()
                 .collect(),
             exclude: status == GovernanceFindingStatus::AuthorizationQueue,
+            mcp_rules: mcp_rules.clone(),
+            mcp_status: match status {
+                GovernanceFindingStatus::Sanctioned => Some(true),
+                GovernanceFindingStatus::Unsanctioned => Some(false),
+                GovernanceFindingStatus::AuthorizationQueue => None,
+            },
         });
     }
     let (page, connectors) = tokio::join!(
@@ -200,7 +216,102 @@ pub(super) async fn event_stream(
     } else {
         None
     };
+    let as_of = chrono::DateTime::from_timestamp_millis(filter.snapshot)
+        .ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "invalid_event_stream_query"))?;
+    let mut software_states = std::collections::BTreeMap::new();
+    for chunk in page.items.chunks(8) {
+        let mut tasks = tokio::task::JoinSet::new();
+        for event in chunk.iter().filter(|o| o.software.is_some()) {
+            let store = state.postgres.clone();
+            let event = event.clone();
+            tasks.spawn(async move {
+                store
+                    .software_context(&event, as_of)
+                    .await
+                    .map(|context| (event.observation_id, context))
+            });
+        }
+        while let Some(result) = tasks.join_next().await {
+            let (id, context) = result
+                .map_err(ApiError::dependency)?
+                .map_err(ApiError::dependency)?;
+            software_states.insert(id, context);
+        }
+    }
+    let mut oauth_states = std::collections::BTreeMap::new();
+    for chunk in page.items.chunks(8) {
+        let mut tasks = tokio::task::JoinSet::new();
+        for event in chunk.iter().filter(|o| o.oauth.is_some()) {
+            let store = state.postgres.clone();
+            let event = event.clone();
+            tasks.spawn(async move {
+                store
+                    .oauth_context(
+                        event.installation_id,
+                        event.connector.instance_id,
+                        event.oauth.as_ref().expect("filtered OAuth event"),
+                        as_of,
+                    )
+                    .await
+                    .map(|context| (event.observation_id, context))
+            });
+        }
+        while let Some(result) = tasks.join_next().await {
+            let (id, context) = result
+                .map_err(ApiError::dependency)?
+                .map_err(ApiError::dependency)?;
+            oauth_states.insert(id, context);
+        }
+    }
+    let mut saas_inventory_states = std::collections::BTreeMap::new();
+    for chunk in page.items.chunks(8) {
+        let mut tasks = tokio::task::JoinSet::new();
+        for event in chunk.iter().filter(|o| o.saas_inventory.is_some()) {
+            let store = state.postgres.clone();
+            let event = event.clone();
+            tasks.spawn(async move {
+                store
+                    .saas_inventory_context(
+                        event.installation_id,
+                        event.connector.instance_id,
+                        event
+                            .saas_inventory
+                            .as_ref()
+                            .expect("filtered SaaS inventory event"),
+                        as_of,
+                    )
+                    .await
+                    .map(|context| (event.observation_id, context))
+            });
+        }
+        while let Some(result) = tasks.join_next().await {
+            let (id, context) = result
+                .map_err(ApiError::dependency)?
+                .map_err(ApiError::dependency)?;
+            saas_inventory_states.insert(id, context);
+        }
+    }
     Ok(Json(StreamResponse {
+        saas_inventory_states,
+        oauth_states,
+        software_states,
+        mcp_decisions: page
+            .items
+            .iter()
+            .filter_map(|observation| {
+                observation.mcp.as_ref().map(|mcp| {
+                    (
+                        observation.observation_id,
+                        crate::mcp::decision(
+                            &mcp_rules,
+                            &mcp.server_key,
+                            &mcp.server_name,
+                            mcp.tool_name.as_deref(),
+                        ),
+                    )
+                })
+            })
+            .collect(),
         items: page.items,
         total: page.total,
         page: page.page,

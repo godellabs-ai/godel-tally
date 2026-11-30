@@ -1,4 +1,8 @@
+mod passive_network;
+pub use passive_network::{PassiveNetworkSource, import_passive_network_json};
+mod rapid7_process;
 mod security_logs;
+pub use rapid7_process::Rapid7ProcessRecord;
 pub use security_logs::{
     SecurityLogRecord, SecurityLogSource, import_security_logs_json, netskope_api_origin,
     rapid7_api_origin,
@@ -346,9 +350,9 @@ pub fn zscaler_descriptor() -> ConnectorDescriptor {
             "request/response content after in-memory AI signature detection".into(), "user agent".into(), "department".into(),
             "sourcetype".into(),
         ],
-        cursor_semantics: "record ID plus source timestamp; Cloud NSS recovery limits surface as coverage".into(),
+        cursor_semantics: "source record ID and canonical metadata; reuse connector instance and feed lineage on retry".into(),
         replay_capability: ReplayCapability::SourceManagedRetry,
-        health_capabilities: vec!["stream connectivity".into(), "cursor freshness".into(), "normalization quality".into()],
+        health_capabilities: vec!["last committed batch".into(), "source timestamp freshness".into(), "normalization quality".into()],
         coverage_capabilities: vec!["endpoint user".into(), "endpoint hostname".into(), "source lag".into()],
         privacy_contract: "Endpoint emails or bounded source-native login names, valid hostnames, and source addresses are retained for findings. URL paths and bounded JSON content are inspected in memory for AI request signatures, then content, paths, queries, headers, cookies, and unrelated labels are discarded.".into(),
     }
@@ -357,7 +361,7 @@ pub fn zscaler_descriptor() -> ConnectorDescriptor {
 pub fn palo_alto_descriptor() -> ConnectorDescriptor {
     ConnectorDescriptor {
         connector_type: "palo_alto_strata_https_v1".into(),
-        display_name: "Palo Alto Prisma Access".into(),
+        display_name: "Palo Alto Strata logs".into(),
         implementation_version: IMPLEMENTATION_VERSION.into(),
         source_vendor: "Palo Alto Networks".into(),
         source_product: "Strata Logging Service HTTPS forwarding".into(),
@@ -365,7 +369,7 @@ pub fn palo_alto_descriptor() -> ConnectorDescriptor {
         transport: ConnectorTransport::Push,
         required_permissions: vec!["Strata Logging Service HTTPS log forwarding".into()],
         requested_fields: vec![
-            "TimeGenerated".into(), "SequenceNumber".into(), "Type".into(),
+            "TimeGenerated".into(), "DeviceSN".into(), "SequenceNumber or SequenceNo".into(), "Type or LogType (TRAFFIC/URL)".into(),
             "SourceAddress".into(), "DestinationAddress".into(), "DestinationPort".into(),
             "SourceUser".into(), "SourceDeviceHost".into(), "DestinationDeviceHost".into(),
             "SourceUserInfoName, SourceUserInfoDomain, and SourceUserInfoUUID".into(),
@@ -379,9 +383,9 @@ pub fn palo_alto_descriptor() -> ConnectorDescriptor {
             "user agent".into(), "threat payload".into(),
             "outer time/host/source".into(),
         ],
-        cursor_semantics: "sequence number plus TimeGenerated; capability detected per tenant/API generation".into(),
+        cursor_semantics: "producer + log type + sequence identity, scoped to installation, connector and lineage; reuse source identity on retry".into(),
         replay_capability: ReplayCapability::SourceManagedRetry,
-        health_capabilities: vec!["API or forwarding connectivity".into(), "cursor freshness".into(), "normalization quality".into()],
+        health_capabilities: vec!["last committed batch".into(), "source timestamp freshness".into(), "normalization quality".into()],
         coverage_capabilities: vec!["endpoint user".into(), "endpoint hostname".into(), "source lag".into()],
         privacy_contract: "Endpoint emails or bounded source-native login names, valid hostnames, and source addresses are retained for response; URL paths/queries, headers, file URLs, user agents, threat payloads, and source bytes are discarded.".into(),
     }
@@ -590,7 +594,7 @@ pub fn import_zscaler_ndjson(
     )
 }
 
-/// Normalizes Palo Alto Strata HTTPS-forwarded traffic/URL NDJSON.
+/// Normalizes Palo Alto Strata HTTPS-forwarded traffic/URL JSON arrays or stacked JSON.
 ///
 /// # Errors
 ///
@@ -600,7 +604,7 @@ pub fn import_palo_alto_ndjson(
     config: &VendorImportConfig,
 ) -> Result<VendorImportOutcome, VendorImportError> {
     normalize_records(
-        parse_ndjson(input)?,
+        parse_stacked_json(input)?,
         config,
         "palo_alto_strata_https_v1",
         &[
@@ -1425,6 +1429,7 @@ fn normalize_cloudflare_http(
     let source_record_id = validate_record_id(record.request_id.as_deref(), row)?;
     let (ai_request_evaluated, ai_request, declared_model_id) =
         ai_request_signature(record.url.as_deref(), None, None);
+    let mcp_url = record.url.as_deref().map(str::to_owned);
     let safe = SafeRecord {
         request_client,
         observed_at,
@@ -1454,21 +1459,27 @@ fn normalize_cloudflare_http(
         ai_request_evaluated,
         declared_model_id: declared_model_id.as_deref(),
     };
-    Ok(Some(observation_from_safe(
-        &safe,
-        config,
-        connector_type,
-        ObservationKind::HttpMetadata,
-    )?))
+    let mut observation =
+        observation_from_safe(&safe, config, connector_type, ObservationKind::HttpMetadata)?;
+    crate::mcp::enrich_url(&mut observation, mcp_url.as_deref());
+    Ok(Some(observation))
 }
 
 #[derive(Debug, Deserialize)]
 struct ZscalerRecord {
-    time: TimeValue,
+    #[serde(default)]
+    time: Option<TimeValue>,
+    /// NSS `%s{time}` as a Splunk-style feed names it ("Wed Nov 18 13:00:00 2026", the feed's
+    /// time zone, GMT by default). Used only when `time` is absent.
+    #[serde(default)]
+    datetime: Option<TimeValue>,
     #[serde(default, alias = "recordid")]
     record_id: Option<String>,
     #[serde(default)]
     login: Option<String>,
+    /// Splunk-style NSS name for the user login. `login` wins when both are present.
+    #[serde(default)]
+    user: Option<String>,
     #[serde(default)]
     #[serde(alias = "dept")]
     department: Option<String>,
@@ -1478,6 +1489,9 @@ struct ZscalerRecord {
     device_hostname: Option<String>,
     #[serde(default)]
     host: Option<String>,
+    /// Splunk-style NSS name for the destination host. `host` wins when both are present.
+    #[serde(default, rename = "hostname")]
+    destination_hostname: Option<String>,
     #[serde(default)]
     #[serde(alias = "eurl")]
     url: Option<String>,
@@ -1489,8 +1503,14 @@ struct ZscalerRecord {
     protocol: Option<String>,
     #[serde(default, alias = "clientip", alias = "cip")]
     client_ip: Option<String>,
+    /// Splunk-style NSS spelling of the client IP. `client_ip` wins when both are present.
+    #[serde(default, rename = "ClientIP")]
+    client_ip_nss: Option<String>,
     #[serde(default, alias = "cintip", alias = "client_internet_ip")]
     client_internet_ip: Option<String>,
+    /// Splunk-style NSS name for the client's public IP. `client_internet_ip` wins.
+    #[serde(default, rename = "clientpublicIP")]
+    client_public_ip: Option<String>,
     #[serde(default, alias = "serverip", alias = "sip")]
     server_ip: Option<String>,
     #[serde(default, alias = "serverport", alias = "srv_dport")]
@@ -1523,12 +1543,14 @@ struct ZscalerRecord {
 #[derive(Debug, Deserialize)]
 #[serde(untagged)]
 enum ZscalerRecordInput {
-    Direct(ZscalerRecord),
+    // The envelope is tried first: every direct field is optional, so a direct record would
+    // otherwise also accept an envelope and find nothing in it.
     Event {
         event: ZscalerRecord,
         #[serde(default)]
         sourcetype: Option<String>,
     },
+    Direct(ZscalerRecord),
 }
 
 fn normalize_zscaler_input(
@@ -1546,6 +1568,7 @@ fn normalize_zscaler_input(
     normalize_zscaler(record, row, config)
 }
 
+#[allow(clippy::too_many_lines)] // One explicit field-by-field projection of an NSS web record.
 fn normalize_zscaler(
     record: ZscalerRecord,
     row: usize,
@@ -1571,10 +1594,15 @@ fn normalize_zscaler(
         record.request_content,
         record.response_content,
     ));
-    let observed_at = parse_time(record.time, row)?;
+    let observed_at = match (record.time, record.datetime) {
+        (Some(time), _) => parse_time(time, row)?,
+        (None, Some(datetime)) => parse_nss_datetime(datetime, row)?,
+        (None, None) => return Err(VendorImportError::MalformedRecord { row }),
+    };
     let host_value = record
         .host
         .as_deref()
+        .or(record.destination_hostname.as_deref())
         .filter(|value| !value.trim().is_empty())
         .map(str::to_owned)
         .or_else(|| record.url.as_deref().and_then(extract_url_host));
@@ -1586,16 +1614,30 @@ fn normalize_zscaler(
     if host.is_none() && destination_ip.is_none() {
         return Err(VendorImportError::InvalidField { row, field: "host" });
     }
-    let source_ip = parse_optional_ip(record.client_ip.as_deref(), row, "client_ip")?;
+    let source_ip = parse_optional_ip(
+        record
+            .client_ip
+            .as_deref()
+            .or(record.client_ip_nss.as_deref()),
+        row,
+        "client_ip",
+    )?;
     let client_internet_ip = parse_optional_ip(
-        record.client_internet_ip.as_deref(),
+        record
+            .client_internet_ip
+            .as_deref()
+            .or(record.client_public_ip.as_deref()),
         row,
         "client_internet_ip",
     )?;
     let protocol = optional_token(record.protocol.as_deref(), row, "protocol")?;
     let action = optional_label(record.action.as_deref(), row, "action")?;
     let category = optional_label(record.url_category.as_deref(), row, "url_category")?;
-    let identity_source = record.login.as_deref().or(record.device_owner.as_deref());
+    let identity_source = record
+        .login
+        .as_deref()
+        .or(record.user.as_deref())
+        .or(record.device_owner.as_deref());
     let identity = identity_source
         .filter(|value| !value.trim().is_empty())
         .map(|value| config.pseudonymization_key.pseudonym("identity", value));
@@ -1613,6 +1655,7 @@ fn normalize_zscaler(
         .filter(|value| !value.trim().is_empty())
         .map(|value| config.pseudonymization_key.pseudonym("device", value));
     let source_record_id = validate_record_id(record.record_id.as_deref(), row)?;
+    let mcp_url = record.url.as_deref().map(str::to_owned);
     let safe = SafeRecord {
         request_client,
         observed_at,
@@ -1642,17 +1685,21 @@ fn normalize_zscaler(
         ai_request_evaluated,
         declared_model_id: declared_model_id.as_deref(),
     };
-    Ok(Some(observation_from_safe(
+    let mut observation = observation_from_safe(
         &safe,
         config,
         "zscaler_zia_nss_web_v1",
         ObservationKind::HttpMetadata,
-    )?))
+    )?;
+    crate::mcp::enrich_url(&mut observation, mcp_url.as_deref());
+    Ok(Some(observation))
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct PaloAltoRecord {
+    #[serde(rename = "DeviceSN")]
+    device_sn: String,
     #[serde(alias = "time_generated")]
     time_generated: TimeValue,
     #[serde(
@@ -1662,7 +1709,7 @@ struct PaloAltoRecord {
         alias = "sequence_no"
     )]
     sequence_number: Option<FlexibleId>,
-    #[serde(default, rename = "Type")]
+    #[serde(default, rename = "Type", alias = "LogType")]
     log_type: Option<String>,
     #[serde(default, alias = "source_address", alias = "src")]
     source_address: Option<String>,
@@ -1765,6 +1812,48 @@ fn normalize_palo_alto(
     row: usize,
     config: &VendorImportConfig,
 ) -> Result<Option<Observation>, VendorImportError> {
+    let producer = record.device_sn.as_str();
+    if producer.is_empty()
+        || producer.len() > 128
+        || !producer
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+    {
+        return Err(VendorImportError::InvalidField {
+            row,
+            field: "DeviceSN",
+        });
+    }
+    let log_type = record
+        .log_type
+        .as_deref()
+        .map(str::to_ascii_lowercase)
+        .filter(|kind| matches!(kind.as_str(), "traffic" | "url"))
+        .ok_or(VendorImportError::InvalidField {
+            row,
+            field: "LogType",
+        })?;
+    let sequence = record
+        .sequence_number
+        .as_ref()
+        .and_then(|id| id.0.parse::<u64>().ok())
+        .ok_or(VendorImportError::InvalidField {
+            row,
+            field: "SequenceNumber",
+        })?;
+    let identity = serde_json::to_string(&(
+        config.installation_id,
+        config.connector_instance_id,
+        &config.source_lineage_id,
+        producer,
+        &log_type,
+        sequence,
+    ))
+    .map_err(|_| VendorImportError::Serialization)?;
+    let source_record_id = config
+        .pseudonymization_key
+        .pseudonym_exact("palo_event", &identity);
+    let mcp_url = record.url.clone();
     let request_client = record
         .user_agent
         .as_deref()
@@ -1773,8 +1862,11 @@ fn normalize_palo_alto(
             name: Some(name),
             agent_id: None,
         });
-    let (ai_request_evaluated, ai_request, declared_model_id) =
-        ai_request_signature(record.url.as_deref(), None, None);
+    let (ai_request_evaluated, ai_request, declared_model_id) = if log_type == "url" {
+        ai_request_signature(record.url.as_deref(), None, None)
+    } else {
+        (false, false, None)
+    };
     let source_identity = palo_source_identity(&record);
     let host = palo_destination_host(&record, row)?;
     drop((
@@ -1829,9 +1921,7 @@ fn normalize_palo_alto(
         .as_deref()
         .filter(|value| !value.trim().is_empty())
         .map(|value| config.pseudonymization_key.pseudonym("device", value));
-    let record_id = record.sequence_number.map(|value| value.0);
-    let source_record_id = validate_record_id(record_id.as_deref(), row)?;
-    let log_type = optional_token(record.log_type.as_deref(), row, "Type")?;
+
     let safe = SafeRecord {
         request_client,
         observed_at,
@@ -1848,27 +1938,31 @@ fn normalize_palo_alto(
         hostname: endpoint_hostname.as_deref(),
         protocol: protocol.as_deref(),
         action: action.as_deref(),
-        result: log_type.as_deref(),
+        result: Some(&log_type),
         category: category.as_deref(),
         application: application.as_deref(),
         bytes_sent: record.bytes_sent,
         bytes_received: record.bytes_received,
         request_count: 1,
-        source_record_id: source_record_id.as_deref(),
+        source_record_id: Some(&source_record_id),
         ai_request,
         ai_request_evaluated,
         declared_model_id: declared_model_id.as_deref(),
     };
-    Ok(Some(observation_from_safe(
+    let mut observation = observation_from_safe(
         &safe,
         config,
         "palo_alto_strata_https_v1",
-        if host.is_some() {
+        if log_type == "url" {
             ObservationKind::HttpMetadata
         } else {
             ObservationKind::NetworkFlow
         },
-    )?))
+    )?;
+    if log_type == "url" {
+        crate::mcp::enrich_url(&mut observation, mcp_url.as_deref());
+    }
+    Ok(Some(observation))
 }
 
 fn palo_source_identity(record: &PaloAltoRecord) -> Option<(String, IdentitySubjectKind)> {
@@ -2115,6 +2209,34 @@ fn observation_from_safe(
     Ok(observation)
 }
 
+// Strata's HEC delivery concatenates JSON objects; line breaks are not record boundaries.
+// Parse the entire batch before admission so a malformed tail cannot acknowledge a prefix.
+fn parse_stacked_json<T: DeserializeOwned>(input: &[u8]) -> Result<Vec<T>, VendorImportError> {
+    check_import_size(input)?;
+    if input.iter().find(|byte| !byte.is_ascii_whitespace()) == Some(&b'[') {
+        return parse_ndjson(input);
+    }
+    let mut stream = serde_json::Deserializer::from_slice(input).into_iter::<T>();
+    let mut records = Vec::new();
+    let mut previous_offset = 0;
+    while let Some(record) = stream.next() {
+        let row = records.len() + 1;
+        if row > MAX_BATCH_OBSERVATIONS {
+            return Err(VendorImportError::Admission(AdmissionError::BatchTooLarge(
+                row,
+            )));
+        }
+        let record = record.map_err(|error| invalid_record(row, &error))?;
+        let offset = stream.byte_offset();
+        if offset - previous_offset > MAX_RECORD_BYTES {
+            return Err(VendorImportError::RecordTooLarge { row });
+        }
+        previous_offset = offset;
+        records.push(record);
+    }
+    Ok(records)
+}
+
 fn parse_ndjson<T: DeserializeOwned>(input: &[u8]) -> Result<Vec<T>, VendorImportError> {
     check_import_size(input)?;
     if input
@@ -2122,8 +2244,8 @@ fn parse_ndjson<T: DeserializeOwned>(input: &[u8]) -> Result<Vec<T>, VendorImpor
         .find(|byte| !byte.is_ascii_whitespace())
         .is_some_and(|byte| *byte == b'[')
     {
-        let values: Vec<serde_json::Value> = serde_json::from_slice(input)
-            .map_err(|_| VendorImportError::MalformedRecord { row: 1 })?;
+        let values: Vec<serde_json::Value> =
+            serde_json::from_slice(input).map_err(|error| invalid_record(1, &error))?;
         if values.len() > MAX_BATCH_OBSERVATIONS {
             return Err(VendorImportError::Admission(AdmissionError::BatchTooLarge(
                 values.len(),
@@ -2136,8 +2258,7 @@ fn parse_ndjson<T: DeserializeOwned>(input: &[u8]) -> Result<Vec<T>, VendorImpor
                 if serde_json::to_vec(&value).map_or(true, |bytes| bytes.len() > MAX_RECORD_BYTES) {
                     return Err(VendorImportError::RecordTooLarge { row: index + 1 });
                 }
-                serde_json::from_value(value)
-                    .map_err(|_| VendorImportError::MalformedRecord { row: index + 1 })
+                serde_json::from_value(value).map_err(|error| invalid_record(index + 1, &error))
             })
             .collect();
     }
@@ -2149,10 +2270,87 @@ fn parse_ndjson<T: DeserializeOwned>(input: &[u8]) -> Result<Vec<T>, VendorImpor
             if line.len() > MAX_RECORD_BYTES {
                 return Err(VendorImportError::RecordTooLarge { row: index + 1 });
             }
-            serde_json::from_slice(line)
-                .map_err(|_| VendorImportError::MalformedRecord { row: index + 1 })
+            serde_json::from_slice(line).map_err(|error| invalid_record(index + 1, &error))
         })
         .collect()
+}
+
+/// Why a JSON record was refused. Field names come from the adapter's schema or the record's
+/// keys, are limited to identifier characters and 64 bytes, and are dropped otherwise.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RecordProblem {
+    MissingField(String),
+    UnknownField(String),
+    WrongType,
+    InvalidValue,
+    Incomplete,
+    NotJson,
+}
+
+impl std::fmt::Display for RecordProblem {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::MissingField(name) if !name.is_empty() => {
+                write!(formatter, "missing required field {name}")
+            }
+            Self::MissingField(_) => formatter.write_str("missing a required field"),
+            Self::UnknownField(name) if !name.is_empty() => {
+                write!(formatter, "unknown field {name}")
+            }
+            Self::UnknownField(_) => formatter.write_str("has an unknown field"),
+            Self::WrongType => formatter.write_str("a field has the wrong type"),
+            Self::InvalidValue => formatter.write_str(
+                "a field has an invalid value (for example a timestamp that is not RFC 3339)",
+            ),
+            Self::Incomplete => formatter.write_str("the JSON record is incomplete (truncated)"),
+            Self::NotJson => formatter.write_str(
+                "the record is not JSON; import JSON or NDJSON records (CSV is not supported here)",
+            ),
+        }
+    }
+}
+
+impl RecordProblem {
+    fn from_json(error: &serde_json::Error) -> Self {
+        fn quoted_name(message: &str, prefix: &str) -> Option<String> {
+            let rest = &message[message.find(prefix)? + prefix.len()..];
+            let name = &rest[..rest.find('`')?];
+            Some(
+                if name.len() <= 64
+                    && name.bytes().all(|byte| {
+                        byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.')
+                    })
+                {
+                    name.to_owned()
+                } else {
+                    String::new()
+                },
+            )
+        }
+        match error.classify() {
+            serde_json::error::Category::Eof => Self::Incomplete,
+            serde_json::error::Category::Syntax | serde_json::error::Category::Io => Self::NotJson,
+            serde_json::error::Category::Data => {
+                let message = error.to_string();
+                if let Some(name) = quoted_name(&message, "missing field `") {
+                    Self::MissingField(name)
+                } else if let Some(name) = quoted_name(&message, "unknown field `") {
+                    Self::UnknownField(name)
+                } else if message.starts_with("invalid type") {
+                    Self::WrongType
+                } else {
+                    Self::InvalidValue
+                }
+            }
+        }
+    }
+}
+
+fn invalid_record(row: usize, error: &serde_json::Error) -> VendorImportError {
+    VendorImportError::InvalidRecord {
+        row,
+        problem: RecordProblem::from_json(error),
+    }
 }
 
 fn check_import_size(input: &[u8]) -> Result<(), VendorImportError> {
@@ -2188,6 +2386,18 @@ fn parse_time(value: TimeValue, row: usize) -> Result<DateTime<Utc>, VendorImpor
             timestamp.ok_or(VendorImportError::InvalidTimestamp { row })
         }
     }
+}
+
+/// The NSS default `%s{time}` text ("Wed Nov 18 13:00:00 2026"), read as UTC (the NSS feed
+/// default time zone is GMT). RFC 3339 and epoch values are accepted as for `time`.
+fn parse_nss_datetime(value: TimeValue, row: usize) -> Result<DateTime<Utc>, VendorImportError> {
+    if let TimeValue::Text(text) = &value
+        && let Ok(naive) =
+            chrono::NaiveDateTime::parse_from_str(text.trim(), "%a %b %e %H:%M:%S %Y")
+    {
+        return Ok(naive.and_utc());
+    }
+    parse_time(value, row)
 }
 
 fn parse_host(value: &str, row: usize) -> Result<Hostname, VendorImportError> {
@@ -2326,7 +2536,7 @@ fn ai_model_from_object(object: &serde_json::Map<String, serde_json::Value>) -> 
         .map(str::to_owned)
 }
 
-fn recognized_email(value: &str) -> Option<String> {
+pub(crate) fn recognized_email(value: &str) -> Option<String> {
     let value = value.trim().to_ascii_lowercase();
     let (local, domain) = value.split_once('@')?;
     if value.len() > 254
@@ -2448,6 +2658,10 @@ pub enum VendorImportError {
     RecordTooLarge { row: usize },
     #[error("vendor import record {row} is malformed")]
     MalformedRecord { row: usize },
+    /// A record that is not valid JSON or does not fit the adapter's record shape, with a reason
+    /// built from the parser's error category and field names only, never record values.
+    #[error("vendor import record {row} is malformed: {problem}")]
+    InvalidRecord { row: usize, problem: RecordProblem },
     #[error("vendor import record {row} has an invalid timestamp")]
     InvalidTimestamp { row: usize },
     #[error("vendor import record {row} has invalid {field} metadata")]
@@ -2561,7 +2775,7 @@ mod tests {
                 value => value.as_u64(),
             };
             let zscaler = serde_json::to_vec(&serde_json::json!({"time":"2026-08-13T10:05:00Z","host":"api.openai.com","reqsize":sent,"respsize":"512"})).expect("fixture");
-            let palo = serde_json::to_vec(&serde_json::json!({"time_generated":"2026-08-13T10:05:00Z","URLDomain":"api.openai.com","bytes_sent":sent,"bytes_recv":"512"})).expect("fixture");
+            let palo = serde_json::to_vec(&serde_json::json!({"DeviceSN":"fixture-firewall","time_generated":"2026-08-13T10:05:00Z","URLDomain":"api.openai.com","SequenceNo":"1","LogType":"URL","bytes_sent":sent,"bytes_recv":"512"})).expect("fixture");
             let z = import_zscaler_ndjson(&zscaler, &config()).expect("NSS string counters");
             let p =
                 import_palo_alto_ndjson(&palo, &config()).expect("firewall snake-case counters");
@@ -2960,6 +3174,36 @@ mod tests {
     }
 
     #[test]
+    fn any_model_name_in_an_ai_request_body_is_extracted_not_only_catalogued_ones() {
+        // F-005: deepseek-chat was not extracted from {"model":"deepseek-chat"}. Extraction is not
+        // limited to catalogued models; it requires a request-shaped body (messages, prompt,
+        // input, ...) so an unrelated API's "model" field is never read as an AI model.
+        let url = Some("https://api.deepseek.com/chat/completions");
+        for model in ["deepseek-chat", "an-uncatalogued-model-v9"] {
+            let body =
+                format!(r#"{{"model":"{model}","messages":[{{"role":"user","content":"x"}}]}}"#);
+            assert_eq!(
+                ai_request_signature(url, Some(&body), None),
+                (true, true, Some(model.to_owned()))
+            );
+        }
+        // A bare {"model": ...} without a request shape is still not read as a model; the URL
+        // path alone still marks the AI request.
+        assert_eq!(
+            ai_request_signature(url, Some(r#"{"model":"deepseek-chat"}"#), None),
+            (true, true, None)
+        );
+        assert_eq!(
+            ai_request_signature(
+                Some("https://cars.example/v1/inventory"),
+                Some(r#"{"model":"Corolla"}"#),
+                None
+            ),
+            (true, false, None)
+        );
+    }
+
+    #[test]
     fn zscaler_accepts_cloud_nss_json_array_event_wrappers() {
         let input = br#"[
             {"sourcetype":"zscalernss-web","event":{"time":1786615200,"recordid":"z-1","login":"person@example.com","url":"https://api.openai.com/v1/chat?prompt=ULTRA_SECRET_PROMPT_CANARY","action":"Allowed","urlclass":"AI and ML","clientip":"10.0.0.8"}}
@@ -3004,6 +3248,73 @@ mod tests {
     }
 
     #[test]
+    fn zscaler_reads_default_nss_splunk_field_names() {
+        // F-006: a Splunk-style NSS web record uses datetime, user, ClientIP, hostname and
+        // clientpublicIP. It was rejected (no `time`), and with `time` added the email and source
+        // IP were lost. Field names are from public NSS docs, not a captured tenant export.
+        let default_shape = br#"{"sourcetype":"zscalernss-web","event":{"datetime":"Wed Nov 18 13:00:00 2026","reason":"Allowed","event_id":"7398401234567890001","protocol":"HTTPS","action":"Allowed","urlcategory":"AI and ML Applications","serverip":"162.159.140.245","requestmethod":"POST","useragent":"OpenAI/Python 1.54.0","ClientIP":"10.30.1.15","status":"200","user":"alice@corp.test","url":"api.openai.com/v1/chat/completions","hostname":"api.openai.com","clientpublicIP":"198.51.100.20","appname":"OpenAI","devicehostname":"alice-mbp","deviceowner":"alice"}}"#;
+        let with_time = br#"{"sourcetype":"zscalernss-web","event":{"datetime":"Wed Nov 18 13:00:00 2026","time":"2026-11-18T13:00:00Z","action":"Allowed","serverip":"162.159.140.245","ClientIP":"10.30.1.15","user":"alice@corp.test","url":"api.openai.com/v1/chat/completions","hostname":"api.openai.com","clientpublicIP":"198.51.100.20","devicehostname":"alice-mbp","deviceowner":"alice"}}"#;
+        for input in [&default_shape[..], &with_time[..]] {
+            let outcome = import_zscaler_ndjson(input, &config()).expect("default NSS shape");
+            assert_eq!(outcome.stats.accepted, 1);
+            let observation = &outcome.batch.observations[0];
+            assert_eq!(
+                observation.observed_at,
+                "2026-11-18T13:00:00Z".parse::<DateTime<Utc>>().unwrap()
+            );
+            assert_eq!(
+                observation.destination.host.as_ref().map(Hostname::as_str),
+                Some("api.openai.com")
+            );
+            assert_eq!(
+                observation.actor.source_ip.as_ref().map(IpAddress::as_str),
+                Some("10.30.1.15")
+            );
+            assert_eq!(
+                observation
+                    .actor
+                    .additional_source_ips
+                    .iter()
+                    .map(IpAddress::as_str)
+                    .collect::<Vec<_>>(),
+                vec!["198.51.100.20"]
+            );
+            assert_eq!(
+                observation
+                    .actor
+                    .identity
+                    .as_ref()
+                    .and_then(|identity| identity.email.as_deref()),
+                Some("alice@corp.test"),
+                "user (the email) wins over deviceowner"
+            );
+            assert_eq!(observation.actor.hostname.as_deref(), Some("alice-mbp"));
+        }
+        // The NSS default datetime has a space-padded day of month.
+        let padded = br#"{"datetime":"Thu Nov  5 09:04:00 2026","hostname":"api.openai.com"}"#;
+        let outcome = import_zscaler_ndjson(padded, &config()).expect("padded day");
+        assert_eq!(
+            outcome.batch.observations[0].observed_at,
+            "2026-11-05T09:04:00Z".parse::<DateTime<Utc>>().unwrap()
+        );
+        // Without any time field the record is still rejected.
+        assert!(
+            import_zscaler_ndjson(
+                br#"{"user":"alice@corp.test","hostname":"api.openai.com"}"#,
+                &config()
+            )
+            .is_err()
+        );
+        assert!(
+            import_zscaler_ndjson(
+                br#"{"datetime":"yesterday","hostname":"api.openai.com"}"#,
+                &config()
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
     fn zscaler_accepts_documented_elastic_eurl_actor_fields() {
         let input = br#"{"time":1786615200,"login":"person@example.com","eurl":"https://api.openai.com/v1/responses","proto":"HTTPS","cip":"10.0.0.8","sip":"203.0.113.10","deviceowner":"person@example.com","devicehostname":"LAPTOP-42","dept":"Engineering","ua":"discard-me","action":"Allowed"}"#;
         let outcome = import_zscaler_ndjson(input, &config()).expect("Elastic NSS fields");
@@ -3030,8 +3341,116 @@ mod tests {
     }
 
     #[test]
+    fn palo_alto_stacked_hec_json_preserves_ids_and_discards_outer_metadata() {
+        let event = serde_json::json!({
+            "event": { "DeviceSN":"fixture-firewall", "TimeGenerated": 1_786_615_200_000_000_i64,
+                "SequenceNumber": 7_003_061_085_139_304_175_i64, "LogType": "TRAFFIC",
+                "DestinationAddress": "203.0.113.10", "SourceAddress": "10.0.0.7",
+                "HTTPHeaders": "PRIVATE_CANARY" },
+            "host": "PRIVATE_CANARY", "source": "PRIVATE_CANARY", "time": 123
+        });
+        let mut second = event.clone();
+        second["event"]["SequenceNumber"] = serde_json::json!(7_003_061_085_139_304_176_i64);
+        let input = format!(
+            "{}{}",
+            serde_json::to_string_pretty(&event).unwrap(),
+            serde_json::to_string_pretty(&second).unwrap()
+        );
+        let outcome = import_palo_alto_ndjson(input.as_bytes(), &config()).unwrap();
+        assert_eq!(outcome.batch.observations.len(), 2);
+        assert_ne!(
+            outcome.batch.observations[0].observation_id,
+            outcome.batch.observations[1].observation_id
+        );
+        assert_eq!(
+            outcome.batch.observations[0].outcome.result.as_deref(),
+            Some("traffic")
+        );
+        assert!(
+            !serde_json::to_string(&outcome)
+                .unwrap()
+                .contains("PRIVATE_CANARY")
+        );
+        let malformed = format!("{input}{{\"event\":");
+        assert!(matches!(
+            import_palo_alto_ndjson(malformed.as_bytes(), &config()),
+            Err(VendorImportError::InvalidRecord {
+                row: 3,
+                problem: RecordProblem::Incomplete
+            })
+        ));
+        let mut huge = event;
+        huge["host"] = serde_json::json!("x".repeat(MAX_RECORD_BYTES));
+        assert!(matches!(
+            import_palo_alto_ndjson(&serde_json::to_vec(&huge).unwrap(), &config()),
+            Err(VendorImportError::RecordTooLarge { row: 1 })
+        ));
+    }
+
+    #[test]
+    fn palo_sequences_are_scoped_to_producer_type_and_feed() {
+        let base = serde_json::json!({"DeviceSN":"producer-a","TimeGenerated":"2026-08-13T10:00:00Z","SequenceNo":"18446744073709551615","LogType":"URL","URL":"api.openai.com"});
+        let mut other_producer = base.clone();
+        other_producer["DeviceSN"] = serde_json::json!("producer-b");
+        let mut other_type = base.clone();
+        other_type["LogType"] = serde_json::json!("TRAFFIC");
+        let input = serde_json::to_vec(&vec![base.clone(), other_producer, other_type]).unwrap();
+        let first = import_palo_alto_ndjson(&input, &config()).unwrap();
+        assert_eq!(first.batch.observations.len(), 3);
+        let replay = import_palo_alto_ndjson(&input, &config()).unwrap();
+        assert_eq!(
+            first.batch.receipt.canonical_digest,
+            replay.batch.receipt.canonical_digest
+        );
+        let encoded = serde_json::to_string(&first).unwrap();
+        assert!(!encoded.contains("producer-a"));
+        assert!(!encoded.contains("18446744073709551615"));
+        let mut changed = config();
+        changed.source_lineage_id = Some("different-feed".into());
+        let other_feed = import_palo_alto_ndjson(&input, &changed).unwrap();
+        assert!(!first.batch.observations.iter().any(|event| {
+            other_feed
+                .batch
+                .observations
+                .iter()
+                .any(|other| event.observation_id == other.observation_id)
+        }));
+        for (field, value) in [
+            ("DeviceSN", serde_json::Value::Null),
+            ("DeviceSN", serde_json::json!("")),
+            ("LogType", serde_json::json!("THREAT")),
+            ("SequenceNo", serde_json::json!("18446744073709551616")),
+            ("SequenceNo", serde_json::json!(-1)),
+        ] {
+            let mut invalid = base.clone();
+            invalid[field] = value;
+            assert!(
+                import_palo_alto_ndjson(
+                    &serde_json::to_vec(&vec![base.clone(), invalid]).unwrap(),
+                    &config()
+                )
+                .is_err()
+            );
+        }
+        let mut integer = base.clone();
+        integer["SequenceNo"] = serde_json::json!(u64::MAX);
+        assert_eq!(
+            import_palo_alto_ndjson(&serde_json::to_vec(&integer).unwrap(), &config())
+                .unwrap()
+                .batch
+                .receipt
+                .canonical_digest,
+            import_palo_alto_ndjson(&serde_json::to_vec(&base).unwrap(), &config())
+                .unwrap()
+                .batch
+                .receipt
+                .canonical_digest
+        );
+    }
+
+    #[test]
     fn palo_alto_url_and_headers_never_survive() {
-        let input = b"{\"TimeGenerated\":1786615200000000,\"SequenceNumber\":7003061085139304175,\"Type\":\"url\",\"SourceAddress\":\"10.0.0.7\",\"DestinationAddress\":\"203.0.113.10\",\"DestinationPort\":443,\"SourceUser\":\"person@example.com\",\"URL\":\"api.anthropic.com/v1/messages?prompt=ULTRA_SECRET_PROMPT_CANARY\",\"Application\":\"ssl\",\"URLCategory\":\"AI and ML\",\"Protocol\":\"tcp\",\"Action\":\"allow\",\"HTTPHeaders\":\"Authorization: ULTRA_SECRET_PROMPT_CANARY\"}\n";
+        let input = b"{\"DeviceSN\":\"fixture-firewall\",\"TimeGenerated\":1786615200000000,\"SequenceNumber\":7003061085139304175,\"Type\":\"url\",\"SourceAddress\":\"10.0.0.7\",\"DestinationAddress\":\"203.0.113.10\",\"DestinationPort\":443,\"SourceUser\":\"person@example.com\",\"URL\":\"api.anthropic.com/v1/messages?prompt=ULTRA_SECRET_PROMPT_CANARY\",\"Application\":\"ssl\",\"URLCategory\":\"AI and ML\",\"Protocol\":\"tcp\",\"Action\":\"allow\",\"HTTPHeaders\":\"Authorization: ULTRA_SECRET_PROMPT_CANARY\"}\n";
         let outcome = import_palo_alto_ndjson(input, &config()).expect("normalize");
         let serialized = serde_json::to_string(&outcome).expect("serialize");
         assert!(serialized.contains("api.anthropic.com"));
@@ -3044,8 +3463,8 @@ mod tests {
     #[test]
     fn palo_alto_accepts_gzip_receiver_json_array_shape_after_decompression() {
         let input = br#"[
-            {"TimeGenerated":"2026-08-13T10:00:00Z","SequenceNumber":1,"Type":"traffic","DestinationAddress":"203.0.113.10","DestinationPort":443,"Application":"ssl","Protocol":"tcp","Action":"allow"},
-            {"TimeGenerated":"2026-08-13T10:00:01Z","SequenceNumber":2,"Type":"url","URL":"api.openai.com/v1/chat?prompt=ULTRA_SECRET_PROMPT_CANARY","HTTPHeaders":"Authorization: ULTRA_SECRET_PROMPT_CANARY"}
+            {"DeviceSN":"fixture-firewall", "TimeGenerated":"2026-08-13T10:00:00Z","SequenceNumber":1,"Type":"traffic","DestinationAddress":"203.0.113.10","DestinationPort":443,"Application":"ssl","Protocol":"tcp","Action":"allow"},
+            {"DeviceSN":"fixture-firewall", "TimeGenerated":"2026-08-13T10:00:01Z","SequenceNumber":2,"Type":"url","URL":"api.openai.com/v1/chat?prompt=ULTRA_SECRET_PROMPT_CANARY","HTTPHeaders":"Authorization: ULTRA_SECRET_PROMPT_CANARY"}
         ]"#;
         let outcome = import_palo_alto_ndjson(input, &config()).expect("JSON array");
         assert_eq!(outcome.stats.records_read, 2);
@@ -3057,7 +3476,7 @@ mod tests {
 
     #[test]
     fn palo_alto_accepts_snake_case_https_field_names() {
-        let input = br#"{"time_generated":"2026-08-13T10:00:00Z","sequence_no":"3","Type":"url","src":"10.0.0.7","dst":"203.0.113.10","dport":443,"user":"person@example.com","source_device_host":"LAPTOP-43","URL":"api.anthropic.com/v1/messages","Protocol":"tcp","Action":"allow"}"#;
+        let input = br#"{"DeviceSN":"fixture-firewall","time_generated":"2026-08-13T10:00:00Z","sequence_no":"3","Type":"url","src":"10.0.0.7","dst":"203.0.113.10","dport":443,"user":"person@example.com","source_device_host":"LAPTOP-43","URL":"api.anthropic.com/v1/messages","Protocol":"tcp","Action":"allow"}"#;
         let _: PaloAltoRecord = serde_json::from_slice(input).expect("Palo Alto record shape");
         let outcome = import_palo_alto_ndjson(input, &config()).expect("HTTPS field names");
         let observation = &outcome.batch.observations[0];
@@ -3075,7 +3494,7 @@ mod tests {
 
     #[test]
     fn palo_alto_retains_documented_destination_device_hostname() {
-        let input = br#"{"TimeGenerated":"2026-08-13T10:00:00Z","SequenceNo":"4","Type":"traffic","SourceAddress":"10.0.0.7","DestinationAddress":"203.0.113.10","DestinationPort":443,"SourceUser":"person@example.com","SourceDeviceHost":"LAPTOP-43","DestinationDeviceHost":"API.OPENAI.COM","Protocol":"tcp","Action":"allow"}"#;
+        let input = br#"{"DeviceSN":"fixture-firewall", "TimeGenerated":"2026-08-13T10:00:00Z","SequenceNo":"4","Type":"traffic","SourceAddress":"10.0.0.7","DestinationAddress":"203.0.113.10","DestinationPort":443,"SourceUser":"person@example.com","SourceDeviceHost":"LAPTOP-43","DestinationDeviceHost":"API.OPENAI.COM","Protocol":"tcp","Action":"allow"}"#;
         let outcome = import_palo_alto_ndjson(input, &config()).expect("HTTPS fields");
         let observation = &outcome.batch.observations[0];
         assert_eq!(
@@ -3087,7 +3506,7 @@ mod tests {
 
     #[test]
     fn palo_alto_retains_documented_user_domain_destination_and_forwarded_ip() {
-        let input = br#"{"TimeGenerated":"2026-08-13T10:00:00Z","SequenceNo":"5","Type":"url","SourceAddress":"10.0.0.7","X-Forwarded-ForIP":"198.51.100.7","DestinationAddress":"203.0.113.10","DestinationPort":443,"SourceUserInfoName":"alice","SourceUserInfoDomain":"CORP","SourceDeviceHost":"LAPTOP-43","URLDomain":"API.OPENAI.COM","Protocol":"tcp","Action":"allow"}"#;
+        let input = br#"{"DeviceSN":"fixture-firewall", "TimeGenerated":"2026-08-13T10:00:00Z","SequenceNo":"5","Type":"url","SourceAddress":"10.0.0.7","X-Forwarded-ForIP":"198.51.100.7","DestinationAddress":"203.0.113.10","DestinationPort":443,"SourceUserInfoName":"alice","SourceUserInfoDomain":"CORP","SourceDeviceHost":"LAPTOP-43","URLDomain":"API.OPENAI.COM","Protocol":"tcp","Action":"allow"}"#;
         let outcome = import_palo_alto_ndjson(input, &config()).expect("HTTPS fields");
         let observation = &outcome.batch.observations[0];
         assert_eq!(
@@ -3115,7 +3534,7 @@ mod tests {
 
     #[test]
     fn palo_alto_accepts_stacked_json_event_wrapper() {
-        let input = br#"{"time":1786615200,"host":"stream-logfwd20","source":"Palo Alto Networks FLS LF","event":{"TimeGenerated":"2026-08-13T10:00:00Z","SequenceNumber":1,"Type":"url","URL":"api.anthropic.com/v1/messages?prompt=ULTRA_SECRET_PROMPT_CANARY","Action":"allow"}}"#;
+        let input = br#"{"time":1786615200,"host":"stream-logfwd20","source":"Palo Alto Networks FLS LF","event":{"DeviceSN":"fixture-firewall", "TimeGenerated":"2026-08-13T10:00:00Z","SequenceNumber":1,"Type":"url","URL":"api.anthropic.com/v1/messages?prompt=ULTRA_SECRET_PROMPT_CANARY","Action":"allow"}}"#;
         let outcome = import_palo_alto_ndjson(input, &config()).expect("stacked JSON");
         assert_eq!(outcome.stats.accepted, 1);
         let serialized = serde_json::to_string(&outcome).expect("serialize");

@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
 
-.PHONY: help fmt lint test check audit secret-scan compose-check build web-install web-lint web-test web-typecheck web-build web-e2e run up down schemas schema-check registry-lint registry-build dev dev-api dev-web dev-collector data-up release-readiness package release-local publish-release push-image docker-up docker-down docker-health
+.PHONY: help fmt lint test check audit secret-scan scrub-check test-integration compose-check build web-install web-lint web-test web-typecheck web-build web-e2e run up down schemas schema-check registry-lint registry-build dev dev-api dev-web dev-collector data-up release-readiness package release-local publish-release push-image docker-up docker-down docker-health
 
 COMPOSE ?= $(shell docker compose version >/dev/null 2>&1 && echo "docker compose" || echo "docker-compose")
 COMPOSE_FILE ?= docker-compose.yml
@@ -34,6 +34,10 @@ lint: registry-build web-build
 
 test: registry-build web-build
 	cargo test --workspace --all-features
+
+# Needs Docker: runs the ignored database-backed tests against disposable PostgreSQL and ClickHouse.
+test-integration:
+	bash scripts/test-integration.sh
 
 web-install:
 	npm --prefix apps/web ci
@@ -74,10 +78,14 @@ check: registry-build web-build
 	npm --prefix apps/web run lint
 	npm --prefix apps/web test
 	npm --prefix apps/web run typecheck
+	$(MAKE) scrub-check
 
 audit:
 	cargo deny check advisories bans licenses sources
 	npm --prefix apps/web audit --audit-level=moderate
+
+scrub-check:
+	bash scripts/scrub-check.sh
 
 secret-scan:
 	@set -e; if [ -f .git ]; then abs_git_dir="$$(git rev-parse --absolute-git-dir)"; git_root="$${abs_git_dir%%/modules/*}"; git_suffix="$${abs_git_dir#$$git_root}"; docker run --rm -e GIT_DIR="/.git$$git_suffix" -e GIT_WORK_TREE=/repo -v "$(CURDIR):/repo:ro" -v "$$git_root:/.git:ro" $(GITLEAKS_IMAGE) git /repo --config=/repo/.gitleaks.toml --no-banner --no-color --redact; else docker run --rm -v "$(CURDIR):/repo:ro" $(GITLEAKS_IMAGE) git /repo --config=/repo/.gitleaks.toml --no-banner --no-color --redact; fi
@@ -87,6 +95,7 @@ compose-check:
 	TALLY_SECRET_KEY=compose-validation-only TALLY_POSTGRES_PASSWORD=validation TALLY_CLICKHOUSE_PASSWORD=validation $(COMPOSE) -f "$(COMPOSE_FILE)" config --quiet
 	TALLY_SECRET_KEY=compose-validation-only TALLY_POSTGRES_PASSWORD=validation TALLY_CLICKHOUSE_PASSWORD=validation $(COMPOSE) -f "$(COMPOSE_FILE)" -f "$(DEV_COMPOSE_FILE)" config --quiet
 	TALLY_SECRET_KEY=compose-validation-only TALLY_POSTGRES_PASSWORD=validation TALLY_CLICKHOUSE_PASSWORD=validation TALLY_UID=1000 TALLY_GID=1000 $(COMPOSE) -f "$(COMPOSE_FILE)" -f "$(BUILD_COMPOSE_FILE)" config --quiet
+	TALLY_SECRET_KEY=compose-validation-only TALLY_POSTGRES_PASSWORD=validation TALLY_CLICKHOUSE_PASSWORD=validation TALLY_DEPLOYMENT_ROOT=/srv/tally-deploy $(COMPOSE) -f "$(COMPOSE_FILE)" -f docker-compose.gate-upgrade.yml config --quiet
 
 build: registry-build web-build
 	cargo build --locked --release -p tallyd --features embedded-ui

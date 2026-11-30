@@ -1,12 +1,26 @@
 //! Filter and page individual retained observations without grouping distinct event IDs.
 use crate::{ObservationBuffer, ObservationBufferError};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use tally_core::Observation;
 use uuid::Uuid;
 
 // Keep the searchable fields identical in the in-memory and ClickHouse adapters.
 pub(crate) const SEARCH_PATHS: &[&[&str]] = &[
     &["kind"],
+    &["software", "name"],
+    &["oauth", "application", "name"],
+    &["oauth", "application", "client_id"],
+    &["oauth", "evidence", "principal", "source_id"],
+    &["oauth", "evidence", "principal", "identity", "email"],
+    &["software", "version"],
+    &["software", "publisher"],
+    &["software", "bundle_id"],
+    &["software", "source_id"],
+    &["mcp", "server_key"],
+    &["mcp", "server_name"],
+    &["mcp", "tool_name"],
+    &["mcp", "evidence"],
+    &["mcp", "method"],
     &["connector", "connector_type"],
     &["actor", "hostname"],
     &["actor", "source_ip"],
@@ -40,11 +54,14 @@ pub struct EventStreamFilter {
     pub authorization: Option<EventAuthorizationFilter>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct EventAuthorizationFilter {
     pub observation_ids: BTreeSet<Uuid>,
     /// Queue filtering excludes decided IDs, retaining unlinked observations for review.
     pub exclude: bool,
+    pub mcp_rules: BTreeMap<String, BTreeMap<String, bool>>,
+    /// true/false for decided filters; None for Authorization Queue.
+    pub mcp_status: Option<bool>,
 }
 
 #[derive(Debug)]
@@ -115,6 +132,23 @@ fn matches(item: &Observation, filter: &EventStreamFilter) -> bool {
             .connector_id
             .is_some_and(|id| item.connector.instance_id != id)
         || filter.authorization.as_ref().is_some_and(|authorization| {
+            // Installation evidence has no provider/model or MCP authorization decision.
+            if item.software.is_some()
+                || item.oauth.is_some()
+                || item.kind == tally_core::ObservationKind::ProcessStart
+            {
+                return true;
+            }
+            if let Some(mcp) = &item.mcp {
+                let rules = authorization.mcp_rules.get(&mcp.server_key);
+                let decision = mcp
+                    .tool_name
+                    .as_ref()
+                    .and_then(|tool| rules.and_then(|rules| rules.get(tool)))
+                    .or_else(|| rules.and_then(|rules| rules.get("")))
+                    .copied();
+                return decision != authorization.mcp_status;
+            }
             authorization.observation_ids.contains(&item.observation_id) == authorization.exclude
         })
     {
@@ -367,6 +401,7 @@ mod tests {
         let store = ObservationBuffer::new();
         let installation = Uuid::now_v7();
         verify_stream(&store, installation).await;
+        verify_mcp_authorization(&store, installation).await;
         let other = EventStreamFilter {
             installation_id: Uuid::now_v7(),
             from: 0,
@@ -382,6 +417,98 @@ mod tests {
         assert_eq!(store.event_stream(&other, 1, 25).await.unwrap().total, 0);
     }
 
+    async fn verify_mcp_authorization(store: &ObservationBuffer, installation: Uuid) {
+        let time = Utc::now() - Duration::minutes(10);
+        for (index, server, tool) in [
+            (701, "mcp.fixture", Some("read")),
+            (702, "mcp.fixture", Some("write")),
+            (703, "private_fixture", None),
+            (704, "mcp.fixture", None),
+        ] {
+            let mut row = Observation::new(
+                installation,
+                time,
+                ConnectorRef {
+                    instance_id: Uuid::from_u128(700),
+                    connector_type: "mcp_test".into(),
+                    implementation_version: "1".into(),
+                    source_lineage_id: None,
+                },
+                ObservationKind::AgentActivity,
+                EvidenceReceipt::RecordDigest {
+                    algorithm: DigestAlgorithm::Sha256,
+                    digest: "ab".repeat(32),
+                },
+            );
+            row.observation_id = Uuid::from_u128(index);
+            row.mcp = Some(tally_core::McpObservation {
+                server_key: server.into(),
+                server_name: "MCP fixture".into(),
+                tool_name: tool.map(str::to_owned),
+                evidence: tally_core::McpEvidence::Configuration,
+                ..tally_core::McpObservation::default()
+            });
+            store.append_observation(&row).await.unwrap();
+        }
+        let rules = BTreeMap::from([(
+            "mcp.fixture".into(),
+            BTreeMap::from([(String::new(), true), ("write".into(), false)]),
+        )]);
+        for (status, expected) in [
+            (Some(true), vec![701, 704]),
+            (Some(false), vec![702]),
+            (None, vec![703]),
+        ] {
+            let filter = EventStreamFilter {
+                installation_id: installation,
+                from: 0,
+                until: i64::MAX,
+                snapshot: i64::MAX,
+                query: "MCP fixture".into(),
+                kind: String::new(),
+                connector_id: None,
+                outcome: String::new(),
+                oldest_first: true,
+                authorization: Some(EventAuthorizationFilter {
+                    observation_ids: BTreeSet::new(),
+                    exclude: status.is_none(),
+                    mcp_rules: rules.clone(),
+                    mcp_status: status,
+                }),
+            };
+            let page = store.event_stream(&filter, 1, 100).await.unwrap();
+            assert_eq!(
+                page.items
+                    .iter()
+                    .map(|item| item.observation_id.as_u128())
+                    .collect::<Vec<_>>(),
+                expected
+            );
+            assert_eq!(page.total, expected.len() as u64);
+        }
+        let filter = EventStreamFilter {
+            installation_id: installation,
+            from: 0,
+            until: i64::MAX,
+            snapshot: i64::MAX,
+            query: "read".into(),
+            kind: String::new(),
+            connector_id: Some(Uuid::from_u128(700)),
+            outcome: String::new(),
+            oldest_first: true,
+            authorization: Some(EventAuthorizationFilter {
+                observation_ids: BTreeSet::new(),
+                exclude: false,
+                mcp_rules: BTreeMap::from([(
+                    "mcp.fixture".into(),
+                    BTreeMap::from([(String::new(), false), ("read".into(), true)]),
+                )]),
+                mcp_status: Some(true),
+            }),
+        };
+        assert_eq!(store.event_stream(&filter, 1, 100).await.unwrap().total, 1);
+    }
+
     async fn verify_authorization(store: &ObservationBuffer, filter: &EventStreamFilter) {
         let ids = (1..=65)
             .filter(|id| id % 3 == 0)
@@ -391,6 +518,7 @@ mod tests {
             authorization: Some(EventAuthorizationFilter {
                 observation_ids: ids.clone(),
                 exclude: false,
+                ..EventAuthorizationFilter::default()
             }),
             ..filter.clone()
         };
@@ -404,6 +532,7 @@ mod tests {
             authorization: Some(EventAuthorizationFilter {
                 observation_ids: ids.clone(),
                 exclude: true,
+                ..EventAuthorizationFilter::default()
             }),
             ..filter.clone()
         };
@@ -419,6 +548,7 @@ mod tests {
                 authorization: Some(EventAuthorizationFilter {
                     observation_ids: BTreeSet::new(),
                     exclude,
+                    ..EventAuthorizationFilter::default()
                 }),
                 ..filter.clone()
             };
@@ -432,6 +562,7 @@ mod tests {
             authorization: Some(EventAuthorizationFilter {
                 observation_ids: (1..=15_000).map(Uuid::from_u128).collect(),
                 exclude: false,
+                ..EventAuthorizationFilter::default()
             }),
             ..filter.clone()
         };
@@ -452,6 +583,7 @@ mod tests {
         let store = ObservationBuffer::persistent(&url, &database, installation, 90).unwrap();
         store.clickhouse.as_ref().unwrap().migrate().await.unwrap();
         verify_stream(&store, installation).await;
+        verify_mcp_authorization(&store, installation).await;
         let other =
             crate::clickhouse::ClickHouse::new(&url, &database, Uuid::now_v7(), 90).unwrap();
         assert_eq!(other.count(None).await.unwrap(), 0);

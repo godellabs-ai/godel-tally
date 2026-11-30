@@ -27,6 +27,8 @@ fn collect(dir: &Path, root: &Path, entries: &mut Vec<String>) {
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    // `sqlx::migrate!` embeds the auth migrations at compile time.
+    println!("cargo:rerun-if-changed=migrations");
     let mut entries = Vec::new();
     if env::var_os("CARGO_FEATURE_EMBEDDED_UI").is_some() {
         let root = Path::new("../web/out");

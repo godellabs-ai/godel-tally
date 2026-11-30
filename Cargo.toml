@@ -5,7 +5,9 @@ members = [
   "apps/tally-upgrade",
   "apps/tally-collector",
   "apps/tally-registry",
+  "apps/tally-terminal",
   "crates/tally-core",
+  "crates/tally-host-sensor",
   "crates/tally-config",
   "crates/tally-api",
   "crates/tally-connectors",
@@ -34,6 +36,7 @@ tally-api = { path = "crates/tally-api", default-features = false }
 tally-config = { path = "crates/tally-config" }
 tally-connectors = { path = "crates/tally-connectors" }
 tally-core = { path = "crates/tally-core" }
+tally-host-sensor = { path = "crates/tally-host-sensor" }
 tally-detect = { path = "crates/tally-detect" }
 tally-provenance = { path = "crates/tally-provenance" }
 tally-registry-lib = { package = "tally-registry", path = "crates/tally-registry" }
@@ -46,6 +49,8 @@ tally-testkit = { path = "crates/tally-testkit" }
 anyhow = "1"
 argon2 = "0.5"
 base64 = "0.22"
+ring = "0.17"
+pem = "3.0.6"
 async-trait = "0.1"
 aws-config = { version = "1", features = ["behavior-version-latest"] }
 aws-credential-types = "1"
@@ -62,6 +67,7 @@ azure_identity = "1"
 chacha20poly1305 = "0.10"
 chrono = { version = "0.4", features = ["serde", "clock"] }
 clap = { version = "4", features = ["derive", "env"] }
+clap_complete = "4"
 csv = "1.4.0"
 flate2 = "1"
 getrandom = "0.4"

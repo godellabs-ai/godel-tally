@@ -1,0 +1,237 @@
+//! AI extensions in code editors and browsers, matched by extension ID. Only the manifest's
+//! identity and version are read; extension storage and settings are not.
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+use tally_core::{
+    ExtensionHost, LocalHostCollector, LocalHostCollectorKind, LocalHostExtensionSignature,
+    LocalHostOs, LocalHostRecord, SnapshotCollectionStatus,
+};
+
+pub(crate) fn collect(
+    home: &Path,
+    os: LocalHostOs,
+    signatures: &[LocalHostExtensionSignature],
+) -> (Vec<LocalHostRecord>, LocalHostCollector) {
+    let mut examined = 0_u32;
+    let mut records = Vec::new();
+    for (host, dir) in editor_dirs(home) {
+        for (id, version) in editor_extensions(&dir) {
+            examined += 1;
+            push(&mut records, signatures, host, &id, version);
+        }
+    }
+    for (host, root) in browser_roots(home, os) {
+        for (id, version) in browser_extensions(&root) {
+            examined += 1;
+            push(&mut records, signatures, host, &id, version);
+        }
+    }
+    records.sort_by_key(|record| format!("{record:?}"));
+    records.dedup_by(|a, b| key(a) == key(b));
+    let collector = LocalHostCollector {
+        kind: LocalHostCollectorKind::Extensions,
+        scope: None,
+        status: SnapshotCollectionStatus::Complete,
+        examined,
+    };
+    (records, collector)
+}
+
+fn key(record: &LocalHostRecord) -> Option<(ExtensionHost, &str)> {
+    match record {
+        LocalHostRecord::Extension {
+            host, extension_id, ..
+        } => Some((*host, extension_id)),
+        _ => None,
+    }
+}
+
+fn push(
+    records: &mut Vec<LocalHostRecord>,
+    signatures: &[LocalHostExtensionSignature],
+    host: ExtensionHost,
+    id: &str,
+    version: Option<String>,
+) {
+    if let Some(signature) = signatures.iter().find(|s| {
+        s.hosts.contains(&host)
+            && s.extension_ids
+                .iter()
+                .any(|known| known.eq_ignore_ascii_case(id))
+    }) {
+        records.push(LocalHostRecord::Extension {
+            host,
+            extension_id: id.to_ascii_lowercase(),
+            version,
+            signature_id: signature.signature_id.clone(),
+        });
+    }
+}
+
+fn editor_dirs(home: &Path) -> Vec<(ExtensionHost, PathBuf)> {
+    vec![
+        (ExtensionHost::Vscode, home.join(".vscode/extensions")),
+        (
+            ExtensionHost::Vscode,
+            home.join(".vscode-insiders/extensions"),
+        ),
+        (
+            ExtensionHost::Vscode,
+            home.join(".vscode-server/extensions"),
+        ),
+        (ExtensionHost::Cursor, home.join(".cursor/extensions")),
+        (ExtensionHost::Windsurf, home.join(".windsurf/extensions")),
+    ]
+}
+
+/// `publisher.name` and version from each extension's `package.json`.
+fn editor_extensions(dir: &Path) -> Vec<(String, Option<String>)> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| {
+            let manifest = fs::read(entry.path().join("package.json")).ok()?;
+            let value: serde_json::Value = serde_json::from_slice(&manifest).ok()?;
+            let publisher = value.get("publisher")?.as_str()?;
+            let name = value.get("name")?.as_str()?;
+            let version = value
+                .get("version")
+                .and_then(|v| v.as_str())
+                .map(str::to_owned);
+            Some((format!("{publisher}.{name}"), version))
+        })
+        .collect()
+}
+
+fn browser_roots(home: &Path, os: LocalHostOs) -> Vec<(ExtensionHost, PathBuf)> {
+    match os {
+        LocalHostOs::Linux => {
+            let config = home.join(".config");
+            vec![
+                (ExtensionHost::Chrome, config.join("google-chrome")),
+                (ExtensionHost::Chrome, config.join("chromium")),
+                (ExtensionHost::Edge, config.join("microsoft-edge")),
+                (
+                    ExtensionHost::Brave,
+                    config.join("BraveSoftware/Brave-Browser"),
+                ),
+            ]
+        }
+        LocalHostOs::Macos => {
+            let support = home.join("Library/Application Support");
+            vec![
+                (ExtensionHost::Chrome, support.join("Google/Chrome")),
+                (ExtensionHost::Chrome, support.join("Chromium")),
+                (ExtensionHost::Edge, support.join("Microsoft Edge")),
+                (
+                    ExtensionHost::Brave,
+                    support.join("BraveSoftware/Brave-Browser"),
+                ),
+            ]
+        }
+        LocalHostOs::Windows => Vec::new(),
+    }
+}
+
+/// Chromium keeps each extension under `<profile>/Extensions/<id>/<version>/`. Only the
+/// directory names are read.
+fn browser_extensions(root: &Path) -> Vec<(String, Option<String>)> {
+    let Ok(profiles) = fs::read_dir(root) else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for profile in profiles.flatten() {
+        let Ok(extensions) = fs::read_dir(profile.path().join("Extensions")) else {
+            continue;
+        };
+        for extension in extensions.flatten() {
+            let Some(id) = extension.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            if id.len() != 32 || !id.bytes().all(|b| (b'a'..=b'p').contains(&b)) {
+                continue;
+            }
+            let version = fs::read_dir(extension.path()).ok().and_then(|versions| {
+                versions
+                    .flatten()
+                    .filter_map(|v| v.file_name().into_string().ok())
+                    .max()
+            });
+            found.push((
+                id,
+                version.map(|v| v.split('_').next().unwrap_or(&v).to_owned()),
+            ));
+        }
+    }
+    found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn editor_and_browser_extensions_match_by_id_and_host() {
+        let home = tempfile::tempdir().unwrap();
+        let copilot = home
+            .path()
+            .join(".vscode/extensions/github.copilot-1.250.0");
+        fs::create_dir_all(&copilot).unwrap();
+        fs::write(
+            copilot.join("package.json"),
+            r#"{"publisher":"GitHub","name":"copilot","version":"1.250.0","contributes":{}}"#,
+        )
+        .unwrap();
+        let other = home
+            .path()
+            .join(".cursor/extensions/esbenp.prettier-vscode-11.0.0");
+        fs::create_dir_all(&other).unwrap();
+        fs::write(
+            other.join("package.json"),
+            r#"{"publisher":"esbenp","name":"prettier-vscode","version":"11.0.0"}"#,
+        )
+        .unwrap();
+        let grammarly = home.path().join(
+            ".config/google-chrome/Default/Extensions/kbfnbcaeplbcioakkpcpgfkobkghlhen/14.1.0_0",
+        );
+        fs::create_dir_all(&grammarly).unwrap();
+        let signatures = vec![
+            LocalHostExtensionSignature {
+                signature_id: "extension.github.copilot".into(),
+                name: "GitHub Copilot".into(),
+                hosts: vec![ExtensionHost::Vscode, ExtensionHost::Cursor],
+                extension_ids: vec!["github.copilot".into()],
+            },
+            LocalHostExtensionSignature {
+                signature_id: "extension.grammarly".into(),
+                name: "Grammarly".into(),
+                hosts: vec![ExtensionHost::Chrome],
+                extension_ids: vec!["kbfnbcaeplbcioakkpcpgfkobkghlhen".into()],
+            },
+        ];
+        let (records, collector) = collect(home.path(), LocalHostOs::Linux, &signatures);
+        assert_eq!(collector.examined, 3);
+        assert_eq!(
+            records,
+            vec![
+                LocalHostRecord::Extension {
+                    host: ExtensionHost::Chrome,
+                    extension_id: "kbfnbcaeplbcioakkpcpgfkobkghlhen".into(),
+                    version: Some("14.1.0".into()),
+                    signature_id: "extension.grammarly".into(),
+                },
+                LocalHostRecord::Extension {
+                    host: ExtensionHost::Vscode,
+                    extension_id: "github.copilot".into(),
+                    version: Some("1.250.0".into()),
+                    signature_id: "extension.github.copilot".into(),
+                },
+            ]
+        );
+    }
+}

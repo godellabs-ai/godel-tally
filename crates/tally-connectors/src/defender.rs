@@ -61,6 +61,12 @@ struct DefenderEvent {
     #[serde(default)]
     process_unique_id: Option<String>,
     #[serde(default)]
+    parent_unique_id: Option<String>,
+    #[serde(default)]
+    candidate: Option<crate::ProcessCandidate>,
+    #[serde(default)]
+    parent_candidate: Option<crate::ProcessCandidate>,
+    #[serde(default)]
     directory_object_id: Option<String>,
     #[serde(default)]
     source_ip: Option<String>,
@@ -301,7 +307,16 @@ pub fn import_microsoft_defender_json(
                 .as_deref()
                 .and_then(tally_core::ProcessObservation::executable_basename),
             parent_pid: observation.agent.parent_process_id.clone(),
-            parent_unique_id: None,
+            parent_unique_id: event
+                .parent_unique_id
+                .as_deref()
+                .filter(|v| {
+                    !v.is_empty()
+                        && v.len() <= 128
+                        && v.bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b':'))
+                })
+                .map(str::to_owned),
         };
         observation.inventory.user_role = Some(tally_core::IdentityRole::ProcessAccount);
         if let Some(id) = event
@@ -342,6 +357,13 @@ pub fn import_microsoft_defender_json(
             observation.kind = ObservationKind::NetworkMapping;
             observation.service.source_category = Some("microsoft_defender_device_info".into());
             observation.inventory.user_role = None;
+        }
+        if event.event_table.as_deref() == Some("DeviceProcessEvents") {
+            if event.action_type.as_deref() != Some("ProcessCreated") {
+                continue;
+            }
+            observation.service.source_category = Some("microsoft_defender_process_start".into());
+            crate::agent_signatures::mark_process_start(&mut observation, config);
         }
 
         // Receipts describe projected evidence. Keep the observation identity above unchanged
@@ -453,6 +475,18 @@ fn destination_hostname(value: &str, row: usize) -> Result<Hostname, VendorImpor
     })
 }
 
+fn process_candidate(
+    file: &str,
+    command: &str,
+    projected: Option<&crate::ProcessCandidate>,
+) -> Option<crate::ProcessCandidate> {
+    crate::ProcessCandidate::identify(file, command).or_else(|| {
+        projected
+            .filter(|candidate| candidate.valid_for(file))
+            .cloned()
+    })
+}
+
 fn enrich_agent(o: &mut Observation, event: &DefenderEvent, config: &VendorImportConfig) {
     let table = event
         .event_table
@@ -460,7 +494,7 @@ fn enrich_agent(o: &mut Observation, event: &DefenderEvent, config: &VendorImpor
         .unwrap_or("DeviceNetworkEvents");
     let file = event.file_name.as_deref().unwrap_or_default();
     let command = event.command_line.as_deref().unwrap_or_default();
-    let signature = crate::agent_signatures::identify(file, command);
+    let signature = process_candidate(file, command, event.candidate.as_ref());
     let device = event
         .device_id
         .as_deref()
@@ -471,10 +505,10 @@ fn enrich_agent(o: &mut Observation, event: &DefenderEvent, config: &VendorImpor
             .pseudonymization_key
             .pseudonym_exact("endpoint_agent", &format!("{device}:{name}"))
     };
-    if let Some((kind, name)) = signature {
-        o.agent.key = Some(key(&name));
-        o.agent.name = Some(name);
-        o.agent.kind = Some(kind.into());
+    if let Some(candidate) = signature {
+        o.agent.key = Some(key(&candidate.name));
+        o.agent.name = Some(candidate.name);
+        o.agent.kind = Some(candidate.kind);
         o.agent.platform = Some("endpoint".into());
         o.agent.state = Some("observed".into());
     }
@@ -494,10 +528,13 @@ fn enrich_agent(o: &mut Observation, event: &DefenderEvent, config: &VendorImpor
     }
     if table == "DeviceProcessEvents"
         && o.agent.key.is_some()
-        && let Some(("agent", name)) = crate::agent_signatures::identify(
+        && let Some(name) = process_candidate(
             event.parent_file_name.as_deref().unwrap_or_default(),
             event.parent_command_line.as_deref().unwrap_or_default(),
+            event.parent_candidate.as_ref(),
         )
+        .filter(|candidate| candidate.kind == "agent")
+        .map(|candidate| candidate.name)
     {
         o.agent.parent_key = Some(key(&name));
         o.agent.parent_name = Some(name);
@@ -699,6 +736,13 @@ pub fn import_defender_stream_json(
             } else {
                 "ProcessUniqueId"
             }),
+            parent_unique_id: if network {
+                None
+            } else {
+                get("InitiatingProcessUniqueId")
+            },
+            candidate: None,
+            parent_candidate: None,
             directory_device_id: get("AadDeviceId"),
             os_platform: get("OSPlatform"),
             event_table: Some(table.into()),
@@ -767,7 +811,7 @@ mod tests {
                 "InitiatingProcessFileName":"microsoft edge helper", "InitiatingProcessParentFileName":"Microsoft Edge",
                 "InitiatingProcessId":42, "InitiatingProcessUniqueId":unique,
                 "InitiatingProcessCreationTime":"2026-10-24T12:43:00Z", "LocalIP":ip,
-                "InitiatingProcessAccountUpn":"", "InitiatingProcessAccountName":"ramanan",
+                "InitiatingProcessAccountUpn":"", "InitiatingProcessAccountName":"alex",
                 "InitiatingProcessCommandLine":"must-not-persist --secret canary"
             }}]});
             let result =
@@ -794,7 +838,7 @@ mod tests {
             );
             assert_eq!(
                 o.actor.identity.as_ref().unwrap().source_subject.as_deref(),
-                Some("macbook\\ramanan")
+                Some("macbook\\alex")
             );
             assert_eq!(
                 o.service.vendor_application_id.as_deref(),
@@ -827,14 +871,19 @@ mod tests {
 
     #[test]
     fn stream_preserves_parent_child_identity_and_discards_arguments() {
-        let input = serde_json::json!({"records":[{"category":"AdvancedHunting-DeviceProcessEvents","properties":{"Timestamp":"2026-10-07T00:00:00Z","ReportId":12,"DeviceId":"device1","DeviceName":"workstation.example.com","AccountUpn":"user@example.com","AccountObjectId":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee","FileName":"node","ProcessCommandLine":"npx @modelcontextprotocol/server-filesystem --token secret-token-canary /private/project","InitiatingProcessFileName":"claude","ProcessId":42,"InitiatingProcessId":40}}]});
+        let input = serde_json::json!({"records":[{"category":"AdvancedHunting-DeviceProcessEvents","properties":{"Timestamp":"2026-10-07T00:00:00Z","ReportId":12,"DeviceId":"device1","DeviceName":"workstation.example.com","ActionType":"ProcessCreated","AccountUpn":"user@example.com","AccountObjectId":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee","FileName":"node","ProcessCommandLine":"npx @modelcontextprotocol/server-filesystem --token secret-token-canary /private/project","InitiatingProcessFileName":"claude","ProcessId":42,"InitiatingProcessId":40}}]});
         let result =
             import_defender_stream_json(&serde_json::to_vec(&input).unwrap(), &config()).unwrap();
         let agent = &result.batch.observations[0].agent;
         assert_eq!(agent.kind.as_deref(), Some("mcp_server"));
         assert_eq!(agent.parent_name.as_deref(), Some("Claude Code"));
         assert_eq!(agent.process_id.as_deref(), Some("42"));
-        assert_eq!(agent.attribution_confidence.as_deref(), Some("confirmed"));
+        assert_eq!(agent.attribution_confidence.as_deref(), Some("inferred"));
+        let observation = &result.batch.observations[0];
+        assert_eq!(observation.kind, ObservationKind::ProcessStart);
+        assert!(!observation.service.ai_request);
+        assert!(observation.service.declared_model_id.is_none());
+        assert!(observation.network.request_count.is_none());
         let encoded = serde_json::to_string(&result).unwrap();
         assert!(!encoded.contains("secret-token-canary"));
         assert!(!encoded.contains("/private/project"));

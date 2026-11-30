@@ -24,6 +24,8 @@ import {
 } from "@/components/ui/dialog";
 import { getVendorFromIdentifier, VendorIcon } from "./vendor-icon";
 import { ConnectorConfigModal } from "./connector-config-modal";
+import { LocalHostScan } from "./local-host-scan";
+import { useCurrentUser } from "../lib/current-user";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   deleteConnector,
@@ -81,6 +83,7 @@ export function ConnectorsHub({
   const [jobs, setJobs] = React.useState<ConnectorJob[]>(
     initialData?.jobs ?? []
   );
+  const user = useCurrentUser();
   const [syncingAll, setSyncingAll] = React.useState(false);
   const [deleting, setDeleting] = React.useState(false);
   const [notice, setNotice] = React.useState<Notice | null>(null);
@@ -209,6 +212,18 @@ export function ConnectorsHub({
     await refreshNow();
   }
 
+  const syncButton = !embedded ? <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void handleSyncAll()}
+              disabled={syncingAll}
+              aria-label={syncingAll ? "Syncing All Feeds..." : "Sync All Feeds"}
+              title="Sync all feeds"
+              className="h-auto shrink-0 self-stretch rounded-lg bg-card px-3.5 shadow-xs"
+            >
+              <RefreshCw className={`size-4 ${syncingAll ? "animate-spin" : ""}`} />
+            </Button> : null;
+
   return (
     <div className="space-y-6">
       {notice && (
@@ -236,26 +251,17 @@ export function ConnectorsHub({
         </div>
       )}
 
+      {/* Reserve the scan card's height (administrators see its action) until the account and the
+          card's own data have loaded, so the catalog below does not jump. */}
+      {!embedded ? <div className={!user || user.role === "admin" ? "min-h-[345px] md:min-h-[190px]" : undefined}>
+        {user ? <LocalHostScan isAdmin={user.role === "admin"} onScanned={() => void refreshNow()} /> : null}
+      </div> : null}
+
       {/* Available integrations */}
       <div id="integration-catalog" className="space-y-4">
-        {!embedded ? (
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            {activeConnectors.some(connector => connector.sample) ? <p className="text-xs text-muted-foreground">Evaluation data is installed. Connect a source to collect live activity.</p> : <span />}
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => void handleSyncAll()}
-              disabled={syncingAll}
-              className="h-8 gap-1.5 text-xs font-bold shadow-xs"
-            >
-              <RefreshCw className={`size-3.5 ${syncingAll ? "animate-spin" : ""}`} />
-              {syncingAll ? "Syncing All Feeds..." : "Sync All Feeds"}
-            </Button>
-          </div>
-        ) : null}
-
+        {activeConnectors.some(connector => connector.sample) && !embedded ? <p className="text-xs text-muted-foreground">Evaluation data is installed. Connect a source to collect live activity.</p> : null}
         <Tabs value={activeCategory} defaultValue="ai-platforms">
-          {!embedded ? <TabsList className="flex h-auto w-full flex-wrap items-center justify-start gap-1 rounded-lg border border-border bg-card p-1 shadow-xs group-data-[orientation=horizontal]/tabs:h-auto">
+          {!embedded ? <div className="flex items-stretch gap-2"><TabsList className="flex h-auto min-w-0 flex-1 flex-wrap items-center justify-start gap-1 rounded-lg border border-border bg-card p-1 shadow-xs group-data-[orientation=horizontal]/tabs:h-auto">
             {CONNECTOR_CATEGORIES.map((category) => {
               const Icon = CATEGORY_ICONS[category.id];
               const count =
@@ -274,7 +280,7 @@ export function ConnectorsHub({
                 </TabsTrigger>
               );
             })}
-          </TabsList> : null}
+          </TabsList>{syncButton}</div> : null}
 
           {CONNECTOR_CATEGORIES.map((category) => {
             const items = CONNECTOR_CATALOG.filter((item) => item.category === category.id);

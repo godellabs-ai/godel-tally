@@ -91,6 +91,8 @@ struct EdrDnsProjectionEvent {
     #[serde(skip_serializing_if = "Option::is_none")]
     executable: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    candidate: Option<tally_connectors::ProcessCandidate>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     process_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     process_unique_id: Option<String>,
@@ -305,7 +307,7 @@ fn edr_dns_query(record_limit: usize) -> String {
         r"#repo=base_sensor
 | (#event_simpleName=DnsRequest OR #event_simpleName=NetworkConnectIP4 OR #event_simpleName=NetworkConnectIP6 OR #event_simpleName=ProcessRollup2)
 | sort(@timestamp, order=asc, limit={record_limit})
-| select([@id, @timestamp, #event_simpleName, DomainName, ComputerName, UserName, aid, ContextProcessId, TargetProcessId, RawProcessId, ParentProcessId, ImageFileName, ParentBaseFileName, ProcessStartTime, LocalAddressIP4, LocalAddressIP6, RemoteAddressIP4, RemoteAddressIP6, RemotePort, Protocol])"
+| select([@id, @timestamp, #event_simpleName, DomainName, ComputerName, UserName, aid, ContextProcessId, TargetProcessId, RawProcessId, ParentProcessId, ImageFileName, ParentBaseFileName, CommandLine, ProcessStartTime, LocalAddressIP4, LocalAddressIP6, RemoteAddressIP4, RemoteAddressIP6, RemotePort, Protocol])"
     )
 }
 
@@ -340,7 +342,21 @@ fn project_event(
     } else {
         "ContextProcessId"
     };
+    let executable = projected_string(&event.attributes, &["ImageFileName"])
+        .as_deref()
+        .and_then(tally_core::ProcessObservation::executable_basename);
+    let candidate = tally_connectors::ProcessCandidate::identify(
+        executable.as_deref().unwrap_or_default(),
+        if event_kind.as_deref() == Some("ProcessRollup2") {
+            attribute_value(&event.attributes, &["CommandLine"])
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+        } else {
+            ""
+        },
+    );
     let mut projected = EdrDnsProjectionEvent {
+        candidate,
         event_kind,
         executable: projected_string(&event.attributes, &["ImageFileName"])
             .as_deref()
@@ -474,7 +490,7 @@ mod tests {
         assert!(query.contains("#event_simpleName=DnsRequest"));
         assert!(query.contains("limit=500"));
         assert!(query.contains("DomainName"));
-        assert!(!query.contains("CommandLine"));
+        assert!(query.contains("CommandLine"));
         assert!(query.contains("ImageFileName"));
         assert!(query.contains("ContextProcessId"));
         assert!(query.contains("ProcessRollup2"));

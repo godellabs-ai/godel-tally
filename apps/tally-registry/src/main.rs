@@ -18,8 +18,8 @@ use sigstore_verify::{
 };
 use tally_core::{
     ConnectorContribution, EvidenceLinkContribution, FindingContribution, Hostname,
-    IntegrationContractBundle, InventoryContribution, Observation, ReportSectionContribution,
-    SignedHostRequestContext,
+    IntegrationContractBundle, InventoryContribution, LocalHostSnapshot, Observation,
+    ReportSectionContribution, SignedHostRequestContext,
 };
 use tally_registry_lib::{
     RegistryBundle, RegistryManifest, RegistryOverlay, RegistrySource, RegistrySourceDocument,
@@ -888,6 +888,14 @@ fn schemas(root: &Path, check: bool) -> Result<()> {
         &signed_host_request_context,
         check,
     )?;
+    let local_host = with_newline(serde_json::to_string_pretty(&schemars::schema_for!(
+        LocalHostSnapshot
+    ))?);
+    write_or_check(
+        &specs.join("local-host-snapshot.schema.json"),
+        &local_host,
+        check,
+    )?;
     println!(
         "schema artifacts are {}",
         if check { "current" } else { "generated" }
@@ -1180,7 +1188,7 @@ mod tests {
 
     #[test]
     fn corrupted_checked_artifact_is_rejected() {
-        let (bundle_path, manifest_path) = checked_release("2026.10.1");
+        let (bundle_path, manifest_path) = checked_release("2026.11.1");
         let mut compressed = fs::read(bundle_path).expect("checked bundle");
         let midpoint = compressed.len() / 2;
         compressed[midpoint] ^= 0x01;
@@ -1201,7 +1209,7 @@ mod tests {
                 .expect("candidate JSON"),
         )
         .expect("candidate fixture");
-        let (bundle, manifest) = checked_release("2026.10.1");
+        let (bundle, manifest) = checked_release("2026.11.1");
 
         export_candidate(&input_path, &first_output, &bundle, &manifest, true)
             .expect("first export");
@@ -1242,7 +1250,7 @@ mod tests {
         let temporary = tempfile::tempdir().expect("temporary directory");
         let input_path = temporary.path().join("input.json");
         let output_path = temporary.path().join("proposal.json");
-        let (bundle, manifest) = checked_release("2026.10.1");
+        let (bundle, manifest) = checked_release("2026.11.1");
 
         fs::write(
             &input_path,

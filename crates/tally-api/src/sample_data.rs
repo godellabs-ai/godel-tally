@@ -51,10 +51,17 @@ pub(crate) struct RemoveSampleDataRequest {
 
 fn sample_descriptors() -> Vec<ConnectorDescriptor> {
     let adapters = [
+        ImportAdapterInput::CloudflareMcp,
+        ImportAdapterInput::KongMcp,
+        ImportAdapterInput::Mcpx,
+        ImportAdapterInput::DockerMcp,
         ImportAdapterInput::IruInventory,
         ImportAdapterInput::AddigyInventory,
         ImportAdapterInput::IntuneInventory,
         ImportAdapterInput::JamfInventory,
+        ImportAdapterInput::EntraOAuth,
+        ImportAdapterInput::GoogleWorkspaceOAuth,
+        ImportAdapterInput::OktaOAuth,
         ImportAdapterInput::DefenderStream,
         ImportAdapterInput::ServicenowAgents,
         ImportAdapterInput::N8nAgents,
@@ -69,6 +76,14 @@ fn sample_descriptors() -> Vec<ConnectorDescriptor> {
         ImportAdapterInput::CloudflareGateway,
         ImportAdapterInput::Zscaler,
         ImportAdapterInput::PaloAlto,
+        ImportAdapterInput::Route53Resolver,
+        ImportAdapterInput::GenericDns,
+        ImportAdapterInput::GenericProxy,
+        ImportAdapterInput::TeamsInventory,
+        ImportAdapterInput::GithubInventory,
+        ImportAdapterInput::AwsAgentcoreInventory,
+        ImportAdapterInput::VertexAgentInventory,
+        ImportAdapterInput::GenericSaasInventory,
         ImportAdapterInput::AwsManagedAi,
         ImportAdapterInput::AwsManagedAiApi,
         ImportAdapterInput::AzureOpenai,
@@ -99,6 +114,7 @@ fn sample_descriptors() -> Vec<ConnectorDescriptor> {
         ImportAdapterInput::CloudflareAiGatewayApi,
         ImportAdapterInput::CrowdstrikeEdr,
         ImportAdapterInput::Rapid7Edr,
+        ImportAdapterInput::Rapid7Processes,
         ImportAdapterInput::Netskope,
         ImportAdapterInput::MicrosoftDefenderApi,
         ImportAdapterInput::CatoNetworksApi,
@@ -114,7 +130,7 @@ fn sample_descriptors() -> Vec<ConnectorDescriptor> {
     descriptors
 }
 
-const KINDS: [ObservationKind; 11] = [
+const KINDS: [ObservationKind; 16] = [
     ObservationKind::AgentActivity,
     ObservationKind::DnsQuery,
     ObservationKind::HttpMetadata,
@@ -123,9 +139,14 @@ const KINDS: [ObservationKind; 11] = [
     ObservationKind::CloudResource,
     ObservationKind::CloudUsage,
     ObservationKind::SaasCapability,
+    ObservationKind::SaasInventory,
     ObservationKind::KubernetesResource,
     ObservationKind::RegistryPull,
     ObservationKind::ConnectorHealth,
+    ObservationKind::SoftwareInventory,
+    ObservationKind::OAuthInventory,
+    ObservationKind::OAuthSignIn,
+    ObservationKind::ProcessStart,
 ];
 const CATEGORIES: [&str; 4] = [
     "AI platforms",
@@ -194,7 +215,393 @@ impl SamplePlan {
     }
 }
 
-#[allow(clippy::too_many_lines)] // The manifest is deliberately assembled together for auditable ownership.
+fn mcp_sample_observations(
+    plan: &SamplePlan,
+    installation: Uuid,
+    descriptor: &ConnectorDescriptor,
+    connector: Uuid,
+) -> Option<Vec<Observation>> {
+    use tally_connectors::{
+        Cursor, PseudonymizationKey, VendorImportConfig,
+        mcp::{McpSource, import_mcp_json},
+    };
+    let (source, input): (_, &[u8]) = match descriptor.connector_type.as_str() {
+        "cloudflare_mcp_portal_v1" => (
+            McpSource::Cloudflare,
+            include_bytes!("../../../testing/fixtures/mcp/cloudflare.ndjson"),
+        ),
+        "kong_mcp_audit_v1" => (
+            McpSource::Kong,
+            include_bytes!("../../../testing/fixtures/mcp/kong.ndjson"),
+        ),
+        "mcpx_audit_v1" => (
+            McpSource::Mcpx,
+            include_bytes!("../../../testing/fixtures/mcp/mcpx.ndjson"),
+        ),
+        "docker_mcp_inventory_v1" => (
+            McpSource::Docker,
+            include_bytes!("../../../testing/fixtures/mcp/docker.ndjson"),
+        ),
+        _ => return None,
+    };
+    let ns = format!("sample.{}", plan.dataset_id.simple());
+    let key = Sha256::digest(plan.dataset_id.as_bytes());
+    let config = VendorImportConfig {
+        installation_id: installation,
+        connector_instance_id: connector,
+        implementation_version: descriptor.implementation_version.clone(),
+        source_lineage_id: Some(ns.clone()),
+        received_at: plan
+            .created_at
+            .max("2026-10-27T12:00:00Z".parse().expect("fixture time")),
+        checkpoint: Cursor("evaluation".into()),
+        pseudonymization_key: PseudonymizationKey::new(&key).expect("digest key"),
+    };
+    let mut observations = import_mcp_json(input, source, &config)
+        .expect("checked MCP fixture")
+        .batch
+        .observations;
+    for (index, observation) in observations.iter_mut().enumerate() {
+        observation.observation_id = plan.id(&format!("mcp:{connector}:{index}"));
+        observation.observed_at = plan.created_at
+            - chrono::Duration::minutes(i64::try_from(index).expect("bounded fixture"));
+        observation.received_at = observation.observed_at;
+        let mcp = observation.mcp.as_mut().expect("MCP fixture metadata");
+        // Synthetic inventory must never share keys or policies with real catalog discoveries.
+        mcp.server_key = format!("{ns}.{}", mcp.server_key);
+        mcp.catalog_id = None;
+        if observation.destination.host.is_some() {
+            observation.destination.host = Some(
+                Hostname::parse(&format!(
+                    "mcp-{}.northstar.example",
+                    plan.dataset_id.simple()
+                ))
+                .expect("private evaluation host"),
+            );
+        }
+        if let Some(identity) = &mut observation.actor.identity {
+            identity.subject_key = format!("{ns}.mcp-user");
+            identity.email = Some(format!(
+                "mcp-user@{}.northstar.example",
+                plan.dataset_id.simple()
+            ));
+        }
+        observation.source = EvidenceReceipt::ExternalPointer {
+            source_record_id: format!("sample:{}", observation.observation_id),
+            location_hint: Some(format!("{} / Evaluation", descriptor.display_name)),
+        };
+    }
+    Some(observations)
+}
+
+fn process_sample_observations(
+    plan: &SamplePlan,
+    installation: Uuid,
+    descriptor: &ConnectorDescriptor,
+    connector: Uuid,
+) -> Option<Vec<Observation>> {
+    use tally_connectors::{Cursor, PseudonymizationKey, SecurityLogSource, VendorImportConfig};
+    if descriptor.connector_type != "rapid7_process_start_api_v1" {
+        return None;
+    }
+    let ns = format!("sample.{}", plan.dataset_id.simple());
+    let key = Sha256::digest(plan.dataset_id.as_bytes());
+    let config = VendorImportConfig {
+        installation_id: installation,
+        connector_instance_id: connector,
+        implementation_version: descriptor.implementation_version.clone(),
+        source_lineage_id: Some(ns.clone()),
+        received_at: plan.created_at,
+        checkpoint: Cursor("evaluation".into()),
+        pseudonymization_key: PseudonymizationKey::new(&key).expect("digest key"),
+    };
+    let input = serde_json::to_vec(&serde_json::json!([{
+        "id":"process-start-one","observed_at":plan.created_at,"host_id":"laptop-one",
+        "hostname":format!("alex-laptop.{ns}.example"),"user":format!("alex@{ns}.example"),"os":"WINDOWS",
+        "process":{"executable":"codex.exe","pid":"42","unique_id":"process-one","started_at":plan.created_at},
+        "candidate":{"kind":"agent","name":"Codex"}
+    }])).expect("process sample serializes");
+    Some(
+        tally_connectors::import_security_logs_json(
+            &input,
+            SecurityLogSource::Rapid7Processes,
+            &config,
+        )
+        .expect("checked process fixture")
+        .batch
+        .observations,
+    )
+}
+
+fn passive_sample_observations(
+    plan: &SamplePlan,
+    installation: Uuid,
+    descriptor: &ConnectorDescriptor,
+    connector: Uuid,
+) -> Option<Vec<Observation>> {
+    use tally_connectors::{Cursor, PassiveNetworkSource, PseudonymizationKey, VendorImportConfig};
+    let source = match descriptor.connector_type.as_str() {
+        "aws_route53_resolver_v1" => PassiveNetworkSource::Route53Resolver,
+        "generic_dns_logs_v1" => PassiveNetworkSource::GenericDns,
+        "generic_proxy_logs_v1" => PassiveNetworkSource::GenericProxy,
+        _ => return None,
+    };
+    let ns = format!("sample.{}", plan.dataset_id.simple());
+    let host = format!("ai-gateway.{ns}.example");
+    let config = VendorImportConfig {
+        installation_id: installation,
+        connector_instance_id: connector,
+        implementation_version: descriptor.implementation_version.clone(),
+        source_lineage_id: Some(ns.clone()),
+        received_at: plan.created_at,
+        checkpoint: Cursor("evaluation".into()),
+        pseudonymization_key: PseudonymizationKey::new(&Sha256::digest(plan.dataset_id.as_bytes()))
+            .expect("digest key"),
+    };
+    let input = match source {
+        PassiveNetworkSource::Route53Resolver => {
+            serde_json::json!({"version":"1.1","account_id":"123456789012","region":"us-east-1","vpc_id":"vpc-0123456789abcdef0","query_timestamp":plan.created_at,"query_name":host,"query_type":"A","query_class":"IN","rcode":"NOERROR","srcaddr":"10.96.0.1","srcport":45000,"transport":"UDP"})
+        }
+        PassiveNetworkSource::GenericDns => {
+            serde_json::json!({"timestamp":plan.created_at,"producer":"resolver-a","event_id":"sample-1","query":host,"client_ip":"10.96.0.2","network_scope":"office-a","hostname":format!("dns-laptop.{ns}.example")})
+        }
+        PassiveNetworkSource::GenericProxy => {
+            serde_json::json!({"timestamp":plan.created_at,"producer":"proxy-a","event_id":"sample-1","host":host,"client_ip":"10.96.0.3","network_scope":"office-a","hostname":format!("proxy-laptop.{ns}.example"),"action":"blocked","status_code":403})
+        }
+    };
+    Some(
+        tally_connectors::import_passive_network_json(
+            &serde_json::to_vec(&input).expect("sample JSON"),
+            source,
+            &config,
+        )
+        .expect("checked passive fixture")
+        .batch
+        .observations,
+    )
+}
+
+fn sample_github_tenant(plan: &SamplePlan) -> String {
+    u64::from_be_bytes(
+        plan.id("saas-github-tenant").as_bytes()[..8]
+            .try_into()
+            .expect("UUID prefix"),
+    )
+    .max(1)
+    .to_string()
+}
+fn saas_sample_observations(
+    plan: &SamplePlan,
+    installation: Uuid,
+    descriptor: &ConnectorDescriptor,
+    connector: Uuid,
+) -> Option<Vec<Observation>> {
+    use tally_connectors::{Cursor, PseudonymizationKey, VendorImportConfig};
+    if !matches!(
+        descriptor.connector_type.as_str(),
+        "generic_saas_inventory_v1"
+            | "teams_inventory_v1"
+            | "github_inventory_v1"
+            | "aws_agentcore_inventory_v1"
+            | "vertex_agent_inventory_v1"
+    ) {
+        return None;
+    }
+    let ns = format!("sample.{}", plan.dataset_id.simple());
+    let config = VendorImportConfig {
+        installation_id: installation,
+        connector_instance_id: connector,
+        implementation_version: descriptor.implementation_version.clone(),
+        source_lineage_id: Some(ns.clone()),
+        received_at: plan.created_at,
+        checkpoint: Cursor("evaluation".into()),
+        pseudonymization_key: PseudonymizationKey::new(&Sha256::digest(plan.dataset_id.as_bytes()))
+            .expect("digest key"),
+    };
+    let app = serde_json::json!({"id":"copilot","name":"GitHub Copilot","domains":[]});
+    let records = [
+        (
+            "applications",
+            serde_json::json!({"type":"application_installation","id":"install-one","app":app,"status":"installed"}),
+        ),
+        (
+            "seats",
+            serde_json::json!({"type":"seat_assignment","id":"seat-one","app":app,"subject":{"kind":"user","id":"alex","email":format!("alex@{ns}.example")},"plan":"business","status":"assigned"}),
+        ),
+        (
+            "managed_agents",
+            serde_json::json!({"type":"managed_agent","id":"assistant-one","name":"Support triage assistant","app":{"id":"chatgpt","name":"ChatGPT","domains":[]},"kind":"assistant","status":"configured","configured_model":"gpt-5"}),
+        ),
+    ];
+    let pages:Vec<_>=records.into_iter().map(|(dataset,record)|serde_json::json!({"dataset":dataset,"scope_kind":"tenant","scope_id":"tenant","page_number":0,"previous_digest":null,"source_page_key":"a".repeat(64),"final_page":true,"status":"complete","examined":1,"records":[record]})).collect();
+    let provider = match descriptor.connector_type.as_str() {
+        "teams_inventory_v1" => tally_core::SaasInventoryProvider::Teams,
+        "github_inventory_v1" => tally_core::SaasInventoryProvider::GitHub,
+        "vertex_agent_inventory_v1" => tally_core::SaasInventoryProvider::VertexAgentEngine,
+        "aws_agentcore_inventory_v1" => tally_core::SaasInventoryProvider::AwsAgentCore,
+        _ => tally_core::SaasInventoryProvider::Generic,
+    };
+    let input = if provider == tally_core::SaasInventoryProvider::Teams {
+        let user = plan.id("saas-teams-user");
+        serde_json::json!({"provider":"teams","tenant_id":plan.id("saas-teams-tenant"),"observed_at":plan.created_at,"run_id":plan.id("saas-teams-run"),"sequence":0,"previous_digest":null,"status":"complete","completed_traversals":[],"pages":[{"dataset":"applications","scope_kind":"user","scope_id":user,"page_number":0,"previous_digest":null,"source_page_key":"a".repeat(64),"final_page":true,"status":"complete","examined":1,"records":[{"type":"application_installation","id":"installation-one","app":{"id":"copilot","name":"Microsoft Copilot","version":"1.0"},"subject":{"kind":"user","id":user},"status":"installed"}]}]})
+    } else if provider == tally_core::SaasInventoryProvider::VertexAgentEngine {
+        let project = sample_github_tenant(plan);
+        serde_json::json!({"provider":provider,"tenant_id":project,"observed_at":plan.created_at,"run_id":plan.id("saas-vertex-run"),"sequence":0,"previous_digest":null,"status":"complete","completed_traversals":[],"pages":[{"dataset":"managed_agents","scope_kind":"tenant","scope_id":"reasoning-engines:us-central1","page_number":0,"previous_digest":null,"source_page_key":"a".repeat(64),"final_page":true,"status":"complete","examined":1,"records":[{"type":"managed_agent","id":format!("projects/{project}/locations/us-central1/reasoningEngines/123456789"),"name":"Support triage runtime","app":{"id":"google_vertex_agent_engine","name":"Google Vertex AI Agent Engine","domains":[]},"kind":"agent_runtime","status":"configured","updated_at":plan.created_at}]}]})
+    } else if provider == tally_core::SaasInventoryProvider::AwsAgentCore {
+        let account = format!(
+            "{:012}",
+            sample_github_tenant(plan)
+                .parse::<u64>()
+                .expect("numeric sample ID")
+                % 1_000_000_000_000
+        );
+        serde_json::json!({"provider":provider,"tenant_id":account,"observed_at":plan.created_at,"run_id":plan.id("saas-agentcore-run"),"sequence":0,"previous_digest":null,"status":"complete","completed_traversals":[],"pages":[{"dataset":"managed_agents","scope_kind":"tenant","scope_id":"runtimes:us-east-1","page_number":0,"previous_digest":null,"source_page_key":"a".repeat(64),"final_page":true,"status":"complete","examined":1,"records":[{"type":"managed_agent","id":format!("arn:aws:bedrock-agentcore:us-east-1:{account}:runtime/Support_triage-0123456789"),"name":"Support triage runtime","app":{"id":"amazon_bedrock_agentcore","name":"Amazon Bedrock AgentCore","domains":[]},"kind":"agent_runtime","status":"configured","updated_at":plan.created_at}]}]})
+    } else if provider == tally_core::SaasInventoryProvider::GitHub {
+        serde_json::json!({"provider":provider,"tenant_id":sample_github_tenant(plan),"observed_at":plan.created_at,"run_id":plan.id("saas-github-run"),"sequence":0,"previous_digest":null,"status":"complete","completed_traversals":[],"pages":pages.into_iter().take(2).collect::<Vec<_>>()})
+    } else {
+        serde_json::json!({"provider":provider,"tenant_id":ns,"observed_at":plan.created_at,"run_id":plan.id("saas-inventory-run"),"sequence":0,"previous_digest":null,"status":"complete","completed_traversals":[],"pages":pages})
+    };
+    Some(
+        tally_connectors::saas_inventory::import_json(
+            &serde_json::to_vec(&input).expect("sample JSON"),
+            provider,
+            &config,
+        )
+        .expect("checked SaaS sample")
+        .batch
+        .observations,
+    )
+}
+
+fn mdm_sample_observations(
+    plan: &SamplePlan,
+    installation: Uuid,
+    descriptor: &ConnectorDescriptor,
+    connector: Uuid,
+) -> Option<Vec<Observation>> {
+    use tally_connectors::{Cursor, MdmProvider, PseudonymizationKey, VendorImportConfig};
+    let provider = match descriptor.connector_type.as_str() {
+        "intune_inventory_v1" => MdmProvider::Intune,
+        "iru_inventory_v1" => MdmProvider::Iru,
+        "jamf_inventory_v1" => MdmProvider::Jamf,
+        "addigy_inventory_v1" => MdmProvider::Addigy,
+        _ => return None,
+    };
+    let ns = format!("sample.{}", plan.dataset_id.simple());
+    let key = Sha256::digest(plan.dataset_id.as_bytes());
+    let config = VendorImportConfig {
+        installation_id: installation,
+        connector_instance_id: connector,
+        implementation_version: descriptor.implementation_version.clone(),
+        source_lineage_id: Some(ns.clone()),
+        received_at: plan.created_at,
+        checkpoint: Cursor("evaluation".into()),
+        pseudonymization_key: PseudonymizationKey::new(&key).expect("digest key"),
+    };
+    let input = serde_json::to_vec(&serde_json::json!({
+        "provider":provider,"tenant":ns,"observed_at":plan.created_at,
+        "devices":[{"id":"laptop-one","hostname":format!("alex-laptop.{ns}"),
+            "users":[{"id":"alex","email":format!("alex@{ns}.example"),"role":"assigned_owner"}],
+            "software":{"status":"complete","examined":1,"applications":[{"id":"cursor-app","name":"Cursor","version":"1.0"}]}}]
+    })).expect("sample inventory serializes");
+    Some(
+        tally_connectors::import_mdm_json(&input, provider, &config)
+            .expect("checked MDM fixture")
+            .batch
+            .observations,
+    )
+}
+
+fn oauth_sample_input(value: serde_json::Value) -> Vec<u8> {
+    let collection: tally_connectors::oauth::Collection =
+        serde_json::from_value(value).expect("typed OAuth sample");
+    serde_json::to_vec(&tally_connectors::oauth::PagedCollection::single(
+        collection,
+    ))
+    .expect("paged OAuth sample")
+}
+
+fn oauth_sample_observations(
+    plan: &SamplePlan,
+    installation: Uuid,
+    descriptor: &ConnectorDescriptor,
+    connector: Uuid,
+) -> Option<Vec<Observation>> {
+    if !matches!(
+        descriptor.connector_type.as_str(),
+        "entra_oauth_v1" | "google_workspace_oauth_v1" | "okta_oauth_v1"
+    ) {
+        return None;
+    }
+    let ns = format!("sample.{}", plan.dataset_id.simple());
+    let at = plan.created_at;
+    let config = tally_connectors::VendorImportConfig {
+        installation_id: installation,
+        connector_instance_id: connector,
+        implementation_version: descriptor.implementation_version.clone(),
+        source_lineage_id: Some(ns.clone()),
+        received_at: at,
+        checkpoint: tally_connectors::Cursor("evaluation".into()),
+        pseudonymization_key: tally_connectors::PseudonymizationKey::new(&Sha256::digest(
+            plan.dataset_id.as_bytes(),
+        ))
+        .expect("digest key"),
+    };
+    let app = serde_json::json!({"id":plan.id("oauth-sp"),"client_id":plan.id("oauth-client"),"name":"ChatGPT","publisher":"OpenAI","enabled":true,"domains":["openai.com"]});
+    let principal = serde_json::json!({"kind":"user","id":plan.id("oauth-user"),"email":format!("alex@{ns}.example")});
+    if descriptor.connector_type == "okta_oauth_v1" {
+        let mut oidc = app.clone();
+        oidc["protocol"] = serde_json::json!("open_id_connect");
+        let saml = serde_json::json!({"id":plan.id("okta-saml"),"client_id":null,"protocol":"saml2","name":"Claude","enabled":true});
+        let input = oauth_sample_input(
+            serde_json::json!({"provider":"okta","tenant_id":format!("https://{}.okta.com",plan.dataset_id.simple()),"observed_at":at,"datasets":[
+                {"dataset":"application_registrations","scope_id":"tenant","status":"complete","examined":2,"records":[{"type":"application","app":oidc},{"type":"application","app":saml}]},
+                {"dataset":"application_grants","scope_id":oidc["id"],"status":"complete","examined":1,"records":[{"type":"grant","app":oidc,"grant":{"id":plan.id("okta-grant"),"principal":principal,"resource_id":"https://sample.okta.com","permissions":["openid"],"reported_status":"active"}}]},
+                {"dataset":"refresh_tokens","scope_id":oidc["id"],"status":"complete","examined":1,"records":[{"type":"token_metadata","app":oidc,"token":{"id":plan.id("okta-token"),"principal":principal,"issuer":"https://sample.okta.com/oauth2/default","permissions":["openid"],"created_at":at-chrono::Duration::hours(1),"expires_at":at+chrono::Duration::days(1),"reported_status":"active"}}]}
+            ]}),
+        );
+        return Some(
+            tally_connectors::oauth::import_json(&input, tally_core::OAuthProvider::Okta, &config)
+                .expect("checked Okta fixture")
+                .batch
+                .observations,
+        );
+    }
+    if descriptor.connector_type == "google_workspace_oauth_v1" {
+        let customer = format!("C{}", plan.dataset_id.simple());
+        let input = oauth_sample_input(
+            serde_json::json!({"provider":"google_workspace","tenant_id":customer,"observed_at":at,"datasets":[
+                {"dataset":"client_applications","scope_id":"tenant","status":"complete","examined":1,"records":[{"type":"application","app":app}]},
+                {"dataset":"user_grants","scope_id":principal["id"],"status":"complete","examined":1,"records":[{"type":"grant","app":app,"grant":{"id":app["client_id"],"principal":principal,"resource_id":null,"permissions":["https://www.googleapis.com/auth/drive.readonly"],"revoked_at":null}}]}
+            ]}),
+        );
+        return Some(
+            tally_connectors::oauth::import_json(
+                &input,
+                tally_core::OAuthProvider::GoogleWorkspace,
+                &config,
+            )
+            .expect("checked Google OAuth fixture")
+            .batch
+            .observations,
+        );
+    }
+    let input = oauth_sample_input(
+        serde_json::json!({"provider":"entra","tenant_id":plan.dataset_id,"observed_at":at,"datasets":[
+            {"dataset":"service_principals","scope_id":"tenant","status":"complete","examined":1,"records":[{"type":"application","app":app}]},
+            {"dataset":"delegated_grants","scope_id":app["id"],"status":"complete","examined":1,"records":[{"type":"grant","app":app,"grant":{"id":plan.id("oauth-grant"),"principal":principal,"resource_id":plan.id("oauth-resource"),"permissions":["User.Read"],"revoked_at":null}}]},
+            {"dataset":"user_sign_ins","scope_id":app["client_id"],"status":"complete","examined":1,"window_start":at-chrono::Duration::hours(1),"window_end":at,"records":[{"type":"sign_in","app":app,"sign_in":{"id":plan.id("oauth-sign-in"),"principal":principal,"resource_id":null,"at":at-chrono::Duration::minutes(2),"succeeded":true,"error_code":0}}]}
+        ]}),
+    );
+    Some(
+        tally_connectors::oauth::import_json(&input, tally_core::OAuthProvider::Entra, &config)
+            .expect("checked OAuth fixture")
+            .batch
+            .observations,
+    )
+}
+
+#[allow(clippy::too_many_lines)] // Keep the coherent evaluation dataset and its owned rows together.
 fn build_plan(installation: Uuid, created_at: DateTime<Utc>) -> SamplePlan {
     let mut plan = SamplePlan {
         dataset_id: Uuid::now_v7(),
@@ -231,19 +638,30 @@ fn build_plan(installation: Uuid, created_at: DateTime<Utc>) -> SamplePlan {
         let connector = plan.id(&format!("connector:{}", descriptor.connector_type));
         let batch = plan.id(&format!("batch:{index}"));
         let digest = hex::encode(Sha256::digest(format!("sample:{batch}")));
+        let inventory = mcp_sample_observations(&plan, installation, &descriptor, connector)
+            .or_else(|| process_sample_observations(&plan, installation, &descriptor, connector))
+            .or_else(|| passive_sample_observations(&plan, installation, &descriptor, connector))
+            .or_else(|| saas_sample_observations(&plan, installation, &descriptor, connector))
+            .or_else(|| mdm_sample_observations(&plan, installation, &descriptor, connector))
+            .or_else(|| oauth_sample_observations(&plan, installation, &descriptor, connector));
+        let observation_count = inventory.as_ref().map_or(3, Vec::len);
         plan.connector_types.push(descriptor.connector_type.clone());
         plan.push("connector_states", serde_json::json!({"connector_instance_id": connector, "installation_id": installation,
             "connector_type": descriptor.connector_type, "implementation_version": descriptor.implementation_version,
             "display_name": descriptor.display_name, "friendly_name": format!("{} · Production",descriptor.display_name),
             "transport": descriptor.transport, "descriptor": descriptor, "health": "paused", "last_batch_id": batch,
             "last_success_at": timestamp, "last_poll_at": timestamp, "last_source_at": timestamp,
-            "records_read_total": 3, "accepted_total": 3, "redaction_digest": digest, "updated_at": timestamp}));
+            "records_read_total": observation_count, "accepted_total": observation_count, "redaction_digest": digest, "updated_at": timestamp}));
         plan.push("connector_runs", serde_json::json!({"run_id":plan.id(&format!("run:{index}")),"connector_instance_id":connector,
             "installation_id":installation,"connector_type":descriptor.connector_type,"status":"completed","started_at":timestamp,
             "completed_at":timestamp,"cursor_before":format!("{}",timestamp.timestamp()-3600),"cursor_after":timestamp.timestamp().to_string(),"first_source_at":timestamp,"last_source_at":timestamp,
-            "records_read":3,"accepted":3,"ignored":0,"rejected":0,"deduplicated":0,"batch_id":batch,"redaction_digest":digest}));
+            "records_read":observation_count,"accepted":observation_count,"ignored":0,"rejected":0,"deduplicated":0,"batch_id":batch,"redaction_digest":digest}));
         plan.push("ingestion_batches", serde_json::json!({"batch_id":batch,"connector_instance_id":connector,"installation_id":installation,
-            "batch_digest":digest,"observation_count":3,"checkpoint":timestamp.timestamp().to_string(),"status":"completed","accepted_at":timestamp,"completed_at":timestamp}));
+            "batch_digest":digest,"observation_count":observation_count,"checkpoint":timestamp.timestamp().to_string(),"status":"completed","accepted_at":timestamp,"completed_at":timestamp}));
+        if let Some(observations) = inventory {
+            plan.observations.extend(observations);
+            continue;
+        }
         for scenario in 0..3 {
             let key = format!("{index}:{scenario}");
             let observation_id = plan.id(&format!("observation:{key}"));
@@ -294,32 +712,6 @@ fn build_plan(installation: Uuid, created_at: DateTime<Utc>) -> SamplePlan {
             );
             o.observation_id = observation_id;
             o.received_at = at;
-            if [
-                "iru_inventory_v1",
-                "addigy_inventory_v1",
-                "intune_inventory_v1",
-                "jamf_inventory_v1",
-            ]
-            .contains(&descriptor.connector_type.as_str())
-            {
-                o.kind = ObservationKind::NetworkMapping;
-                o.actor.hostname = Some(host_name.clone());
-                o.actor.device_key = Some(format!("{ns}.inventory-device.{key}"));
-                o.inventory.os = Some("Evaluation device OS".into());
-                o.inventory.user_role = Some(tally_core::IdentityRole::AssignedOwner);
-                o.actor.identity = Some(IdentityObservation {
-                    subject_key: format!("{ns}.inventory-user.{person_index}"),
-                    email: Some(email.clone()),
-                    source_subject: None,
-                    source_subject_kind: None,
-                    authority: Some(IdentityAuthority::LocalOperator),
-                    directory_key: None,
-                    application_key: None,
-                    display_label: None,
-                });
-                plan.observations.push(o);
-                continue;
-            }
             if let Some(platform) = hosted_agent_platform(&descriptor.connector_type) {
                 o.service.vendor_application_id = Some(format!("{ns}.{provider_index}"));
                 o.service.declared_model_id = Some(model_key);
@@ -528,6 +920,13 @@ fn build_plan(installation: Uuid, created_at: DateTime<Utc>) -> SamplePlan {
             o.kind = *kind;
             o.service.ai_request = false;
             o.network.request_count = None;
+            if *kind == ObservationKind::ProcessStart {
+                o.service = tally_core::ServiceObservation::default();
+                o.destination = tally_core::DestinationObservation::default();
+                o.inventory.user_role = Some(tally_core::IdentityRole::ProcessAccount);
+                o.agent.state = Some("start_reported".into());
+                o.agent.attribution_confidence = Some("inferred".into());
+            }
             o.source = EvidenceReceipt::ExternalPointer {
                 source_record_id: format!("sample:{}", o.observation_id),
                 location_hint: Some("Platform operations".into()),
@@ -759,6 +1158,7 @@ async fn insert_records(
 pub(crate) async fn add(
     axum::extract::State(state): axum::extract::State<AppState>,
 ) -> Result<Json<SampleDataStatus>, ApiError> {
+    let _estate_change = crate::ai_inventory::EstateChange;
     let _guard = state.purge_lock.lock().await;
     let installation = installation(&state).await?;
     let mut connection = lock_workspace(&state, installation).await?;
@@ -790,11 +1190,12 @@ pub(crate) async fn add(
             insert_records(&mut transaction, table, rows).await?;
         }
     }
-    state
-        .postgres
-        .record_identity_observations(&plan.observations)
-        .await
-        .map_err(ApiError::dependency)?;
+    tally_store_postgres::PostgresStore::record_inventory_in_transaction(
+        &mut transaction,
+        &plan.observations,
+    )
+    .await
+    .map_err(ApiError::dependency)?;
     sqlx::query("UPDATE tally_sample_workspace SET state='ready' WHERE installation_id=$1")
         .bind(installation)
         .execute(&mut *transaction)
@@ -815,6 +1216,7 @@ pub(crate) async fn remove(
             "sample_confirmation_invalid",
         ));
     }
+    let _estate_change = crate::ai_inventory::EstateChange;
     let _guard = state.purge_lock.lock().await;
     let installation = installation(&state).await?;
     let mut connection = lock_workspace(&state, installation).await?;
@@ -1031,21 +1433,33 @@ mod tests {
             "device",
             "agent",
             "mcp_server",
+            "mcp_tool",
             "mcp_config",
             "workload",
             "model",
             "provider",
             "endpoint",
+            "saas_application",
+            "saas_seat",
+            "managed_agent_inventory",
         ] {
             assert!(kinds.contains(kind), "missing graph node {kind}");
         }
     }
 
     #[test]
+    #[allow(clippy::too_many_lines)] // Each sample evidence family must preserve its own semantics.
     fn realistic_names_keep_private_identities_and_aggregate_usage() {
         let installation = Uuid::new_v4();
         let plan = build_plan(installation, Utc::now());
         let other = build_plan(installation, Utc::now());
+        assert!(plan.observations.iter().any(|o| {
+            o.connector.connector_type == "teams_inventory_v1"
+                && o.saas_inventory
+                    .as_ref()
+                    .is_some_and(|p| p.entity_key.is_some())
+        }));
+
         let ids = plan.estate_ids().into_iter().collect::<BTreeSet<_>>();
         assert!(other.estate_ids().iter().all(|id| !ids.contains(id)));
         for (table, column) in [
@@ -1083,17 +1497,106 @@ mod tests {
         );
         assert!(plan.rows["findings"].len() < plan.observations.len());
         for o in &plan.observations {
+            if matches!(
+                o.connector.connector_type.as_str(),
+                "aws_route53_resolver_v1" | "generic_dns_logs_v1" | "generic_proxy_logs_v1"
+            ) {
+                assert!(matches!(
+                    o.kind,
+                    ObservationKind::DnsQuery | ObservationKind::HttpMetadata
+                ));
+                assert!(!o.service.ai_request);
+                assert!(o.network.request_count.is_none());
+                assert!(o.agent.name.is_none() && o.mcp.is_none());
+                assert_eq!(o.process, tally_core::ProcessObservation::default());
+                assert!(o.service.declared_model_id.is_none());
+                assert!(
+                    o.destination
+                        .host
+                        .as_ref()
+                        .unwrap()
+                        .as_str()
+                        .contains(&plan.dataset_id.simple().to_string())
+                );
+                continue;
+            }
+            if o.kind == ObservationKind::ProcessStart {
+                assert_eq!(o.agent.state.as_deref(), Some("start_reported"));
+                assert!(!o.service.ai_request);
+                assert!(o.service.declared_model_id.is_none());
+                assert!(o.network.request_count.is_none());
+                assert_eq!(
+                    o.inventory.user_role,
+                    Some(tally_core::IdentityRole::ProcessAccount)
+                );
+                continue;
+            }
+            if let Some(inventory) = &o.saas_inventory {
+                assert!(inventory.valid_for(o));
+                assert!(o.actor.is_empty());
+                assert!(o.agent.is_empty());
+                assert!(o.service.is_empty());
+                if inventory.provider == tally_core::SaasInventoryProvider::Teams {
+                    assert_eq!(
+                        inventory.tenant_id,
+                        plan.id("saas-teams-tenant").to_string()
+                    );
+                } else if inventory.provider == tally_core::SaasInventoryProvider::AwsAgentCore {
+                    assert_eq!(inventory.tenant_id.len(), 12);
+                    assert_eq!(
+                        inventory.scope_id,
+                        if inventory.dataset == tally_core::SaasInventoryDataset::CollectionProgress
+                        {
+                            "tenant"
+                        } else {
+                            "runtimes:us-east-1"
+                        }
+                    );
+                } else if matches!(
+                    inventory.provider,
+                    tally_core::SaasInventoryProvider::GitHub
+                        | tally_core::SaasInventoryProvider::VertexAgentEngine
+                ) {
+                    assert_eq!(inventory.tenant_id, sample_github_tenant(&plan));
+                } else {
+                    assert!(
+                        inventory
+                            .tenant_id
+                            .contains(&plan.dataset_id.simple().to_string())
+                    );
+                }
+                continue;
+            }
+            if let Some(oauth) = &o.oauth {
+                assert!(oauth.valid_for(o));
+                assert!(o.agent.name.is_none());
+                assert!(!o.service.ai_request);
+                assert!(o.service.declared_model_id.is_none());
+                continue;
+            }
             if o.connector.connector_type.ends_with("_inventory_v1")
-                && o.kind == ObservationKind::NetworkMapping
+                && matches!(
+                    o.kind,
+                    ObservationKind::NetworkMapping | ObservationKind::SoftwareInventory
+                )
                 && o.service.vendor_application_id.is_none()
             {
                 assert!(o.agent.name.is_none());
                 assert!(!o.service.ai_request);
                 assert!(o.service.declared_model_id.is_none());
-                assert!(o.actor.device_key.is_some());
+                assert!(o.actor.device_key.is_some() || o.inventory.complete_source_snapshot);
                 continue;
             }
 
+            if let Some(mcp) = &o.mcp {
+                assert!(mcp.is_valid());
+                assert!(mcp.server_key.starts_with("sample."));
+                assert!(mcp.catalog_id.is_none());
+                assert!(o.service.vendor_application_id.is_none());
+                assert!(o.service.declared_model_id.is_none());
+                assert!(!o.service.ai_request);
+                continue;
+            }
             assert!(!o.agent.name.as_deref().unwrap().contains("Sample"));
             if let Some(workload) = &o.workload.workload_name {
                 assert!(!workload.contains("sample"));

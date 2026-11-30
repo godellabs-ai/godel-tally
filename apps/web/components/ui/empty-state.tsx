@@ -7,35 +7,36 @@ import { cn } from "@/lib/utils";
 export interface EmptyStateProps {
   icon?: LucideIcon | React.ComponentType<{ className?: string }>;
   title: string;
-  description: string;
-  variant?: "card" | "page";
+  description: React.ReactNode;
+  variant?: "card" | "page" | "inline";
+  action?: React.ReactNode;
+  className?: string;
 }
 
-export function EmptyState({
-  title,
-  description,
-  variant = "card",
-}: EmptyStateProps) {
-  const Icon = Inbox;
+/** A calm, centered "nothing here yet" panel with an icon, a reason and an optional next step. */
+export function EmptyState({ icon, title, description, variant = "card", action, className }: EmptyStateProps) {
+  const Icon = icon ?? Inbox;
 
   return (
     <div
+      role="status"
       className={cn(
-        "flex flex-col items-center justify-center text-center animate-fade-in w-full",
-        variant === "page"
-          ? "card-surface min-h-[calc(100vh-8.5rem)] p-12"
-          : "p-12 bg-muted/5 border border-dashed border-border/50 rounded-xl max-w-2xl mx-auto my-6 shadow-2xs"
+        "flex w-full animate-fade-in flex-col items-center justify-center text-center",
+        variant === "page" && "card-surface min-h-[calc(100vh-8.5rem)] p-12",
+        variant === "card" && "mx-auto my-6 max-w-2xl rounded-2xl border border-dashed border-border bg-muted/20 p-12",
+        variant === "inline" && "px-6 py-14",
+        className,
       )}
     >
-      <div className="flex size-16 items-center justify-center rounded-2xl bg-primary/5 text-primary border border-primary/10 mb-5 shadow-xs">
-        <Icon className="size-8 animate-pulse-subtle" />
+      <div className="relative mb-5">
+        <span aria-hidden="true" className="absolute inset-0 -m-2.5 rounded-3xl bg-primary/5 ring-1 ring-primary/10" />
+        <span className="relative grid size-14 place-items-center rounded-2xl border border-primary/15 bg-card text-primary shadow-sm">
+          <Icon className="size-7" />
+        </span>
       </div>
-      <h3 className="text-base font-semibold text-foreground tracking-tight mb-1">
-        {title}
-      </h3>
-      <p className="max-w-md text-xs leading-relaxed text-muted-foreground">
-        {description}
-      </p>
+      <h3 className="text-base font-semibold tracking-tight text-foreground">{title}</h3>
+      <div className="mt-1.5 max-w-md text-[13px] leading-relaxed text-muted-foreground">{description}</div>
+      {action ? <div className="mt-5 flex flex-wrap items-center justify-center gap-2">{action}</div> : null}
     </div>
   );
 }

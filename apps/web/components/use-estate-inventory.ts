@@ -1,7 +1,8 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { tallyFetch, setRegistrySanction } from "../lib/tally";
-import { estateRecordIds, type EstateRecord, type EstateResponse, type EstateReviewAction } from "../lib/estate";
+import { tallyFetch } from "../lib/tally";
+import { reviewEstateRecord } from "../lib/estate-review";
+import type { EstateRecord, EstateResponse, EstateReviewAction } from "../lib/estate";
 
 export function useEstateInventory(path = "/estate") {
   const [data, setData] = useState<EstateResponse | null>(null), [error, setError] = useState("");
@@ -42,16 +43,7 @@ export function useEstateInventory(path = "/estate") {
     return () => { window.clearTimeout(timer); pending.current?.abort(); };
   }, [load]);
   const review = async (record: EstateRecord, action: EstateReviewAction) => {
-    if (record.registry_id && (action === "sanction" || action === "unsanction")) {
-      const result = await setRegistrySanction(record.detail.kind === "model" ? "model" : "provider", [record.registry_id], action === "sanction");
-      if (!result.ok) throw new Error(result.error);
-    } else {
-      const ids = action === "flag" || action === "clear_flag" ? estateRecordIds(record) : [record.id];
-      for (const id of ids) {
-        const result = await tallyFetch("/registry/estate-reviews", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ entity_id: id, action }) });
-        if (!result.ok) throw new Error(result.status === 403 ? "Your role cannot update AI review decisions." : "Could not save the review decision.");
-      }
-    }
+    await reviewEstateRecord(record, action);
     await load();
   };
   return { data, error, loading, review, refresh: () => void load(), loadMore: data?.next_cursor ? () => void load(data.next_cursor!) : undefined };

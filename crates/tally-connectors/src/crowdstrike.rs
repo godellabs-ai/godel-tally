@@ -38,6 +38,8 @@ struct EdrDnsEvent {
     #[serde(default)]
     executable: Option<String>,
     #[serde(default)]
+    candidate: Option<crate::ProcessCandidate>,
+    #[serde(default)]
     process_id: Option<String>,
     #[serde(default)]
     process_unique_id: Option<String>,
@@ -317,16 +319,18 @@ pub fn import_crowdstrike_edr_dns_json(
             .map(str::to_owned);
         observation.inventory.user_role = Some(tally_core::IdentityRole::ProcessAccount);
         observation.kind = match event.event_kind.as_deref() {
-            Some("ProcessRollup2") => ObservationKind::NetworkMapping,
+            Some("ProcessRollup2") => ObservationKind::ProcessStart,
             Some("NetworkConnectIP4" | "NetworkConnectIP6") => ObservationKind::NetworkFlow,
             _ => ObservationKind::DnsQuery,
         };
-        if let Some((kind, name)) = observation
-            .process
-            .executable
-            .as_deref()
-            .and_then(|file| crate::agent_signatures::identify(file, ""))
-        {
+        if let Some(candidate) = observation.process.executable.as_deref().and_then(|file| {
+            crate::ProcessCandidate::identify(file, "").or_else(|| {
+                event
+                    .candidate
+                    .clone()
+                    .filter(|candidate| candidate.valid_for(file))
+            })
+        }) {
             observation.agent.key = Some(config.pseudonymization_key.pseudonym_exact(
                 "falcon_process",
                 &format!(
@@ -337,13 +341,24 @@ pub fn import_crowdstrike_edr_dns_json(
                             .unique_id
                             .as_deref()
                             .unwrap_or("unknown"),
-                        name
+                        candidate.name
                     ),
             ));
-            observation.agent.name = Some(name);
-            observation.agent.kind = Some(kind.into());
+            observation.agent.name = Some(candidate.name);
+            observation.agent.kind = Some(candidate.kind);
             observation.agent.platform = Some("endpoint".into());
             observation.agent.state = Some("observed".into());
+        }
+        if observation.kind == ObservationKind::ProcessStart
+            && observation.agent.key.is_some()
+            && let Some(("agent", name)) = observation
+                .process
+                .parent_executable
+                .as_deref()
+                .and_then(|file| crate::agent_signatures::identify(file, ""))
+        {
+            observation.agent.parent_key = Some("source-reported-parent".into());
+            observation.agent.parent_name = Some(name);
         }
         observation.actor.device_key = device_key;
         observation.inventory.device_key_kind =
@@ -376,7 +391,18 @@ pub fn import_crowdstrike_edr_dns_json(
                 display_label: None,
             }
         });
-        observation.outcome.action = Some("dns_request".to_owned());
+        observation.outcome.action = Some(
+            match observation.kind {
+                ObservationKind::ProcessStart => "process_start",
+                ObservationKind::NetworkFlow => "network_connect",
+                _ => "dns_request",
+            }
+            .to_owned(),
+        );
+        if observation.kind == ObservationKind::ProcessStart {
+            observation.service.source_category = Some("crowdstrike_process_start".into());
+            crate::agent_signatures::mark_process_start(&mut observation, config);
+        }
         observations.push(observation);
     }
     finish_import(observations, records_read, config)

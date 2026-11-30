@@ -5,7 +5,8 @@ use reqwest::{Url, header::HeaderValue};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tally_connectors::{
-    SecurityLogRecord, SecurityLogSource, netskope_api_origin, rapid7_api_origin,
+    ProcessCandidate, Rapid7ProcessRecord, SecurityLogRecord, SecurityLogSource,
+    netskope_api_origin, rapid7_api_origin,
 };
 
 use crate::pull_support::bounded_response;
@@ -39,9 +40,27 @@ struct Config {
 }
 
 struct Page {
-    records: Vec<SecurityLogRecord>,
+    records: PageRecords,
     next: Option<String>,
     more: bool,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum PageRecords {
+    Network(Vec<SecurityLogRecord>),
+    Processes(Vec<Rapid7ProcessRecord>),
+}
+impl PageRecords {
+    fn len(&self) -> usize {
+        match self {
+            Self::Network(records) => records.len(),
+            Self::Processes(records) => records.len(),
+        }
+    }
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
 }
 
 fn encode_page(source: SecurityLogSource, cursor: &PageCursor) -> Result<String> {
@@ -145,6 +164,7 @@ async fn prepare_inner(
     let input = serde_json::to_vec(&page.records)?;
     let adapter = match source {
         SecurityLogSource::Rapid7Edr => VendorAdapter::Rapid7Edr,
+        SecurityLogSource::Rapid7Processes => VendorAdapter::Rapid7Processes,
         SecurityLogSource::Netskope => VendorAdapter::Netskope,
     };
     let outcome = adapter.normalize(
@@ -214,9 +234,14 @@ async fn fetch_page(
     cursor: &PageCursor,
 ) -> Result<Page> {
     Ok(match source {
-        SecurityLogSource::Rapid7Edr => {
+        SecurityLogSource::Rapid7Edr | SecurityLogSource::Rapid7Processes => {
             ensure!(
-                config.source_lineage_id == "rapid7:insightidr_dns",
+                config.source_lineage_id
+                    == if source == SecurityLogSource::Rapid7Processes {
+                        "rapid7:process_start"
+                    } else {
+                        "rapid7:insightidr_dns"
+                    },
                 "invalid lineage"
             );
             let origin = rapid7_api_origin(config.region.as_deref().context("missing region")?)
@@ -224,6 +249,7 @@ async fn fetch_page(
             let log_id = credentials.require("log_id").map_err(anyhow::Error::msg)?;
             Uuid::parse_str(log_id).context("invalid log ID")?;
             pull_rapid7_page(
+                source,
                 client,
                 &Url::parse(&origin)?,
                 log_id,
@@ -301,6 +327,7 @@ struct Rapid7Link {
 }
 
 async fn pull_rapid7_page(
+    source: SecurityLogSource,
     client: &reqwest::Client,
     base: &Url,
     log_id: &str,
@@ -357,11 +384,30 @@ async fn pull_rapid7_page(
                 .is_none_or(|value| Some(value) != cursor.next.as_ref()),
             "repeated Rapid7 page"
         );
-        let records = data
-            .events
-            .iter()
-            .map(project_rapid7)
-            .collect::<Result<Vec<_>>>()?;
+        ensure!(
+            data.events
+                .iter()
+                .all(|event| event.timestamp >= cursor.start && event.timestamp < cursor.end),
+            "Rapid7 returned an event outside the requested window"
+        );
+        let records = if source == SecurityLogSource::Rapid7Processes {
+            PageRecords::Processes(
+                data.events
+                    .iter()
+                    .map(project_rapid7_process)
+                    .collect::<Result<Vec<_>>>()?
+                    .into_iter()
+                    .flatten()
+                    .collect(),
+            )
+        } else {
+            PageRecords::Network(
+                data.events
+                    .iter()
+                    .map(project_rapid7)
+                    .collect::<Result<Vec<_>>>()?,
+            )
+        };
         return Ok(Page {
             records,
             more: next.is_some(),
@@ -413,7 +459,7 @@ async fn pull_netskope_page(
         .flatten()
         .collect();
     Ok(Page {
-        records,
+        records: PageRecords::Network(records),
         next: None,
         more,
     })
@@ -471,6 +517,72 @@ fn source_ip(value: &Value, key: &str) -> Option<String> {
         .and_then(|ip| tally_core::IpAddress::parse(&ip).ok())
         .map(|ip| ip.as_str().into())
 }
+fn project_rapid7_process(event: &Rapid7Event) -> Result<Option<Rapid7ProcessRecord>> {
+    use tally_core::ProcessObservation;
+    ensure!(
+        event.message.len() <= tally_connectors::MAX_RECORD_BYTES,
+        "oversized Process Start event"
+    );
+    let value: Value =
+        serde_json::from_str(&event.message).context("expected Process Start JSON")?;
+    let process = value.get("process").context("missing process")?;
+    let executable = text(process, "name")
+        .as_deref()
+        .and_then(ProcessObservation::executable_basename)
+        .context("missing executable name")?;
+    let command = text(process, "cmd_line").unwrap_or_default();
+    let Some(candidate) = ProcessCandidate::identify(&executable, &command) else {
+        return Ok(None);
+    };
+    let native_id = text(process, "r7_id").context("missing unique process identity")?;
+    let host_id = text(&value, "r7_hostid").context("missing Rapid7 host identity")?;
+    let parent = &value["parent_process"];
+    let observed_at =
+        DateTime::from_timestamp_millis(event.timestamp).context("invalid event timestamp")?;
+    let started_at = process
+        .get("start_time")
+        .and_then(timestamp)
+        .context("missing process start time")?;
+    ensure!(
+        started_at <= observed_at + chrono::Duration::minutes(5),
+        "process start after report time"
+    );
+    let mut user = text(process, "username");
+    if let Some(name) = &mut user
+        && !name.contains(['@', '\\'])
+        && let Some(domain) = text(process, "account_domain")
+    {
+        *name = format!("{domain}\\{name}");
+    }
+    Ok(Some(Rapid7ProcessRecord {
+        id: text(&value, "entry_id")
+            .or_else(|| {
+                event
+                    .sequence_number
+                    .as_ref()
+                    .and_then(|id| text(&serde_json::json!({"id":id}), "id"))
+            })
+            .unwrap_or_else(|| native_id.clone()),
+        observed_at,
+        host_id,
+        hostname: text(&value, "hostname").and_then(|name| host(&name)),
+        user,
+        os: text(&value, "os_type"),
+        candidate,
+        process: ProcessObservation {
+            executable: Some(executable),
+            pid: text(process, "pid"),
+            unique_id: Some(native_id),
+            started_at: Some(started_at),
+            parent_executable: text(parent, "name")
+                .as_deref()
+                .and_then(ProcessObservation::executable_basename),
+            parent_pid: text(parent, "pid"),
+            parent_unique_id: text(parent, "r7_id"),
+        },
+    }))
+}
+
 fn project_rapid7(event: &Rapid7Event) -> Result<SecurityLogRecord> {
     ensure!(
         event.message.len() <= tally_connectors::MAX_RECORD_BYTES,
@@ -548,6 +660,138 @@ fn project_netskope(value: &Value) -> Result<Option<SecurityLogRecord>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn process_event() -> Rapid7Event {
+        Rapid7Event { timestamp: 1_792_213_200_000, sequence_number: Some(42.into()), message: serde_json::json!({
+            "r7_hostid":"host-1", "hostname":"laptop.example.test", "os_type":"WINDOWS",
+            "process":{"name":"node.exe", "pid":42, "r7_id":"process-1", "start_time":"2026-10-17T04:59:59Z", "username":"alice", "account_domain":"EXAMPLE",
+                "cmd_line":"npx @modelcontextprotocol/server-filesystem --token PRIVATE_COMMAND /private/project", "env_vars":{"SECRET":"PRIVATE_ENV"}, "exe_path":"PRIVATE_PATH", "hashes":["PRIVATE_HASH"]},
+            "parent_process":{"name":"claude.exe", "pid":40, "r7_id":"parent-1"}
+        }).to_string() }
+    }
+
+    #[test]
+    fn process_start_projection_discards_unrelated_activity_and_content() {
+        let event = process_event();
+        let record = project_rapid7_process(&event).unwrap().unwrap();
+        assert_eq!(record.host_id, "host-1");
+        assert_eq!(record.process.unique_id.as_deref(), Some("process-1"));
+        assert_eq!(record.process.parent_unique_id.as_deref(), Some("parent-1"));
+        assert_eq!(record.user.as_deref(), Some("EXAMPLE\\alice"));
+        assert_eq!(
+            record.candidate.name,
+            "@modelcontextprotocol/server-filesystem"
+        );
+        let projected = serde_json::to_string(&record).unwrap();
+        assert!(!projected.contains("PRIVATE_"));
+        assert!(!projected.contains("/private/project"));
+        let mut source: Value = serde_json::from_str(&event.message).unwrap();
+        source["process"]["name"] = serde_json::json!("notepad.exe");
+        source["process"]["cmd_line"] = Value::Null;
+        assert!(
+            project_rapid7_process(&Rapid7Event {
+                message: source.to_string(),
+                ..process_event()
+            })
+            .unwrap()
+            .is_none()
+        );
+        source["process"]["name"] = serde_json::json!("claude.exe");
+        source["r7_hostid"] = Value::Null;
+        assert!(
+            project_rapid7_process(&Rapid7Event {
+                message: source.to_string(),
+                ..process_event()
+            })
+            .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn rapid7_process_http_pagination_denials_and_time_boundaries() {
+        use axum::{Json, Router, extract::Query, http::StatusCode, routing::get};
+        let event = process_event();
+        let message = event.message.clone();
+        let timestamp = event.timestamp;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let app = Router::new().route("/log_search/query/logs/{id}", get(move |headers: axum::http::HeaderMap, Query(query): Query<std::collections::HashMap<String, String>>| {
+            let message = message.clone();
+            async move {
+                assert_eq!(query["per_page"], "500");
+                let key = headers.get("x-api-key").unwrap().to_str().unwrap();
+                match key {
+                    "denied" => (StatusCode::FORBIDDEN, Json(serde_json::json!({}))),
+                    "throttled" => (StatusCode::TOO_MANY_REQUESTS, Json(serde_json::json!({}))),
+                    _ => (StatusCode::OK, Json(serde_json::json!({"events":[{"timestamp":if key == "outside" { timestamp + 60_000 } else { timestamp }, "sequence_number":42,"message":message}],"links":[{"rel":"Next","href":"/log_search/query/next"}]}))),
+                }
+            }
+        })).route("/log_search/query/next", get(|| async { Json(serde_json::json!({"events":[],"links":[]})) }));
+        let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let base = Url::parse(&format!("http://{address}")).unwrap();
+        let client = reqwest::Client::new();
+        let cursor = PageCursor {
+            start: timestamp,
+            end: timestamp + 60_000,
+            offset: 0,
+            next: None,
+        };
+        let first = pull_rapid7_page(
+            SecurityLogSource::Rapid7Processes,
+            &client,
+            &base,
+            "log-1",
+            "fixture",
+            &cursor,
+        )
+        .await
+        .unwrap();
+        assert_eq!(first.records.len(), 1);
+        assert!(first.more);
+        assert!(
+            !serde_json::to_string(&first.records)
+                .unwrap()
+                .contains("PRIVATE_")
+        );
+        let resumed = decode_page(
+            SecurityLogSource::Rapid7Processes,
+            &encode_page(
+                SecurityLogSource::Rapid7Processes,
+                &PageCursor {
+                    next: first.next,
+                    ..cursor.clone()
+                },
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let last = pull_rapid7_page(
+            SecurityLogSource::Rapid7Processes,
+            &client,
+            &base,
+            "log-1",
+            "fixture",
+            &resumed,
+        )
+        .await
+        .unwrap();
+        assert!(last.records.is_empty() && !last.more);
+        for key in ["denied", "throttled", "outside"] {
+            assert!(
+                pull_rapid7_page(
+                    SecurityLogSource::Rapid7Processes,
+                    &client,
+                    &base,
+                    "log-1",
+                    key,
+                    &cursor
+                )
+                .await
+                .is_err()
+            );
+        }
+        task.abort();
+    }
 
     #[test]
     fn security_logs_cursor_round_trip_and_scope_checks() {
@@ -653,6 +897,7 @@ mod tests {
             next: None,
         };
         let page = pull_rapid7_page(
+            SecurityLogSource::Rapid7Edr,
             &client,
             &base,
             "00000000-0000-0000-0000-000000000001",
@@ -673,6 +918,7 @@ mod tests {
             ..cursor.clone()
         };
         let next = pull_rapid7_page(
+            SecurityLogSource::Rapid7Edr,
             &client,
             &base,
             "00000000-0000-0000-0000-000000000001",
@@ -715,6 +961,7 @@ mod tests {
             );
             assert!(
                 pull_rapid7_page(
+                    SecurityLogSource::Rapid7Edr,
                     &client,
                     &base,
                     "00000000-0000-0000-0000-000000000001",

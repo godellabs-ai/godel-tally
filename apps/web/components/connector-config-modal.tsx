@@ -1,3 +1,4 @@
+import { Select } from "@/components/ui/select";
 import * as React from "react";
 import {
   Dialog,
@@ -40,11 +41,14 @@ import {
 import { VendorBadge, getVendorFromIdentifier } from "./vendor-icon";
 import { cn } from "@/lib/utils";
 import { formatDateTime } from "../lib/datetime";
+import { connectorErrorReason, connectorQuietHint, connectorSourceNote } from "../lib/connector-errors";
+import { connectorRecordSummary } from "../lib/connector-records";
 
 export type ConnectorSchemaField = {
   name: string;
   label: string;
-  type: "text" | "number" | "secret" | "file";
+  type: "text" | "number" | "secret" | "file" | "boolean" | "select";
+  options?: Array<{value: string; label: string}>;
   defaultValue?: string | number;
   min?: number;
   max?: number;
@@ -72,10 +76,44 @@ export type ConnectorSchema = ConnectorDefinition & {
 };
 
 export const CONNECTOR_SCHEMAS: Record<ConnectorSchemaId, ConnectorSchema> = {
-  iru_inventory: { ...getConnectorDefinitionBySchemaId("iru_inventory"), source_kind: "mdm_inventory", permissions: ["Device list/detail and assignment read permission. Kandji API origins remain supported by Iru."], fields: [{"name": "provider", "label": "Provider", "type": "text", "defaultValue": "iru", "hidden": true}, {"name": "base_url", "label": "API origin", "type": "text", "defaultValue": "https://tenant.api.kandji.io", "hidden": false}, {"name": "tenant_id", "label": "Organization / tenant ID", "type": "text", "help": "Used to scope inventory identifiers. Use the source organization ID."}, {"name": "api_token", "label": "Read-only API token", "type": "secret"}] },
-  addigy_inventory: { ...getConnectorDefinitionBySchemaId("addigy_inventory"), source_kind: "mdm_inventory", permissions: ["View Devices permission for the selected organization; read-only search through API v2."], fields: [{"name": "provider", "label": "Provider", "type": "text", "defaultValue": "addigy", "hidden": true}, {"name": "base_url", "label": "API origin", "type": "text", "defaultValue": "https://api.addigy.com", "hidden": true}, {"name": "tenant_id", "label": "Organization / tenant ID", "type": "text", "help": "Used to scope inventory identifiers. Use the source organization ID."}, {"name": "api_token", "label": "Read-only API token", "type": "secret"}] },
-  intune_inventory: { ...getConnectorDefinitionBySchemaId("intune_inventory"), source_kind: "mdm_inventory", permissions: ["DeviceManagementManagedDevices.Read.All application permission with administrator consent and an active Intune license. IP addresses are not promised by this v1.0 source."], fields: [{"name": "provider", "label": "Provider", "type": "text", "defaultValue": "intune", "hidden": true}, {"name": "base_url", "label": "API origin", "type": "text", "defaultValue": "https://graph.microsoft.com", "hidden": true}, {"name": "tenant_id", "label": "Directory tenant ID", "type": "text", "help": "Used to scope inventory identifiers. Use the source organization ID."}, {"name": "client_id", "label": "Application client ID", "type": "text"}, {"name": "client_secret", "label": "Application client secret", "type": "secret"}] },
-  jamf_inventory: { ...getConnectorDefinitionBySchemaId("jamf_inventory"), source_kind: "mdm_inventory", permissions: ["Jamf Platform API devices:read for v4 computers-inventory. Classic/on-prem Jamf Pro APIs are not supported by this connector."], fields: [{"name": "provider", "label": "Provider", "type": "text", "defaultValue": "jamf", "hidden": true}, {"name": "base_url", "label": "API origin", "type": "text", "defaultValue": "https://us.api.jamfcloud.com", "hidden": false}, {"name": "tenant_id", "label": "Organization / tenant ID", "type": "text", "help": "Used to scope inventory identifiers. Use the source organization ID."}, {"name": "api_token", "label": "Read-only API token", "type": "secret"}] },
+  vertex_agent_inventory: { ...getConnectorDefinitionBySchemaId("vertex_agent_inventory"), source_kind: "vertex_agent_inventory",
+    permissions: ["aiplatform.reasoningEngines.list in the selected Google Cloud project and region; enable the Vertex AI API.", "Use the project's numeric project number, not its project ID or display name. The collector reads runtime names and update times only; no sessions, source code, prompts or runtime configuration secrets."],
+    authentication: { credentialFields: ["gcp_service_account_json"], credentialLabel: "Service-account key", collectorIdentityLabel: "Collector Google identity", collectorIdentityHelp: "Uses the collector's existing Google application default credentials, with access to the selected project." },
+    fields: [{name:"project_number",label:"Project number",type:"text",placeholder:"123456789012",help:"The immutable numeric project number from Google Cloud project settings."},{name:"region",label:"Google Cloud region",type:"text",defaultValue:"us-central1"},{name:"gcp_service_account_json",label:"Service-account JSON",type:"secret",help:"Encrypted at rest. Leave blank to retain the saved key. Switching to Collector Google identity removes it."}]
+  },
+  aws_agentcore_inventory: { ...getConnectorDefinitionBySchemaId("aws_agentcore_inventory"), source_kind: "aws_agentcore_inventory",
+    permissions: ["bedrock-agentcore:ListAgentRuntimes in the selected commercial AWS region. STS GetCallerIdentity verifies the account before every page.", "Use the collector's AWS credential chain or encrypted access keys. Temporary keys also require their session token. Tally only lists runtime metadata; it does not invoke agents, read images/configuration secrets or scan endpoints."],
+    authentication: { credentialFields: ["aws_access_key_id", "aws_secret_access_key", "aws_session_token", "clear_session_token"], credentialLabel: "Access keys", collectorIdentityLabel: "Collector IAM identity", collectorIdentityHelp: "Uses the AWS credential chain of the Tally collector, including workload or instance roles." },
+    fields: [{name:"account_id",label:"AWS Account ID",type:"text",placeholder:"123456789012"},{name:"region",label:"AWS Region",type:"text",defaultValue:"us-east-1"},{name:"aws_access_key_id",label:"Access Key ID",type:"secret"},{name:"aws_secret_access_key",label:"Secret Access Key",type:"secret"},{name:"aws_session_token",label:"Session token",type:"secret",optional:true,help:"Required with temporary access keys. Leave blank to retain the saved token, or select Clear saved session token below."},{name:"clear_session_token",label:"Clear saved session token",type:"boolean",defaultValue:"false"}]
+  },
+  github_inventory: { ...getConnectorDefinitionBySchemaId("github_inventory"), source_kind: "github_inventory",
+    permissions: ["GitHub.com organization owner context with a fine-grained token: Administration (read) for app installations. Optional Copilot seat collection also accepts GitHub Copilot Business (read).", "Provide the organization's stable numeric ID from GET /orgs/{organization}; it is checked during collection to prevent joining a renamed or recreated organization incorrectly. Repository contents and Copilot activity telemetry are not collected. Copilot's seat API is in public preview."],
+    fields: [{name:"organization",label:"Organization login",type:"text",placeholder:"example-org"},{name:"tenant_id",label:"Numeric organization ID",type:"text",help:"The id field from GitHub's organization API, not the name or node_id."},{name:"api_token",label:"Read-only GitHub token",type:"secret"},{name:"collect_copilot_seats",label:"Collect billed Copilot seat assignments",type:"boolean",defaultValue:"false"}]
+  },
+  teams_inventory: { ...getConnectorDefinitionBySchemaId("teams_inventory"), source_kind: "teams_inventory",
+    permissions: ["Microsoft Graph global cloud, application credentials with administrator consent: Team.ReadBasic.All and TeamsAppInstallation.ReadForTeam.All.", "Optional personal app inventory also requires User.Read.All and TeamsAppInstallation.ReadForUser.All. Each team/user has independent coverage. Tally reads installed-app metadata; it does not read messages or assume catalog availability means installation."],
+    fields: [{name:"tenant_id",label:"Directory tenant ID",type:"text"},{name:"client_id",label:"Application client ID",type:"text"},{name:"client_secret",label:"Client secret",type:"secret"},{name:"collect_user_apps",label:"Collect personal user app installations",type:"boolean",defaultValue:"false"}]
+  },
+  cloudflare_mcp: { ...getConnectorDefinitionBySchemaId("cloudflare_mcp"), source_kind: "browser_upload", uploadAdapter: "cloudflare_mcp", permissions: ["Read an authorized MCP Portal Logpush JSON/NDJSON export. Continuous ingestion: tallyd collector receive --adapter cloudflare-mcp, with existing Logpush/SIEM delivery. Portal Logpush availability depends on your Cloudflare plan."], fields: [] },
+  kong_mcp: { ...getConnectorDefinitionBySchemaId("kong_mcp"), source_kind: "browser_upload", uploadAdapter: "kong_mcp", permissions: ["Read Kong File/HTTP Log exports with ai.mcp statistics and audit metadata enabled. Continuous ingestion: tallyd collector receive --adapter kong-mcp. Payload logging is not required."], fields: [] },
+  mcpx: { ...getConnectorDefinitionBySchemaId("mcpx"), source_kind: "browser_upload", uploadAdapter: "mcpx", permissions: ["Read authorized MCPX audit JSONL exports. Continuous ingestion: tallyd collector receive --adapter mcpx through your existing log forwarder. Arguments are discarded."], fields: [] },
+  docker_mcp: { ...getConnectorDefinitionBySchemaId("docker_mcp"), source_kind: "browser_upload", uploadAdapter: "docker_mcp", permissions: ["Read existing Docker MCP configuration and project selected metadata into docker_mcp_inventory_v1. See docs/mcp-discovery.md. Continuous metadata ingestion: tallyd collector receive --adapter docker-mcp. No local agent or scanner is installed."], fields: [] },
+  iru_inventory: { ...getConnectorDefinitionBySchemaId("iru_inventory"), source_kind: "mdm_inventory", permissions: ["Device list/detail, device apps and assignment read permission. Software collection covers the API-reported inventory; Kandji API origins remain supported by Iru."], fields: [{"name": "provider", "label": "Provider", "type": "text", "defaultValue": "iru", "hidden": true}, {"name": "base_url", "label": "API origin", "type": "text", "defaultValue": "https://tenant.api.kandji.io", "hidden": false}, {"name": "tenant_id", "label": "Organization / tenant ID", "type": "text", "help": "Used to scope inventory identifiers. Use the source organization ID."}, {"name": "api_token", "label": "Read-only API token", "type": "secret"}] },
+  addigy_inventory: { ...getConnectorDefinitionBySchemaId("addigy_inventory"), source_kind: "mdm_inventory", permissions: ["View Devices and installed-application inventory read access for the selected organization. Both agent and MDM inventory queries must complete; collection does not issue device commands."], fields: [{"name": "provider", "label": "Provider", "type": "text", "defaultValue": "addigy", "hidden": true}, {"name": "base_url", "label": "API origin", "type": "text", "defaultValue": "https://api.addigy.com", "hidden": true}, {"name": "tenant_id", "label": "Organization / tenant ID", "type": "text", "help": "Used to scope inventory identifiers. Use the source organization ID."}, {"name": "api_token", "label": "Read-only API token", "type": "secret"}] },
+  okta_oauth: { ...getConnectorDefinitionBySchemaId("okta_oauth"), source_kind: "okta_oauth",
+    permissions: ["An Okta OAuth service app using private_key_jwt, granted okta.apps.read and okta.appGrants.read with appropriate admin resource roles. Tally reads application inventory, consent and refresh-token metadata; it does not collect token values or sign-in events.", "Use your Okta org URL on okta.com, oktapreview.com or okta-emea.com. Custom domains are not supported. SAML and bookmark applications have no OAuth client ID."],
+    fields: [{name:"base_url",label:"Okta org URL",type:"text",placeholder:"https://example.okta.com"},{name:"client_id",label:"Service app client ID",type:"text"},{name:"key_id",label:"Registered signing key ID (kid)",type:"text"},{name:"private_key_pem",label:"RSA private key PEM",type:"file",accept:".pem",maxBytes:32768,help:"Upload the RSA private key corresponding to the service app's registered public key. Stored encrypted; leave unchanged when editing to keep the key."}]
+  },
+  google_workspace_oauth: { ...getConnectorDefinitionBySchemaId("google_workspace_oauth"), source_kind: "google_workspace_oauth",
+    permissions: ["Domain-wide delegation to a Workspace administrator with admin.directory.user.readonly and admin.directory.user.security. Tally only reads directory and token metadata; it does not revoke grants.", "Enter the customer ID (C…), not my_customer or a domain name. Each user's collection has independent coverage; sign-ins are not collected."],
+    fields: [{name:"customer_id",label:"Workspace customer ID",type:"text",placeholder:"C01234567"},{name:"admin_email",label:"Delegated administrator email",type:"text"},{name:"service_account_json",label:"Service account key JSON",type:"secret",help:"A service account with domain-wide delegation enabled and both required scopes authorized."}]
+  },
+  entra_oauth: { ...getConnectorDefinitionBySchemaId("entra_oauth"), source_kind: "entra_oauth",
+    permissions: ["Microsoft Graph application permissions with admin consent: Application.Read.All for applications, service principals and app roles; Directory.Read.All for delegated grants.", "Optional user sign-ins require AuditLog.Read.All and an eligible Entra license. Each dataset reports its own collection status. Service-principal sign-ins are not collected."],
+    fields: [{name:"tenant_id",label:"Directory tenant ID",type:"text"},{name:"client_id",label:"Application client ID",type:"text"},{name:"client_secret",label:"Client secret",type:"secret"},{name:"collect_sign_ins",label:"Collect user sign-ins",type:"boolean",defaultValue:"false"},{name:"sign_in_window_seconds",label:"Sign-in window (seconds)",type:"number",defaultValue:86400,min:300,max:604800}]
+  },
+  intune_inventory: { ...getConnectorDefinitionBySchemaId("intune_inventory"), source_kind: "mdm_inventory", permissions: ["DeviceManagementManagedDevices.Read.All application permission with administrator consent and an active Intune license. Software uses detectedApps and per-device associations. Unmanaged app visibility is limited to corporate-owned devices; IP addresses are not provided."], fields: [{"name": "provider", "label": "Provider", "type": "text", "defaultValue": "intune", "hidden": true}, {"name": "base_url", "label": "API origin", "type": "text", "defaultValue": "https://graph.microsoft.com", "hidden": true}, {"name": "tenant_id", "label": "Directory tenant ID", "type": "text", "help": "Used to scope inventory identifiers. Use the source organization ID."}, {"name": "client_id", "label": "Application client ID", "type": "text"}, {"name": "client_secret", "label": "Application client secret", "type": "secret"}] },
+  jamf_inventory: { ...getConnectorDefinitionBySchemaId("jamf_inventory"), source_kind: "mdm_inventory", permissions: ["Jamf Platform API devices:read for v4 computers-inventory, including the APPLICATIONS section. Classic/on-prem Jamf Pro APIs are not supported by this connector."], fields: [{"name": "provider", "label": "Provider", "type": "text", "defaultValue": "jamf", "hidden": true}, {"name": "base_url", "label": "API origin", "type": "text", "defaultValue": "https://us.api.jamfcloud.com", "hidden": false}, {"name": "tenant_id", "label": "Organization / tenant ID", "type": "text", "help": "Used to scope inventory identifiers. Use the source organization ID."}, {"name": "api_token", "label": "Read-only API token", "type": "secret"}] },
   gemini_agents: {
     ...getConnectorDefinitionBySchemaId("gemini_agents"),
     source_kind: "managed_agents",
@@ -142,15 +180,32 @@ export const CONNECTOR_SCHEMAS: Record<ConnectorSchemaId, ConnectorSchema> = {
     ...getConnectorDefinitionBySchemaId("zscaler"),
     source_kind: "browser_upload",
     uploadAdapter: "zscaler",
-    permissions: ["An operator-authorized Zscaler NSS JSON or NDJSON export"],
+    permissions: ["Authorized ZIA NSS web logs in JSON array or NDJSON format. For continuous Cloud NSS delivery, configure an authenticated HTTPS receiver on Tally infrastructure: tallyd collector receive --adapter zscaler --authorization-env TALLY_ZSCALER_AUTH. Point the feed at /ingest with the matching Authorization header. Keep source IDs stable across restarts; 204 means committed and 503 means retry. See docs/security-telemetry.md."],
     fields: []
   },
   palo_alto: {
     ...getConnectorDefinitionBySchemaId("palo_alto"),
     source_kind: "browser_upload",
     uploadAdapter: "palo_alto",
-    permissions: ["An operator-authorized Palo Alto Strata JSON or NDJSON export"],
+    permissions: ["Authorized Strata Logging Service traffic/URL logs in JSON arrays or stacked HEC JSON; gzip is supported. For continuous delivery, run tallyd collector receive --adapter palo-alto --authorization-env TALLY_PALO_AUTH behind HTTPS on Tally infrastructure. Configure matching Basic or Splunk Authorization; proxy the vendor endpoint to /ingest. Every record must include DeviceSN, Type/LogType (TRAFFIC or URL), and SequenceNumber/SequenceNo. One feed may combine producers and log types; their sequence identities remain distinct. Feeds without a producer ID are unsupported. The receiver acknowledges committed batches only. See docs/security-telemetry.md."],
     fields: []
+  },
+
+  route53_resolver: {
+    ...getConnectorDefinitionBySchemaId("route53_resolver"), source_kind: "browser_upload", uploadAdapter: "route53_resolver",
+    permissions: ["Read existing Route 53 Resolver query logs, format 1.1. Upload JSON/NDJSON exports or send them through an existing authorized log forwarder to Tally's HTTPS receiver. Resolver caching limits coverage; profile-based logs without a VPC ID cannot identify a VPC from private IP. This connector does not enable AWS logging or scan networks. Setup and forwarding: docs/passive-network.md."], fields: [],
+  },
+  generic_saas_inventory: {
+    ...getConnectorDefinitionBySchemaId("generic_saas_inventory"), source_kind: "browser_upload", uploadAdapter: "generic_saas_inventory",
+    permissions: ["Authorized metadata export projected into docs/saas-inventory.md. Supply explicit tenant, scope, run, page and completion status. Only AI-matching records are retained. Commit returns a checkpoint for the next page; partial collection preserves the prior complete snapshot. No messages, repository content or usage hints."], fields: [],
+  },
+  generic_dns: {
+    ...getConnectorDefinitionBySchemaId("generic_dns"), source_kind: "browser_upload", uploadAdapter: "generic_dns",
+    permissions: ["Read authorized resolver logs and project the metadata contract in docs/passive-network.md. Every JSON/NDJSON record requires timestamp, producer, event_id and query. Unknown fields are rejected. Forward continuously using the authenticated receiver on Tally infrastructure; no device agent is needed."], fields: [],
+  },
+  generic_proxy: {
+    ...getConnectorDefinitionBySchemaId("generic_proxy"), source_kind: "browser_upload", uploadAdapter: "generic_proxy",
+    permissions: ["Read authorized proxy logs and project the metadata contract in docs/passive-network.md. Every JSON/NDJSON record requires timestamp, producer, event_id and host. Supply only source-reported identities; exclude bodies, headers and full URLs. Continuous forwarding uses Tally's authenticated receiver."], fields: [],
   },
   nextdns: {
     ...getConnectorDefinitionBySchemaId("nextdns"),
@@ -181,6 +236,17 @@ export const CONNECTOR_SCHEMAS: Record<ConnectorSchemaId, ConnectorSchema> = {
     fields: [
       { name: "region", label: "Rapid7 region", type: "text", defaultValue: "us", help: "Supported regions: us, us2, us3, eu, ca, au, ap." },
       { name: "log_id", label: "DNS Query log ID", type: "text", placeholder: "Log UUID from InsightIDR Log Search", help: "Select a normalized DNS Query log. Raw Endpoint Agent process logs are not supported." },
+      { name: "api_key", label: "Insight API key", type: "secret" },
+      { name: "initial_backfill_seconds", label: "Initial Backfill (seconds)", type: "number", defaultValue: 3600, min: 60, max: 604800, help: "Reads a bounded window, then resumes from saved pages. Recent events settle for five minutes." },
+    ],
+  },
+  rapid7_processes: {
+    ...getConnectorDefinitionBySchemaId("rapid7_processes"),
+    source_kind: "rapid7_processes",
+    permissions: ["Insight platform API key with read-only Log Search access to the selected Process Start log. Endpoint Activity telemetry and the required Rapid7 license must already exist. Tally installs and configures no endpoint agents."],
+    fields: [
+      { name: "region", label: "Rapid7 region", type: "text", defaultValue: "us", help: "Supported regions: us, us2, us3, eu, ca, au, ap." },
+      { name: "log_id", label: "Process Start log ID", type: "text", placeholder: "Log UUID from InsightIDR Log Search", help: "Select the Endpoint Activity Process Start log. This connection is separate from DNS discovery." },
       { name: "api_key", label: "Insight API key", type: "secret" },
       { name: "initial_backfill_seconds", label: "Initial Backfill (seconds)", type: "number", defaultValue: 3600, min: 60, max: 604800, help: "Reads a bounded window, then resumes from saved pages. Recent events settle for five minutes." },
     ],
@@ -289,8 +355,8 @@ export const CONNECTOR_SCHEMAS: Record<ConnectorSchemaId, ConnectorSchema> = {
     authentication: {
       credentialFields: ["aws_access_key_id", "aws_secret_access_key"],
       credentialLabel: "Access keys",
-      collectorIdentityLabel: "VM service account",
-      collectorIdentityHelp: "Uses the IAM role attached to the Tally collector VM.",
+      collectorIdentityLabel: "Collector IAM identity",
+      collectorIdentityHelp: "Uses the AWS credential chain of the Tally collector, including workload or instance roles.",
     },
     fields: [
       { name: "account_id", label: "AWS Account ID", type: "text", placeholder: "123456789012" },
@@ -307,8 +373,8 @@ export const CONNECTOR_SCHEMAS: Record<ConnectorSchemaId, ConnectorSchema> = {
     authentication: {
       credentialFields: ["aws_access_key_id", "aws_secret_access_key"],
       credentialLabel: "Access keys",
-      collectorIdentityLabel: "VM service account",
-      collectorIdentityHelp: "Uses the IAM role attached to the Tally collector VM.",
+      collectorIdentityLabel: "Collector IAM identity",
+      collectorIdentityHelp: "Uses the AWS credential chain of the Tally collector, including workload or instance roles.",
     },
     fields: [
       { name: "account_id", label: "AWS Account ID", type: "text", placeholder: "123456789012" },
@@ -513,11 +579,12 @@ export const CONNECTOR_SCHEMAS: Record<ConnectorSchemaId, ConnectorSchema> = {
       "Microsoft Graph application permission ThreatHunting.Read.All"
     ],
     fields: [
+      { name: "dataset", label: "Dataset", type: "select", defaultValue: "network", options: [{ value: "network", label: "Network events" }, { value: "process", label: "Process starts" }, { value: "device_info", label: "Device inventory" }], help: "Add a separate connection for each dataset. Each has independent access checks, freshness and a durable cursor. Process starts do not establish AI usage." },
       { name: "tenant_id", label: "Tenant ID", type: "text", placeholder: "Azure AD Tenant ID" },
       { name: "client_id", label: "Client ID", type: "text", placeholder: "App Registration Client ID" },
       { name: "client_secret", label: "Client Secret", type: "secret", placeholder: "App Registration Client Secret" },
       { name: "initial_backfill_seconds", label: "Initial Backfill (seconds)", type: "number", defaultValue: 3600, min: 60, max: 604800, help: "Reads only the selected metadata window on first setup (60 to 604800 seconds)." },
-      { name: "initial_record_limit", label: "Network events per poll", type: "number", defaultValue: 1000, help: "Up to 5000 network events per import. Tally splits busy time windows and catches up from its durable cursor; recent events settle for five minutes." }
+      { name: "initial_record_limit", label: "Records per poll", type: "number", defaultValue: 1000, help: "Up to 5000 source records per import. Tally splits busy time windows and catches up from its durable cursor; recent events settle for five minutes." }
     ]
   },
   cato_networks: {
@@ -664,8 +731,11 @@ export function ConnectorConfigModal({
       const showCredentialFields = cloudAuthentication?.credentialFields.some(
         (fieldName) => existingConfiguration?.[fieldName] !== undefined
       );
+      // The server reports how a saved connector authenticates (never the secret values), so an
+      // AWS or Google connector saved with keys opens in credentials mode.
+      const savedWithCredentials = typeof existingConfiguration?.credential_mode === "string" && existingConfiguration.credential_mode !== "collector_identity";
       setAuthenticationMode(
-        showCredentialFields || credentialReentryRequired || !collectorIdentityAvailable
+        showCredentialFields || savedWithCredentials || credentialReentryRequired || !collectorIdentityAvailable
           ? "credentials"
           : "collector_identity",
       );
@@ -731,13 +801,14 @@ export function ConnectorConfigModal({
     schema.fields.forEach((field) => {
       const value = formData[field.name];
       if (value === undefined || value === "") return;
-      payload[field.name] = value;
+      payload[field.name] = field.type === "boolean" ? value === "true" : value;
     });
 
     if (existingConnectorId || savedConnectorIdRef.current) {
       payload.connector_instance_id = existingConnectorId || savedConnectorIdRef.current;
     }
 
+    if (schema.schemaId === "aws_agentcore_inventory" || schema.schemaId === "vertex_agent_inventory") payload.use_collector_identity = authenticationMode === "collector_identity";
     const result = await scheduleConnector(payload);
     if (result.ok) {
       savedConnectorIdRef.current = result.data.connector_instance_id;
@@ -855,7 +926,11 @@ export function ConnectorConfigModal({
         }),
       });
       if (!response.ok) throw new Error(await importProblemMessage(response, "Tally did not admit the uploaded batch."));
-      void ((await response.json()) as ImportCommitResponse);
+      const receipt = (await response.json()) as ImportCommitResponse;
+      if (receipt.saas_checkpoint) {
+        const url = URL.createObjectURL(new Blob([JSON.stringify({connector_instance_id: uploadPreview.connector_instance_id, ...receipt.saas_checkpoint}, null, 2)], {type: "application/json"}));
+        const link = document.createElement("a"); link.href = url; link.download = `tally-saas-checkpoint-${receipt.saas_checkpoint.run_id}.json`; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
       onSuccess?.();
       onOpenChange(false);
     } catch (uploadError) {
@@ -1098,7 +1173,7 @@ export function ConnectorConfigModal({
                         )}
                       </label>
                       <div className="relative">
-                        {isCredentialFile ? (
+                        {field.type === "select" ? <Select hideLabel label={field.label} className="w-full" disabled={formDisabled} value={String(formData[field.name] ?? "")} onChange={value => handleFieldChange(field.name, value, "text")} options={(field.options ?? []).map(option => ({ value: option.value, label: option.label }))}/> : field.type === "boolean" ? <input id={`connector-field-${field.name}`} type="checkbox" checked={formData[field.name] === "true"} disabled={formDisabled} onChange={event => handleFieldChange(field.name, String(event.target.checked), "text")}/> : isCredentialFile ? (
                           <Input
                             id={`connector-field-${field.name}`}
                             type="file"
@@ -1336,7 +1411,10 @@ function ConfiguredConnectorSidebar({
                       >
                         {connector.health.replaceAll("_", " ")}
                       </Badge>
-                      <span>{connector.records_read_total.toLocaleString()} records</span>
+                      {(() => {
+                        const records = connectorRecordSummary(connector);
+                        return <span title={records.title}>{records.text}</span>;
+                      })()}
                     </div>
                     <p className="mt-1.5 text-[10px] text-muted-foreground">
                       {connector.last_poll_at
@@ -1346,6 +1424,27 @@ function ConfiguredConnectorSidebar({
                     {connector.polled_through && <p className="mt-1 text-[10px] text-muted-foreground">
                       History checked through {formatDateTime(connector.polled_through)}
                     </p>}
+                    {(() => {
+                      const reason =
+                        connectorErrorReason(connector.last_error_code) ??
+                        connectorQuietHint(connector, job) ??
+                        connectorSourceNote(connector.connector_type);
+                      return reason ? (
+                        <p
+                          className={cn(
+                            "mt-1 text-[10px]",
+                            reason.severity === "error"
+                              ? "text-destructive"
+                              : reason.severity === "warning"
+                                ? "text-amber-700 dark:text-amber-400"
+                                : "text-muted-foreground",
+                          )}
+                          data-error-code={connector.last_error_code ?? undefined}
+                        >
+                          {reason.message}
+                        </p>
+                      ) : null;
+                    })()}
                   </div>
                   <div className="flex shrink-0 items-center gap-0.5">
                     <Button

@@ -3,6 +3,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { fixture } from "../fixtures/estate";
 import { findingsFixture } from "../fixtures/findings";
 import { eventStreamFixture } from "../fixtures/event-stream";
+import { inventoryPage } from "../fixtures/ai-inventory";
 
 const admin = { id: "qa-admin", email: "admin@example.test", display_name: "QA Admin", first_name: "QA", last_name: "Admin", role: "admin", disabled: false, has_password: true };
 const member = { ...admin, id: "qa-member", email: "member@example.test", display_name: "QA Member", role: "member" };
@@ -202,25 +203,22 @@ test("mobile overview remains scrollable and retains its loading space (018, 021
   await setup(page); await page.setViewportSize({ width: 390, height: 844 });
   let ready!: () => void;
   const gate = new Promise<void>(resolve => { ready = resolve; });
-  await page.route("**/api/v1/tally/event-stream?**", async route => { await gate; await route.fulfill({ json: eventStreamFixture(new URL(route.request().url()).searchParams) }); });
-  await page.goto("/");
-  const findings = page.getByRole("region", { name: "Overview findings" });
-  const canvas = page.getByRole("region", { name: "Agent estate map", exact: true });
-  await expect(canvas.getByText("Loading event and identity evidence…", { exact: true })).toBeVisible();
-  const before = (await findings.boundingBox())!.y;
-  const beforeHeight = (await canvas.boundingBox())!.height;
+  await page.route("**/api/v1/tally/ai-inventory?**", async route => { await gate; await route.fulfill({ json: inventoryPage(new URL(route.request().url()).searchParams) }); });
+  await page.goto("/?layout=list");
+  const inventory = page.getByRole("region", { name: "AI inventory", exact: true });
+  const search = page.getByRole("textbox", { name: "Search AI inventory" });
+  await expect(inventory.getByRole("list", { name: "Loading AI inventory" })).toBeVisible();
+  const before = (await search.boundingBox())!.y;
   ready();
-  await expect(canvas.getByRole("button", { name: /^AI estate / })).toBeVisible();
-  await expect(canvas.getByText("Loading event and identity evidence…", { exact: true })).toHaveCount(0);
-  expect(Math.abs((await findings.boundingBox())!.y - before)).toBeLessThanOrEqual(1);
-  expect((await canvas.boundingBox())!.height).toBe(beforeHeight);
-  await canvas.getByRole("button", { name: "Zoom in" }).click();
-  await canvas.getByRole("button", { name: "Fit map" }).click();
-  await findings.scrollIntoViewIfNeeded();
-  await expect(findings.getByRole("table")).toBeVisible();
+  await expect(inventory.getByRole("list", { name: "AI items" })).toBeVisible();
+  await expect(inventory.getByRole("list", { name: "Loading AI inventory" })).toHaveCount(0);
+  expect(Math.abs((await search.boundingBox())!.y - before)).toBeLessThanOrEqual(1);
+  await inventory.getByRole("status").scrollIntoViewIfNeeded();
+  await expect(inventory.getByRole("status")).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   await info.attach("mobile-overview.png", { body: await page.screenshot({ fullPage: true, path: info.outputPath("verified.png") }), contentType: "image/png" });
 });
+
 
 test("mobile Users supports role invitations, revocation and promotion (006, 012, 024)", async ({ page }, info) => {
   await setup(page); await page.setViewportSize({ width: 390, height: 844 });
@@ -246,7 +244,7 @@ test("mobile Users supports role invitations, revocation and promotion (006, 012
   await page.goto("/users");
   await expect(page.getByText("QA Admin", { exact: true })).toBeVisible();
   await page.getByLabel("Email address", { exact: true }).fill("teammate.with.a.long.email.address@example.test");
-  await page.getByRole("combobox", { name: /^Role/ }).selectOption("admin");
+  await page.getByRole("button", { name: "Role", exact: true }).click(); await page.getByRole("option", { name: "Administrator" }).click();
   await page.screenshot({ path: info.outputPath("mobile-invitation-role.png") });
   await page.getByRole("button", { name: "Create invitation", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Pending invitations" })).toBeVisible();

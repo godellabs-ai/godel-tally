@@ -75,6 +75,12 @@ struct DefenderProjectionEvent {
     parent_process_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     process_started_at: Option<DateTime<Utc>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    parent_unique_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    candidate: Option<tally_connectors::ProcessCandidate>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    parent_candidate: Option<tally_connectors::ProcessCandidate>,
 }
 
 pub(crate) struct DefenderPullOutcome {
@@ -83,7 +89,9 @@ pub(crate) struct DefenderPullOutcome {
     pub result_limit_reached: bool,
 }
 
-pub(crate) async fn pull_defender_network_events(
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn pull_defender_events(
+    dataset: &str,
     tenant_id: &str,
     client_id: &str,
     client_secret: &str,
@@ -92,6 +100,10 @@ pub(crate) async fn pull_defender_network_events(
     record_limit: usize,
     client: &reqwest::Client,
 ) -> Result<DefenderPullOutcome> {
+    ensure!(
+        matches!(dataset, "network" | "process" | "device_info"),
+        "invalid Defender dataset"
+    );
     Uuid::parse_str(tenant_id).context("invalid Microsoft tenant ID")?;
     Uuid::parse_str(client_id).context("invalid Microsoft application client ID")?;
     ensure!(
@@ -143,25 +155,16 @@ pub(crate) async fn pull_defender_network_events(
     authorization.set_sensitive(true);
 
     let fetch_limit = record_limit.saturating_add(1);
-    let response = client
-        .post("https://graph.microsoft.com/v1.0/security/runHuntingQuery")
-        .header(reqwest::header::AUTHORIZATION, authorization)
-        .header(reqwest::header::ACCEPT, "application/json")
-        .json(&serde_json::json!({
-            "query": defender_network_query(fetch_limit),
-            "timespan": format!(
-                "{}/{}",
-                window_start.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
-                window_end.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
-            )
-        }))
-        .send()
-        .await
-        .context("Microsoft Graph hunting request failed")?;
-    let response_bytes = bounded_response(response, "Microsoft Graph hunting").await?;
-    let hunting: HuntingResponse = serde_json::from_slice(&response_bytes)
-        .context("invalid Microsoft Graph hunting response")?;
-    drop(response_bytes);
+    let hunting = fetch_hunting(
+        client,
+        "https://graph.microsoft.com/v1.0/security/runHuntingQuery",
+        authorization,
+        dataset,
+        window_start,
+        window_end,
+        fetch_limit,
+    )
+    .await?;
     ensure!(
         hunting.results.len() <= fetch_limit,
         "Microsoft Graph returned more hunting rows than requested"
@@ -191,12 +194,53 @@ pub(crate) async fn pull_defender_network_events(
     })
 }
 
-fn defender_network_query(limit: usize) -> String {
-    format!(
-        "union (DeviceNetworkEvents | project Timestamp, ReportId, DeviceId, DeviceName, InitiatingProcessAccountUpn, InitiatingProcessAccountName, InitiatingProcessAccountDomain, InitiatingProcessAccountObjectId, ActionType, RemoteUrl, RemoteIP, RemotePort, LocalIP, LocalPort, Protocol, InitiatingProcessFileName, InitiatingProcessId, InitiatingProcessCreationTime, InitiatingProcessParentFileName, InitiatingProcessParentId, InitiatingProcessUniqueId=tostring(column_ifexists(\"InitiatingProcessUniqueId\", \"\")), EventTable=\"DeviceNetworkEvents\"), (DeviceInfo | project Timestamp, ReportId, DeviceId, DeviceName, AadDeviceId, OSPlatform, EventTable=\"DeviceInfo\")\n| order by Timestamp asc\n| take {limit}"
-    )
+async fn fetch_hunting(
+    client: &reqwest::Client,
+    endpoint: &str,
+    authorization: HeaderValue,
+    dataset: &str,
+    window_start: DateTime<Utc>,
+    window_end: DateTime<Utc>,
+    fetch_limit: usize,
+) -> Result<HuntingResponse> {
+    let response = client
+        .post(endpoint)
+        .header(reqwest::header::AUTHORIZATION, authorization)
+        .header(reqwest::header::ACCEPT, "application/json")
+        .json(&serde_json::json!({
+            "Query": defender_query(dataset, fetch_limit),
+            "Timespan": format!(
+                "{}/{}",
+                window_start.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+                window_end.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+            )
+        }))
+        .send()
+        .await
+        .context("Microsoft Graph hunting request failed")?;
+    let response_bytes = bounded_response(response, "Microsoft Graph hunting").await?;
+    let hunting: HuntingResponse = serde_json::from_slice(&response_bytes)
+        .context("invalid Microsoft Graph hunting response")?;
+    Ok(hunting)
 }
 
+fn defender_query(dataset: &str, limit: usize) -> String {
+    let fields = match dataset {
+        "network" => {
+            r#"DeviceNetworkEvents | project Timestamp, ReportId, DeviceId, DeviceName, InitiatingProcessAccountUpn, InitiatingProcessAccountName, InitiatingProcessAccountDomain, InitiatingProcessAccountObjectId, ActionType, RemoteUrl, RemoteIP, RemotePort, LocalIP, LocalPort, Protocol, InitiatingProcessFileName, InitiatingProcessId, InitiatingProcessCreationTime, InitiatingProcessParentFileName, InitiatingProcessParentId, InitiatingProcessUniqueId=tostring(column_ifexists("InitiatingProcessUniqueId", "")), EventTable="DeviceNetworkEvents""#
+        }
+        "process" => {
+            r#"DeviceProcessEvents | where ActionType == "ProcessCreated" | project Timestamp, ReportId, DeviceId, DeviceName, ActionType, AccountUpn, AccountName, AccountDomain, AccountObjectId, FileName, ProcessId, ProcessCreationTime, ProcessCommandLine, ProcessUniqueId=tostring(column_ifexists("ProcessUniqueId", "")), InitiatingProcessFileName, InitiatingProcessId, InitiatingProcessCommandLine, InitiatingProcessUniqueId=tostring(column_ifexists("InitiatingProcessUniqueId", "")), EventTable="DeviceProcessEvents""#
+        }
+        "device_info" => {
+            r#"DeviceInfo | project Timestamp, ReportId, DeviceId, DeviceName, AadDeviceId, OSPlatform, EventTable="DeviceInfo""#
+        }
+        _ => unreachable!("dataset validated before query"),
+    };
+    format!("{fields}\n| order by Timestamp asc\n| take {limit}")
+}
+
+#[allow(clippy::too_many_lines)] // Audit source-field mapping and privacy projection together.
 fn project_row(
     row: &Map<String, Value>,
     window_start: DateTime<Utc>,
@@ -210,13 +254,15 @@ fn project_row(
     }
     let device_id = bounded_field(row, &["DeviceId", "deviceId"], 512);
     let hostname = bounded_field(row, &["DeviceName", "deviceName"], 512);
+    let table =
+        bounded_field(row, &["EventTable"], 64).unwrap_or_else(|| "DeviceNetworkEvents".into());
+    let process = table == "DeviceProcessEvents";
+    let account_prefix = if process { "" } else { "InitiatingProcess" };
     let mut user_id = bounded_field(
         row,
         &[
-            "InitiatingProcessAccountUpn",
-            "initiatingProcessAccountUpn",
-            "InitiatingProcessAccountName",
-            "initiatingProcessAccountName",
+            &format!("{account_prefix}AccountUpn"),
+            &format!("{account_prefix}AccountName"),
         ],
         512,
     );
@@ -224,13 +270,60 @@ fn project_row(
         && !user.contains(['@', '\\'])
         && let Some(scope) = bounded_field(
             row,
-            &["InitiatingProcessAccountDomain", "DeviceId", "DeviceName"],
+            &[
+                &format!("{account_prefix}AccountDomain"),
+                "DeviceId",
+                "DeviceName",
+            ],
             512,
         )
     {
         *user = format!("{scope}\\{user}");
     }
     let action_type = bounded_field(row, &["ActionType", "actionType"], 256);
+    if process && action_type.as_deref() != Some("ProcessCreated") {
+        return None;
+    }
+    let file_name = bounded_field(
+        row,
+        &[if process {
+            "FileName"
+        } else {
+            "InitiatingProcessFileName"
+        }],
+        512,
+    )
+    .and_then(|file| tally_core::ProcessObservation::executable_basename(&file));
+    let parent_file_name = bounded_field(
+        row,
+        &[if process {
+            "InitiatingProcessFileName"
+        } else {
+            "InitiatingProcessParentFileName"
+        }],
+        512,
+    )
+    .and_then(|file| tally_core::ProcessObservation::executable_basename(&file));
+    // Command lines are used transiently for bounded signatures, never serialized or logged.
+    let candidate = tally_connectors::ProcessCandidate::identify(
+        file_name.as_deref().unwrap_or_default(),
+        if process {
+            field(row, &["ProcessCommandLine"]).unwrap_or_default()
+        } else {
+            ""
+        },
+    );
+    if process && candidate.is_none() {
+        return None;
+    }
+    let parent_candidate = process
+        .then(|| {
+            tally_connectors::ProcessCandidate::identify(
+                parent_file_name.as_deref().unwrap_or_default(),
+                field(row, &["InitiatingProcessCommandLine"]).unwrap_or_default(),
+            )
+        })
+        .flatten();
     let remote_url = bounded_field(row, &["RemoteUrl", "remoteUrl"], 2_048);
     let remote_ip = bounded_field(row, &["RemoteIP", "remoteIP", "remoteIp"], 64);
     let remote_port = integer_field(row, &["RemotePort", "remotePort"])
@@ -253,13 +346,12 @@ fn project_row(
         hex::encode(digest)
     });
     Some(DefenderProjectionEvent {
-        directory_object_id: bounded_field(row, &["InitiatingProcessAccountObjectId"], 64),
+        directory_object_id: bounded_field(row, &[&format!("{account_prefix}AccountObjectId")], 64),
         source_port: integer_field(row, &["LocalPort"]).and_then(|v| v.try_into().ok()),
         protocol: bounded_field(row, &["Protocol"], 16),
         directory_device_id: bounded_field(row, &["AadDeviceId"], 64),
         os_platform: bounded_field(row, &["OSPlatform"], 128),
-        event_table: bounded_field(row, &["EventTable"], 64)
-            .unwrap_or_else(|| "DeviceNetworkEvents".into()),
+        event_table: table,
         id,
         observed_at,
         device_id,
@@ -270,14 +362,51 @@ fn project_row(
         remote_ip,
         remote_port,
         source_ip: bounded_field(row, &["LocalIP"], 64),
-        file_name: bounded_field(row, &["InitiatingProcessFileName"], 128),
-        process_id: integer_field(row, &["InitiatingProcessId"]).map(|v| v.to_string()),
-        process_started_at: field(row, &["InitiatingProcessCreationTime"])
-            .and_then(|v| v.parse().ok()),
-        process_unique_id: bounded_field(row, &["InitiatingProcessUniqueId"], 128),
-        parent_file_name: bounded_field(row, &["InitiatingProcessParentFileName"], 128),
-        parent_process_id: integer_field(row, &["InitiatingProcessParentId"])
-            .map(|v| v.to_string()),
+        file_name,
+        process_id: integer_field(
+            row,
+            &[if process {
+                "ProcessId"
+            } else {
+                "InitiatingProcessId"
+            }],
+        )
+        .map(|v| v.to_string()),
+        process_started_at: field(
+            row,
+            &[if process {
+                "ProcessCreationTime"
+            } else {
+                "InitiatingProcessCreationTime"
+            }],
+        )
+        .and_then(|v| v.parse().ok()),
+        process_unique_id: bounded_field(
+            row,
+            &[if process {
+                "ProcessUniqueId"
+            } else {
+                "InitiatingProcessUniqueId"
+            }],
+            128,
+        ),
+        parent_file_name,
+        parent_process_id: integer_field(
+            row,
+            &[if process {
+                "InitiatingProcessId"
+            } else {
+                "InitiatingProcessParentId"
+            }],
+        )
+        .map(|v| v.to_string()),
+        parent_unique_id: if process {
+            bounded_field(row, &["InitiatingProcessUniqueId"], 128)
+        } else {
+            None
+        },
+        candidate,
+        parent_candidate,
     })
 }
 
@@ -322,12 +451,101 @@ fn tenant_ref(tenant_id: &str) -> String {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn graph_dataset_permissions_fail_independently_without_retaining_payloads() {
+        use axum::{Json, Router, http::StatusCode, routing::post};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let app = Router::new().route("/v1.0/security/runHuntingQuery", post(|headers: axum::http::HeaderMap, Json(body): Json<Value>| async move {
+            assert_eq!(headers["authorization"], "Bearer fixture");
+            assert_eq!(body["Timespan"], "2026-10-28T10:00:00Z/2026-10-28T11:00:00Z");
+            let query = body["Query"].as_str().unwrap();
+            assert!(query.ends_with("take 501"));
+            assert!(!query.contains("union"));
+            if query.starts_with("DeviceProcessEvents") {
+                (StatusCode::FORBIDDEN, Json(serde_json::json!({"error":{"message":"PRIVATE_PERMISSION_DETAILS"}})))
+            } else {
+                (StatusCode::OK, Json(serde_json::json!({"results":[]})))
+            }
+        }));
+        let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let client = reqwest::Client::new();
+        let endpoint = format!("http://{address}/v1.0/security/runHuntingQuery");
+        let start = "2026-10-28T10:00:00Z".parse().unwrap();
+        let end = "2026-10-28T11:00:00Z".parse().unwrap();
+        for dataset in ["process", "network", "device_info"] {
+            let result = fetch_hunting(
+                &client,
+                &endpoint,
+                HeaderValue::from_static("Bearer fixture"),
+                dataset,
+                start,
+                end,
+                501,
+            )
+            .await;
+            if dataset == "process" {
+                let error = result.err().unwrap();
+                assert!(!format!("{error:?}").contains("PRIVATE_PERMISSION_DETAILS"));
+            } else {
+                assert!(result.is_ok());
+            }
+        }
+        task.abort();
+    }
+
+    #[test]
+    fn process_rows_keep_child_account_native_identity_and_signature_without_commands() {
+        let start = "2026-10-28T10:00:00Z".parse().unwrap();
+        let end = "2026-10-28T11:00:00Z".parse().unwrap();
+        let mut row: Map<String, Value> = serde_json::from_value(serde_json::json!({
+            "EventTable":"DeviceProcessEvents", "Timestamp":"2026-10-28T10:05:00Z", "ReportId":"42", "DeviceId":"device-1", "DeviceName":"laptop.example.test",
+            "ActionType":"ProcessCreated", "FileName":"node.exe", "ProcessId":42, "ProcessUniqueId":"child-1", "ProcessCreationTime":"2026-10-28T10:04:59Z",
+            "AccountName":"alice", "AccountDomain":"EXAMPLE", "InitiatingProcessAccountUpn":"parent-owner@example.test",
+            "ProcessCommandLine":"npx @modelcontextprotocol/server-filesystem --token PRIVATE_COMMAND /private/project",
+            "InitiatingProcessFileName":"claude.exe", "InitiatingProcessId":40, "InitiatingProcessUniqueId":"parent-1", "InitiatingProcessCommandLine":"claude PRIVATE_PARENT",
+            "FolderPath":"PRIVATE_PATH", "SHA256":"PRIVATE_HASH"
+        })).unwrap();
+        let event = project_row(&row, start, end).unwrap();
+        assert_eq!(event.user_id.as_deref(), Some("EXAMPLE\\alice"));
+        assert_eq!(event.process_unique_id.as_deref(), Some("child-1"));
+        assert_eq!(event.parent_unique_id.as_deref(), Some("parent-1"));
+        assert_eq!(
+            event.candidate.as_ref().unwrap().name,
+            "@modelcontextprotocol/server-filesystem"
+        );
+        assert_eq!(event.parent_candidate.as_ref().unwrap().name, "Claude Code");
+        let encoded = serde_json::to_string(&event).unwrap();
+        for secret in [
+            "PRIVATE_",
+            "/private/project",
+            "parent-owner",
+            "CommandLine",
+        ] {
+            assert!(!encoded.contains(secret));
+        }
+        row.insert("ActionType".into(), serde_json::json!("ProcessTerminated"));
+        assert!(project_row(&row, start, end).is_none());
+        row.insert("ActionType".into(), serde_json::json!("ProcessCreated"));
+        row.insert(
+            "Timestamp".into(),
+            serde_json::json!("2026-10-28T11:00:00Z"),
+        );
+        assert!(project_row(&row, start, end).is_none());
+    }
+
     #[test]
     fn hunting_query_is_bounded_and_projects_only_attribution_fields() {
-        let query = defender_network_query(501);
+        let query = defender_query("network", 501);
         assert!(query.contains("DeviceNetworkEvents"));
-        assert!(query.contains("DeviceInfo"));
-        assert!(query.contains("AadDeviceId"));
+        assert!(!query.contains("DeviceInfo"));
+        let devices = defender_query("device_info", 501);
+        assert!(devices.contains("AadDeviceId"));
+        assert!(!devices.contains("DeviceNetworkEvents"));
+        let processes = defender_query("process", 501);
+        assert!(processes.contains("ProcessCreated"));
+        assert!(processes.contains("ProcessCommandLine"));
+        assert!(!processes.contains("DeviceNetworkEvents"));
         assert!(query.contains("InitiatingProcessAccountUpn"));
         assert!(query.contains("RemoteUrl"));
         assert!(query.ends_with("take 501"));

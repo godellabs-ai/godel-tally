@@ -15,15 +15,17 @@
       "implementation": {
         "collector": "apps/tally-collector/src/mdm.rs",
         "normalizer": "crates/tally-connectors/src/mdm.rs",
-        "collection_tests": "apps/tally-collector/src/mdm.rs#tests",
-        "projection_tests": "crates/tally-connectors/src/mdm.rs#tests"
+        "collection_tests": "apps/tally-collector/src/mdm/software.rs#tests",
+        "projection_tests": "crates/tally-connectors/tests/mdm_software.rs",
+        "software_collection": "apps/tally-collector/src/mdm/software.rs"
       },
       "fields": {
         "user": "typed associated/assigned/logged-in source relationship; never a request actor",
         "device": "source-reported scoped identifiers where present",
         "process": "unavailable",
         "agent": "unavailable",
-        "model": "not applicable: inventory only"
+        "model": "not applicable: inventory only",
+        "software": "AI-capable installed application metadata and explicit collection coverage; installation is not usage"
       },
       "client_hint": "unavailable in current selected dataset unless separately supplied",
       "transports": [
@@ -33,7 +35,7 @@
         }
       ],
       "live_smoke_prerequisite": "Customer read-only tenant credentials and representative sanitized telemetry; unavailable in this development environment",
-      "compatibility": "Kandji US/EU tenant API list + per-device details; device-family optional fields may be absent."
+      "compatibility": "Iru /api/v1/devices and per-device /apps with bearer authentication. Software membership requires bounded pagination and a consistent X-Total-Count. Unavailable or incomplete collections preserve prior membership; no device commands."
     },
     {
       "catalog_id": "addigy_inventory",
@@ -49,15 +51,16 @@
       "implementation": {
         "collector": "apps/tally-collector/src/mdm.rs",
         "normalizer": "crates/tally-connectors/src/mdm.rs",
-        "collection_tests": "apps/tally-collector/src/mdm.rs#tests",
-        "projection_tests": "crates/tally-connectors/src/mdm.rs#tests"
+        "collection_tests": "apps/tally-collector/src/mdm/software.rs#tests",
+        "projection_tests": "crates/tally-connectors/tests/mdm_software.rs"
       },
       "fields": {
         "user": "typed associated/assigned/logged-in source relationship; never a request actor",
         "device": "source-reported scoped identifiers where present",
         "process": "unavailable",
         "agent": "unavailable",
-        "model": "not applicable: inventory only"
+        "model": "not applicable: inventory only",
+        "software": "AI-capable installed application metadata and explicit collection coverage; installation is not usage"
       },
       "client_hint": "unavailable in current selected dataset unless separately supplied",
       "transports": [
@@ -67,7 +70,7 @@
         }
       ],
       "live_smoke_prerequisite": "Customer read-only tenant credentials and representative sanitized telemetry; unavailable in this development environment",
-      "compatibility": "API v2 read-only POST device search with x-api-key, org scope, paginated selected facts. identity_users supports bounded string lists; other shapes stay unavailable."
+      "compatibility": "API v2 with x-api-key: organization-scoped device search plus read-only /oa/installed-apps/agent/query and /mdm/query, filtered by inventoried device IDs and validated org IDs. Both software datasets must complete before their union can replace prior membership. Paths and unrelated apps are discarded."
     },
     {
       "catalog_id": "intune_inventory",
@@ -83,15 +86,18 @@
       "implementation": {
         "collector": "apps/tally-collector/src/mdm.rs",
         "normalizer": "crates/tally-connectors/src/mdm.rs",
-        "collection_tests": "apps/tally-collector/src/mdm.rs#tests",
-        "projection_tests": "crates/tally-connectors/src/mdm.rs#tests"
+        "collection_tests": "apps/tally-collector/src/mdm/software.rs#tests",
+        "projection_tests": "crates/tally-connectors/tests/mdm_software.rs",
+        "software_collection": "apps/tally-collector/src/mdm/software.rs",
+        "software_tests": "crates/tally-api/src/software_tests.rs"
       },
       "fields": {
         "user": "typed associated/assigned/logged-in source relationship; never a request actor",
         "device": "source-reported scoped identifiers where present",
         "process": "unavailable",
         "agent": "unavailable",
-        "model": "not applicable: inventory only"
+        "model": "not applicable: inventory only",
+        "software": "AI-capable installed application metadata and explicit collection coverage; installation is not usage"
       },
       "client_hint": "unavailable in current selected dataset unless separately supplied",
       "transports": [
@@ -101,7 +107,8 @@
         }
       ],
       "live_smoke_prerequisite": "Customer read-only tenant credentials and representative sanitized telemetry; unavailable in this development environment",
-      "compatibility": "Graph v1.0 managedDevices; application DeviceManagementManagedDevices.Read.All and licensed tenant. No beta/current-IP promise."
+      "compatibility": "Graph v1.0 managedDevices, detectedApps and detectedApp/managedDevices; application DeviceManagementManagedDevices.Read.All and licensed tenant. Unmanaged apps are limited to corporate-owned devices. No software report timestamp or complete local-package visibility promise.",
+      "software_contract": "https://learn.microsoft.com/en-us/graph/api/resources/intune-devices-detectedapp?view=graph-rest-1.0"
     },
     {
       "catalog_id": "jamf_inventory",
@@ -117,15 +124,16 @@
       "implementation": {
         "collector": "apps/tally-collector/src/mdm.rs",
         "normalizer": "crates/tally-connectors/src/mdm.rs",
-        "collection_tests": "apps/tally-collector/src/mdm.rs#tests",
-        "projection_tests": "crates/tally-connectors/src/mdm.rs#tests"
+        "collection_tests": "apps/tally-collector/src/mdm/software.rs#tests",
+        "projection_tests": "crates/tally-connectors/tests/mdm_software.rs"
       },
       "fields": {
         "user": "typed associated/assigned/logged-in source relationship; never a request actor",
         "device": "source-reported scoped identifiers where present",
         "process": "unavailable",
         "agent": "unavailable",
-        "model": "not applicable: inventory only"
+        "model": "not applicable: inventory only",
+        "software": "AI-capable installed application metadata and explicit collection coverage; installation is not usage"
       },
       "client_hint": "unavailable in current selected dataset unless separately supplied",
       "transports": [
@@ -135,7 +143,7 @@
         }
       ],
       "live_smoke_prerequisite": "Customer read-only tenant credentials and representative sanitized telemetry; unavailable in this development environment",
-      "compatibility": "Jamf Platform regional v4, tenant header, devices:read. Classic/on-prem Jamf Pro endpoints are not enabled."
+      "compatibility": "Jamf Platform regional v4, X-Tenant-Id, devices:read; APPLICATIONS inventory section. Missing applications are not-collected, not empty. Classic/on-prem Jamf Pro endpoints are not enabled."
     },
     {
       "catalog_id": "gemini_agents",
@@ -849,28 +857,28 @@
         "zscaler_zia_nss_web_v1"
       ],
       "evidence_family": "request_metadata",
-      "boundary": "Only explicit source fields establish model/process identity. HTTP client hints can be forged.",
-      "source_contract": null,
+      "boundary": "Source-reported network contact or request metadata; no executable or employee inference from a shared IP. Listener health does not prove vendor delivery or complete coverage.",
+      "source_contract": "https://help.zscaler.com/zia/about-cloud-nss-feeds",
       "live_verification": "pending_customer_environment",
       "transports_require_separate_verification": true,
       "implementation": {
-        "collector": "apps/tally-collector/src/lib.rs",
+        "collector": "apps/tally-collector/src/main.rs#receive",
         "normalizer": "crates/tally-connectors/src/vendor.rs",
-        "collection_tests": "apps/tally-collector/src/lib.rs#tests",
+        "collection_tests": "apps/tally-collector/src/receiver_tests.rs",
         "projection_tests": "crates/tally-connectors/src/vendor.rs#tests"
       },
       "fields": {
-        "user": "unavailable unless explicit source identity",
-        "device": "source-reported scoped identifiers where present",
+        "user": "Source login/email where supplied; process owner and device owner are not inferred",
+        "device": "Source hostname/IP where supplied; no manufactured MDM device ID",
         "process": "unavailable",
         "agent": "unavailable",
-        "model": "unavailable"
+        "model": "Only explicit allowlisted model metadata extracted transiently from a supported URL or JSON model field"
       },
       "client_hint": "bounded allowlist from User-Agent; forgeable, never executable proof",
       "transports": [
         {
           "connector_type": "zscaler_zia_nss_web_v1",
-          "status": "implemented; fixture/static verification; live smoke pending"
+          "status": "authenticated bounded HTTP receiver and file import implemented; vendor-live verification pending"
         }
       ],
       "live_smoke_prerequisite": "Customer read-only tenant credentials and representative sanitized telemetry; unavailable in this development environment"
@@ -953,28 +961,28 @@
         "palo_alto_strata_https_v1"
       ],
       "evidence_family": "request_metadata",
-      "boundary": "Only explicit source fields establish model/process identity. HTTP client hints can be forged.",
-      "source_contract": null,
+      "boundary": "Source-reported network contact or request metadata; no executable or employee inference from a shared IP. Listener health does not prove vendor delivery or complete coverage.",
+      "source_contract": "https://docs.paloaltonetworks.com/strata-logging-service/administration/forward-logs/forward-logs-to-an-https-server",
       "live_verification": "pending_customer_environment",
       "transports_require_separate_verification": true,
       "implementation": {
-        "collector": "apps/tally-collector/src/lib.rs",
+        "collector": "apps/tally-collector/src/main.rs#receive",
         "normalizer": "crates/tally-connectors/src/vendor.rs",
-        "collection_tests": "apps/tally-collector/src/lib.rs#tests",
+        "collection_tests": "apps/tally-collector/src/receiver_tests.rs",
         "projection_tests": "crates/tally-connectors/src/vendor.rs#tests"
       },
       "fields": {
-        "user": "unavailable unless explicit source identity",
-        "device": "source-reported scoped identifiers where present",
+        "user": "Source login/email where supplied; process owner and device owner are not inferred",
+        "device": "Source hostname/IP where supplied; no manufactured MDM device ID",
         "process": "unavailable",
         "agent": "unavailable",
-        "model": "unavailable"
+        "model": "Only explicit allowlisted model metadata extracted transiently from a supported URL"
       },
       "client_hint": "bounded allowlist from User-Agent; forgeable, never executable proof",
       "transports": [
         {
           "connector_type": "palo_alto_strata_https_v1",
-          "status": "implemented; fixture/static verification; live smoke pending"
+          "status": "authenticated bounded HTTP receiver and file import implemented; vendor-live verification pending"
         }
       ],
       "live_smoke_prerequisite": "Customer read-only tenant credentials and representative sanitized telemetry; unavailable in this development environment"
@@ -1120,6 +1128,527 @@
         }
       ],
       "live_smoke_prerequisite": "Customer read-only tenant credentials and representative sanitized telemetry; unavailable in this development environment"
+    },
+    {
+      "catalog_id": "cloudflare_mcp",
+      "name": "Cloudflare MCP Portal logs",
+      "connector_types": [
+        "cloudflare_mcp_portal_v1"
+      ],
+      "evidence_family": "mcp_metadata",
+      "boundary": "Contact, configuration, process signatures, protocol and tool calls remain distinct. Arguments and results are discarded.",
+      "source_contract": "https://developers.cloudflare.com/changelog/post/2026-02-27-mcp-portal-logpush/",
+      "live_verification": "pending_customer_environment",
+      "transports_require_separate_verification": true,
+      "implementation": {
+        "collector": "apps/tally-collector/src/main.rs",
+        "normalizer": "crates/tally-connectors/src/mcp.rs",
+        "collection_tests": "apps/tally-collector/src/main.rs#tests",
+        "projection_tests": "crates/tally-connectors/src/mcp.rs#tests"
+      },
+      "fields": {
+        "user": "Cloudflare source-reported email only; consumer groups/tags are not users",
+        "device": "not supplied by these exports",
+        "process": "not supplied; use existing EDR connectors",
+        "agent": "recognized MCPX client hint only",
+        "model": "not inferred",
+        "mcp_server": "source identity or exact catalog endpoint/image",
+        "mcp_tool": "source-reported identifier only"
+      },
+      "transports": [
+        {
+          "connector_type": "cloudflare_mcp_portal_v1",
+          "status": "implemented; fixtures verified; customer live smoke pending"
+        }
+      ],
+      "compatibility": "Docker uses a documented Tally configuration projection; other adapters accept native JSON/NDJSON metadata. Continuous collection uses the existing authenticated receiver and log forwarding."
+    },
+    {
+      "catalog_id": "kong_mcp",
+      "name": "Kong MCP audit logs",
+      "connector_types": [
+        "kong_mcp_audit_v1"
+      ],
+      "evidence_family": "mcp_metadata",
+      "boundary": "Contact, configuration, process signatures, protocol and tool calls remain distinct. Arguments and results are discarded.",
+      "source_contract": "https://developer.konghq.com/ai-gateway/ai-audit-log-reference/",
+      "live_verification": "pending_customer_environment",
+      "transports_require_separate_verification": true,
+      "implementation": {
+        "collector": "apps/tally-collector/src/main.rs",
+        "normalizer": "crates/tally-connectors/src/mcp.rs",
+        "collection_tests": "apps/tally-collector/src/main.rs#tests",
+        "projection_tests": "crates/tally-connectors/src/mcp.rs#tests"
+      },
+      "fields": {
+        "user": "Cloudflare source-reported email only; consumer groups/tags are not users",
+        "device": "not supplied by these exports",
+        "process": "not supplied; use existing EDR connectors",
+        "agent": "recognized MCPX client hint only",
+        "model": "not inferred",
+        "mcp_server": "source identity or exact catalog endpoint/image",
+        "mcp_tool": "source-reported identifier only"
+      },
+      "transports": [
+        {
+          "connector_type": "kong_mcp_audit_v1",
+          "status": "implemented; fixtures verified; customer live smoke pending"
+        }
+      ],
+      "compatibility": "Docker uses a documented Tally configuration projection; other adapters accept native JSON/NDJSON metadata. Continuous collection uses the existing authenticated receiver and log forwarding."
+    },
+    {
+      "catalog_id": "mcpx",
+      "name": "MCPX audit logs",
+      "connector_types": [
+        "mcpx_audit_v1"
+      ],
+      "evidence_family": "mcp_metadata",
+      "boundary": "Contact, configuration, process signatures, protocol and tool calls remain distinct. Arguments and results are discarded.",
+      "source_contract": "https://docs.lunar.dev/mcpx/audit_logs",
+      "live_verification": "pending_customer_environment",
+      "transports_require_separate_verification": true,
+      "implementation": {
+        "collector": "apps/tally-collector/src/main.rs",
+        "normalizer": "crates/tally-connectors/src/mcp.rs",
+        "collection_tests": "apps/tally-collector/src/main.rs#tests",
+        "projection_tests": "crates/tally-connectors/src/mcp.rs#tests"
+      },
+      "fields": {
+        "user": "Cloudflare source-reported email only; consumer groups/tags are not users",
+        "device": "not supplied by these exports",
+        "process": "not supplied; use existing EDR connectors",
+        "agent": "recognized MCPX client hint only",
+        "model": "not inferred",
+        "mcp_server": "source identity or exact catalog endpoint/image",
+        "mcp_tool": "source-reported identifier only"
+      },
+      "transports": [
+        {
+          "connector_type": "mcpx_audit_v1",
+          "status": "implemented; fixtures verified; customer live smoke pending"
+        }
+      ],
+      "compatibility": "Docker uses a documented Tally configuration projection; other adapters accept native JSON/NDJSON metadata. Continuous collection uses the existing authenticated receiver and log forwarding."
+    },
+    {
+      "catalog_id": "docker_mcp",
+      "name": "Docker MCP inventory",
+      "connector_types": [
+        "docker_mcp_inventory_v1"
+      ],
+      "evidence_family": "mcp_metadata",
+      "boundary": "Contact, configuration, process signatures, protocol and tool calls remain distinct. Arguments and results are discarded.",
+      "source_contract": "https://github.com/docker/mcp-gateway/blob/main/docs/server-entry-spec.md",
+      "live_verification": "pending_customer_environment",
+      "transports_require_separate_verification": true,
+      "implementation": {
+        "collector": "apps/tally-collector/src/main.rs",
+        "normalizer": "crates/tally-connectors/src/mcp.rs",
+        "collection_tests": "apps/tally-collector/src/main.rs#tests",
+        "projection_tests": "crates/tally-connectors/src/mcp.rs#tests"
+      },
+      "fields": {
+        "user": "Cloudflare source-reported email only; consumer groups/tags are not users",
+        "device": "not supplied by these exports",
+        "process": "not supplied; use existing EDR connectors",
+        "agent": "recognized MCPX client hint only",
+        "model": "not inferred",
+        "mcp_server": "source identity or exact catalog endpoint/image",
+        "mcp_tool": "source-reported identifier only"
+      },
+      "transports": [
+        {
+          "connector_type": "docker_mcp_inventory_v1",
+          "status": "implemented; fixtures verified; customer live smoke pending"
+        }
+      ],
+      "compatibility": "Docker uses a documented Tally configuration projection; other adapters accept native JSON/NDJSON metadata. Continuous collection uses the existing authenticated receiver and log forwarding."
+    },
+    {
+      "catalog_id": "entra_oauth",
+      "name": "Microsoft Entra OAuth discovery",
+      "connector_types": [
+        "entra_oauth_v1"
+      ],
+      "evidence_family": "oauth",
+      "boundary": "Application metadata, consent and authentication are distinct. None establish AI inference, Tally authorization or MCP invocation. Grant subjects are associations, never request actors.",
+      "source_contract": "https://learn.microsoft.com/en-us/graph/api/oauth2permissiongrant-list?view=graph-rest-1.0",
+      "live_verification": "pending_customer_environment",
+      "transports_require_separate_verification": true,
+      "implementation": {
+        "collector": "apps/tally-collector/src/oauth.rs",
+        "normalizer": "crates/tally-connectors/src/oauth.rs",
+        "collection_tests": "apps/tally-collector/src/oauth.rs#tests",
+        "projection_tests": "crates/tally-connectors/tests/oauth.rs",
+        "storage_tests": "crates/tally-api/src/oauth_tests.rs"
+      },
+      "fields": {
+        "user": "Authoritative grant subject or supported sign-in principal, explicitly distinguished",
+        "device": "unavailable",
+        "process": "unavailable",
+        "agent": "unavailable: Agent ID/Agent 365 not claimed",
+        "model": "unavailable: configuration and authentication only",
+        "application": "scoped client/service-principal IDs and source-reported candidate metadata",
+        "grants": "delegated user/tenant consent and app-only role assignments; independent completeness",
+        "sign_in": "optional bounded v1.0 user sign-in metadata; service-principal sign-ins unsupported"
+      },
+      "client_hint": "unavailable",
+      "transports": [
+        {
+          "connector_type": "entra_oauth_v1",
+          "status": "implemented; local HTTP, durable store and native UI acceptance; live tenant verification pending"
+        }
+      ],
+      "live_smoke_prerequisite": "Read-only tenant application credentials, admin consent, eligible sign-in licensing and representative source data",
+      "compatibility": "Microsoft global Graph v1.0; independent dataset coverage; no raw credentials/tokens/configuration retained; consent and authentication never become AI usage."
+    },
+    {
+      "catalog_id": "google_workspace_oauth",
+      "name": "Google Workspace OAuth discovery",
+      "connector_types": [
+        "google_workspace_oauth_v1"
+      ],
+      "evidence_family": "oauth",
+      "boundary": "Application metadata, consent and authentication are distinct. None establish AI inference, Tally authorization or MCP invocation. Grant subjects are associations, never request actors.",
+      "source_contract": "https://developers.google.com/workspace/admin/directory/reference/rest/v1/tokens/list",
+      "live_verification": "pending_customer_environment",
+      "transports_require_separate_verification": true,
+      "implementation": {
+        "collector": "apps/tally-collector/src/google_oauth.rs",
+        "normalizer": "crates/tally-connectors/src/oauth.rs",
+        "collection_tests": "apps/tally-collector/src/google_oauth.rs#tests",
+        "projection_tests": "crates/tally-connectors/tests/oauth.rs",
+        "storage_tests": "crates/tally-api/src/oauth_tests.rs"
+      },
+      "fields": {
+        "user": "Native user ID with customer scope and source-reported primary email; consent subject only",
+        "device": "unavailable",
+        "process": "unavailable",
+        "agent": "unavailable",
+        "model": "unavailable: configuration and authentication only",
+        "application": "Client ID and exact source-name candidate; aggregate complete only when all users succeed",
+        "grants": "Independent per-user granted scopes; missing users/clients are no longer reported, not explicitly revoked",
+        "sign_in": "unsupported"
+      },
+      "client_hint": "unavailable",
+      "transports": [
+        {
+          "connector_type": "google_workspace_oauth_v1",
+          "status": "implemented; local HTTP and durable-store acceptance; live tenant verification pending"
+        }
+      ],
+      "live_smoke_prerequisite": "Explicit Workspace customer ID, a domain-wide-delegated service account, delegated admin, both Directory API scopes and representative consent metadata",
+      "compatibility": "Per-user grant snapshots and client aggregation are distinct; nativeApp is not device installation. Maximum 1900 subjects and shared batch limits; larger tenants report incomplete coverage. No token values or user census retained."
+    },
+    {
+      "catalog_id": "okta_oauth",
+      "name": "Okta application discovery",
+      "connector_types": [
+        "okta_oauth_v1"
+      ],
+      "evidence_family": "oauth",
+      "boundary": "Application configuration, OAuth consent and refresh-token metadata are distinct. None establish AI inference, Tally authorization, installation, a sign-in or MCP invocation. Grant/token subjects are associations, never request actors.",
+      "source_contract": "https://developer.okta.com/docs/api/openapi/okta-management/management/tags/application/",
+      "live_verification": "pending_customer_environment",
+      "transports_require_separate_verification": true,
+      "implementation": {
+        "collector": "apps/tally-collector/src/okta_oauth.rs",
+        "normalizer": "crates/tally-connectors/src/oauth.rs",
+        "collection_tests": "apps/tally-collector/src/okta_oauth.rs#tests",
+        "projection_tests": "crates/tally-connectors/tests/oauth.rs",
+        "storage_tests": "crates/tally-api/src/oauth_tests.rs"
+      },
+      "fields": {
+        "user": "Source-scoped native user ID or application principal; consent/token subject only",
+        "device": "unavailable",
+        "process": "unavailable",
+        "agent": "unavailable",
+        "model": "unavailable: configuration and authentication only",
+        "application": "Actual sign-on protocol; OAuth client ID when reported, separately namespaced native application ID otherwise",
+        "grants": "App-scoped consent with explicit source-reported status; no invented revocation timestamp",
+        "sign_in": "unsupported",
+        "refresh_token": "Separate issuer, scopes, subject, created/expiry time and explicit status; never a token value"
+      },
+      "client_hint": "unavailable",
+      "transports": [
+        {
+          "connector_type": "okta_oauth_v1",
+          "status": "implemented; local HTTP and durable-store acceptance; live tenant verification pending"
+        }
+      ],
+      "live_smoke_prerequisite": "Okta org origin, OAuth service app with registered RSA signing key, okta.apps.read and okta.appGrants.read plus admin resource roles",
+      "compatibility": "Okta public/preview/EMEA org domains; custom domains unsupported. Up to 500 matched apps and 8000 retained grant/token metadata records in the current atomic batch; overflow reports incomplete. No token values or unrelated app records retained."
+    },
+    {
+      "catalog_id": "route53_resolver",
+      "name": "Route 53 Resolver query logs",
+      "connector_types": [
+        "aws_route53_resolver_v1"
+      ],
+      "evidence_family": "dns",
+      "boundary": "DNS queries and HTTP destination contact are not model requests or MCP invocations. Private/shared IP addresses never establish people.",
+      "source_contract": "https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/resolver-query-logs-format.html",
+      "live_verification": "pending_customer_environment",
+      "transports_require_separate_verification": true,
+      "implementation": {
+        "collector": "apps/tally-collector/src/main.rs#receive_push",
+        "normalizer": "crates/tally-connectors/src/vendor/passive_network.rs",
+        "collection_tests": "apps/tally-collector/src/receiver_tests.rs#passive_network_native_receiver_restart_replay_and_evidence"
+      },
+      "fields": {
+        "user": "unavailable",
+        "device": "source-native EC2 instance ID only when supplied; no IP-to-device inference",
+        "process": "unavailable",
+        "agent": "unavailable",
+        "model": "unavailable: DNS queries are not model requests",
+        "network": "account/region/VPC scope when supplied; profile without VPC has no network key"
+      },
+      "client_hint": "unavailable",
+      "transports": [
+        {
+          "connector_type": "aws_route53_resolver_v1",
+          "status": "Rust metadata intake; customer forwarding configuration requires live verification"
+        }
+      ],
+      "live_smoke_prerequisite": "Authorized existing resolver/proxy logs and forwarding destination; no vendor credentials available here",
+      "compatibility": "One metadata JSON array/NDJSON contract; producer and event_id required for generic logs. No agents, scanners or packet capture. Route 53 Resolver 1.1 only, not authoritative hosted-zone query logs."
+    },
+    {
+      "catalog_id": "generic_dns",
+      "name": "Corporate DNS logs",
+      "connector_types": [
+        "generic_dns_logs_v1"
+      ],
+      "evidence_family": "dns",
+      "boundary": "DNS queries and HTTP destination contact are not model requests or MCP invocations. Private/shared IP addresses never establish people.",
+      "source_contract": "docs/passive-network.md",
+      "live_verification": "pending_customer_environment",
+      "transports_require_separate_verification": true,
+      "implementation": {
+        "collector": "apps/tally-collector/src/main.rs#receive_push",
+        "normalizer": "crates/tally-connectors/src/vendor/passive_network.rs",
+        "collection_tests": "apps/tally-collector/src/receiver_tests.rs#passive_network_native_receiver_restart_replay_and_evidence"
+      },
+      "fields": {
+        "user": "unavailable",
+        "device": "optional source-reported device ID or hostname; producer-scoped",
+        "process": "unavailable",
+        "agent": "unavailable",
+        "model": "unavailable: DNS queries are not model requests",
+        "network": "optional source-reported producer/network scope"
+      },
+      "client_hint": "unavailable",
+      "transports": [
+        {
+          "connector_type": "generic_dns_logs_v1",
+          "status": "Rust metadata intake; customer forwarding configuration requires live verification"
+        }
+      ],
+      "live_smoke_prerequisite": "Authorized existing resolver/proxy logs and forwarding destination; no vendor credentials available here",
+      "compatibility": "One metadata JSON array/NDJSON contract; producer and event_id required for generic logs. No agents, scanners or packet capture. Route 53 Resolver 1.1 only, not authoritative hosted-zone query logs."
+    },
+    {
+      "catalog_id": "generic_proxy",
+      "name": "Corporate proxy logs",
+      "connector_types": [
+        "generic_proxy_logs_v1"
+      ],
+      "evidence_family": "proxy",
+      "boundary": "DNS queries and HTTP destination contact are not model requests or MCP invocations. Private/shared IP addresses never establish people.",
+      "source_contract": "docs/passive-network.md",
+      "live_verification": "pending_customer_environment",
+      "transports_require_separate_verification": true,
+      "implementation": {
+        "collector": "apps/tally-collector/src/main.rs#receive_push",
+        "normalizer": "crates/tally-connectors/src/vendor/passive_network.rs",
+        "collection_tests": "apps/tally-collector/src/receiver_tests.rs#passive_network_native_receiver_restart_replay_and_evidence"
+      },
+      "fields": {
+        "user": "optional explicitly source-reported authenticated user email; never inferred from address",
+        "device": "optional source-reported device ID or hostname; producer-scoped",
+        "process": "unavailable",
+        "agent": "unavailable",
+        "model": "unavailable: destination contact is not inference",
+        "network": "optional source-reported producer/network scope"
+      },
+      "client_hint": "unavailable",
+      "transports": [
+        {
+          "connector_type": "generic_proxy_logs_v1",
+          "status": "Rust metadata intake; customer forwarding configuration requires live verification"
+        }
+      ],
+      "live_smoke_prerequisite": "Authorized existing resolver/proxy logs and forwarding destination; no vendor credentials available here",
+      "compatibility": "One metadata JSON array/NDJSON contract; producer and event_id required for generic logs. No agents, scanners or packet capture. Route 53 Resolver 1.1 only, not authoritative hosted-zone query logs."
+    },
+    {
+      "catalog_id": "generic_saas_inventory",
+      "name": "SaaS inventory metadata",
+      "connector_types": [
+        "generic_saas_inventory_v1"
+      ],
+      "evidence_family": "inventory",
+      "boundary": "Authorized metadata projections of installations, seats and configured agents; no vendor polling or inferred usage.",
+      "source_contract": "https://github.com/godellabs-ai/godel-tally/blob/enhancements/docs/saas-inventory.md",
+      "live_verification": "pending_customer_environment",
+      "transports_require_separate_verification": true,
+      "implementation": {
+        "collector": "apps/tally-collector/src/main.rs",
+        "normalizer": "crates/tally-connectors/src/saas_inventory.rs",
+        "collection_tests": "crates/tally-api/src/saas_inventory_tests.rs",
+        "projection_tests": "crates/tally-connectors/tests/saas_inventory.rs"
+      },
+      "fields": {
+        "user": "Explicit scoped assignment; never request actor",
+        "device": "unavailable",
+        "process": "unavailable",
+        "agent": "Configured resource only, never execution",
+        "model": "configured model only for generic managed agents; no inference"
+      },
+      "client_hint": "unavailable",
+      "transports": [
+        {
+          "connector_type": "generic_saas_inventory_v1",
+          "status": "implemented; fixture verification; live smoke pending"
+        }
+      ],
+      "live_smoke_prerequisite": "Authorized source metadata/tenant credentials and representative sanitized data; unavailable in this development environment",
+      "compatibility": "Typed JSON projection with explicit scope completeness and chained pages. CSV and arbitrary provider dumps are not accepted."
+    },
+    {
+      "catalog_id": "teams_inventory",
+      "name": "Microsoft Teams app inventory",
+      "connector_types": [
+        "teams_inventory_v1"
+      ],
+      "evidence_family": "inventory",
+      "boundary": "Installed AI app candidates per team and optional personal user scope; not catalog availability or usage.",
+      "source_contract": "https://learn.microsoft.com/en-us/graph/api/team-list-installedapps?view=graph-rest-1.0",
+      "live_verification": "pending_customer_environment",
+      "transports_require_separate_verification": true,
+      "implementation": {
+        "collector": "apps/tally-collector/src/saas_paging/teams.rs",
+        "normalizer": "crates/tally-connectors/src/saas_inventory.rs",
+        "collection_tests": "apps/tally-collector/src/saas_paging/tests.rs",
+        "projection_tests": "crates/tally-connectors/tests/saas_inventory.rs"
+      },
+      "fields": {
+        "user": "Tenant-scoped Entra user association for personal installs; group installs do not identify users",
+        "device": "unavailable",
+        "process": "unavailable",
+        "agent": "Unavailable",
+        "model": "unavailable"
+      },
+      "client_hint": "unavailable",
+      "transports": [
+        {
+          "connector_type": "teams_inventory_v1",
+          "status": "implemented; fixture verification; live smoke pending"
+        }
+      ],
+      "live_smoke_prerequisite": "Authorized source metadata/tenant credentials and representative sanitized data; unavailable in this development environment",
+      "compatibility": "Microsoft Graph global cloud. Team permissions and optional personal-app permissions are separate. Failed/incomplete scopes preserve prior inventory."
+    },
+    {
+      "catalog_id": "github_inventory",
+      "name": "GitHub Apps and Copilot seats",
+      "connector_types": [
+        "github_inventory_v1"
+      ],
+      "evidence_family": "inventory",
+      "boundary": "Installed AI app candidates and billed Copilot seats; no repository scanning or usage inferred from assignment.",
+      "source_contract": "https://docs.github.com/en/rest/orgs/orgs?apiVersion=2026-03-10",
+      "live_verification": "pending_customer_environment",
+      "transports_require_separate_verification": true,
+      "implementation": {
+        "collector": "apps/tally-collector/src/saas_paging/github.rs",
+        "normalizer": "crates/tally-connectors/src/saas_inventory.rs",
+        "collection_tests": "apps/tally-collector/src/saas_paging/github_tests.rs",
+        "projection_tests": "crates/tally-connectors/tests/saas_inventory.rs"
+      },
+      "fields": {
+        "user": "Stable numeric assignee ID scoped to numeric organization ID; login is a label, not email or actor",
+        "device": "unavailable",
+        "process": "unavailable",
+        "agent": "Unavailable",
+        "model": "unavailable"
+      },
+      "client_hint": "unavailable",
+      "transports": [
+        {
+          "connector_type": "github_inventory_v1",
+          "status": "implemented; fixture verification; live smoke pending"
+        }
+      ],
+      "live_smoke_prerequisite": "Authorized source metadata/tenant credentials and representative sanitized data; unavailable in this development environment",
+      "compatibility": "GitHub.com REST 2026-03-10 only. Owner context/read-only organization permissions; optional Copilot API is public preview. Non-atomic pages check totals, scope and repeated AI members."
+    },
+    {
+      "catalog_id": "aws_agentcore_inventory",
+      "name": "AWS AgentCore runtimes",
+      "connector_types": [
+        "aws_agentcore_inventory_v1"
+      ],
+      "evidence_family": "inventory",
+      "boundary": "Configured AgentCore runtime inventory in one account/region; presence is not execution, an owner, a model identity or MCP invocation.",
+      "source_contract": "https://docs.aws.amazon.com/bedrock-agentcore-control/latest/APIReference/API_ListAgentRuntimes.html",
+      "live_verification": "pending_customer_environment",
+      "transports_require_separate_verification": true,
+      "implementation": {
+        "collector": "apps/tally-collector/src/saas_paging/agentcore.rs",
+        "normalizer": "crates/tally-connectors/src/saas_inventory.rs",
+        "collection_tests": "apps/tally-collector/src/saas_paging/agentcore_tests.rs"
+      },
+      "fields": {
+        "user": "not collected; calling IAM principal is not a runtime actor or owner",
+        "device": "unavailable",
+        "process": "unavailable",
+        "agent": "configured runtime ARN, name, source update time; execution not implied",
+        "model": "not collected; runtime does not identify an exact model"
+      },
+      "client_hint": "unavailable",
+      "transports": [
+        {
+          "connector_type": "aws_agentcore_inventory_v1",
+          "status": "implemented; HTTP/PostgreSQL fixture verification; live customer verification unavailable"
+        }
+      ],
+      "live_smoke_prerequisite": "Authorized source metadata/tenant credentials and representative sanitized data; unavailable in this development environment",
+      "compatibility": "AWS commercial partition; one account/region per source. STS validates credential account on each acquired page. Signed POST ListAgentRuntimes with 100-record pages, bounded opaque continuation and durable admission. Incomplete runs preserve prior inventory; complete empty snapshots retire membership. Runtime readiness/version, endpoints, gateway targets, images and environment variables are not collected."
+    },
+    {
+      "catalog_id": "vertex_agent_inventory",
+      "name": "Google Vertex Agent Engine runtimes",
+      "connector_types": [
+        "vertex_agent_inventory_v1"
+      ],
+      "evidence_family": "inventory",
+      "boundary": "Configured reasoning engine inventory in one numeric project/region; presence is not execution, an owner, a model identity or MCP invocation.",
+      "source_contract": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/reference/rest/v1/projects.locations.reasoningEngines/list",
+      "live_verification": "pending_customer_environment",
+      "transports_require_separate_verification": true,
+      "implementation": {
+        "collector": "apps/tally-collector/src/saas_paging/vertex.rs",
+        "normalizer": "crates/tally-connectors/src/saas_inventory.rs",
+        "collection_tests": "apps/tally-collector/src/saas_paging/vertex_tests.rs"
+      },
+      "fields": {
+        "user": "not collected; service-account credentials are not a runtime owner or actor",
+        "device": "unavailable",
+        "process": "unavailable",
+        "agent": "configured reasoning engine resource name, display name and update time; execution not implied",
+        "model": "not collected; runtime does not identify an exact model"
+      },
+      "client_hint": "unavailable",
+      "transports": [
+        {
+          "connector_type": "vertex_agent_inventory_v1",
+          "status": "implemented; HTTP/PostgreSQL fixture verification; live customer verification unavailable"
+        }
+      ],
+      "live_smoke_prerequisite": "Authorized source metadata/tenant credentials and representative sanitized data; unavailable in this development environment",
+      "compatibility": "Regional v1 reasoningEngines list with 100-record pages, metadata field selection, bounded opaque continuation and durable admission. Numeric project identity and matching resource names required. Incomplete runs preserve prior inventory; complete empty snapshots retire membership. No resource specification, environment variables, prompts, code, sessions or MCP probing."
     }
   ],
   "additional_surfaces": [

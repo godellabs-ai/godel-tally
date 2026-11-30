@@ -28,6 +28,33 @@ fi
 tls_dir="${TALLY_TLS_DIR:-$repo_dir/.local/tls}"
 mkdir -p "$tls_dir"
 
+# macOS and iOS (and the CLI that uses the platform verifier there) reject server
+# certificates that are valid for more than 398 days, so Tally issues 397-day ones
+# and replaces them before they run out. The marker in the subject tells a
+# certificate Tally made from one the operator placed here.
+leaf_days=397
+max_leaf_days=398
+renew_before_days=30
+generated_marker="Godel Tally local certificate"
+
+# "Nov  6 10:00:00 2026 GMT" (OpenSSL / LibreSSL) to epoch seconds; GNU date first, then BSD date.
+to_epoch() {
+    date -u -d "$1" +%s 2>/dev/null || date -u -j -f '%b %e %H:%M:%S %Y %Z' "$1" +%s 2>/dev/null
+}
+cert_date() { openssl x509 -in "$1" -noout "$2" 2>/dev/null | sed 's/^[^=]*=//'; }
+# A self-signed certificate valid for longer than 398 days (older Tally versions issued 10-year ones).
+overlong_self_signed() {
+    local start end issuer subject
+    start="$(to_epoch "$(cert_date "$1" -startdate)")" || return 1
+    end="$(to_epoch "$(cert_date "$1" -enddate)")" || return 1
+    [ "$((end - start))" -gt "$((max_leaf_days * 86400))" ] || return 1
+    issuer="$(openssl x509 -in "$1" -noout -issuer 2>/dev/null | sed 's/^[^=]*=//')"
+    subject="$(openssl x509 -in "$1" -noout -subject 2>/dev/null | sed 's/^[^=]*=//')"
+    [ -n "$issuer" ] && [ "$issuer" = "$subject" ]
+}
+generated_by_tally() { openssl x509 -in "$1" -noout -subject 2>/dev/null | grep -q "$generated_marker"; }
+
+renew_reason=""
 certificate_valid() {
     [ -s "$tls_dir/tally.crt" ] && [ -s "$tls_dir/tally.key" ] || return 1
     # Browser exceptions are tied to the certificate fingerprint. Reuse any
@@ -35,6 +62,15 @@ certificate_valid() {
     openssl x509 -in "$tls_dir/tally.crt" -noout -checkend 0 >/dev/null 2>&1 || return 1
     key_matches "$tls_dir/tally.crt" "$tls_dir/tally.key" || return 1
     bash "$repo_dir/scripts/check-tls-host.sh" "$tls_dir/tally.crt" "$tally_host" >/dev/null 2>&1 || return 1
+    if overlong_self_signed "$tls_dir/tally.crt"; then
+        renew_reason="the previous certificate was valid for more than $max_leaf_days days, which macOS and the Tally command line reject"
+        return 1
+    fi
+    if generated_by_tally "$tls_dir/tally.crt" \
+        && ! openssl x509 -in "$tls_dir/tally.crt" -noout -checkend "$((renew_before_days * 86400))" >/dev/null 2>&1; then
+        renew_reason="the previous certificate expires within $renew_before_days days"
+        return 1
+    fi
 }
 
 if ! certificate_valid; then
@@ -49,8 +85,8 @@ if ! certificate_valid; then
         *[!0-9.]*) alt_name="$alt_name,DNS:$tally_host" ;;
         *) alt_name="$alt_name,IP:$tally_host" ;;
     esac
-    (umask 077; openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 3650 \
-        -subj "/CN=$tally_host" -addext "subjectAltName=$alt_name" \
+    (umask 077; openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days "$leaf_days" \
+        -subj "/CN=$tally_host/O=$generated_marker" -addext "subjectAltName=$alt_name" \
         -addext "basicConstraints=critical,CA:FALSE" \
         -addext "keyUsage=critical,digitalSignature,keyEncipherment" \
         -addext "extendedKeyUsage=serverAuth" \
@@ -60,6 +96,11 @@ if ! certificate_valid; then
     chmod 600 "$tls_dir/tally.key"
     chmod 644 "$tls_dir/tally.crt"
     echo "Created Tally's local browser certificate in $tls_dir."
+    echo "It is valid for $leaf_days days and is renewed automatically each time Tally starts."
+    if [ -n "$renew_reason" ]; then
+        echo "It replaced the previous certificate because $renew_reason."
+        echo "Your browser will ask you to accept the new certificate once."
+    fi
 fi
 
 echo "Your browser will show a certificate warning because this certificate was created on your computer."

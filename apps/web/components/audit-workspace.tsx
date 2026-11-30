@@ -1,5 +1,8 @@
 "use client";
 
+import { ScrollText } from "lucide-react";
+import { EmptyState } from "@/components/ui/empty-state";
+
 import * as React from "react";
 import {
   CheckCircle2,
@@ -27,14 +30,37 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
-import type { AuditEvent } from "../lib/tally";
+import { getTallyAudit, type AuditEvent } from "../lib/tally";
 import { formatDateTime } from "../lib/datetime";
 
 interface AuditWorkspaceProps {
   events: AuditEvent[];
+  /** Cursor for the next (older) page when the server has more events. */
+  nextCursor?: string;
 }
 
-export function AuditWorkspace({ events }: AuditWorkspaceProps) {
+export function AuditWorkspace({ events: firstPage, nextCursor: firstCursor }: AuditWorkspaceProps) {
+  const [events, setEvents] = React.useState<AuditEvent[]>(firstPage);
+  const [nextCursor, setNextCursor] = React.useState<string | undefined>(firstCursor);
+  const [loadingMore, setLoadingMore] = React.useState(false);
+  const [loadError, setLoadError] = React.useState<string | null>(null);
+
+  async function loadOlder() {
+    if (!nextCursor) return;
+    setLoadingMore(true);
+    setLoadError(null);
+    try {
+      const page = await getTallyAudit(undefined, `?cursor=${encodeURIComponent(nextCursor)}`);
+      if (!page) throw new Error("no page");
+      setEvents((current) => [...current, ...page.items]);
+      setNextCursor(page.next_cursor);
+    } catch {
+      setLoadError("Older events could not be loaded. Try again.");
+    } finally {
+      setLoadingMore(false);
+    }
+  }
+
   const [query, setQuery] = React.useState("");
   const [currentPage, setCurrentPage] = React.useState(1);
   const [pageSize, setPageSize] = React.useState(10);
@@ -163,9 +189,9 @@ export function AuditWorkspace({ events }: AuditWorkspaceProps) {
               <TableRow>
                 <TableCell
                   colSpan={5}
-                  className="py-16 text-center text-muted-foreground text-sm"
+                  className="p-0"
                 >
-                  No auditable events recorded yet.
+                  <EmptyState variant="inline" icon={ScrollText} title="No audit events yet" description="Administrative and operational changes will appear here as they happen." />
                 </TableCell>
               </TableRow>
             )}
@@ -185,6 +211,15 @@ export function AuditWorkspace({ events }: AuditWorkspaceProps) {
           }}
         />
       </div>
+
+      {nextCursor && (
+        <div className="flex items-center justify-center gap-3">
+          <Button variant="outline" size="sm" onClick={loadOlder} disabled={loadingMore}>
+            {loadingMore ? "Loading..." : "Load older events"}
+          </Button>
+          {loadError && <span role="alert" className="text-xs text-destructive">{loadError}</span>}
+        </div>
+      )}
 
       {/* Slide-over Inspection Sheet */}
       <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>

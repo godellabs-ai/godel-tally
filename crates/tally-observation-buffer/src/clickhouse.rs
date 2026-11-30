@@ -46,6 +46,10 @@ const MIGRATIONS: &[Migration] = &[
         version: "0003_endpoint_coverage",
         sql: include_str!("../../../migrations/clickhouse/0003_endpoint_coverage.sql"),
     },
+    Migration {
+        version: "0004_event_lookup_index",
+        sql: include_str!("../../../migrations/clickhouse/0004_event_lookup_index.sql"),
+    },
 ];
 #[derive(Deserialize)]
 struct AppliedMigration {
@@ -513,6 +517,52 @@ impl ClickHouse {
         let cursor = after.map_or(String::new(), |id| format!(" AND id > toUUID('{id}')"));
         self.rows::<Row>(&format!("SELECT id, record_type, min(first_seen) AS first_seen, max(last_seen) AS last_seen, argMaxMerge(detail) AS detail FROM tally_estate WHERE {}{cursor} GROUP BY record_type, id ORDER BY id LIMIT {}", self.scope(), limit.clamp(1,2001))).await?.into_iter().map(|r| Ok(EstateRecord { id:r.id, record_type:r.record_type, first_seen:r.first_seen, last_seen:r.last_seen, detail:serde_json::from_str(&r.detail)? })).collect()
     }
+    /// Every estate record up to `limit`, in one aggregation. Paging re-aggregates the whole
+    /// projection for each page, so a full read pages only when the caller needs a cursor.
+    pub async fn estate_scan(
+        &self,
+        limit: u32,
+    ) -> Result<Vec<EstateRecord>, ObservationBufferError> {
+        #[derive(Deserialize)]
+        struct Row {
+            id: Uuid,
+            record_type: String,
+            first_seen: i64,
+            last_seen: i64,
+            detail: String,
+        }
+        // Page on the table's sort key (installation, record_type, id): each page reads only its
+        // own granules and aggregates in key order, so memory and response size stay bounded
+        // however large the estate is. (A single `ORDER BY id LIMIT n` aggregated the whole
+        // table and returned it in one response.)
+        const PAGE: u32 = 10_000;
+        let limit = limit.max(1) as usize;
+        let mut records: Vec<EstateRecord> = Vec::new();
+        let mut after = String::new();
+        while records.len() < limit {
+            let page = PAGE.min(u32::try_from(limit - records.len()).unwrap_or(PAGE));
+            let rows = self.rows::<Row>(&format!("SELECT id, record_type, min(first_seen) AS first_seen, max(last_seen) AS last_seen, argMaxMerge(detail) AS detail FROM tally_estate WHERE {}{after} GROUP BY record_type, id ORDER BY record_type, id LIMIT {page} SETTINGS optimize_aggregation_in_order = 1, max_threads = 4", self.scope())).await?;
+            let full = rows.len() == page as usize;
+            if let Some(last) = rows.last() {
+                let record_type = last.record_type.replace('\\', "\\\\").replace('\'', "\\'");
+                after = format!(" AND (record_type, id) > ('{record_type}', '{}')", last.id);
+            }
+            for r in rows {
+                records.push(EstateRecord {
+                    id: r.id,
+                    record_type: r.record_type,
+                    first_seen: r.first_seen,
+                    last_seen: r.last_seen,
+                    detail: serde_json::from_str(&r.detail)?,
+                });
+            }
+            if !full {
+                break;
+            }
+        }
+        records.sort_by_key(|r| r.id);
+        Ok(records)
+    }
     pub async fn snapshot(
         &self,
     ) -> Result<crate::ObservationBufferSnapshot, ObservationBufferError> {
@@ -606,6 +656,114 @@ mod tests {
                 assert!(migration.verify(checksum).is_err());
             }
         }
+    }
+
+    /// BUG-072: reading the estate must not depend on one response holding every record. 80,000
+    /// records of about 1 KB exceed the 64 MiB response cap if fetched in a single query.
+    #[tokio::test]
+    #[ignore = "requires a disposable TALLY_TEST_CLICKHOUSE_URL and TALLY_TEST_CLICKHOUSE_DATABASE"]
+    async fn estate_scan_pages_so_a_large_estate_fits_the_response_cap() {
+        let url = std::env::var("TALLY_TEST_CLICKHOUSE_URL").unwrap();
+        let database = std::env::var("TALLY_TEST_CLICKHOUSE_DATABASE").unwrap();
+        assert!(
+            database.starts_with("tally_estate_test_"),
+            "requires a disposable database"
+        );
+        const RECORDS: usize = 80_000;
+        let installation = Uuid::now_v7();
+        let store = ClickHouse::new(&url, &database, installation, 90).unwrap();
+        store.migrate().await.unwrap();
+        let detail = serde_json::to_string(&crate::estate::EstateDetail {
+            kind: "device".into(),
+            name: "x".repeat(1000),
+            confidence: "observed".into(),
+            basis: "test".into(),
+            ..Default::default()
+        })
+        .unwrap();
+        store
+            .execute(&format!(
+                "INSERT INTO tally_estate SELECT '{installation}', id, record_type, toInt64(1), \
+                 toInt64(2), argMaxState('{detail}', toInt64(1)) \
+                 FROM (SELECT generateUUIDv4() AS id, if(number % 2 = 0, 'ai', 'device') AS record_type \
+                 FROM numbers({RECORDS})) GROUP BY id, record_type"
+            ))
+            .await
+            .unwrap();
+        let records = store.estate_scan(200_001).await.unwrap();
+        assert_eq!(records.len(), RECORDS);
+        let mut ids: Vec<_> = records
+            .iter()
+            .map(|r| (r.record_type.clone(), r.id))
+            .collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), RECORDS, "pages neither overlap nor drop records");
+        assert_eq!(
+            store.estate_scan(1_000).await.unwrap().len(),
+            1_000,
+            "the limit holds"
+        );
+    }
+
+    /// BUG-075: a point lookup by observation id must not scan the whole installation. The table
+    /// sorts by `(installation, observed_at, observation_id)`, so only a skip index can help.
+    #[tokio::test]
+    #[ignore = "requires a disposable TALLY_TEST_CLICKHOUSE_URL and TALLY_TEST_CLICKHOUSE_DATABASE"]
+    async fn point_lookup_by_observation_id_reads_a_few_granules() {
+        let url = std::env::var("TALLY_TEST_CLICKHOUSE_URL").unwrap();
+        let database = std::env::var("TALLY_TEST_CLICKHOUSE_DATABASE").unwrap();
+        assert!(
+            database.starts_with("tally_estate_test_"),
+            "requires a disposable database"
+        );
+        const ROWS: u64 = 300_000;
+        let installation = Uuid::now_v7();
+        let store = ClickHouse::new(&url, &database, installation, 90).unwrap();
+        store.migrate().await.unwrap();
+        let payload = serde_json::to_string(&observation(installation, Utc::now())).unwrap();
+        let payload = payload.replace('\\', "\\\\").replace('\'', "\\'");
+        store
+            .execute(&format!(
+                "INSERT INTO tally_ai_events SELECT '{installation}', generateUUIDv4(), \
+                 1760000000000 + number * 1000, 1760000000000 + number * 1000, generateUUIDv4(), \
+                 'defender_stream', '{payload}', now() + INTERVAL 30 DAY FROM numbers({ROWS})"
+            ))
+            .await
+            .unwrap();
+        #[derive(Deserialize)]
+        struct Id {
+            observation_id: Uuid,
+        }
+        let ids: Vec<Id> = store
+            .rows(&format!(
+                "SELECT observation_id FROM tally_ai_events WHERE {} LIMIT 1 OFFSET {}",
+                store.scope(),
+                ROWS / 2
+            ))
+            .await
+            .unwrap();
+        let id = ids[0].observation_id;
+        assert!(store.get(id).await.unwrap().is_some());
+        store.execute("SYSTEM FLUSH LOGS").await.unwrap();
+        #[derive(Deserialize)]
+        struct Read {
+            read_rows: u64,
+        }
+        let reads: Vec<Read> = store
+            .rows(&format!(
+                "SELECT read_rows FROM system.query_log WHERE type = 'QueryFinish' \
+                 AND query LIKE '%{id}%' \
+                 AND query LIKE 'SELECT payload FROM tally_ai_events FINAL%' \
+                 ORDER BY event_time DESC LIMIT 1"
+            ))
+            .await
+            .unwrap();
+        let read = reads.first().expect("lookup is in the query log").read_rows;
+        assert!(
+            read < ROWS / 8,
+            "lookup read {read} of {ROWS} rows; it must use a skip index"
+        );
     }
 
     #[tokio::test]

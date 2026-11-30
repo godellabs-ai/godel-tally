@@ -1,4 +1,5 @@
 //! Read-only inventory clients. A complete snapshot is admitted only after all pages succeed.
+mod software;
 use crate::{JobCredentials, PreparedJob, VendorAdapter};
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Utc};
@@ -48,6 +49,18 @@ async fn read_json(
     addigy: Option<Value>,
     jamf_tenant: Option<&str>,
 ) -> Result<Value> {
+    Ok(read_json_headers(client, url, token, addigy, jamf_tenant)
+        .await?
+        .0)
+}
+
+async fn read_json_headers(
+    client: &reqwest::Client,
+    url: reqwest::Url,
+    token: &str,
+    addigy: Option<Value>,
+    jamf_tenant: Option<&str>,
+) -> Result<(Value, reqwest::header::HeaderMap)> {
     for attempt in 0..3 {
         let mut authorization = reqwest::header::HeaderValue::from_str(token)?;
         authorization.set_sensitive(true);
@@ -79,10 +92,11 @@ async fn read_json(
             tokio::time::sleep(std::time::Duration::from_secs(delay)).await;
             continue;
         }
+        let headers = response.headers().clone();
         let bytes =
             crate::pull_support::bounded_response(response.error_for_status()?, "MDM inventory")
                 .await?;
-        return Ok(serde_json::from_slice(&bytes)?);
+        return Ok((serde_json::from_slice(&bytes)?, headers));
     }
     anyhow::bail!("inventory retry budget exhausted")
 }
@@ -121,36 +135,17 @@ async fn prepare_inner(
         "invalid tenant"
     );
     let token = if provider == MdmProvider::Intune {
-        uuid::Uuid::parse_str(tenant)?;
-        let response = client
-            .post(format!(
-                "https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token"
-            ))
-            .form(&[
-                ("grant_type", "client_credentials"),
-                ("scope", "https://graph.microsoft.com/.default"),
-                (
-                    "client_id",
-                    credentials
-                        .require("client_id")
-                        .map_err(|_| anyhow::anyhow!("client ID missing"))?,
-                ),
-                (
-                    "client_secret",
-                    credentials
-                        .require("client_secret")
-                        .map_err(|_| anyhow::anyhow!("client secret missing"))?,
-                ),
-            ])
-            .send()
-            .await?
-            .error_for_status()?;
-        let bytes = crate::pull_support::bounded_response(response, "Intune token").await?;
-        let value: Value = serde_json::from_slice(&bytes)?;
-        value["access_token"]
-            .as_str()
-            .context("access token missing")?
-            .to_owned()
+        crate::graph::application_token(
+            client,
+            tenant,
+            credentials
+                .require("client_id")
+                .map_err(|_| anyhow::anyhow!("client ID missing"))?,
+            credentials
+                .require("client_secret")
+                .map_err(|_| anyhow::anyhow!("client secret missing"))?,
+        )
+        .await?
     } else {
         credentials
             .require("api_token")
@@ -158,20 +153,18 @@ async fn prepare_inner(
             .to_owned()
     };
     let now = Utc::now();
-    let devices = fetch_inventory(provider, origin, &token, tenant, client, now).await?;
+    let mut devices = fetch_inventory(provider, origin, &token, tenant, client, now).await?;
+    if provider == MdmProvider::Intune && !devices.is_empty() {
+        software::intune(origin, &token, client, &mut devices).await;
+    }
+    if provider == MdmProvider::Iru && !devices.is_empty() {
+        software::iru(origin, &token, client, &mut devices).await;
+    }
+    if provider == MdmProvider::Addigy && !devices.is_empty() {
+        software::addigy(origin, &token, tenant, client, &mut devices).await;
+    }
     let checkpoint = format!("mdm-v1:{}", now.timestamp_millis());
     let descriptor = provider.descriptor();
-    if devices.is_empty() {
-        let before = store
-            .connector_cursor(job.connector_instance_id)
-            .await?
-            .unwrap_or_default();
-        return Ok(PreparedJob::EmptyPoll {
-            descriptor,
-            cursor_before: before,
-            cursor_after: checkpoint,
-        });
-    }
     let input = serde_json::to_vec(&MdmSnapshot {
         provider,
         tenant: tenant.into(),
@@ -274,7 +267,8 @@ async fn fetch_inventory(
                     .append_pair("section", "GENERAL")
                     .append_pair("section", "HARDWARE")
                     .append_pair("section", "OPERATING_SYSTEM")
-                    .append_pair("section", "USER_AND_LOCATION");
+                    .append_pair("section", "USER_AND_LOCATION")
+                    .append_pair("section", "APPLICATIONS");
                 None
             }
         };
@@ -314,6 +308,9 @@ async fn fetch_inventory(
                 );
             }
             let mut device = project_device(provider, row, now)?;
+            if provider == MdmProvider::Jamf {
+                device.software = Some(software::jamf(row));
+            }
             ensure!(
                 seen_devices.insert(device.id.clone()),
                 "inventory device repeated across pages; retry the complete snapshot"
@@ -569,6 +566,7 @@ fn project_device(
         addresses: Vec::new(),
         users,
         retired: false,
+        software: None,
     };
     append_addresses(
         &mut device,

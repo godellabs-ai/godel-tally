@@ -186,6 +186,43 @@ impl PostgresStore {
         let history = Utc::now() - chrono::Duration::days(i64::from(history_days.max(1)));
         let activity = Utc::now() - chrono::Duration::days(i64::from(activity_days.max(1)));
         let mut tx = self.pool.begin().await?;
+        // Expired attempts remain visible until superseded; their page/outbox data is bounded by retention.
+        sqlx::query(
+            "DELETE FROM oauth_collection_outbox WHERE installation_id=$1 AND expires_at<now()",
+        )
+        .bind(installation)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query("DELETE FROM oauth_collection_runs r WHERE r.installation_id=$1 AND r.expires_at<$2 AND NOT EXISTS(SELECT 1 FROM oauth_snapshot_scopes s WHERE s.installation_id=r.installation_id AND s.connector_instance_id=r.connector_instance_id AND s.run_id=r.run_id AND s.status='collecting' AND NOT EXISTS(SELECT 1 FROM oauth_scope_attempts newer WHERE newer.installation_id=s.installation_id AND newer.connector_instance_id=s.connector_instance_id AND newer.scope_key=s.scope_key AND newer.observed_at>r.observed_at))")
+            .bind(installation).bind(history).execute(&mut *tx).await?;
+        // Preserve coverage for the latest abandoned attempt, but discard its expired page payloads.
+        sqlx::query("DELETE FROM oauth_snapshot_members p WHERE p.ctid IN(SELECT old.ctid FROM oauth_snapshot_members old JOIN oauth_collection_runs r USING(installation_id,connector_instance_id,run_id) WHERE r.installation_id=$1 AND r.expires_at<$2 LIMIT 5000)")
+            .bind(installation).bind(history).execute(&mut *tx).await?;
+        sqlx::query("DELETE FROM oauth_snapshot_pages p WHERE p.ctid IN(SELECT old.ctid FROM oauth_snapshot_pages old JOIN oauth_collection_runs r USING(installation_id,connector_instance_id,run_id) WHERE r.installation_id=$1 AND r.expires_at<$2 LIMIT 5000)")
+            .bind(installation).bind(history).execute(&mut *tx).await?;
+        sqlx::query("DELETE FROM oauth_collection_steps p WHERE p.ctid IN(SELECT old.ctid FROM oauth_collection_steps old JOIN oauth_collection_runs r USING(installation_id,connector_instance_id,run_id) WHERE r.installation_id=$1 AND r.expires_at<$2 LIMIT 5000)")
+            .bind(installation).bind(history).execute(&mut *tx).await?;
+        // Keep the latest attempt and the latest successful membership even when old history expires.
+        sqlx::query("DELETE FROM oauth_inventory_snapshots WHERE ctid IN (SELECT old.ctid FROM oauth_inventory_snapshots old WHERE old.installation_id=$1 AND old.observed_at<$2 AND EXISTS(SELECT 1 FROM oauth_inventory_snapshots newer WHERE newer.installation_id=old.installation_id AND newer.connector_instance_id=old.connector_instance_id AND newer.scope_key=old.scope_key AND newer.observed_at>old.observed_at AND (old.status<>'complete' OR newer.status='complete')) ORDER BY old.observed_at LIMIT 1000)").bind(installation).bind(history).execute(&mut *tx).await?;
+        // Expired attempts remain visible until superseded; their page/outbox data is bounded by retention.
+        sqlx::query(
+            "DELETE FROM saas_collection_outbox WHERE installation_id=$1 AND expires_at<now()",
+        )
+        .bind(installation)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query("DELETE FROM saas_collection_runs r WHERE r.installation_id=$1 AND r.expires_at<$2 AND NOT EXISTS(SELECT 1 FROM saas_snapshot_scopes s WHERE s.installation_id=r.installation_id AND s.connector_instance_id=r.connector_instance_id AND s.run_id=r.run_id AND s.status='collecting' AND NOT EXISTS(SELECT 1 FROM saas_scope_attempts newer WHERE newer.installation_id=s.installation_id AND newer.connector_instance_id=s.connector_instance_id AND newer.scope_key=s.scope_key AND newer.observed_at>r.observed_at))")
+            .bind(installation).bind(history).execute(&mut *tx).await?;
+        // Preserve coverage for the latest abandoned attempt, but discard its expired page payloads.
+        sqlx::query("DELETE FROM saas_snapshot_members p WHERE p.ctid IN(SELECT old.ctid FROM saas_snapshot_members old JOIN saas_collection_runs r USING(installation_id,connector_instance_id,run_id) WHERE r.installation_id=$1 AND r.expires_at<$2 LIMIT 5000)")
+            .bind(installation).bind(history).execute(&mut *tx).await?;
+        sqlx::query("DELETE FROM saas_snapshot_pages p WHERE p.ctid IN(SELECT old.ctid FROM saas_snapshot_pages old JOIN saas_collection_runs r USING(installation_id,connector_instance_id,run_id) WHERE r.installation_id=$1 AND r.expires_at<$2 LIMIT 5000)")
+            .bind(installation).bind(history).execute(&mut *tx).await?;
+        sqlx::query("DELETE FROM saas_collection_steps p WHERE p.ctid IN(SELECT old.ctid FROM saas_collection_steps old JOIN saas_collection_runs r USING(installation_id,connector_instance_id,run_id) WHERE r.installation_id=$1 AND r.expires_at<$2 LIMIT 5000)")
+            .bind(installation).bind(history).execute(&mut *tx).await?;
+        // Keep the latest attempt and the latest successful membership even when old history expires.
+        sqlx::query("DELETE FROM saas_inventory_snapshots WHERE ctid IN (SELECT old.ctid FROM saas_inventory_snapshots old WHERE old.installation_id=$1 AND old.observed_at<$2 AND EXISTS(SELECT 1 FROM saas_inventory_snapshots newer WHERE newer.installation_id=old.installation_id AND newer.connector_instance_id=old.connector_instance_id AND newer.scope_key=old.scope_key AND newer.observed_at>old.observed_at AND (old.status<>'complete' OR newer.status='complete')) ORDER BY old.observed_at LIMIT 1000)").bind(installation).bind(history).execute(&mut *tx).await?;
+        sqlx::query("DELETE FROM software_inventory_snapshots WHERE ctid IN (SELECT old.ctid FROM software_inventory_snapshots old WHERE old.installation_id=$1 AND old.observed_at<$2 AND EXISTS(SELECT 1 FROM software_inventory_snapshots newer WHERE newer.installation_id=old.installation_id AND newer.connector_instance_id=old.connector_instance_id AND newer.source_scope=old.source_scope AND newer.device_key=old.device_key AND newer.observed_at>old.observed_at AND (old.status<>'complete' OR newer.status='complete')) ORDER BY old.observed_at LIMIT 1000)").bind(installation).bind(history).execute(&mut *tx).await?;
         sqlx::query("DELETE FROM identity_facts WHERE fact_id IN (SELECT f.fact_id FROM identity_facts f WHERE f.installation_id=$1 AND f.last_seen<$2 AND EXISTS(SELECT 1 FROM identity_facts newer WHERE newer.installation_id=f.installation_id AND newer.entity_id=f.entity_id AND newer.connector_instance_id=f.connector_instance_id AND newer.observed_at>f.observed_at) ORDER BY f.observed_at LIMIT 1000)")
             .bind(installation).bind(history).execute(&mut *tx).await?;
         sqlx::query("DELETE FROM identity_links WHERE ctid IN(SELECT ctid FROM identity_links WHERE installation_id=$1 AND valid_until<$2 LIMIT 1000)")
@@ -300,7 +337,7 @@ impl PostgresStore {
             }
         }
         let relationships: Vec<(Value,)> = if let Some(device) = resolution.device_id {
-            sqlx::query_as("SELECT DISTINCT ON(l.connector_instance_id,l.user_id,l.role) jsonb_build_object('user_id',l.user_id,'role',l.role,'status','candidate','valid_from',l.valid_from,'valid_until',l.valid_until,'observation_id',l.observation_id,'connector_instance_id',l.connector_instance_id,'identity',u.attributes->'identity') FROM identity_links l LEFT JOIN identity_facts u ON u.installation_id=l.installation_id AND u.entity_id=l.user_id AND u.connector_instance_id=l.connector_instance_id AND u.observation_id=l.observation_id AND u.entity_kind='user' LEFT JOIN identity_corrections c ON c.installation_id=l.installation_id AND c.subject_id=l.device_id AND c.undone_at IS NULL WHERE l.installation_id=$1 AND EXISTS(SELECT 1 FROM identity_evidence_sources state LEFT JOIN connector_jobs job ON job.connector_instance_id=state.connector_instance_id WHERE state.installation_id=l.installation_id AND state.connector_instance_id=l.connector_instance_id AND COALESCE(job.status='enabled',true)) AND NOT EXISTS(SELECT 1 FROM identity_facts fact WHERE fact.installation_id=l.installation_id AND fact.connector_instance_id=l.connector_instance_id AND fact.observation_id=l.observation_id AND fact.entity_kind='device' AND (SELECT presence.present FROM inventory_presence_events presence WHERE presence.installation_id=fact.installation_id AND presence.connector_instance_id=fact.connector_instance_id AND presence.device_key=fact.attributes->>'device_key' AND presence.observed_at<=$3 ORDER BY presence.observed_at DESC LIMIT 1)=false) AND COALESCE(c.target_id,l.device_id)=$2 AND l.valid_from<=$3 AND (l.valid_until IS NULL OR l.valid_until>$3) AND l.role NOT IN ('request_actor','process_account') ORDER BY l.connector_instance_id,l.user_id,l.role,l.valid_from DESC LIMIT 50")
+            sqlx::query_as("SELECT DISTINCT ON(l.connector_instance_id,l.user_id,l.role) jsonb_build_object('user_id',l.user_id,'role',l.role,'status','candidate','valid_from',l.valid_from,'valid_until',l.valid_until,'observation_id',l.observation_id,'connector_instance_id',l.connector_instance_id,'identity',u.attributes->'identity') FROM identity_links l LEFT JOIN identity_facts u ON u.installation_id=l.installation_id AND u.entity_id=l.user_id AND u.connector_instance_id=l.connector_instance_id AND u.observation_id=l.observation_id AND u.entity_kind='user' LEFT JOIN identity_corrections c ON c.installation_id=l.installation_id AND c.subject_id=l.device_id AND c.undone_at IS NULL WHERE l.installation_id=$1 AND l.device_id IN (SELECT $2 UNION ALL SELECT k.subject_id FROM identity_corrections k WHERE k.installation_id=$1 AND k.target_id=$2 AND k.undone_at IS NULL) AND EXISTS(SELECT 1 FROM identity_evidence_sources state LEFT JOIN connector_jobs job ON job.connector_instance_id=state.connector_instance_id WHERE state.installation_id=l.installation_id AND state.connector_instance_id=l.connector_instance_id AND COALESCE(job.status='enabled',true)) AND NOT EXISTS(SELECT 1 FROM identity_facts fact WHERE fact.installation_id=l.installation_id AND fact.connector_instance_id=l.connector_instance_id AND fact.observation_id=l.observation_id AND fact.entity_kind='device' AND (SELECT presence.present FROM inventory_presence_events presence WHERE presence.installation_id=fact.installation_id AND presence.connector_instance_id=fact.connector_instance_id AND presence.device_key=fact.attributes->>'device_key' AND presence.observed_at<=$3 ORDER BY presence.observed_at DESC LIMIT 1)=false) AND COALESCE(c.target_id,l.device_id)=$2 AND l.valid_from<=$3 AND (l.valid_until IS NULL OR l.valid_until>$3) AND l.role NOT IN ('request_actor','process_account') ORDER BY l.connector_instance_id,l.user_id,l.role,l.valid_from DESC LIMIT 50")
                 .bind(installation).bind(device).bind(activity.observed_at).fetch_all(&self.pool).await?
         } else {
             Vec::new()
@@ -377,7 +414,7 @@ impl PostgresStore {
         Ok(row.map_or(Value::Null, |r| r.0))
     }
 
-    /// Persist identity facts before AI admission. Replaying a source event is a no-op.
+    /// Persist identity and software membership atomically after the observation append. Replay is idempotent.
     ///
     /// # Errors
     /// Returns an error if source validation or the database operation fails.
@@ -386,9 +423,23 @@ impl PostgresStore {
         observations: &[Observation],
     ) -> Result<(), PostgresStoreError> {
         let mut tx = self.pool.begin().await?;
-        Self::record_identity_observations_in_transaction(&mut tx, observations).await?;
+        Self::record_inventory_in_transaction(&mut tx, observations).await?;
         tx.commit().await?;
         Ok(())
+    }
+
+    /// Share the caller's transaction when creating source records and their inventory together.
+    /// Immutable observations must already have been appended successfully.
+    /// # Errors
+    /// Returns source validation or database errors. The caller must roll back on failure.
+    pub async fn record_inventory_in_transaction(
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        observations: &[Observation],
+    ) -> Result<(), PostgresStoreError> {
+        Self::record_identity_observations_in_transaction(tx, observations).await?;
+        Self::record_software_snapshots(tx, observations).await?;
+        Self::record_oauth_snapshots(tx, observations).await?;
+        Self::record_saas_snapshots(tx, observations).await
     }
 
     /// Atomically replace an embedding application's complete, bounded identity snapshot.
@@ -474,6 +525,10 @@ impl PostgresStore {
         }
         let mut changed = std::collections::BTreeSet::new();
         for o in observations {
+            // Installation observations reuse the device snapshot; they are not new identity facts.
+            if o.kind == tally_core::ObservationKind::SoftwareInventory {
+                continue;
+            }
             if Self::record_resource_identity(tx, o).await? {
                 changed.insert(o.installation_id);
             }
@@ -608,7 +663,16 @@ impl PostgresStore {
             std::collections::BTreeSet<String>,
         >::new();
         for o in observations {
-            if let (Some(at), Some(key)) = (o.inventory.snapshot_at, o.actor.device_key.as_ref()) {
+            if o.inventory.complete_source_snapshot
+                && let Some(at) = o.inventory.snapshot_at
+            {
+                snapshots
+                    .entry((o.installation_id, o.connector.instance_id, at))
+                    .or_default();
+            }
+            if let (Some(at), Some(key)) = (o.inventory.snapshot_at, o.actor.device_key.as_ref())
+                && !o.inventory.retired
+            {
                 snapshots
                     .entry((o.installation_id, o.connector.instance_id, at))
                     .or_default()

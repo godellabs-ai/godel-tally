@@ -41,19 +41,43 @@ pub async fn with_clickhouse(
 }
 
 /// Common admission boundary for every connector. AI model/control-plane inventory
-/// is retained even without invocation evidence. Explicitly evaluated non-AI HTTP is rejected.
+/// is retained even without invocation evidence. Checked non-AI HTTP is kept only when it
+/// reaches a known AI product, as network contact, never as a model request.
+#[allow(clippy::too_many_lines)] // Admission, identification and enrichment share one evidence boundary.
 fn retained_ai(
     observations: &[Observation],
     registry: &RegistryBundle,
 ) -> Result<Vec<Observation>, ApiError> {
     let mut retained = Vec::new();
     for observation in observations {
-        if observation.service.ai_request_evaluated
-            && !observation.service.ai_request
-            && observation.agent.key.is_none()
+        if observation
+            .saas_inventory
+            .as_ref()
+            .is_some_and(|p| !p.valid_for(observation))
+            || (observation.kind == tally_core::ObservationKind::SaasInventory
+                && observation.saas_inventory.is_none())
         {
-            continue;
+            return Err(ApiError::new(
+                StatusCode::BAD_REQUEST,
+                "invalid_saas_inventory_evidence",
+            ));
         }
+        if observation
+            .oauth
+            .as_ref()
+            .is_some_and(|oauth| !oauth.valid_for(observation))
+        {
+            return Err(ApiError::new(
+                StatusCode::BAD_REQUEST,
+                "invalid_oauth_evidence",
+            ));
+        }
+        let mut enriched = observation.clone();
+        tally_connectors::mcp::enrich(&mut enriched);
+        let observation = &enriched;
+        // A checked HTTP record that is not a model request is still retained when it reaches a
+        // known AI product (F-008); without a registry match it is dropped below like any other
+        // non-AI record.
         let detection = detect(observation, registry)
             .map_err(|_| ApiError::dependency_message("registry_detection_failed"))?;
         let cloud_ai = observation.cloud.provider_service.is_some()
@@ -88,6 +112,10 @@ fn retained_ai(
             && !cloud_ai
             && entry.is_none()
             && !observation.service.ai_request
+            && observation.mcp.is_none()
+            && observation.software.is_none()
+            && observation.oauth.is_none()
+            && observation.saas_inventory.is_none()
         {
             continue;
         }
@@ -135,11 +163,25 @@ pub(super) async fn append_ai(
     observations: &[Observation],
     digest: &str,
 ) -> Result<(), ApiError> {
-    state
-        .postgres
-        .record_identity_observations(observations)
-        .await
-        .map_err(ApiError::dependency)?;
+    // Validate chained inventory admission under the existing inventory transaction before
+    // writing immutable logs. Publish membership only after every append succeeds.
+    let mut inventory_admission = if observations
+        .iter()
+        .any(|o| o.oauth.is_some() || o.saas_inventory.is_some())
+    {
+        let mut tx = state
+            .postgres
+            .pool()
+            .begin()
+            .await
+            .map_err(ApiError::dependency)?;
+        tally_store_postgres::PostgresStore::record_inventory_in_transaction(&mut tx, observations)
+            .await
+            .map_err(ApiError::dependency)?;
+        Some(tx)
+    } else {
+        None
+    };
     state
         .observations
         .record_coverage(observations)
@@ -195,7 +237,16 @@ pub(super) async fn append_ai(
             Some((Utc::now() - chrono::Duration::minutes(30)).timestamp_millis()),
         )
         .await
-        .map_err(ApiError::dependency)
+        .map_err(ApiError::dependency)?;
+    if let Some(tx) = inventory_admission.take() {
+        tx.commit().await.map_err(ApiError::dependency)
+    } else {
+        state
+            .postgres
+            .record_identity_observations(observations)
+            .await
+            .map_err(ApiError::dependency)
+    }
 }
 
 pub(super) async fn correlation_candidates(
@@ -245,6 +296,7 @@ pub async fn read_inventory(
 }
 
 #[utoipa::path(get, path = "/api/v1/tally/estate", responses((status = 200, body = serde_json::Value)))]
+#[allow(clippy::too_many_lines)] // Enrich one bounded inventory page under a single policy snapshot.
 pub(super) async fn inventory(
     axum::extract::State(state): axum::extract::State<AppState>,
     Query(query): Query<EstateQuery>,
@@ -263,15 +315,45 @@ pub(super) async fn inventory(
     let more = records.len() > limit as usize;
     records.truncate(limit as usize);
     let next_cursor = more.then(|| records.last().map(|r| r.id)).flatten();
+    let records = enrich_records(&state, records, true).await?;
+    Ok(Json(
+        serde_json::json!({ "records": records, "next_cursor": next_cursor, "coverage": {
+        "endpoint_devices_30d": endpoint_devices,
+        "scope": "Observed and configured AI only. Coverage depends on connected sources and their permissions.",
+        "limits": ["Network-only evidence cannot identify a local agent or stdio MCP server.", "Configured agents and MCP configuration files prove declared inventory, not execution.", "Identity comes from source metadata; Tally does not attribute users by IP alone.", "Devices include reported source addresses. An IP can be shared or belong to a proxy; it does not prove a unique device.", "Inventory survives AI log retention. Historical finding attribution does not prove request-level user/device co-occurrence."]
+    } }),
+    ))
+}
+
+/// Governance and lifecycle enrichment shared by the estate and AI inventory reads.
+/// # Errors
+/// Returns an error if registry, review or lifecycle state cannot be read.
+#[allow(clippy::too_many_lines)] // Enrich records under a single policy snapshot.
+pub(crate) async fn enrich_records(
+    state: &AppState,
+    records: Vec<tally_observation_buffer::estate::EstateRecord>,
+    lifecycle: bool,
+) -> Result<Vec<serde_json::Value>, ApiError> {
     let registry = state.registry.snapshot();
     let (providers, models) = tokio::join!(
         state.postgres.list_registry_providers(),
-        catalog_models(&state, &records),
+        catalog_models(state, &records),
     );
     let providers = providers.map_err(ApiError::dependency)?;
     let models = models?;
-    let review_rows = estate_reviews(&state, &records).await?;
-    let records = records
+    let review_rows = estate_reviews(state, &records).await?;
+    let mcp_rules = crate::mcp::rules(state).await?;
+    // Lifecycle contexts are per-record lookups; callers enrich only a bounded page with them.
+    let (software_contexts, oauth_contexts, saas_contexts) = if lifecycle {
+        (
+            software_inventory_contexts(state, &records).await?,
+            oauth_inventory_contexts(state, &records).await?,
+            saas_inventory_contexts(state, &records).await?,
+        )
+    } else {
+        Default::default()
+    };
+    records
         .into_iter()
         .map(|mut record| {
             let entry = record
@@ -332,21 +414,107 @@ pub(super) async fn inventory(
             if let Some(decision) = review.and_then(|r| r.0) {
                 sanctioned = Some(decision);
             }
+            let mcp_decision = record.detail.mcp_server_key.as_ref().map(|key| {
+                crate::mcp::decision(
+                    &mcp_rules,
+                    key,
+                    &record.detail.name,
+                    if record.detail.kind == "mcp_tool" {
+                        record.detail.mcp_tool_name.as_deref()
+                    } else {
+                        None
+                    },
+                )
+            });
+            if matches!(record.detail.kind.as_str(), "mcp_server" | "mcp_tool")
+                && let Some(decision) = &mcp_decision
+            {
+                sanctioned = decision.sanctioned;
+            }
+            let software_context = software_contexts.get(&record.id);
+            if let Some(context) = software_context {
+                record.detail.state = Some(context.state.clone());
+            }
+            let oauth_context = oauth_contexts.get(&record.id);
+            if let Some(context) = oauth_context {
+                record.detail.state = Some(context.state.clone());
+                sanctioned = None;
+            }
+            let saas_context = saas_contexts.get(&record.id);
+            if let Some(context) = saas_context {
+                record.detail.state = Some(context.state.clone());
+                sanctioned = None;
+            }
             let mut value = serde_json::to_value(record).map_err(ApiError::dependency)?;
+            value["saas_inventory_context"] = serde_json::json!(saas_context);
+            value["oauth_context"] = serde_json::json!(oauth_context);
+            value["software_context"] = serde_json::json!(software_context);
             value["sanctioned"] = serde_json::json!(sanctioned);
             value["flagged"] = serde_json::json!(review.is_some_and(|r| r.1));
             value["review_sanctioned"] = serde_json::json!(review.and_then(|r| r.0));
             value["registry_id"] = serde_json::json!(registry_id);
+            value["mcp_decision"] = serde_json::json!(mcp_decision);
             Ok::<_, ApiError>(value)
         })
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(Json(
-        serde_json::json!({ "records": records, "next_cursor": next_cursor, "coverage": {
-        "endpoint_devices_30d": endpoint_devices,
-        "scope": "Observed and configured AI only. Coverage depends on connected sources and their permissions.",
-        "limits": ["Network-only evidence cannot identify a local agent or stdio MCP server.", "Configured agents and MCP configuration files prove declared inventory, not execution.", "Identity comes from source metadata; Tally does not attribute users by IP alone.", "Devices include reported source addresses. An IP can be shared or belong to a proxy; it does not prove a unique device.", "Inventory survives AI log retention. Historical finding attribution does not prove request-level user/device co-occurrence."]
-    } }),
-    ))
+        .collect::<Result<Vec<_>, _>>()
+}
+
+async fn software_inventory_contexts(
+    state: &AppState,
+    records: &[tally_observation_buffer::estate::EstateRecord],
+) -> Result<
+    std::collections::BTreeMap<uuid::Uuid, tally_store_postgres::software::SoftwareContext>,
+    ApiError,
+> {
+    let mut contexts = std::collections::BTreeMap::new();
+    let as_of = Utc::now();
+    let installation = state
+        .postgres
+        .get_or_create_installation_identity()
+        .await
+        .map_err(ApiError::dependency)?
+        .installation_id;
+    for chunk in records.chunks(8) {
+        let mut tasks = tokio::task::JoinSet::new();
+        for record in chunk
+            .iter()
+            .filter(|r| r.record_type == "node" && r.detail.kind == "software")
+        {
+            let state = state.clone();
+            let record = record.clone();
+            tasks.spawn(async move {
+                let detail = &record.detail;
+                let (Some(app), Some(device), Some(scope)) = (
+                    &detail.software,
+                    &detail.software_device_key,
+                    &detail.software_source_scope,
+                ) else {
+                    return Ok(None);
+                };
+                let context = state
+                    .postgres
+                    .software_subject_context(
+                        tally_store_postgres::software::SoftwareSubject {
+                            installation_id: installation,
+                            connector_id: detail.connector_id,
+                            scope,
+                            device,
+                            app,
+                        },
+                        as_of,
+                    )
+                    .await
+                    .map_err(ApiError::dependency)?;
+                Ok::<_, ApiError>(Some((record.id, context)))
+            });
+        }
+        while let Some(result) = tasks.join_next().await {
+            if let Some((id, context)) = result.map_err(ApiError::dependency)?? {
+                contexts.insert(id, context);
+            }
+        }
+    }
+    Ok(contexts)
 }
 
 type ReviewMap = std::collections::BTreeMap<uuid::Uuid, (Option<bool>, bool)>;
@@ -559,6 +727,103 @@ pub(super) async fn activity_records(
     ))
 }
 
+async fn oauth_inventory_contexts(
+    state: &AppState,
+    records: &[tally_observation_buffer::estate::EstateRecord],
+) -> Result<
+    std::collections::BTreeMap<uuid::Uuid, tally_store_postgres::oauth::OAuthContext>,
+    ApiError,
+> {
+    let mut contexts = std::collections::BTreeMap::new();
+    let as_of = Utc::now();
+    let installation = state
+        .postgres
+        .get_or_create_installation_identity()
+        .await
+        .map_err(ApiError::dependency)?
+        .installation_id;
+    for chunk in records.chunks(8) {
+        let mut tasks = tokio::task::JoinSet::new();
+        for record in chunk
+            .iter()
+            .filter(|r| r.record_type == "node" && r.detail.oauth.is_some())
+        {
+            let store = state.postgres.clone();
+            let record = record.clone();
+            tasks.spawn(async move {
+                let context = store
+                    .oauth_context(
+                        installation,
+                        record.detail.connector_id,
+                        record.detail.oauth.as_ref().expect("filtered OAuth record"),
+                        as_of,
+                    )
+                    .await?;
+                Ok::<_, tally_store_postgres::PostgresStoreError>((record.id, context))
+            });
+        }
+        while let Some(result) = tasks.join_next().await {
+            let (id, context) = result
+                .map_err(ApiError::dependency)?
+                .map_err(ApiError::dependency)?;
+            contexts.insert(id, context);
+        }
+    }
+    Ok(contexts)
+}
+
+async fn saas_inventory_contexts(
+    state: &AppState,
+    records: &[tally_observation_buffer::estate::EstateRecord],
+) -> Result<
+    std::collections::BTreeMap<
+        uuid::Uuid,
+        tally_store_postgres::saas_inventory::SaasInventoryContext,
+    >,
+    ApiError,
+> {
+    let mut contexts = std::collections::BTreeMap::new();
+    let as_of = Utc::now();
+    let installation = state
+        .postgres
+        .get_or_create_installation_identity()
+        .await
+        .map_err(ApiError::dependency)?
+        .installation_id;
+    for chunk in records.chunks(8) {
+        let mut tasks = tokio::task::JoinSet::new();
+        for record in chunk
+            .iter()
+            .filter(|r| r.record_type == "node" && r.detail.saas_inventory.is_some())
+        {
+            let store = state.postgres.clone();
+            let record = record.clone();
+            tasks.spawn(async move {
+                let context = store
+                    .saas_inventory_context(
+                        installation,
+                        record.detail.connector_id,
+                        record
+                            .detail
+                            .saas_inventory
+                            .as_ref()
+                            .expect("filtered SaaS inventory record"),
+                        as_of,
+                    )
+                    .await?;
+                Ok::<_, tally_store_postgres::PostgresStoreError>((record.id, context))
+            });
+        }
+        while let Some(result) = tasks.join_next().await {
+            let (id, context) = result
+                .map_err(ApiError::dependency)?
+                .map_err(ApiError::dependency)?;
+            contexts.insert(id, context);
+        }
+    }
+    Ok(contexts)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -575,6 +840,31 @@ mod tests {
         let rows = retained_ai(&[ordinary, agent], &registry).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].agent.name.as_deref(), Some("Claude Code"));
+    }
+
+    #[test]
+    fn checked_browser_visits_to_known_ai_are_kept_and_unknown_hosts_are_not() {
+        // F-008: Zscaler and Palo Alto mark every URL as checked; a ChatGPT browser visit is not
+        // a model API request but is still contact with a known AI product.
+        let (registry, _) = crate::embedded_registry().expect("registry");
+        let mut visit = crate::tests::usage_observation(tally_core::ObservationKind::HttpMetadata);
+        visit.service = tally_core::ServiceObservation::default();
+        visit.service.ai_request_evaluated = true;
+        visit.destination.host = Some(Hostname::parse("chatgpt.com").unwrap());
+        visit.destination.ip = None;
+        let mut ordinary = visit.clone();
+        ordinary.destination.host = Some(Hostname::parse("example.org").unwrap());
+        let rows = retained_ai(&[visit, ordinary], &registry).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            rows[0].destination.host.as_ref().map(Hostname::as_str),
+            Some("chatgpt.com")
+        );
+        assert!(
+            !rows[0].service.ai_request,
+            "a visit is never a model request"
+        );
+        assert!(rows[0].service.vendor_application_id.is_some());
     }
 
     #[test]

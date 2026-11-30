@@ -35,6 +35,18 @@ pub(crate) async fn update(
         .await
         .map_err(ApiError::dependency)?
         .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "estate_entity_not_found"))?;
+    if matches!(record.detail.kind.as_str(), "mcp_server" | "mcp_tool")
+        && record.detail.mcp_server_key.is_some()
+        && matches!(
+            request.action,
+            ReviewAction::Sanction | ReviewAction::Unsanction | ReviewAction::ClearSanction
+        )
+    {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "use_mcp_registry_decisions",
+        ));
+    }
     if matches!(
         request.action,
         ReviewAction::Sanction | ReviewAction::Unsanction | ReviewAction::ClearSanction
@@ -81,6 +93,7 @@ pub(crate) async fn update(
     sqlx::query("INSERT INTO audit_log (audit_id,actor,action,entity_type,entity_id,detail) VALUES ($1,$5,$2,'estate_entity',$3,$4)")
         .bind(Uuid::now_v7()).bind(action).bind(request.entity_id.to_string()).bind(serde_json::json!({"installation_id":identity.installation_id,"kind":record.detail.kind,"content_retained":false})).bind(tally_store_postgres::audit_actor()).execute(&mut *transaction).await.map_err(ApiError::dependency)?;
     transaction.commit().await.map_err(ApiError::dependency)?;
+    crate::ai_inventory::invalidate();
     Ok(Json(
         serde_json::json!({"entity_id":request.entity_id,"saved":true}),
     ))
@@ -118,8 +131,12 @@ mod tests {
         let url = std::env::var("TALLY_DISPOSABLE_POSTGRES_URL").unwrap();
         let store = Arc::new(PostgresStore::connect(&url).await.unwrap());
         store.migrate().await.unwrap();
+        // Migrating again changes nothing; the head moves with every new migration, so it is not
+        // pinned to a number here.
+        let head = store.migration_head().await.unwrap();
         store.migrate().await.unwrap();
-        assert_eq!(store.migration_head().await.unwrap(), 12);
+        assert_eq!(store.migration_head().await.unwrap(), head);
+        assert!(head >= 12, "{head}");
         let state = state_from_store(store.clone(), SecretCipher::from_bytes([7; 32]))
             .await
             .unwrap();

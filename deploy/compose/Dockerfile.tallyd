@@ -41,7 +41,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 65532 tally && useradd --uid 65532 --gid tally --home-dir /data --no-create-home --shell /usr/sbin/nologin tally
 COPY scripts/ /opt/tally/scripts/
-COPY docker-compose.yml docker-compose.dev.yml /opt/tally/
+COPY docker-compose.yml docker-compose.dev.yml docker-compose.gate-upgrade.yml /opt/tally/
 LABEL org.opencontainers.image.source="https://github.com/godellabs-ai/godel-tally" \
       org.opencontainers.image.licenses="Apache-2.0"
 COPY --from=runtime-files /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt

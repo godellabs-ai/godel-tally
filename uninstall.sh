@@ -40,7 +40,7 @@ if [ -f "$config_file" ]; then
     while IFS= read -r line || [ -n "$line" ]; do
         key="${line%%=*}"; value="${line#*=}"
         case "$key" in
-            TALLY_INSTALL_DIR|TALLY_DATA_DIR|TALLY_RUNTIME_DIR|TALLY_POSTGRES_MODE|TALLY_CLICKHOUSE_MODE|TALLY_CONTAINER_PREFIX)
+            TALLY_INSTALL_DIR|TALLY_DATA_DIR|TALLY_RUNTIME_DIR|TALLY_POSTGRES_MODE|TALLY_CLICKHOUSE_MODE|TALLY_CONTAINER_PREFIX|TALLY_SERVICE_SUFFIX)
                 [ "$key" != "$line" ] || fail "Invalid configuration in $config_file"
                 [ "$key" != TALLY_INSTALL_DIR ] || saved_install_dir="$value"
                 export "$key=$value" ;;
@@ -68,8 +68,8 @@ fi
 
 xml_escape() { local value="$1"; value="${value//&/\&amp;}"; value="${value//</\&lt;}"; value="${value//>/\&gt;}"; value="${value//\"/\&quot;}"; printf '%s' "$value"; }
 service_file() {
-    if [ "$os" = darwin ]; then printf '%s/Library/LaunchAgents/ai.godel.tally.%s.plist' "$HOME" "$1"
-    else printf '%s/systemd/user/tally-%s.service' "${XDG_CONFIG_HOME:-$HOME/.config}" "$1"; fi
+    if [ "$os" = darwin ]; then printf '%s/Library/LaunchAgents/ai.godel.tally.%s%s.plist' "$HOME" "$1" "${TALLY_SERVICE_SUFFIX:-}"
+    else printf '%s/systemd/user/tally-%s%s.service' "${XDG_CONFIG_HOME:-$HOME/.config}" "$1" "${TALLY_SERVICE_SUFFIX:-}"; fi
 }
 # Check every service before stopping anything. Never remove another installation's units.
 for name in server postgres clickhouse; do
@@ -166,13 +166,13 @@ for name in server postgres clickhouse; do
     log "Stop and remove the Tally $name user service"
     [ "$dry_run" = 0 ] || continue
     if [ "$os" = darwin ]; then
-        label="gui/$(id -u)/ai.godel.tally.$name"
+        label="gui/$(id -u)/ai.godel.tally.$name${TALLY_SERVICE_SUFFIX:-}"
         if launchctl print "$label" >/dev/null 2>&1; then
             launchctl bootout "$label"
             [ "$name" != server ] || server_booted_out=1
         fi
     else
-        systemctl --user disable --now "tally-$name.service"
+        systemctl --user disable --now "tally-$name${TALLY_SERVICE_SUFFIX:-}.service"
     fi
     rm -f "$unit"
     units_removed=1
@@ -193,7 +193,7 @@ for db in postgres clickhouse; do
     command -v "$engine" >/dev/null || fail "Start $engine and rerun uninstall to stop the owned database containers"
     if [ "$engine" = docker ]; then
         docker info >/dev/null || fail 'Start Docker and rerun uninstall'
-        if [ -f "$marker" ] && docker inspect "$name" >/dev/null 2>&1 && [ "$(docker inspect --format '{{.State.Running}}' "$name")" = true ]; then docker stop "$name"; fi
+        if [ -f "$marker" ] && docker inspect --type container "$name" >/dev/null 2>&1 && [ "$(docker inspect --type container --format '{{.State.Running}}' "$name")" = true ]; then docker stop "$name"; fi
     else
         running="$(container ls --quiet)" || fail 'Start Apple container and rerun uninstall'
         if [ -f "$marker" ] && printf '%s\n' "$running" | grep -Fxq "$name"; then container stop "$name"; fi

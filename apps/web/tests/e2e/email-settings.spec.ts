@@ -18,10 +18,10 @@ test("administrators save email providers without exposing credentials and send 
     return route.fulfill({ json: { sent: true, message: `Test email sent to ${tested}.` } });
   });
   await page.goto("/settings");
-  await page.getByLabel("Email provider").selectOption("ses");
+  await page.getByRole("button", { name: "Email provider", exact: true }).click(); await page.getByRole("option", { name: /ses/i }).click();
   await expect(page.getByLabel("AWS region")).toBeVisible();
   await expect(page.getByLabel("Secret access key")).toHaveAttribute("type", "password");
-  await page.getByLabel("Email provider").selectOption("resend");
+  await page.getByRole("button", { name: "Email provider", exact: true }).click(); await page.getByRole("option", { name: /resend/i }).click();
   await page.getByLabel("From email").fill("tally@example.test");
   await page.getByLabel("API key", { exact: true }).fill("re_fixture");
   await page.getByRole("button", { name: "Save email settings" }).click();

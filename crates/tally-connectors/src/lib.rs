@@ -1,8 +1,14 @@
 //! Connector SDK, deterministic admission batches, and privacy-safe file import foundations.
 
 mod mdm;
+pub mod oauth;
+mod software;
 pub use mdm::{
     DeviceSnapshot, InventoryUser, MdmProvider, MdmSnapshot, import_mdm_json, valid_mdm_origin,
+};
+pub use software::{
+    MdmApplication, MdmSoftwareInventory, Rule as SoftwareRule, identify_software, software_rules,
+    software_signature_version,
 };
 mod cato;
 mod managed_agents;
@@ -10,13 +16,17 @@ pub use managed_agents::{
     import_managed_agents_json, managed_agents_descriptor, managed_agents_scope_valid,
 };
 mod agent_signatures;
+pub use agent_signatures::ProcessCandidate;
 mod cloud;
 mod crowdstrike;
 mod defender;
 mod enterprise;
 mod flow;
 mod gateway;
+pub mod local_host;
+pub mod mcp;
 pub mod purview;
+pub mod saas_inventory;
 mod vendor;
 
 pub use cloud::{
@@ -64,15 +74,15 @@ pub use defender::{
     microsoft_defender_edr_api_descriptor,
 };
 pub use vendor::{
-    NextDnsApiPageMetadata, PseudonymizationKey, RedactionProof, SecurityLogRecord,
-    SecurityLogSource, VendorImportConfig, VendorImportError, VendorImportOutcome,
-    VendorImportStats, cloudflare_gateway_descriptor, cloudflare_gateway_logpush_s3_descriptor,
-    cloudflare_zero_trust_gateway_descriptor, import_cloudflare_gateway_logpush_s3_ndjson,
-    import_cloudflare_gateway_ndjson, import_cloudflare_zero_trust_gateway_ndjson,
-    import_nextdns_api_json, import_nextdns_csv, import_palo_alto_ndjson,
-    import_security_logs_json, import_zscaler_ndjson, inspect_nextdns_api_page,
-    netskope_api_origin, nextdns_api_descriptor, nextdns_descriptor, palo_alto_descriptor,
-    rapid7_api_origin, zscaler_descriptor,
+    NextDnsApiPageMetadata, PassiveNetworkSource, PseudonymizationKey, Rapid7ProcessRecord,
+    RecordProblem, RedactionProof, SecurityLogRecord, SecurityLogSource, VendorImportConfig,
+    VendorImportError, VendorImportOutcome, VendorImportStats, cloudflare_gateway_descriptor,
+    cloudflare_gateway_logpush_s3_descriptor, cloudflare_zero_trust_gateway_descriptor,
+    import_cloudflare_gateway_logpush_s3_ndjson, import_cloudflare_gateway_ndjson,
+    import_cloudflare_zero_trust_gateway_ndjson, import_nextdns_api_json, import_nextdns_csv,
+    import_palo_alto_ndjson, import_passive_network_json, import_security_logs_json,
+    import_zscaler_ndjson, inspect_nextdns_api_page, netskope_api_origin, nextdns_api_descriptor,
+    nextdns_descriptor, palo_alto_descriptor, rapid7_api_origin, zscaler_descriptor,
 };
 
 use async_trait::async_trait;
@@ -180,6 +190,30 @@ impl ObservationBatch {
         let implementation_version = first.connector.implementation_version.clone();
 
         for observation in &observations {
+            if observation
+                .saas_inventory
+                .as_ref()
+                .is_some_and(|p| !p.valid_for(observation))
+                || (observation.kind == tally_core::ObservationKind::SaasInventory
+                    && observation.saas_inventory.is_none())
+            {
+                return Err(AdmissionError::InvalidSaasInventoryMetadata);
+            }
+            if observation
+                .oauth
+                .as_ref()
+                .is_some_and(|oauth| !oauth.valid_for(observation))
+                || (matches!(
+                    observation.kind,
+                    tally_core::ObservationKind::OAuthInventory
+                        | tally_core::ObservationKind::OAuthSignIn
+                ) && observation.oauth.is_none())
+            {
+                return Err(AdmissionError::InvalidOAuthMetadata);
+            }
+            if observation.mcp.as_ref().is_some_and(|mcp| !mcp.is_valid()) {
+                return Err(AdmissionError::InvalidMcpMetadata);
+            }
             if observation.schema_version != OBSERVATION_SCHEMA_VERSION {
                 return Err(AdmissionError::UnsupportedSchema);
             }
@@ -523,6 +557,12 @@ fn validate_token(value: Option<&str>, row: usize) -> Result<(), DnsImportError>
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum AdmissionError {
+    #[error("observation contains invalid MCP metadata")]
+    InvalidMcpMetadata,
+    #[error("invalid OAuth metadata or evidence semantics")]
+    InvalidOAuthMetadata,
+    #[error("invalid SaaS inventory metadata")]
+    InvalidSaasInventoryMetadata,
     #[error("observation batch is empty")]
     EmptyBatch,
     #[error("observation batch contains {0} records; maximum is {MAX_BATCH_OBSERVATIONS}")]

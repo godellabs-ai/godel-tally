@@ -1,10 +1,14 @@
 //! PostgreSQL-backed durable state for the AI registry, findings, connectors, and audit.
 
 mod activity;
+mod connector_operations;
 pub mod directory;
 mod event_authorization;
 pub mod identity;
+pub mod oauth;
 mod resource_identity;
+pub mod saas_inventory;
+pub mod software;
 pub use event_authorization::{EventFindingContext, EventRegistryEntity};
 
 use std::{
@@ -51,6 +55,9 @@ pub fn audit_actor() -> String {
         .unwrap_or_else(|_| "local_operator".to_owned())
 }
 
+/// Nested lists in a findings page are capped at [`FINDING_LIST_ITEMS`] rows; `*_total` carry the
+/// full counts and [`PostgresStore::governance_finding`] returns the full lists for one finding.
+/// Parameters: $1 limit, $2 offset, $3 optional finding id, $4 rows per nested list.
 const GOVERNANCE_FINDINGS_SQL: &str = r"
             SELECT jsonb_build_object(
                 'finding_id', f.finding_id,
@@ -87,82 +94,104 @@ const GOVERNANCE_FINDINGS_SQL: &str = r"
                 'first_used_at', f.first_used_at,
                 'last_used_at', f.last_used_at,
                 'usage_count', f.usage_count,
+                'endpoints_total', (SELECT count(*) FROM finding_hosts t WHERE t.finding_id = f.finding_id),
                 'endpoints', COALESCE((
-                    SELECT jsonb_agg(jsonb_build_object(
+                    SELECT jsonb_agg(x.j ORDER BY x.o)
+                    FROM (SELECT jsonb_build_object(
                         'endpoint_host_id', h.endpoint_host_id, 'kind', h.kind, 'value', h.value,
                         'role', fh.role, 'port', NULLIF(fh.port, 0),
                         'first_seen', fh.first_seen, 'last_seen', fh.last_seen
-                    ) ORDER BY fh.role, h.value, fh.port)
+                    ) AS j, ROW(fh.role, h.value, fh.port) AS o
                     FROM finding_hosts fh JOIN endpoint_hosts h USING (endpoint_host_id)
                     WHERE fh.finding_id = f.finding_id
+                    ORDER BY fh.role, h.value, fh.port LIMIT $4) x
                 ), '[]'),
+                'destinations_total', (SELECT count(*) FROM finding_destinations t WHERE t.finding_id = f.finding_id),
                 'destinations', COALESCE((
-                    SELECT jsonb_agg(jsonb_build_object(
+                    SELECT jsonb_agg(x.j ORDER BY x.o)
+                    FROM (SELECT jsonb_build_object(
                         'destination_host_id', d.destination_host_id,
                         'kind', d.kind, 'value', d.value,
                         'port', NULLIF(fd.port, 0),
                         'first_seen', fd.first_seen, 'last_seen', fd.last_seen
-                    ) ORDER BY d.value, fd.port)
+                    ) AS j, ROW(d.value, fd.port) AS o
                     FROM finding_destinations fd
                     JOIN destination_hosts d USING (destination_host_id)
                     WHERE fd.finding_id = f.finding_id
+                    ORDER BY d.value, fd.port LIMIT $4) x
                 ), '[]'),
+                'users_total', (SELECT count(*) FROM finding_users t WHERE t.finding_id = f.finding_id),
                 'users', COALESCE((
-                    SELECT jsonb_agg(jsonb_build_object(
+                    SELECT jsonb_agg(x.j ORDER BY x.o)
+                    FROM (SELECT jsonb_build_object(
                         'endpoint_user_id', u.endpoint_user_id, 'kind', u.kind,
                         'value', u.value, 'email', u.email,
                         'first_seen', fu.first_seen, 'last_seen', fu.last_seen
-                    ) ORDER BY u.kind, u.value)
+                    ) AS j, ROW(u.kind, u.value) AS o
                     FROM finding_users fu JOIN endpoint_users u USING (endpoint_user_id)
                     WHERE fu.finding_id = f.finding_id
+                    ORDER BY u.kind, u.value LIMIT $4) x
                 ), '[]'),
+                'connectors_total', (SELECT count(*) FROM finding_connectors t WHERE t.finding_id = f.finding_id),
                 'connectors', COALESCE((
-                    SELECT jsonb_agg(jsonb_build_object(
+                    SELECT jsonb_agg(x.j ORDER BY x.o)
+                    FROM (SELECT jsonb_build_object(
                         'connector_instance_id', c.connector_instance_id,
                         'name', COALESCE(NULLIF(c.friendly_name, ''), c.display_name),
                         'connector_type', c.connector_type,
                         'first_seen', fc.first_seen, 'last_seen', fc.last_seen
-                    ) ORDER BY COALESCE(NULLIF(c.friendly_name, ''), c.display_name), c.connector_instance_id)
+                    ) AS j, ROW(COALESCE(NULLIF(c.friendly_name, ''), c.display_name), c.connector_instance_id) AS o
                     FROM finding_connectors fc JOIN connector_states c USING (connector_instance_id)
                     WHERE fc.finding_id = f.finding_id
+                    ORDER BY COALESCE(NULLIF(c.friendly_name, ''), c.display_name), c.connector_instance_id LIMIT $4) x
                 ), '[]'),
+                'clients_total', (SELECT count(*) FROM finding_clients t WHERE t.finding_id = f.finding_id),
                 'clients', COALESCE((
-                    SELECT jsonb_agg(jsonb_build_object(
+                    SELECT jsonb_agg(x.j ORDER BY x.o)
+                    FROM (SELECT jsonb_build_object(
                         'name', NULLIF(cl.client_name, ''), 'agent_id', NULLIF(cl.agent_id, ''),
                         'connector_instance_id', cl.connector_instance_id,
                         'first_seen', cl.first_seen, 'last_seen', cl.last_seen
-                    ) ORDER BY cl.client_name, cl.agent_id, cl.connector_instance_id)
+                    ) AS j, ROW(cl.client_name, cl.agent_id, cl.connector_instance_id) AS o
                     FROM finding_clients cl WHERE cl.finding_id = f.finding_id
+                    ORDER BY cl.client_name, cl.agent_id, cl.connector_instance_id LIMIT $4) x
                 ), '[]'),
+                'workloads_total', (SELECT count(*) FROM finding_workloads t WHERE t.finding_id = f.finding_id),
                 'workloads', COALESCE((
-                    SELECT jsonb_agg(jsonb_build_object(
+                    SELECT jsonb_agg(x.j ORDER BY x.o)
+                    FROM (SELECT jsonb_build_object(
                         'namespace_name', fw.namespace_name,
                         'workload_name', fw.workload_name,
                         'workload_kind', fw.workload_kind,
                         'runtime_image', NULLIF(fw.runtime_image, ''),
                         'first_seen', fw.first_seen,
                         'last_seen', fw.last_seen
-                    ) ORDER BY fw.namespace_name, fw.workload_name, fw.workload_kind, fw.runtime_image)
+                    ) AS j, ROW(fw.namespace_name, fw.workload_name, fw.workload_kind, fw.runtime_image) AS o
                     FROM finding_workloads fw
                     WHERE fw.finding_id = f.finding_id
+                    ORDER BY fw.namespace_name, fw.workload_name, fw.workload_kind, fw.runtime_image LIMIT $4) x
                 ), '[]')
             )
             FROM findings f
             JOIN ai_providers p ON p.provider_id = f.provider_id
             LEFT JOIN ai_models m ON m.model_id = f.model_id
+            WHERE ($3::uuid IS NULL OR f.finding_id = $3)
             ORDER BY
                 CASE WHEN p.sanctioned = FALSE OR m.sanctioned = FALSE THEN 0
                      WHEN p.sanctioned IS NULL OR (f.model_id IS NOT NULL AND m.sanctioned IS NULL) THEN 1
                      ELSE 2 END,
                 f.last_used_at DESC, f.finding_id
-            LIMIT $1
+            LIMIT $1 OFFSET $2
             ";
+
+/// Rows per nested evidence list in a findings page.
+const FINDING_LIST_ITEMS: i64 = 25;
 
 // Keep the migration bundle embedded so a native binary can upgrade an existing data service.
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations/postgres");
 
 /// Latest `PostgreSQL` schema version understood by this Tally binary.
-pub const POSTGRES_MIGRATION_HEAD: i64 = 18;
+pub const POSTGRES_MIGRATION_HEAD: i64 = 24;
 
 const RELATIONSHIP_JSON_SELECT: &str = r"
     SELECT jsonb_build_object(
@@ -850,6 +879,10 @@ impl PostgresStore {
             (
                 "estate_reviews",
                 "SELECT jsonb_build_array(entity_id,sanctioned,flagged,updated_at)::text FROM tally_estate_reviews WHERE installation_id=$1 ORDER BY entity_id",
+            ),
+            (
+                "mcp_decisions",
+                "SELECT jsonb_build_array(server_key,tool_name,sanctioned,updated_at)::text FROM tally_mcp_decisions WHERE installation_id=$1 ORDER BY server_key,tool_name",
             ),
             (
                 "audit_records",
@@ -1927,6 +1960,7 @@ impl PostgresStore {
         Ok(deleted)
     }
 
+    #[allow(clippy::too_many_lines)] // One transaction purges the complete family of retained evidence.
     async fn delete_purge_rows(
         transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
         entity_ids: &[Uuid],
@@ -1941,12 +1975,20 @@ impl PostgresStore {
             "DELETE FROM resource_identity_facts WHERE installation_id=$1",
             "DELETE FROM inventory_source_presence WHERE installation_id=$1",
             "DELETE FROM inventory_sync_status WHERE installation_id=$1",
+            "DELETE FROM software_inventory_snapshots WHERE installation_id=$1",
+            "DELETE FROM saas_inventory_snapshots WHERE installation_id=$1",
+            "DELETE FROM saas_collection_runs WHERE installation_id=$1",
+            "DELETE FROM saas_collection_outbox WHERE installation_id=$1",
+            "DELETE FROM oauth_inventory_snapshots WHERE installation_id=$1",
+            "DELETE FROM oauth_collection_runs WHERE installation_id=$1",
+            "DELETE FROM oauth_collection_outbox WHERE installation_id=$1",
             "DELETE FROM identity_source_snapshots WHERE installation_id=$1",
             "DELETE FROM inventory_presence_events WHERE installation_id=$1",
             "DELETE FROM identity_links WHERE installation_id=$1",
             "DELETE FROM identity_corrections WHERE installation_id=$1",
             "DELETE FROM identity_replay_jobs WHERE installation_id=$1",
             "DELETE FROM identity_enrichments WHERE installation_id=$1",
+            "DELETE FROM tally_mcp_decisions WHERE installation_id=$1",
         ] {
             sqlx::query(statement)
                 .bind(installation_id)
@@ -2206,6 +2248,21 @@ impl PostgresStore {
         .await?;
         sqlx::query("INSERT INTO identity_replay_jobs(installation_id) SELECT installation_id FROM connector_states WHERE connector_instance_id=$1 ON CONFLICT(installation_id) DO UPDATE SET requested_generation=identity_replay_jobs.requested_generation+1,updated_at=now()")
             .bind(job.connector_instance_id).execute(&mut *transaction).await?;
+        if job.status == ConnectorJobStatus::Paused
+            && matches!(
+                job.config_refs
+                    .get("kind")
+                    .and_then(serde_json::Value::as_str),
+                Some("oauth_inventory_v1" | "saas_inventory_v1")
+            )
+        {
+            connector_operations::cancel_inventory_acquisition(
+                &mut transaction,
+                job.connector_instance_id,
+                job.updated_at,
+            )
+            .await?;
+        }
         transaction.commit().await?;
         Ok(job_id)
     }
@@ -2351,9 +2408,9 @@ impl PostgresStore {
             return Err(PostgresStoreError::UnsafeConnectorJob);
         }
         let mut transaction = self.pool.begin().await?;
-        let current = sqlx::query_as::<_, (String, Option<i64>, i64)>(
+        let current = sqlx::query_as::<_, (String, Option<i64>, i64, Option<String>)>(
             r"
-            SELECT mode, schedule_seconds, consecutive_failures
+            SELECT mode, schedule_seconds, consecutive_failures, config_refs->>'kind'
             FROM connector_jobs
             WHERE job_id = $1 AND lease_owner = $2
             FOR UPDATE
@@ -2364,7 +2421,7 @@ impl PostgresStore {
         .fetch_optional(&mut *transaction)
         .await?
         .ok_or(PostgresStoreError::ConnectorJobLeaseLost)?;
-        let (status, mut next_run_at, consecutive_failures) = connector_job_next_state(
+        let (mut status, mut next_run_at, consecutive_failures) = connector_job_next_state(
             &current.0,
             current.1,
             current.2,
@@ -2372,10 +2429,24 @@ impl PostgresStore {
             completion.finished_at,
         )?;
         if completion.catch_up
-            && completion.outcome == ConnectorRunStatus::Completed
-            && let Some(next) = next_run_at.as_mut()
+            && matches!(
+                completion.outcome,
+                ConnectorRunStatus::Completed | ConnectorRunStatus::Duplicate
+            )
         {
-            *next = (*next).min(completion.finished_at + chrono::Duration::seconds(15));
+            let continuation = completion.finished_at + chrono::Duration::seconds(15);
+            if current.0 == "one_shot"
+                && matches!(
+                    current.3.as_deref(),
+                    Some("oauth_inventory_v1" | "saas_inventory_v1")
+                )
+            {
+                // One inventory run spans pages; its job pauses only after the final step.
+                status = "enabled";
+                next_run_at = Some(continuation);
+            } else if let Some(next) = next_run_at.as_mut() {
+                *next = (*next).min(continuation);
+            }
         }
         let outcome = enum_string(completion.outcome, "failed")?;
         let value = sqlx::query_scalar::<_, serde_json::Value>(
@@ -2989,6 +3060,54 @@ impl PostgresStore {
         .map_err(Into::into)
     }
 
+    /// Records a heartbeat from a watching local-host scanner whose content has not changed.
+    /// Returns the source's health (`paused` tells the watcher to stop sending), or `None` when
+    /// the source does not exist.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PostgresStoreError`] when the update fails.
+    pub async fn touch_local_host_source(
+        &self,
+        installation_id: Uuid,
+        source_id: Uuid,
+        at: DateTime<Utc>,
+    ) -> Result<Option<String>, PostgresStoreError> {
+        sqlx::query_scalar(
+            r"
+            UPDATE connector_states SET
+                last_poll_at = $3,
+                health = CASE WHEN health = 'paused' THEN health ELSE 'healthy' END,
+                updated_at = now()
+            WHERE connector_instance_id = $1 AND installation_id = $2
+              AND connector_type = 'local_host_v1'
+            RETURNING health
+            ",
+        )
+        .bind(source_id)
+        .bind(installation_id)
+        .bind(at)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(Into::into)
+    }
+
+    /// Each local-host source's latest snapshot time and latest contact (snapshot or heartbeat).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PostgresStoreError`] when the lookup fails.
+    pub async fn local_host_liveness(
+        &self,
+    ) -> Result<Vec<(Uuid, Option<DateTime<Utc>>, Option<DateTime<Utc>>)>, PostgresStoreError> {
+        sqlx::query_as(
+            "SELECT connector_instance_id, last_source_at, last_poll_at FROM connector_states WHERE connector_type = 'local_host_v1'",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(Into::into)
+    }
+
     /// Persists one completed connector attempt and advances cumulative health statistics.
     ///
     /// A run ID is unique, so retrying the same database write does not double-count totals.
@@ -3137,7 +3256,7 @@ impl PostgresStore {
         )
         .fetch_all(&self.pool)
         .await?;
-        values
+        let mut states = values
             .into_iter()
             .map(|value| {
                 serde_json::from_value::<ConnectorStateView>(value).map(|mut state| {
@@ -3151,8 +3270,45 @@ impl PostgresStore {
                     state
                 })
             })
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(Into::into)
+            .collect::<Result<Vec<_>, _>>()?;
+        if !states.is_empty() {
+            let denials = self.coverage_denials().await?;
+            for state in &mut states {
+                if let Some(denial) = denials.get(&state.connector_instance_id) {
+                    state.apply_coverage_denial(*denial);
+                }
+            }
+        }
+        Ok(states)
+    }
+
+    /// Per connector, how many of the latest collected scopes the source refused, using the same
+    /// coverage the console shows. A scope counts once, by its most recent attempt, so the
+    /// connector recovers as soon as a later attempt completes.
+    async fn coverage_denials(&self) -> Result<BTreeMap<Uuid, CoverageDenial>, PostgresStoreError> {
+        let installations: Vec<Uuid> =
+            sqlx::query_scalar("SELECT DISTINCT installation_id FROM connector_states")
+                .fetch_all(&self.pool)
+                .await?;
+        let mut denials = BTreeMap::<Uuid, CoverageDenial>::new();
+        for installation in installations {
+            let saas = self.saas_inventory_coverage(installation).await?;
+            let oauth = self.oauth_coverage(installation).await?;
+            for (connector, scopes, denied) in saas
+                .iter()
+                .map(|row| (row.connector_instance_id, row.scopes, row.access_denied))
+                .chain(
+                    oauth
+                        .iter()
+                        .map(|row| (row.connector_instance_id, row.scopes, row.access_denied)),
+                )
+            {
+                let entry = denials.entry(connector).or_default();
+                entry.scopes = entry.scopes.saturating_add(scopes);
+                entry.denied = entry.denied.saturating_add(denied);
+            }
+        }
+        Ok(denials)
     }
 
     /// Lists just the labels every registered connector answers to.
@@ -5409,6 +5565,33 @@ impl PostgresStore {
         &self,
         limit: u16,
     ) -> Result<Vec<AuditEventView>, PostgresStoreError> {
+        Ok(self
+            .list_audit_page(&AuditFilter {
+                limit,
+                ..AuditFilter::default()
+            })
+            .await?
+            .0)
+    }
+
+    /// Lists audit events newest first with optional filters and keyset paging.
+    ///
+    /// Returns the events and, when more match, the position to pass as
+    /// [`AuditFilter::after`] for the next page.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PostgresStoreError`] when audit rows cannot be read or decoded.
+    pub async fn list_audit_page(
+        &self,
+        filter: &AuditFilter,
+    ) -> Result<(Vec<AuditEventView>, Option<(DateTime<Utc>, Uuid)>), PostgresStoreError> {
+        let limit = i64::from(if filter.limit == 0 {
+            500
+        } else {
+            filter.limit.clamp(1, 500)
+        });
+        let (after_at, after_id) = filter.after.unzip();
         let values = sqlx::query_scalar::<_, serde_json::Value>(
             r"
             SELECT jsonb_build_object(
@@ -5421,18 +5604,35 @@ impl PostgresStore {
                 'detail', detail
             )
             FROM audit_log
+            WHERE ($2::text IS NULL OR actor = $2)
+              AND ($3::text IS NULL OR action = $3)
+              AND ($4::timestamptz IS NULL OR at >= $4)
+              AND ($5::timestamptz IS NULL OR at < $5)
+              AND ($6::timestamptz IS NULL OR (at, audit_id) < ($6, $7::uuid))
             ORDER BY at DESC, audit_id DESC
             LIMIT $1
             ",
         )
-        .bind(i64::from(limit.clamp(1, 500)))
+        .bind(limit + 1)
+        .bind(filter.actor.as_deref())
+        .bind(filter.action.as_deref())
+        .bind(filter.since)
+        .bind(filter.until)
+        .bind(after_at)
+        .bind(after_id)
         .fetch_all(&self.pool)
         .await?;
-        values
+        let mut events = values
             .into_iter()
             .map(serde_json::from_value)
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(Into::into)
+            .collect::<Result<Vec<AuditEventView>, _>>()?;
+        let page_size = usize::try_from(limit).unwrap_or(500);
+        let more = events.len() > page_size;
+        events.truncate(page_size);
+        let next = more
+            .then(|| events.last().map(|event| (event.at, event.audit_id)))
+            .flatten();
+        Ok((events, next))
     }
 
     /// Claims a content-addressed ingestion batch before immutable observations are appended.
@@ -5839,6 +6039,19 @@ pub struct GovernanceFindingView {
     pub workloads: Vec<FindingWorkloadView>,
     #[serde(default)]
     pub clients: Vec<FindingClientView>,
+    /// Full row counts; the lists above hold at most the first 25 in a page.
+    #[serde(default)]
+    pub endpoints_total: u64,
+    #[serde(default)]
+    pub destinations_total: u64,
+    #[serde(default)]
+    pub users_total: u64,
+    #[serde(default)]
+    pub connectors_total: u64,
+    #[serde(default)]
+    pub workloads_total: u64,
+    #[serde(default)]
+    pub clients_total: u64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -6408,14 +6621,56 @@ impl PostgresStore {
         &self,
         limit: u16,
     ) -> Result<Vec<GovernanceFindingView>, PostgresStoreError> {
+        Ok(self.list_governance_findings_page(limit, 0).await?.0)
+    }
+
+    /// Lists findings in the same order as [`Self::list_governance_findings`], starting at
+    /// `offset`. The second value is the offset of the next page when more findings exist.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PostgresStoreError`] when the finding query fails.
+    pub async fn list_governance_findings_page(
+        &self,
+        limit: u16,
+        offset: u32,
+    ) -> Result<(Vec<GovernanceFindingView>, Option<u32>), PostgresStoreError> {
+        let limit = limit.clamp(1, 500);
         let values = sqlx::query_scalar::<_, serde_json::Value>(GOVERNANCE_FINDINGS_SQL)
-            .bind(i64::from(limit.clamp(1, 500)))
+            .bind(i64::from(limit) + 1)
+            .bind(i64::from(offset))
+            .bind(None::<Uuid>)
+            .bind(FINDING_LIST_ITEMS)
             .fetch_all(&self.pool)
             .await?;
-        values
+        let mut findings = values
             .into_iter()
             .map(serde_json::from_value)
-            .collect::<Result<Vec<_>, _>>()
+            .collect::<Result<Vec<GovernanceFindingView>, _>>()?;
+        let more = findings.len() > usize::from(limit);
+        findings.truncate(usize::from(limit));
+        Ok((findings, more.then(|| offset + u32::from(limit))))
+    }
+
+    /// Returns one finding with its full evidence lists (at most 5,000 rows each).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PostgresStoreError`] when the query fails.
+    pub async fn governance_finding(
+        &self,
+        finding_id: Uuid,
+    ) -> Result<Option<GovernanceFindingView>, PostgresStoreError> {
+        let value = sqlx::query_scalar::<_, serde_json::Value>(GOVERNANCE_FINDINGS_SQL)
+            .bind(1_i64)
+            .bind(0_i64)
+            .bind(Some(finding_id))
+            .bind(5_000_i64)
+            .fetch_optional(&self.pool)
+            .await?;
+        value
+            .map(serde_json::from_value)
+            .transpose()
             .map_err(Into::into)
     }
 
@@ -6482,6 +6737,7 @@ impl PostgresStore {
                 (SELECT count(*) FROM ai_providers WHERE sanctioned IS DISTINCT FROM (catalog AND tally_default_provider_sanction(key)))
                 + (SELECT count(*) FROM ai_models WHERE sanctioned IS DISTINCT FROM (catalog AND tally_default_provider_sanction((SELECT key FROM ai_providers WHERE provider_id = ai_models.owner_provider_id))))
                 + (SELECT count(*) FROM tally_estate_reviews WHERE installation_id=$1 AND (sanctioned IS NOT NULL OR flagged))
+                + (SELECT count(*) FROM tally_mcp_decisions WHERE installation_id=$1)
             ",
         )
         .bind(installation)
@@ -6531,6 +6787,19 @@ impl PostgresStore {
             sqlx::query("DELETE FROM inventory_presence_events WHERE installation_id=$1 AND ($2::boolean OR observed_at<$3)").bind(installation).bind(before.is_none()).bind(cutoff).execute(&mut *transaction).await?;
             sqlx::query("DELETE FROM inventory_source_presence WHERE installation_id=$1 AND ($2::boolean OR last_snapshot_at<$3)").bind(installation).bind(before.is_none()).bind(cutoff).execute(&mut *transaction).await?;
             sqlx::query("DELETE FROM inventory_sync_status WHERE installation_id=$1 AND ($2::boolean OR completed_at<$3)").bind(installation).bind(before.is_none()).bind(cutoff).execute(&mut *transaction).await?;
+            sqlx::query("DELETE FROM software_inventory_snapshots WHERE installation_id=$1 AND ($2::boolean OR observed_at<$3)").bind(installation).bind(before.is_none()).bind(cutoff).execute(&mut *transaction).await?;
+            sqlx::query("DELETE FROM saas_inventory_snapshots WHERE installation_id=$1 AND ($2::boolean OR observed_at<$3)").bind(installation).bind(before.is_none()).bind(cutoff).execute(&mut *transaction).await?;
+            sqlx::query("DELETE FROM saas_collection_runs WHERE installation_id=$1 AND ($2::boolean OR observed_at<$3)").bind(installation).bind(before.is_none()).bind(cutoff).execute(&mut *transaction).await?;
+            sqlx::query("DELETE FROM saas_collection_outbox WHERE installation_id=$1")
+                .bind(installation)
+                .execute(&mut *transaction)
+                .await?;
+            sqlx::query("DELETE FROM oauth_inventory_snapshots WHERE installation_id=$1 AND ($2::boolean OR observed_at<$3)").bind(installation).bind(before.is_none()).bind(cutoff).execute(&mut *transaction).await?;
+            sqlx::query("DELETE FROM oauth_collection_runs WHERE installation_id=$1 AND ($2::boolean OR observed_at<$3)").bind(installation).bind(before.is_none()).bind(cutoff).execute(&mut *transaction).await?;
+            sqlx::query("DELETE FROM oauth_collection_outbox WHERE installation_id=$1")
+                .bind(installation)
+                .execute(&mut *transaction)
+                .await?;
             sqlx::query("DELETE FROM identity_enrichments WHERE installation_id=$1")
                 .bind(installation)
                 .execute(&mut *transaction)
@@ -6605,6 +6874,9 @@ impl PostgresStore {
                     .rows_affected();
         }
         if all || scopes.iter().any(|scope| scope == "registry_sanctions") {
+            sqlx::query("DELETE FROM tally_mcp_decisions WHERE installation_id=$3 AND ($1::boolean OR updated_at < $2)")
+                .bind(before.is_none()).bind(cutoff).bind(installation)
+                .execute(&mut *transaction).await?;
             sqlx::query("DELETE FROM tally_estate_reviews WHERE installation_id=$3 AND ($1::boolean OR updated_at < $2)")
                 .bind(before.is_none())
                 .bind(cutoff)
@@ -7757,6 +8029,34 @@ fn safe_connector_refs(value: &serde_json::Value) -> bool {
         return safe_cloudflare_zero_trust_gateway_refs(object);
     }
     object.iter().all(|(key, value)| {
+        // These options are typed by their source contract. Do not broaden the generic
+        // reference allowlist to arbitrary booleans, numbers or credential-shaped data.
+        let kind = object.get("kind").and_then(serde_json::Value::as_str);
+        let provider = object.get("provider").and_then(serde_json::Value::as_str);
+        match (kind, provider, key.as_str()) {
+            (Some("saas_inventory_v1"), Some("teams"), "collect_user_apps")
+            | (Some("saas_inventory_v1"), Some("github"), "collect_copilot_seats")
+            | (Some("oauth_inventory_v1"), Some("entra"), "collect_sign_ins") => {
+                return value.is_boolean();
+            }
+            (Some("oauth_inventory_v1"), Some("entra"), "sign_in_window_seconds") => {
+                return value.as_u64().is_some_and(|v| (300..=604_800).contains(&v));
+            }
+            (
+                Some(
+                    "rapid7_edr_insightidr_api_v1"
+                    | "rapid7_process_start_api_v1"
+                    | "netskope_events_api_v1",
+                ),
+                _,
+                "initial_start",
+            ) => {
+                return value.as_i64().is_some_and(|v| {
+                    v > 0 && chrono::DateTime::from_timestamp_millis(v).is_some()
+                });
+            }
+            _ => {}
+        }
         safe_code(key)
             && value.as_str().is_some_and(|text| {
                 !text.is_empty()
@@ -8199,7 +8499,7 @@ pub struct ConnectorJobCompletion {
     pub outcome: ConnectorRunStatus,
     pub error_code: Option<String>,
     pub finished_at: DateTime<Utc>,
-    /// A bounded source window was committed but the source cursor still trails the settled end.
+    /// A committed/replayed page or time window has durable continuation work.
     pub catch_up: bool,
 }
 
@@ -8314,6 +8614,41 @@ impl ConnectorStateView {
         self.polled_through()
             .map(|through| ((now - through).num_seconds() - 300).max(0))
     }
+
+    /// A run that finished while the source refused some of its scopes is not healthy.
+    ///
+    /// When every latest scope was refused, nothing was read: the connector is in error with
+    /// [`COVERAGE_ACCESS_DENIED`]. When only some were refused, the health stays as it is (there
+    /// is no partial health state) and the card carries [`COVERAGE_PARTIAL_ACCESS_DENIED`].
+    /// A connector already in error, paused or never run keeps its own state and reason.
+    pub fn apply_coverage_denial(&mut self, denial: CoverageDenial) {
+        if denial.denied <= 0
+            || !matches!(
+                self.health,
+                ConnectorHealth::Healthy | ConnectorHealth::Delayed
+            )
+        {
+            return;
+        }
+        if denial.denied >= denial.scopes {
+            self.health = ConnectorHealth::Error;
+            self.last_error_code = Some(COVERAGE_ACCESS_DENIED.to_owned());
+        } else if self.last_error_code.is_none() {
+            self.last_error_code = Some(COVERAGE_PARTIAL_ACCESS_DENIED.to_owned());
+        }
+    }
+}
+
+/// Every collected scope of the connector was refused by the source.
+pub const COVERAGE_ACCESS_DENIED: &str = "source_access_denied";
+/// Some collected scopes of the connector were refused by the source.
+pub const COVERAGE_PARTIAL_ACCESS_DENIED: &str = "source_partial_access_denied";
+
+/// Latest-attempt scope counts for one connector's inventory coverage.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CoverageDenial {
+    pub scopes: i64,
+    pub denied: i64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -8393,6 +8728,21 @@ pub struct AuthorizationTransitionView {
 pub struct AuthorizationTransitionResult {
     pub replayed: bool,
     pub transition: AuthorizationTransitionView,
+}
+
+/// Filters and the page position for [`PostgresStore::list_audit_page`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AuditFilter {
+    /// Page size, clamped to 1..=500 (0 means 500).
+    pub limit: u16,
+    pub actor: Option<String>,
+    pub action: Option<String>,
+    /// Inclusive lower bound on the event time.
+    pub since: Option<DateTime<Utc>>,
+    /// Exclusive upper bound on the event time.
+    pub until: Option<DateTime<Utc>>,
+    /// Continue after this (time, id) position, as returned for the previous page.
+    pub after: Option<(DateTime<Utc>, Uuid)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -8530,6 +8880,108 @@ pub enum PostgresStoreError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn connector_state(
+        health: ConnectorHealth,
+        last_error_code: Option<&str>,
+    ) -> ConnectorStateView {
+        serde_json::from_value(serde_json::json!({
+            "connector_instance_id": Uuid::nil(),
+            "connector_type": "aws_agentcore_inventory_v1",
+            "display_name": "AWS AgentCore runtimes",
+            "friendly_name": "",
+            "implementation_version": "test",
+            "transport": "pull",
+            "health": health,
+            "cursor_value": "",
+            "last_success_at": null,
+            "last_poll_at": null,
+            "last_source_at": null,
+            "lag_seconds": null,
+            "records_read_total": 0,
+            "accepted_total": 0,
+            "ignored_total": 0,
+            "rejected_total": 0,
+            "deduplicated_total": 0,
+            "last_error_code": last_error_code,
+            "redaction_digest": null,
+            "descriptor": {}
+        }))
+        .expect("connector state fixture")
+    }
+
+    #[test]
+    fn refused_coverage_makes_a_finished_run_unhealthy_with_a_reason() {
+        // F-019: AgentCore finished its run while AWS refused the only scope.
+        let mut denied = connector_state(ConnectorHealth::Healthy, None);
+        denied.apply_coverage_denial(CoverageDenial {
+            scopes: 1,
+            denied: 1,
+        });
+        assert_eq!(denied.health, ConnectorHealth::Error);
+        assert_eq!(
+            denied.last_error_code.as_deref(),
+            Some(COVERAGE_ACCESS_DENIED)
+        );
+
+        let mut delayed = connector_state(ConnectorHealth::Delayed, None);
+        delayed.apply_coverage_denial(CoverageDenial {
+            scopes: 3,
+            denied: 3,
+        });
+        assert_eq!(delayed.health, ConnectorHealth::Error);
+    }
+
+    #[test]
+    fn partly_refused_coverage_keeps_health_and_names_the_gap() {
+        let mut partial = connector_state(ConnectorHealth::Healthy, None);
+        partial.apply_coverage_denial(CoverageDenial {
+            scopes: 7,
+            denied: 1,
+        });
+        assert_eq!(partial.health, ConnectorHealth::Healthy);
+        assert_eq!(
+            partial.last_error_code.as_deref(),
+            Some(COVERAGE_PARTIAL_ACCESS_DENIED)
+        );
+    }
+
+    #[test]
+    fn complete_coverage_stays_healthy_and_recovers_after_access_returns() {
+        // Coverage is read by each scope's latest attempt: once the credentials are fixed the
+        // latest attempt is complete, the denial count is zero and the stored health shows.
+        let mut healthy = connector_state(ConnectorHealth::Healthy, None);
+        healthy.apply_coverage_denial(CoverageDenial {
+            scopes: 1,
+            denied: 0,
+        });
+        assert_eq!(healthy.health, ConnectorHealth::Healthy);
+        assert_eq!(healthy.last_error_code, None);
+        let mut delayed = connector_state(ConnectorHealth::Delayed, None);
+        delayed.apply_coverage_denial(CoverageDenial::default());
+        assert_eq!(delayed.health, ConnectorHealth::Delayed);
+        assert_eq!(delayed.last_error_code, None);
+    }
+
+    #[test]
+    fn an_existing_failure_or_pause_keeps_its_own_state_and_reason() {
+        for health in [
+            ConnectorHealth::Error,
+            ConnectorHealth::Paused,
+            ConnectorHealth::NeverRun,
+        ] {
+            let mut state = connector_state(health, Some("source_credentials_rejected"));
+            state.apply_coverage_denial(CoverageDenial {
+                scopes: 1,
+                denied: 1,
+            });
+            assert_eq!(state.health, health);
+            assert_eq!(
+                state.last_error_code.as_deref(),
+                Some("source_credentials_rejected")
+            );
+        }
+    }
 
     #[tokio::test]
     #[ignore = "requires TALLY_DISPOSABLE_POSTGRES_URL with no findings"]
@@ -8978,6 +9430,32 @@ mod tests {
         );
         assert!(valid_lower_sha256(&"ab".repeat(32)));
         assert!(!valid_lower_sha256(&"AB".repeat(32)));
+    }
+
+    #[test]
+    fn typed_schedule_options_are_scoped_and_bounded() {
+        for value in [
+            serde_json::json!({"kind":"saas_inventory_v1","provider":"teams","collect_user_apps":true}),
+            serde_json::json!({"kind":"oauth_inventory_v1","provider":"entra","collect_sign_ins":false,"sign_in_window_seconds":604_800}),
+            serde_json::json!({"kind":"rapid7_edr_insightidr_api_v1","initial_start":1_700_000_000_000_i64}),
+            serde_json::json!({"kind":"rapid7_process_start_api_v1","initial_start":1_700_000_000_000_i64}),
+            serde_json::json!({"kind":"netskope_events_api_v1","initial_start":1_700_000_000_000_i64}),
+        ] {
+            assert!(safe_connector_refs(&value));
+        }
+        for value in [
+            serde_json::json!({"kind":"saas_inventory_v1","provider":"teams","collect_user_apps":"true"}),
+            serde_json::json!({"kind":"saas_inventory_v1","provider":"generic","collect_user_apps":true}),
+            serde_json::json!({"kind":"oauth_inventory_v1","provider":"entra","collect_sign_ins":1}),
+            serde_json::json!({"kind":"oauth_inventory_v1","provider":"entra","sign_in_window_seconds":604_801}),
+            serde_json::json!({"kind":"oauth_inventory_v1","provider":"entra","sign_in_window_seconds":299}),
+            serde_json::json!({"kind":"oauth_inventory_v1","provider":"okta","collect_sign_ins":true}),
+            serde_json::json!({"kind":"rapid7_process_start_api_v1","initial_start":-1}),
+            serde_json::json!({"kind":"unrelated","initial_start":1_700_000_000_000_i64}),
+            serde_json::json!({"kind":"saas_inventory_v1","provider":"teams","client_secret":true}),
+        ] {
+            assert!(!safe_connector_refs(&value));
+        }
     }
 
     #[test]

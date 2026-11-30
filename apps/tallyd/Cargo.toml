@@ -15,6 +15,7 @@ embedded-ui = []
 [dependencies]
 tally-upgrade = { path = "../tally-upgrade" }
 tally-collector = { path = "../tally-collector" }
+tally-terminal = { path = "../tally-terminal" }
 axum-server = { version = "0.8", features = ["tls-rustls"] }
 tower = { workspace = true, features = ["util"] }
 tower-http.workspace = true
@@ -28,6 +29,7 @@ x509-cert = "0.2"
 anyhow.workspace = true
 argon2.workspace = true
 tally-api = { workspace = true, features = ["embedded-registry"] }
+tally-core.workspace = true
 tally-config.workspace = true
 tally-observation-buffer.workspace = true
 tally-registry-lib.workspace = true
@@ -57,3 +59,6 @@ nix = { version = "0.31", default-features = false, features = ["user"] }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+tally-connectors.workspace = true

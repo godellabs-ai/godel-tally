@@ -1,0 +1,1 @@
+{"Datetime":"2026-10-26T10:00:00Z","ServerID":"context7","ServerURL":"https://mcp.context7.com/mcp?token=MCP_SECRET_CANARY","Method":"tools/call","ToolCallName":"resolve-library-id","UserEmail":"alice@example.test","Success":true,"RayID":"cf-1","Arguments":{"prompt":"MCP_SECRET_CANARY"},"Result":"MCP_SECRET_CANARY"}

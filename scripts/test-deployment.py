@@ -333,6 +333,14 @@ class Deployment(unittest.TestCase):
         self.assertIn('image: ${TALLY_IMAGE_PREFIX:-quay.io/godellabs-ai}/godel-tally:${TALLY_IMAGE_TAG:-'+version+'}',compose)
         self.assertNotIn('build:',compose)
         self.assertIn('- tally-data:/data',compose)
+        # BUG-078: no host control in the default stack; the Docker socket is an explicit opt-in.
+        for forbidden in ['docker.sock','TALLY_DEPLOYMENT_ROOT','TALLY_UPGRADE_CONTAINER_EXECUTION','DOCKER_HOST']:
+            self.assertNotIn(forbidden,compose)
+        for hardening in ['read_only: true','cap_drop:','no-new-privileges:true']:
+            self.assertIn(hardening,compose)
+        gate=(ROOT/'docker-compose.gate-upgrade.yml').read_text()
+        for needed in ['docker.sock','TALLY_DEPLOYMENT_ROOT','TALLY_UPGRADE_CONTAINER_EXECUTION']:
+            self.assertIn(needed,gate)
         build=(ROOT/'docker-compose.build.yml').read_text()
         self.assertIn('dockerfile: deploy/compose/Dockerfile.tallyd',build)
         self.assertIn('- ./.local/docker-state:/data',build)
@@ -566,6 +574,39 @@ class Deployment(unittest.TestCase):
         self.assertEqual(agent['ProgramArguments'],['/bin/bash',str(Path(self.env['TALLY_INSTALL_DIR'])/'tally.sh')])
         self.assertTrue(agent['KeepAlive'])
         self.assertFalse(any(c[:2] == ['systemctl','enable'] for c in self.commands()))
+    def test_installation_in_another_tally_home_has_its_own_service_names(self):
+        """BUG-036: a second installation must not take over the first one's launchd label or unit."""
+        for key in ['TALLY_INSTALL_DIR','TALLY_CONFIG_DIR','TALLY_DATA_DIR','TALLY_RUNTIME_DIR']:
+            self.env.pop(key,None)
+        agents=self.home/'Library/LaunchAgents'; units=self.home/'.config/systemd/user'
+        for platform in ['Linux','Darwin']:
+            self.env['TEST_OS']=platform
+            self.install('--db','existing','--no-start')
+        first_plist=(agents/'ai.godel.tally.server.plist').read_bytes()
+        first_unit=(units/'tally-server.service').read_bytes()
+        self.assertEqual(dict(l.split('=',1) for l in (self.home/'.godel-tally/config/tally.env').read_text().splitlines())['TALLY_SERVICE_SUFFIX'],'')
+        second=self.root/'second tally'
+        self.env['TALLY_HOME']=str(second)
+        for platform in ['Linux','Darwin']:
+            self.env['TEST_OS']=platform
+            self.install('--db','existing','--no-start')
+        suffix=dict(l.split('=',1) for l in (second/'config/tally.env').read_text().splitlines())['TALLY_SERVICE_SUFFIX']
+        self.assertRegex(suffix,r'^-h[0-9a-f]{8}$')
+        self.assertEqual((agents/'ai.godel.tally.server.plist').read_bytes(),first_plist)
+        self.assertEqual((units/'tally-server.service').read_bytes(),first_unit)
+        with (agents/f'ai.godel.tally.server{suffix}.plist').open('rb') as f: agent=plistlib.load(f)
+        self.assertEqual(agent['Label'],f'ai.godel.tally.server{suffix}')
+        self.assertEqual(agent['ProgramArguments'],['/bin/bash',str(second/'app/tally.sh')])
+        self.assertIn(str(second/'app/tally.sh'),(units/f'tally-server{suffix}.service').read_text())
+        # Reinstalling keeps the saved names; an installation that predates the setting keeps the plain ones.
+        self.install('--db','existing','--no-start')
+        self.assertTrue((agents/f'ai.godel.tally.server{suffix}.plist').is_file())
+        env_file=second/'config/tally.env'
+        env_file.write_text(''.join(l+'\n' for l in env_file.read_text().splitlines() if not l.startswith('TALLY_SERVICE_SUFFIX=')))
+        self.env['TEST_OS']='Linux'
+        refused=self.install('--db','existing','--no-start',ok=False)
+        self.assertIn('belongs to another installation',refused.stderr+refused.stdout)
+        self.assertEqual((units/'tally-server.service').read_bytes(),first_unit)
     def test_macos_reinstall_waits_for_launchd_removal(self):
         self.env.update(TEST_OS='Darwin', TEST_LAUNCHD_REMOVAL_POLLS='3')
         self.install()
@@ -590,6 +631,9 @@ class Deployment(unittest.TestCase):
         self.assertFalse((self.home/'.config/systemd/user/tally-clickhouse.service').exists())
         self.assertEqual(config.read_bytes(),saved)
         self.assertIn('supervise', (Path(self.env['TALLY_INSTALL_DIR'])/'tally.sh').read_text())
+        wrapper=(Path(self.env['TALLY_INSTALL_DIR'])/'tally.sh').read_text()
+        self.assertIn('ensure-tally-tls.sh', wrapper, 'generated HTTPS certificate must be renewed on every start (BUG-049)')
+        self.assertLess(wrapper.index('ensure-tally-tls.sh'), wrapper.index('supervise'))
     def test_private_clickhouse_dns_setting_is_added_on_upgrade(self):
         self.install('--no-service')
         config = Path(self.env['TALLY_CONFIG_DIR'])/'clickhouse.xml'

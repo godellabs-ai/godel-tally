@@ -1,13 +1,15 @@
 use std::{
-    collections::BTreeMap, env, fs, io::Read, net::SocketAddr, path::PathBuf, time::Duration,
+    collections::BTreeMap, env, fs, io::Read, net::SocketAddr, path::PathBuf, sync::Arc,
+    time::Duration,
 };
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use axum::{
     Json, Router,
     body::Bytes,
-    extract::{DefaultBodyLimit, State},
+    extract::{DefaultBodyLimit, Request, State},
     http::{HeaderMap, StatusCode, header},
+    middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
@@ -49,6 +51,7 @@ use tally_store_postgres::{
     ConnectorJobCompletion, ConnectorJobMode, ConnectorJobSpec, ConnectorJobStatus,
     ConnectorRunRecord, ConnectorRunStatus, LeasedConnectorJob, PostgresStore, SealedCredentials,
 };
+use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 mod ambient_identity;
@@ -59,14 +62,21 @@ mod cloudflare;
 mod crowdstrike;
 mod defender;
 mod gcp;
+mod google_oauth;
+mod graph;
 mod kubernetes;
 mod litellm;
 mod managed_agents;
 mod mdm;
 mod nextdns;
+mod oauth;
+mod oauth_paging;
+mod okta_oauth;
 mod provider;
+mod pull_failure;
 mod pull_support;
 mod s3_logpush;
+mod saas_paging;
 mod security_logs;
 
 const INITIAL_BACKFILL_MIN_SECONDS: u32 = 60;
@@ -525,6 +535,12 @@ struct ReceiverArgs {
     /// Environment variable containing the exact expected Authorization header value.
     #[arg(long)]
     authorization_env: String,
+    /// Maximum concurrent batches; excess requests receive a retryable 503 before body reads.
+    #[arg(long, default_value_t = 2, value_parser = clap::value_parser!(u16).range(1..=32))]
+    max_in_flight: u16,
+    /// Deadline for reading a batch and waiting for its durable Tally receipt.
+    #[arg(long, default_value_t = 90, value_parser = clap::value_parser!(u16).range(5..=300))]
+    request_timeout_seconds: u16,
     #[arg(long)]
     connector_instance_id: Option<Uuid>,
     /// Non-secret feed/account machine label used in provenance.
@@ -534,10 +550,20 @@ struct ReceiverArgs {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum VendorAdapter {
+    CloudflareMcp,
+    KongMcp,
+    Mcpx,
+    DockerMcp,
     IruInventory,
     AddigyInventory,
     IntuneInventory,
     JamfInventory,
+    #[value(name = "entra-oauth")]
+    EntraOAuth,
+    #[value(name = "google-workspace-oauth")]
+    GoogleWorkspaceOAuth,
+    #[value(name = "okta-oauth")]
+    OktaOAuth,
     DefenderStream,
     ServicenowAgents,
     N8nAgents,
@@ -552,6 +578,15 @@ enum VendorAdapter {
     CloudflareGateway,
     Zscaler,
     PaloAlto,
+    TeamsInventory,
+    GithubInventory,
+    AwsAgentcoreInventory,
+    VertexAgentInventory,
+    GenericSaasInventory,
+    Route53Resolver,
+    GenericDns,
+    GenericProxy,
+
     AwsManagedAi,
     AwsManagedAiApi,
     AzureOpenai,
@@ -582,6 +617,7 @@ enum VendorAdapter {
     CloudflareAiGatewayApi,
     CrowdstrikeEdr,
     Rapid7Edr,
+    Rapid7Processes,
     Netskope,
     MicrosoftDefenderApi,
     CatoNetworksApi,
@@ -591,30 +627,57 @@ enum VendorAdapter {
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
 enum PushAdapter {
+    CloudflareMcp,
+    KongMcp,
+    Mcpx,
+    DockerMcp,
     DefenderStream,
     CloudflareGateway,
     Zscaler,
     PaloAlto,
+    Route53Resolver,
+    GenericDns,
+    GenericProxy,
 }
 
 impl PushAdapter {
     const fn vendor(self) -> VendorAdapter {
         match self {
+            Self::CloudflareMcp => VendorAdapter::CloudflareMcp,
+            Self::KongMcp => VendorAdapter::KongMcp,
+            Self::Mcpx => VendorAdapter::Mcpx,
+            Self::DockerMcp => VendorAdapter::DockerMcp,
             Self::DefenderStream => VendorAdapter::DefenderStream,
             Self::CloudflareGateway => VendorAdapter::CloudflareGateway,
             Self::Zscaler => VendorAdapter::Zscaler,
             Self::PaloAlto => VendorAdapter::PaloAlto,
+            Self::Route53Resolver => VendorAdapter::Route53Resolver,
+            Self::GenericDns => VendorAdapter::GenericDns,
+            Self::GenericProxy => VendorAdapter::GenericProxy,
         }
     }
 }
 
 impl VendorAdapter {
+    const fn is_mcp(self) -> bool {
+        matches!(
+            self,
+            Self::CloudflareMcp | Self::KongMcp | Self::Mcpx | Self::DockerMcp
+        )
+    }
     const fn key(self) -> &'static str {
         match self {
+            Self::CloudflareMcp => "cloudflare_mcp",
+            Self::KongMcp => "kong_mcp",
+            Self::Mcpx => "mcpx",
+            Self::DockerMcp => "docker_mcp",
             Self::IruInventory => "iru_inventory",
             Self::AddigyInventory => "addigy_inventory",
             Self::IntuneInventory => "intune_inventory",
             Self::JamfInventory => "jamf_inventory",
+            Self::EntraOAuth => "entra_oauth",
+            Self::GoogleWorkspaceOAuth => "google_workspace_oauth",
+            Self::OktaOAuth => "okta_oauth",
             Self::DefenderStream => "defender_stream",
             Self::ServicenowAgents => "servicenow_agents",
             Self::N8nAgents => "n8n_agents",
@@ -629,6 +692,15 @@ impl VendorAdapter {
             Self::CloudflareGateway => "cloudflare_gateway",
             Self::Zscaler => "zscaler",
             Self::PaloAlto => "palo_alto",
+            Self::TeamsInventory => "teams_inventory",
+            Self::GithubInventory => "github_inventory",
+            Self::AwsAgentcoreInventory => "aws_agentcore_inventory",
+            Self::VertexAgentInventory => "vertex_agent_inventory",
+            Self::GenericSaasInventory => "generic_saas_inventory",
+            Self::Route53Resolver => "route53_resolver",
+            Self::GenericDns => "generic_dns",
+            Self::GenericProxy => "generic_proxy",
+
             Self::AwsManagedAi => "aws_managed_ai",
             Self::AwsManagedAiApi => "aws_managed_ai_api",
             Self::AzureOpenai => "azure_openai",
@@ -658,6 +730,7 @@ impl VendorAdapter {
             Self::CloudflareAiGateway => "cloudflare_ai_gateway",
             Self::CloudflareAiGatewayApi => "cloudflare_ai_gateway_api",
             Self::Rapid7Edr => "rapid7_edr",
+            Self::Rapid7Processes => "rapid7_processes",
             Self::Netskope => "netskope",
             Self::CrowdstrikeEdr => "crowdstrike_edr",
             Self::MicrosoftDefenderApi => "microsoft_defender_api",
@@ -669,10 +742,22 @@ impl VendorAdapter {
 
     fn from_key(value: &str) -> Option<Self> {
         match value {
+            "teams_inventory" => Some(Self::TeamsInventory),
+            "github_inventory" => Some(Self::GithubInventory),
+            "aws_agentcore_inventory" => Some(Self::AwsAgentcoreInventory),
+            "vertex_agent_inventory" => Some(Self::VertexAgentInventory),
+            "generic_saas_inventory" => Some(Self::GenericSaasInventory),
+            "cloudflare_mcp" => Some(Self::CloudflareMcp),
+            "kong_mcp" => Some(Self::KongMcp),
+            "mcpx" => Some(Self::Mcpx),
+            "docker_mcp" => Some(Self::DockerMcp),
             "iru_inventory" => Some(Self::IruInventory),
             "addigy_inventory" => Some(Self::AddigyInventory),
             "intune_inventory" => Some(Self::IntuneInventory),
             "jamf_inventory" => Some(Self::JamfInventory),
+            "entra_oauth" => Some(Self::EntraOAuth),
+            "google_workspace_oauth" => Some(Self::GoogleWorkspaceOAuth),
+            "okta_oauth" => Some(Self::OktaOAuth),
             "defender_stream" => Some(Self::DefenderStream),
             "servicenow_agents" => Some(Self::ServicenowAgents),
             "n8n_agents" => Some(Self::N8nAgents),
@@ -687,6 +772,10 @@ impl VendorAdapter {
             "cloudflare_gateway" => Some(Self::CloudflareGateway),
             "zscaler" => Some(Self::Zscaler),
             "palo_alto" => Some(Self::PaloAlto),
+            "route53_resolver" => Some(Self::Route53Resolver),
+            "generic_dns" => Some(Self::GenericDns),
+            "generic_proxy" => Some(Self::GenericProxy),
+
             "aws_managed_ai" => Some(Self::AwsManagedAi),
             "aws_managed_ai_api" => Some(Self::AwsManagedAiApi),
             "azure_openai" => Some(Self::AzureOpenai),
@@ -716,6 +805,7 @@ impl VendorAdapter {
             "cloudflare_ai_gateway" => Some(Self::CloudflareAiGateway),
             "cloudflare_ai_gateway_api" => Some(Self::CloudflareAiGatewayApi),
             "rapid7_edr" => Some(Self::Rapid7Edr),
+            "rapid7_processes" => Some(Self::Rapid7Processes),
             "netskope" => Some(Self::Netskope),
             "crowdstrike_edr" => Some(Self::CrowdstrikeEdr),
             "microsoft_defender_api" => Some(Self::MicrosoftDefenderApi),
@@ -728,10 +818,36 @@ impl VendorAdapter {
 
     fn descriptor(self) -> ConnectorDescriptor {
         match self {
+            Self::TeamsInventory => tally_connectors::saas_inventory::descriptor(
+                tally_core::SaasInventoryProvider::Teams,
+            ),
+            Self::AwsAgentcoreInventory => tally_connectors::saas_inventory::descriptor(
+                tally_core::SaasInventoryProvider::AwsAgentCore,
+            ),
+            Self::VertexAgentInventory => tally_connectors::saas_inventory::descriptor(
+                tally_core::SaasInventoryProvider::VertexAgentEngine,
+            ),
+            Self::GithubInventory => tally_connectors::saas_inventory::descriptor(
+                tally_core::SaasInventoryProvider::GitHub,
+            ),
+            Self::GenericSaasInventory => tally_connectors::saas_inventory::descriptor(
+                tally_core::SaasInventoryProvider::Generic,
+            ),
+            Self::CloudflareMcp => tally_connectors::mcp::McpSource::Cloudflare.descriptor(),
+            Self::KongMcp => tally_connectors::mcp::McpSource::Kong.descriptor(),
+            Self::Mcpx => tally_connectors::mcp::McpSource::Mcpx.descriptor(),
+            Self::DockerMcp => tally_connectors::mcp::McpSource::Docker.descriptor(),
             Self::IruInventory => tally_connectors::MdmProvider::Iru.descriptor(),
             Self::AddigyInventory => tally_connectors::MdmProvider::Addigy.descriptor(),
             Self::IntuneInventory => tally_connectors::MdmProvider::Intune.descriptor(),
             Self::JamfInventory => tally_connectors::MdmProvider::Jamf.descriptor(),
+            Self::EntraOAuth => {
+                tally_connectors::oauth::descriptor(tally_core::OAuthProvider::Entra)
+            }
+            Self::OktaOAuth => tally_connectors::oauth::descriptor(tally_core::OAuthProvider::Okta),
+            Self::GoogleWorkspaceOAuth => {
+                tally_connectors::oauth::descriptor(tally_core::OAuthProvider::GoogleWorkspace)
+            }
             Self::DefenderStream => tally_connectors::defender_stream_descriptor(),
             Self::ServicenowAgents => tally_connectors::managed_agents_descriptor("servicenow"),
             Self::N8nAgents => tally_connectors::managed_agents_descriptor("n8n"),
@@ -748,6 +864,12 @@ impl VendorAdapter {
             Self::CloudflareGateway => cloudflare_gateway_descriptor(),
             Self::Zscaler => zscaler_descriptor(),
             Self::PaloAlto => palo_alto_descriptor(),
+            Self::Route53Resolver => {
+                tally_connectors::PassiveNetworkSource::Route53Resolver.descriptor()
+            }
+            Self::GenericDns => tally_connectors::PassiveNetworkSource::GenericDns.descriptor(),
+            Self::GenericProxy => tally_connectors::PassiveNetworkSource::GenericProxy.descriptor(),
+
             Self::AwsManagedAi => aws_managed_ai_descriptor(),
             Self::AwsManagedAiApi => aws_managed_ai_api_descriptor(),
             Self::AzureOpenai | Self::AzureAiFoundry => azure_managed_ai_descriptor(),
@@ -775,6 +897,9 @@ impl VendorAdapter {
             Self::CloudflareAiGateway => cloudflare_ai_gateway_descriptor(),
             Self::CloudflareAiGatewayApi => cloudflare_ai_gateway_api_descriptor(),
             Self::Rapid7Edr => tally_connectors::SecurityLogSource::Rapid7Edr.descriptor(),
+            Self::Rapid7Processes => {
+                tally_connectors::SecurityLogSource::Rapid7Processes.descriptor()
+            }
             Self::Netskope => tally_connectors::SecurityLogSource::Netskope.descriptor(),
             Self::CrowdstrikeEdr => crowdstrike_edr_api_descriptor(),
             Self::MicrosoftDefenderApi => microsoft_defender_edr_api_descriptor(),
@@ -787,6 +912,30 @@ impl VendorAdapter {
     #[allow(clippy::too_many_lines)] // Keep provider dispatch a flat, auditable table.
     fn normalize(self, input: &[u8], config: &VendorImportConfig) -> Result<VendorImportOutcome> {
         match self {
+            Self::CloudflareMcp => tally_connectors::mcp::import_mcp_json(
+                input,
+                tally_connectors::mcp::McpSource::Cloudflare,
+                config,
+            )
+            .map_err(Into::into),
+            Self::KongMcp => tally_connectors::mcp::import_mcp_json(
+                input,
+                tally_connectors::mcp::McpSource::Kong,
+                config,
+            )
+            .map_err(Into::into),
+            Self::Mcpx => tally_connectors::mcp::import_mcp_json(
+                input,
+                tally_connectors::mcp::McpSource::Mcpx,
+                config,
+            )
+            .map_err(Into::into),
+            Self::DockerMcp => tally_connectors::mcp::import_mcp_json(
+                input,
+                tally_connectors::mcp::McpSource::Docker,
+                config,
+            )
+            .map_err(Into::into),
             Self::DefenderStream => {
                 tally_connectors::import_defender_stream_json(input, config).map_err(Into::into)
             }
@@ -822,6 +971,22 @@ impl VendorAdapter {
                 config,
             )
             .map_err(Into::into),
+            Self::EntraOAuth => tally_connectors::oauth::import_json(
+                input,
+                tally_core::OAuthProvider::Entra,
+                config,
+            )
+            .map_err(Into::into),
+            Self::OktaOAuth => {
+                tally_connectors::oauth::import_json(input, tally_core::OAuthProvider::Okta, config)
+                    .map_err(Into::into)
+            }
+            Self::GoogleWorkspaceOAuth => tally_connectors::oauth::import_json(
+                input,
+                tally_core::OAuthProvider::GoogleWorkspace,
+                config,
+            )
+            .map_err(Into::into),
             Self::Nextdns => import_nextdns_csv(input, config).map_err(Into::into),
             Self::NextdnsApi => import_nextdns_api_json(input, config).map_err(Into::into),
             Self::CloudflareGateway => {
@@ -829,6 +994,55 @@ impl VendorAdapter {
             }
             Self::Zscaler => import_zscaler_ndjson(input, config).map_err(Into::into),
             Self::PaloAlto => import_palo_alto_ndjson(input, config).map_err(Into::into),
+            Self::TeamsInventory => tally_connectors::saas_inventory::import_json(
+                input,
+                tally_core::SaasInventoryProvider::Teams,
+                config,
+            )
+            .map_err(Into::into),
+            Self::AwsAgentcoreInventory => tally_connectors::saas_inventory::import_json(
+                input,
+                tally_core::SaasInventoryProvider::AwsAgentCore,
+                config,
+            )
+            .map_err(Into::into),
+            Self::VertexAgentInventory => tally_connectors::saas_inventory::import_json(
+                input,
+                tally_core::SaasInventoryProvider::VertexAgentEngine,
+                config,
+            )
+            .map_err(Into::into),
+            Self::GithubInventory => tally_connectors::saas_inventory::import_json(
+                input,
+                tally_core::SaasInventoryProvider::GitHub,
+                config,
+            )
+            .map_err(Into::into),
+            Self::GenericSaasInventory => tally_connectors::saas_inventory::import_json(
+                input,
+                tally_core::SaasInventoryProvider::Generic,
+                config,
+            )
+            .map_err(Into::into),
+            Self::Route53Resolver => tally_connectors::import_passive_network_json(
+                input,
+                tally_connectors::PassiveNetworkSource::Route53Resolver,
+                config,
+            )
+            .map_err(Into::into),
+            Self::GenericDns => tally_connectors::import_passive_network_json(
+                input,
+                tally_connectors::PassiveNetworkSource::GenericDns,
+                config,
+            )
+            .map_err(Into::into),
+            Self::GenericProxy => tally_connectors::import_passive_network_json(
+                input,
+                tally_connectors::PassiveNetworkSource::GenericProxy,
+                config,
+            )
+            .map_err(Into::into),
+
             Self::AwsCloudFlow => {
                 import_cloud_flow_json(input, CloudFlowProvider::Aws, config).map_err(Into::into)
             }
@@ -889,6 +1103,12 @@ impl VendorAdapter {
             Self::Rapid7Edr => tally_connectors::import_security_logs_json(
                 input,
                 tally_connectors::SecurityLogSource::Rapid7Edr,
+                config,
+            )
+            .map_err(Into::into),
+            Self::Rapid7Processes => tally_connectors::import_security_logs_json(
+                input,
+                tally_connectors::SecurityLogSource::Rapid7Processes,
                 config,
             )
             .map_err(Into::into),
@@ -992,6 +1212,7 @@ impl VendorAdapter {
                 | Self::LitellmApi
                 | Self::CloudflareAiGatewayApi
                 | Self::Rapid7Edr
+                | Self::Rapid7Processes
                 | Self::Netskope
                 | Self::CrowdstrikeEdr
                 | Self::MicrosoftDefenderApi
@@ -1123,6 +1344,7 @@ struct ScheduledCrowdstrikeEdrConfig {
 #[serde(deny_unknown_fields)]
 struct ScheduledMicrosoftDefenderConfig {
     kind: String,
+    dataset: String,
     source_lineage_id: String,
     #[serde(default = "default_backfill_seconds_ref")]
     backfill_seconds: String,
@@ -1202,6 +1424,8 @@ struct CloudNetworkRuntimeValues {
 
 #[derive(Debug, Deserialize)]
 struct CommitReceipt {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    saas_checkpoint: Option<tally_connectors::saas_inventory::ImportCheckpoint>,
     run_id: Uuid,
     batch_id: Uuid,
     disposition: String,
@@ -1337,6 +1561,8 @@ struct ReceiverState {
     source_lineage_id: String,
     pseudonymization_key: PseudonymizationKey,
     authorization_sha256: [u8; 32],
+    admission: Arc<Semaphore>,
+    request_timeout: Duration,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1346,6 +1572,8 @@ enum ReceiverFailure {
     EncodingUnsupported,
     PayloadInvalid,
     TallyUnavailable,
+    Busy,
+    DeadlineExceeded,
 }
 
 impl ReceiverFailure {
@@ -1355,7 +1583,9 @@ impl ReceiverFailure {
             Self::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             Self::EncodingUnsupported => StatusCode::UNSUPPORTED_MEDIA_TYPE,
             Self::PayloadInvalid => StatusCode::BAD_REQUEST,
-            Self::TallyUnavailable => StatusCode::SERVICE_UNAVAILABLE,
+            Self::TallyUnavailable | Self::Busy | Self::DeadlineExceeded => {
+                StatusCode::SERVICE_UNAVAILABLE
+            }
         }
     }
 
@@ -1366,20 +1596,28 @@ impl ReceiverFailure {
             Self::EncodingUnsupported => "receiver_encoding_unsupported",
             Self::PayloadInvalid => "receiver_payload_invalid",
             Self::TallyUnavailable => "tally_ingestion_unavailable",
+            Self::Busy => "receiver_busy",
+            Self::DeadlineExceeded => "receiver_deadline_exceeded",
         }
     }
 }
 
 impl IntoResponse for ReceiverFailure {
     fn into_response(self) -> Response {
-        (
+        let mut response = (
             self.status(),
             Json(serde_json::json!({
                 "code": self.code(),
                 "content_retained": false
             })),
         )
-            .into_response()
+            .into_response();
+        if self.status() == StatusCode::SERVICE_UNAVAILABLE {
+            response
+                .headers_mut()
+                .insert(header::RETRY_AFTER, HeaderValue::from_static("1"));
+        }
+        response
     }
 }
 
@@ -2556,12 +2794,10 @@ async fn receive(args: ReceiverArgs) -> Result<()> {
         pseudonymization_key: PseudonymizationKey::new(identity.pseudonymization_key())
             .context("load installation pseudonymization key")?,
         authorization_sha256,
+        admission: Arc::new(Semaphore::new(usize::from(args.max_in_flight))),
+        request_timeout: Duration::from_secs(u64::from(args.request_timeout_seconds)),
     };
-    let app = Router::new()
-        .route("/healthz", get(receiver_health))
-        .route("/ingest", post(receive_push))
-        .layer(DefaultBodyLimit::max(MAX_IMPORT_BYTES))
-        .with_state(state);
+    let app = receiver_router(state);
     let listener = tokio::net::TcpListener::bind(args.bind)
         .await
         .context("bind vendor push receiver")?;
@@ -2572,6 +2808,8 @@ async fn receive(args: ReceiverArgs) -> Result<()> {
             "adapter": adapter.key(),
             "bind": args.bind,
             "ingest_path": "/ingest",
+            "max_in_flight": args.max_in_flight,
+            "request_timeout_seconds": args.request_timeout_seconds,
             "tls_terminated_here": false,
             "authorization_stored": false,
             "source_bytes_retained": false,
@@ -2579,12 +2817,59 @@ async fn receive(args: ReceiverArgs) -> Result<()> {
         }))?
     );
     axum::serve(listener, app)
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
+        .with_graceful_shutdown(receiver_shutdown())
         .await
         .context("serve vendor push receiver")?;
     Ok(())
+}
+
+fn receiver_router(state: ReceiverState) -> Router {
+    Router::new()
+        .route("/ingest", post(receive_push))
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            receiver_admission,
+        ))
+        .route("/healthz", get(receiver_health))
+        .layer(DefaultBodyLimit::max(MAX_IMPORT_BYTES))
+        .with_state(state)
+}
+
+// Authenticate and bound concurrency before Axum's Bytes extractor allocates the body.
+// Hold the permit through the API receipt: a busy/unavailable receiver never acknowledges
+// a batch. A lost response is safe to retry through the existing canonical admission path.
+async fn receiver_admission(
+    State(state): State<ReceiverState>,
+    request: Request,
+    next: Next,
+) -> Response {
+    if !receiver_authorized(request.headers(), &state.authorization_sha256) {
+        return ReceiverFailure::Unauthorized.into_response();
+    }
+    let Ok(_permit) = state.admission.clone().try_acquire_owned() else {
+        return ReceiverFailure::Busy.into_response();
+    };
+    tokio::time::timeout(state.request_timeout, next.run(request))
+        .await
+        .unwrap_or_else(|_| ReceiverFailure::DeadlineExceeded.into_response())
+}
+
+async fn receiver_shutdown() {
+    #[cfg(unix)]
+    let terminate = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut signal) => {
+                signal.recv().await;
+            }
+            Err(_) => std::future::pending::<()>().await,
+        }
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {},
+        () = terminate => {},
+    }
 }
 
 async fn receiver_health() -> impl IntoResponse {
@@ -2600,9 +2885,6 @@ async fn receive_push(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<StatusCode, ReceiverFailure> {
-    if !receiver_authorized(&headers, &state.authorization_sha256) {
-        return Err(ReceiverFailure::Unauthorized);
-    }
     let input = decode_push_payload(&headers, &body)?;
     if (state.adapter == VendorAdapter::CloudflareGateway && cloudflare_ownership_probe(&input))
         || empty_vendor_probe(&input)
@@ -2611,21 +2893,34 @@ async fn receive_push(
         return Ok(StatusCode::NO_CONTENT);
     }
     let received_at = Utc::now();
-    let provisional = state
-        .adapter
-        .normalize(
-            &input,
-            &VendorImportConfig {
-                installation_id: state.installation_id,
-                connector_instance_id: state.connector_instance_id,
-                implementation_version: env!("CARGO_PKG_VERSION").to_owned(),
-                source_lineage_id: Some(state.source_lineage_id.clone()),
-                received_at,
-                checkpoint: Cursor("push-preview-v1".into()),
-                pseudonymization_key: state.pseudonymization_key.clone(),
-            },
-        )
-        .map_err(|_| ReceiverFailure::PayloadInvalid)?;
+    let provisional = match state.adapter.normalize(
+        &input,
+        &VendorImportConfig {
+            installation_id: state.installation_id,
+            connector_instance_id: state.connector_instance_id,
+            implementation_version: env!("CARGO_PKG_VERSION").to_owned(),
+            source_lineage_id: Some(state.source_lineage_id.clone()),
+            received_at,
+            checkpoint: Cursor("push-preview-v1".into()),
+            pseudonymization_key: state.pseudonymization_key.clone(),
+        },
+    ) {
+        Ok(outcome) => outcome,
+        Err(error)
+            if state.adapter.is_mcp()
+                && error
+                    .downcast_ref::<tally_connectors::VendorImportError>()
+                    .is_some_and(|error| {
+                        matches!(
+                            error,
+                            tally_connectors::VendorImportError::NoAcceptedRecords
+                        )
+                    }) =>
+        {
+            return Ok(StatusCode::NO_CONTENT);
+        }
+        Err(_) => return Err(ReceiverFailure::PayloadInvalid),
+    };
     let expected_canonical_digest = provisional.batch.receipt.canonical_digest.clone();
     drop(provisional);
     let checkpoint = format!("canonical:{expected_canonical_digest}");
@@ -2811,7 +3106,10 @@ async fn run_due_window(
                 Ok(outcome) => (outcome, None),
                 Err(code) => (ConnectorRunStatus::Failed, Some(code.to_owned())),
             };
-            let catch_up = if outcome == ConnectorRunStatus::Completed {
+            let catch_up = if matches!(
+                outcome,
+                ConnectorRunStatus::Completed | ConnectorRunStatus::Duplicate
+            ) {
                 pull_support::needs_catch_up(&postgres, &job, Utc::now()).await?
             } else {
                 false
@@ -2957,6 +3255,14 @@ async fn prepare_scheduled_job(
     let credentials = JobCredentials::open(cipher, job)?;
     match kind {
         "mdm_inventory_v1" => mdm::prepare(postgres, &credentials, client, job).await,
+        "oauth_inventory_v1" if job.config_refs["provider"] == "google_workspace" => {
+            google_oauth::prepare(postgres, &credentials, client, job).await
+        }
+        "oauth_inventory_v1" if job.config_refs["provider"] == "okta" => {
+            okta_oauth::prepare(postgres, &credentials, client, job).await
+        }
+        "oauth_inventory_v1" => oauth::prepare(postgres, &credentials, client, job).await,
+        "saas_inventory_v1" => saas_paging::prepare(postgres, &credentials, client, job).await,
         "file_env_v1" => prepare_scheduled_file(postgres, &credentials, job).await,
         "nextdns_api_v1" => prepare_nextdns_api(postgres, &credentials, client, job).await,
         "cloud_api_v1" => prepare_scheduled_cloud(postgres, &credentials, client, job).await,
@@ -2977,6 +3283,16 @@ async fn prepare_scheduled_job(
                 client,
                 job,
                 tally_connectors::SecurityLogSource::Rapid7Edr,
+            )
+            .await
+        }
+        "rapid7_process_start_api_v1" => {
+            security_logs::prepare(
+                postgres,
+                &credentials,
+                client,
+                job,
+                tally_connectors::SecurityLogSource::Rapid7Processes,
             )
             .await
         }
@@ -3020,7 +3336,11 @@ async fn prepare_scheduled_microsoft_defender(
     let config: ScheduledMicrosoftDefenderConfig =
         serde_json::from_value(job.config_refs.clone()).map_err(|_| "connector_config_invalid")?;
     if config.kind != "microsoft_defender_graph_hunting_v1"
-        || config.source_lineage_id != "microsoft_defender:device_network_events"
+        || !matches!(
+            config.dataset.as_str(),
+            "network" | "process" | "device_info"
+        )
+        || config.source_lineage_id != format!("microsoft_defender:{}", config.dataset)
     {
         return Err("connector_config_invalid");
     }
@@ -3080,7 +3400,8 @@ async fn prepare_scheduled_microsoft_defender(
         });
     };
     let pull = loop {
-        let pull = defender::pull_defender_network_events(
+        let pull = defender::pull_defender_events(
+            &config.dataset,
             tenant_id,
             client_id,
             client_secret,
@@ -3508,7 +3829,9 @@ const fn cloudflare_zero_trust_normalization_error(error: &VendorImportError) ->
         VendorImportError::NoAcceptedRecords => "source_normalization_no_accepted_records",
         VendorImportError::ImportTooLarge(_) => "source_normalization_import_too_large",
         VendorImportError::RecordTooLarge { .. } => "source_normalization_record_too_large",
-        VendorImportError::MalformedRecord { .. } => "source_normalization_malformed_record",
+        VendorImportError::MalformedRecord { .. } | VendorImportError::InvalidRecord { .. } => {
+            "source_normalization_malformed_record"
+        }
         VendorImportError::InvalidTimestamp { .. } => "source_normalization_invalid_timestamp",
         VendorImportError::InvalidField { .. } => "source_normalization_invalid_field",
         VendorImportError::Serialization => "source_normalization_serialization_failed",
@@ -4250,8 +4573,9 @@ async fn prepare_scheduled_cloud(
         return Err("installation_identity_mismatch");
     }
     let observed_at = Utc::now();
-    let cloud = credential_cloud_scope(credentials, adapter, Some(&config.region), observed_at)?
-        .ok_or("connector_config_invalid")?;
+    let mut cloud =
+        credential_cloud_scope(credentials, adapter, Some(&config.region), observed_at)?
+            .ok_or("connector_config_invalid")?;
     let snapshot = provider::pull_inventory(adapter, &cloud.scope, client)
         .await
         .map_err(|error| {
@@ -4259,8 +4583,16 @@ async fn prepare_scheduled_cloud(
                 "managed cloud pull failed for connector {} ({}): {error}",
                 job.connector_instance_id, config.adapter
             );
-            "cloud_inventory_pull_failed"
+            pull_failure::code(&error, "cloud_inventory_pull_failed")
         })?;
+    if let Some(configured) =
+        provider::apply_reported_region(&mut cloud.scope, snapshot.region.as_deref())
+    {
+        eprintln!(
+            "connector {} ({}): configured region {configured} differs from the account's location; using the account's location",
+            job.connector_instance_id, config.adapter
+        );
+    }
     let cursor_before = postgres
         .connector_cursor(job.connector_instance_id)
         .await
@@ -4364,7 +4696,7 @@ async fn prepare_scheduled_cloud_network(
             "cloud network pull failed for connector {} ({}): {error}",
             job.connector_instance_id, config.adapter
         );
-        "cloud_network_pull_failed"
+        pull_failure::code(&error, "cloud_network_pull_failed")
     })?;
     if snapshot.record_count == 0 {
         drop(snapshot.data);
@@ -5498,6 +5830,7 @@ async fn run_file(args: RunFileArgs) -> Result<()> {
         "{}",
         serde_json::to_string_pretty(&serde_json::json!({
             "mode": "commit",
+            "saas_checkpoint": receipt.saas_checkpoint,
             "run_id": receipt.run_id,
             "batch_id": receipt.batch_id,
             "disposition": receipt.disposition,
@@ -6178,6 +6511,51 @@ mod tests {
         assert!(!format!("{:?}", ReceiverFailure::Unauthorized).contains("receiver-secret"));
     }
 
+    #[tokio::test]
+    async fn mcp_receiver_authenticates_and_ignores_unrelated_audit_events() {
+        let authorization = "Bearer mcp-receiver-fixture";
+        let state = ReceiverState {
+            client: reqwest::Client::new(),
+            api_base: Url::parse("http://127.0.0.1:9/api/v1/tally/").unwrap(),
+            adapter: VendorAdapter::Mcpx,
+            installation_id: Uuid::nil(),
+            connector_instance_id: Uuid::from_u128(701),
+            source_lineage_id: "mcp-fixture".into(),
+            pseudonymization_key: PseudonymizationKey::new(&[7; 32]).unwrap(),
+            authorization_sha256: Sha256::digest(authorization.as_bytes()).into(),
+            admission: Arc::new(Semaphore::new(2)),
+            request_timeout: Duration::from_secs(90),
+        };
+        let input = Bytes::from_static(br#"{"timestamp":"2026-10-26T10:00:00Z","eventType":"agent_permission_updated","payload":{"args":"PRIVATE_CANARY"}}"#);
+        let unauthorized = receiver_router(state.clone())
+            .oneshot(
+                axum::http::Request::post("/ingest")
+                    .body(axum::body::Body::from(input.clone()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(unauthorized.status(), StatusCode::UNAUTHORIZED);
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            reqwest::header::AUTHORIZATION,
+            HeaderValue::from_static(authorization),
+        );
+        assert_eq!(
+            receive_push(State(state), headers, input).await.unwrap(),
+            StatusCode::NO_CONTENT
+        );
+        for (adapter, key) in [
+            (VendorAdapter::CloudflareMcp, "cloudflare_mcp"),
+            (VendorAdapter::KongMcp, "kong_mcp"),
+            (VendorAdapter::Mcpx, "mcpx"),
+            (VendorAdapter::DockerMcp, "docker_mcp"),
+        ] {
+            assert!(adapter.is_mcp());
+            assert_eq!(VendorAdapter::from_key(key).unwrap().key(), key);
+        }
+    }
+
     #[test]
     fn receiver_decompresses_bounded_gzip_and_recognizes_vendor_probes() {
         let source = br#"{"content":"tests"}"#;
@@ -6237,10 +6615,10 @@ mod tests {
             source_lineage_id: "test_push".into(),
             pseudonymization_key: PseudonymizationKey::new(&[7; 32]).expect("key"),
             authorization_sha256: Sha256::digest(authorization.as_bytes()).into(),
+            admission: Arc::new(Semaphore::new(2)),
+            request_timeout: Duration::from_secs(90),
         };
-        let app = Router::new()
-            .route("/ingest", post(receive_push))
-            .with_state(state);
+        let app = receiver_router(state);
         let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
         encoder
             .write_all(br#"{"content":"tests"}"#)
@@ -6258,3 +6636,9 @@ mod tests {
         assert_eq!(response.status(), StatusCode::NO_CONTENT);
     }
 }
+
+#[cfg(test)]
+mod receiver_tests;
+
+#[cfg(test)]
+mod process_tests;

@@ -1,0 +1,2 @@
+{"timestamp":"2026-10-26T10:00:02Z","eventType":"tool_used","payload":{"toolName":"search_code","targetServerName":"github-official","args":{"token":"MCP_SECRET_CANARY"},"consumerTag":"cursor/1.0"}}
+{"timestamp":"2026-10-26T10:00:03Z","eventType":"target_server_added","payload":{"name":"internal-docs"}}

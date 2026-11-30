@@ -1,0 +1,36 @@
+// The Start page's setup steps. Each step is done when the thing it asks for exists, so the
+// state is the same in every browser and for every user; nothing is remembered locally.
+import { LOCAL_HOST_CONNECTOR_TYPE } from "./tally";
+
+export interface StartFacts {
+  admin: boolean;
+  /** `null` while unknown or when the request failed. */
+  connectors: Array<{ connector_type: string; sample?: boolean }> | null;
+  inventoryTotal: number | null;
+  /** Providers and models with a sanctioned or unsanctioned decision. */
+  decided: number | null;
+}
+export interface StartStep { id: "connect" | "scan" | "review" | "decide"; title: string; text: string; href: string; done: boolean }
+
+const DEFINITIONS: Array<Omit<StartStep, "done"> & { admin: boolean }> = [
+  { id: "connect", admin: true, title: "Connect a discovery source", text: "Okta, Microsoft, Google, your network or an MDM.", href: "/connectors" },
+  { id: "scan", admin: true, title: "Scan this computer", text: "Find installed AI apps, local models and MCP configuration on this computer. Another one can run `tallyd cli scan`.", href: "/connectors#scan-this-computer" },
+  { id: "review", admin: false, title: "Review findings", text: "The map, list and events for your AI estate.", href: "/" },
+  { id: "decide", admin: true, title: "Decide what is sanctioned", text: "Approve providers and models. Flag the rest.", href: "/registry" },
+];
+
+/** The steps this user can act on, with done-ness taken from the server's state. */
+export function startSteps(facts: StartFacts): StartStep[] {
+  const real = facts.connectors?.filter((item) => !item.sample) ?? [];
+  const scanned = real.some((item) => item.connector_type === LOCAL_HOST_CONNECTOR_TYPE);
+  const sources = real.some((item) => item.connector_type !== LOCAL_HOST_CONNECTOR_TYPE);
+  const doneBy = {
+    connect: sources,
+    scan: scanned,
+    review: (facts.inventoryTotal ?? 0) > 0,
+    decide: (facts.decided ?? 0) > 0,
+  };
+  return DEFINITIONS.filter((step) => !step.admin || facts.admin).map((step) => ({
+    id: step.id, title: step.title, text: step.text, href: step.href, done: doneBy[step.id],
+  }));
+}

@@ -1,6 +1,7 @@
 import * as React from "react";
 import Image, { type StaticImageData } from "next/image";
 import {
+  Boxes,
   Cpu,
   Globe,
   Network,
@@ -42,6 +43,13 @@ import iruLogo from "../public/logos/iru.png";
 import addigyLogo from "../public/logos/addigy.svg";
 import intuneLogo from "../public/logos/intune.svg";
 import jamfLogo from "../public/logos/jamf.svg";
+import oktaLogo from "../public/logos/okta.svg";
+import kongLogo from "../public/logos/kong.svg";
+import dockerLogo from "../public/logos/docker.svg";
+import mcpxLogo from "../public/logos/mcp.svg";
+import teamsLogo from "../public/logos/teams.svg";
+import entraLogo from "../public/logos/entra.svg";
+import google_workspaceLogo from "../public/logos/google-workspace.svg";
 
 export type VendorType =
   | "iru"
@@ -75,6 +83,16 @@ export type VendorType =
   | "n8n"
   | "langgraph"
   | "dify"
+  | "okta"
+  | "kong"
+  | "docker"
+  | "mcpx"
+  | "teams"
+  | "entra"
+  | "google_workspace"
+  | "dns"
+  | "proxy"
+  | "saas"
   | "other";
 
 export const vendorImageMap: Partial<Record<VendorType, StaticImageData>> = {
@@ -109,11 +127,28 @@ export const vendorImageMap: Partial<Record<VendorType, StaticImageData>> = {
   anthropic: anthropicLogo,
   meta: metaLogo,
   ollama: ollamaLogo,
+  okta: oktaLogo,
+  kong: kongLogo,
+  docker: dockerLogo,
+  mcpx: mcpxLogo,
+  teams: teamsLogo,
+  entra: entraLogo,
+  google_workspace: google_workspaceLogo,
 };
 
 export function getVendorFromIdentifier(id: string): VendorType {
   const lower = (id || "").toLowerCase();
   // Match inventory providers before broader Microsoft/Azure and model aliases.
+  if (lower === "okta" || lower.startsWith("okta_")) return "okta";
+  if (lower === "kong" || lower.startsWith("kong_")) return "kong";
+  if (lower === "docker" || lower.startsWith("docker_")) return "docker";
+  if (lower === "mcpx") return "mcpx";
+  if (lower === "teams") return "teams";
+  if (lower === "entra") return "entra";
+  if (lower === "google_workspace") return "google_workspace";
+  if (lower === "dns") return "dns";
+  if (lower === "proxy") return "proxy";
+  if (lower === "saas") return "saas";
   if (/^(?:iru|kandji)(?:$|[_ -])/.test(lower)) return "iru";
   if (/^addigy(?:$|[_ -])/.test(lower)) return "addigy";
   if (/^(?:microsoft[_ -])?intune(?:$|[_ -])/.test(lower)) return "intune";
@@ -231,6 +266,12 @@ export function VendorIcon({
   }
 
   switch (vendor) {
+    case "dns":
+    case "proxy":
+    case "saas": {
+      const Glyph = vendor === "dns" ? Globe : vendor === "proxy" ? Network : Boxes;
+      return <div className={cn("grid size-4 place-items-center rounded bg-muted text-muted-foreground", className)}><Glyph className="size-3.5" strokeWidth={2} /></div>;
+    }
     case "openai":
       return (
         <div
@@ -339,6 +380,16 @@ export const vendorMetadata: Record<
   VendorType,
   { label: string; tone: string; description: string }
 > = {
+  okta: { label: "Okta", tone: "#007DC1", description: "Identity provider application discovery" },
+  kong: { label: "Kong", tone: "#003459", description: "MCP gateway audit logs" },
+  docker: { label: "Docker", tone: "#1D63ED", description: "MCP server inventory" },
+  mcpx: { label: "MCPX", tone: "#1F2937", description: "MCP gateway audit logs" },
+  teams: { label: "Microsoft Teams", tone: "#5059C9", description: "Teams app inventory" },
+  entra: { label: "Microsoft Entra", tone: "#0078D4", description: "OAuth app discovery" },
+  google_workspace: { label: "Google Workspace", tone: "#4285F4", description: "OAuth app discovery" },
+  dns: { label: "DNS logs", tone: "#0E7490", description: "Resolver metadata" },
+  proxy: { label: "Proxy logs", tone: "#4F46E5", description: "Proxy metadata" },
+  saas: { label: "SaaS inventory", tone: "#7C3AED", description: "SaaS application metadata" },
   iru: { label: "Iru", tone: "#171717", description: "Device and user inventory" },
   addigy: { label: "Addigy", tone: "#2BB7C8", description: "Apple device and user inventory" },
   intune: { label: "Microsoft Intune", tone: "#0078D4", description: "Managed device and user inventory" },

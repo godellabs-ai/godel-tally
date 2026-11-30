@@ -1,0 +1,3063 @@
+{
+ "vertex_agent_inventory": {
+  "source_kind": "vertex_agent_inventory",
+  "adapter": null,
+  "upload_adapter": null,
+  "permissions": [
+   "aiplatform.reasoningEngines.list in the selected Google Cloud project and region; enable the Vertex AI API.",
+   "Use the project's numeric project number, not its project ID or display name. The collector reads runtime names and update times only; no sessions, source code, prompts or runtime configuration secrets."
+  ],
+  "authentication": {
+   "credentialFields": [
+    "gcp_service_account_json"
+   ],
+   "credentialLabel": "Service-account key",
+   "collectorIdentityLabel": "Collector Google identity",
+   "collectorIdentityHelp": "Uses the collector's existing Google application default credentials, with access to the selected project."
+  },
+  "fields": [
+   {
+    "name": "project_number",
+    "label": "Project number",
+    "type": "text",
+    "options": [],
+    "default": null,
+    "help": "The immutable numeric project number from Google Cloud project settings.",
+    "placeholder": "123456789012",
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "region",
+    "label": "Google Cloud region",
+    "type": "text",
+    "options": [],
+    "default": "us-central1",
+    "help": null,
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "gcp_service_account_json",
+    "label": "Service-account JSON",
+    "type": "secret",
+    "options": [],
+    "default": null,
+    "help": "Encrypted at rest. Leave blank to retain the saved key. Switching to Collector Google identity removes it.",
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   }
+  ]
+ },
+ "aws_agentcore_inventory": {
+  "source_kind": "aws_agentcore_inventory",
+  "adapter": null,
+  "upload_adapter": null,
+  "permissions": [
+   "bedrock-agentcore:ListAgentRuntimes in the selected commercial AWS region. STS GetCallerIdentity verifies the account before every page.",
+   "Use the collector's AWS credential chain or encrypted access keys. Temporary keys also require their session token. Tally only lists runtime metadata; it does not invoke agents, read images/configuration secrets or scan endpoints."
+  ],
+  "authentication": {
+   "credentialFields": [
+    "aws_access_key_id",
+    "aws_secret_access_key",
+    "aws_session_token",
+    "clear_session_token"
+   ],
+   "credentialLabel": "Access keys",
+   "collectorIdentityLabel": "Collector IAM identity",
+   "collectorIdentityHelp": "Uses the AWS credential chain of the Tally collector, including workload or instance roles."
+  },
+  "fields": [
+   {
+    "name": "account_id",
+    "label": "AWS Account ID",
+    "type": "text",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": "123456789012",
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "region",
+    "label": "AWS Region",
+    "type": "text",
+    "options": [],
+    "default": "us-east-1",
+    "help": null,
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "aws_access_key_id",
+    "label": "Access Key ID",
+    "type": "secret",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "aws_secret_access_key",
+    "label": "Secret Access Key",
+    "type": "secret",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "aws_session_token",
+    "label": "Session token",
+    "type": "secret",
+    "options": [],
+    "default": null,
+    "help": "Required with temporary access keys. Leave blank to retain the saved token, or select Clear saved session token below.",
+    "placeholder": null,
+    "optional": true,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "clear_session_token",
+    "label": "Clear saved session token",
+    "type": "boolean",
+    "options": [],
+    "default": "false",
+    "help": null,
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   }
+  ]
+ },
+ "github_inventory": {
+  "source_kind": "github_inventory",
+  "adapter": null,
+  "upload_adapter": null,
+  "permissions": [
+   "GitHub.com organization owner context with a fine-grained token: Administration (read) for app installations. Optional Copilot seat collection also accepts GitHub Copilot Business (read).",
+   "Provide the organization's stable numeric ID from GET /orgs/{organization}; it is checked during collection to prevent joining a renamed or recreated organization incorrectly. Repository contents and Copilot activity telemetry are not collected. Copilot's seat API is in public preview."
+  ],
+  "authentication": null,
+  "fields": [
+   {
+    "name": "organization",
+    "label": "Organization login",
+    "type": "text",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": "example-org",
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "tenant_id",
+    "label": "Numeric organization ID",
+    "type": "text",
+    "options": [],
+    "default": null,
+    "help": "The id field from GitHub's organization API, not the name or node_id.",
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "api_token",
+    "label": "Read-only GitHub token",
+    "type": "secret",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "collect_copilot_seats",
+    "label": "Collect billed Copilot seat assignments",
+    "type": "boolean",
+    "options": [],
+    "default": "false",
+    "help": null,
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   }
+  ]
+ },
+ "teams_inventory": {
+  "source_kind": "teams_inventory",
+  "adapter": null,
+  "upload_adapter": null,
+  "permissions": [
+   "Microsoft Graph global cloud, application credentials with administrator consent: Team.ReadBasic.All and TeamsAppInstallation.ReadForTeam.All.",
+   "Optional personal app inventory also requires User.Read.All and TeamsAppInstallation.ReadForUser.All. Each team/user has independent coverage. Tally reads installed-app metadata; it does not read messages or assume catalog availability means installation."
+  ],
+  "authentication": null,
+  "fields": [
+   {
+    "name": "tenant_id",
+    "label": "Directory tenant ID",
+    "type": "text",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "client_id",
+    "label": "Application client ID",
+    "type": "text",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "client_secret",
+    "label": "Client secret",
+    "type": "secret",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "collect_user_apps",
+    "label": "Collect personal user app installations",
+    "type": "boolean",
+    "options": [],
+    "default": "false",
+    "help": null,
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   }
+  ]
+ },
+ "cloudflare_mcp": {
+  "source_kind": "browser_upload",
+  "adapter": null,
+  "upload_adapter": "cloudflare_mcp",
+  "permissions": [
+   "Read an authorized MCP Portal Logpush JSON/NDJSON export. Continuous ingestion: tallyd collector receive --adapter cloudflare-mcp, with existing Logpush/SIEM delivery. Portal Logpush availability depends on your Cloudflare plan."
+  ],
+  "authentication": null,
+  "fields": []
+ },
+ "kong_mcp": {
+  "source_kind": "browser_upload",
+  "adapter": null,
+  "upload_adapter": "kong_mcp",
+  "permissions": [
+   "Read Kong File/HTTP Log exports with ai.mcp statistics and audit metadata enabled. Continuous ingestion: tallyd collector receive --adapter kong-mcp. Payload logging is not required."
+  ],
+  "authentication": null,
+  "fields": []
+ },
+ "mcpx": {
+  "source_kind": "browser_upload",
+  "adapter": null,
+  "upload_adapter": "mcpx",
+  "permissions": [
+   "Read authorized MCPX audit JSONL exports. Continuous ingestion: tallyd collector receive --adapter mcpx through your existing log forwarder. Arguments are discarded."
+  ],
+  "authentication": null,
+  "fields": []
+ },
+ "docker_mcp": {
+  "source_kind": "browser_upload",
+  "adapter": null,
+  "upload_adapter": "docker_mcp",
+  "permissions": [
+   "Read existing Docker MCP configuration and project selected metadata into docker_mcp_inventory_v1. See docs/mcp-discovery.md. Continuous metadata ingestion: tallyd collector receive --adapter docker-mcp. No local agent or scanner is installed."
+  ],
+  "authentication": null,
+  "fields": []
+ },
+ "iru_inventory": {
+  "source_kind": "mdm_inventory",
+  "adapter": null,
+  "upload_adapter": null,
+  "permissions": [
+   "Device list/detail, device apps and assignment read permission. Software collection covers the API-reported inventory; Kandji API origins remain supported by Iru."
+  ],
+  "authentication": null,
+  "fields": [
+   {
+    "name": "provider",
+    "label": "Provider",
+    "type": "text",
+    "options": [],
+    "default": "iru",
+    "help": null,
+    "placeholder": null,
+    "optional": false,
+    "hidden": true,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "base_url",
+    "label": "API origin",
+    "type": "text",
+    "options": [],
+    "default": "https://tenant.api.kandji.io",
+    "help": null,
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "tenant_id",
+    "label": "Organization / tenant ID",
+    "type": "text",
+    "options": [],
+    "default": null,
+    "help": "Used to scope inventory identifiers. Use the source organization ID.",
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "api_token",
+    "label": "Read-only API token",
+    "type": "secret",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   }
+  ]
+ },
+ "addigy_inventory": {
+  "source_kind": "mdm_inventory",
+  "adapter": null,
+  "upload_adapter": null,
+  "permissions": [
+   "View Devices and installed-application inventory read access for the selected organization. Both agent and MDM inventory queries must complete; collection does not issue device commands."
+  ],
+  "authentication": null,
+  "fields": [
+   {
+    "name": "provider",
+    "label": "Provider",
+    "type": "text",
+    "options": [],
+    "default": "addigy",
+    "help": null,
+    "placeholder": null,
+    "optional": false,
+    "hidden": true,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "base_url",
+    "label": "API origin",
+    "type": "text",
+    "options": [],
+    "default": "https://api.addigy.com",
+    "help": null,
+    "placeholder": null,
+    "optional": false,
+    "hidden": true,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "tenant_id",
+    "label": "Organization / tenant ID",
+    "type": "text",
+    "options": [],
+    "default": null,
+    "help": "Used to scope inventory identifiers. Use the source organization ID.",
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "api_token",
+    "label": "Read-only API token",
+    "type": "secret",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   }
+  ]
+ },
+ "okta_oauth": {
+  "source_kind": "okta_oauth",
+  "adapter": null,
+  "upload_adapter": null,
+  "permissions": [
+   "An Okta OAuth service app using private_key_jwt, granted okta.apps.read and okta.appGrants.read with appropriate admin resource roles. Tally reads application inventory, consent and refresh-token metadata; it does not collect token values or sign-in events.",
+   "Use your Okta org URL on okta.com, oktapreview.com or okta-emea.com. Custom domains are not supported. SAML and bookmark applications have no OAuth client ID."
+  ],
+  "authentication": null,
+  "fields": [
+   {
+    "name": "base_url",
+    "label": "Okta org URL",
+    "type": "text",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": "https://example.okta.com",
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "client_id",
+    "label": "Service app client ID",
+    "type": "text",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "key_id",
+    "label": "Registered signing key ID (kid)",
+    "type": "text",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "private_key_pem",
+    "label": "RSA private key PEM",
+    "type": "file",
+    "options": [],
+    "default": null,
+    "help": "Upload the RSA private key corresponding to the service app's registered public key. Stored encrypted; leave unchanged when editing to keep the key.",
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": 32768
+   }
+  ]
+ },
+ "google_workspace_oauth": {
+  "source_kind": "google_workspace_oauth",
+  "adapter": null,
+  "upload_adapter": null,
+  "permissions": [
+   "Domain-wide delegation to a Workspace administrator with admin.directory.user.readonly and admin.directory.user.security. Tally only reads directory and token metadata; it does not revoke grants.",
+   "Enter the customer ID (C…), not my_customer or a domain name. Each user's collection has independent coverage; sign-ins are not collected."
+  ],
+  "authentication": null,
+  "fields": [
+   {
+    "name": "customer_id",
+    "label": "Workspace customer ID",
+    "type": "text",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": "C01234567",
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "admin_email",
+    "label": "Delegated administrator email",
+    "type": "text",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "service_account_json",
+    "label": "Service account key JSON",
+    "type": "secret",
+    "options": [],
+    "default": null,
+    "help": "A service account with domain-wide delegation enabled and both required scopes authorized.",
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   }
+  ]
+ },
+ "entra_oauth": {
+  "source_kind": "entra_oauth",
+  "adapter": null,
+  "upload_adapter": null,
+  "permissions": [
+   "Microsoft Graph application permissions with admin consent: Application.Read.All for applications, service principals and app roles; Directory.Read.All for delegated grants.",
+   "Optional user sign-ins require AuditLog.Read.All and an eligible Entra license. Each dataset reports its own collection status. Service-principal sign-ins are not collected."
+  ],
+  "authentication": null,
+  "fields": [
+   {
+    "name": "tenant_id",
+    "label": "Directory tenant ID",
+    "type": "text",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "client_id",
+    "label": "Application client ID",
+    "type": "text",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "client_secret",
+    "label": "Client secret",
+    "type": "secret",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "collect_sign_ins",
+    "label": "Collect user sign-ins",
+    "type": "boolean",
+    "options": [],
+    "default": "false",
+    "help": null,
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "sign_in_window_seconds",
+    "label": "Sign-in window (seconds)",
+    "type": "number",
+    "options": [],
+    "default": 86400,
+    "help": null,
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": 300,
+    "max": 604800,
+    "max_bytes": null
+   }
+  ]
+ },
+ "intune_inventory": {
+  "source_kind": "mdm_inventory",
+  "adapter": null,
+  "upload_adapter": null,
+  "permissions": [
+   "DeviceManagementManagedDevices.Read.All application permission with administrator consent and an active Intune license. Software uses detectedApps and per-device associations. Unmanaged app visibility is limited to corporate-owned devices; IP addresses are not provided."
+  ],
+  "authentication": null,
+  "fields": [
+   {
+    "name": "provider",
+    "label": "Provider",
+    "type": "text",
+    "options": [],
+    "default": "intune",
+    "help": null,
+    "placeholder": null,
+    "optional": false,
+    "hidden": true,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "base_url",
+    "label": "API origin",
+    "type": "text",
+    "options": [],
+    "default": "https://graph.microsoft.com",
+    "help": null,
+    "placeholder": null,
+    "optional": false,
+    "hidden": true,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "tenant_id",
+    "label": "Directory tenant ID",
+    "type": "text",
+    "options": [],
+    "default": null,
+    "help": "Used to scope inventory identifiers. Use the source organization ID.",
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "client_id",
+    "label": "Application client ID",
+    "type": "text",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "client_secret",
+    "label": "Application client secret",
+    "type": "secret",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   }
+  ]
+ },
+ "jamf_inventory": {
+  "source_kind": "mdm_inventory",
+  "adapter": null,
+  "upload_adapter": null,
+  "permissions": [
+   "Jamf Platform API devices:read for v4 computers-inventory, including the APPLICATIONS section. Classic/on-prem Jamf Pro APIs are not supported by this connector."
+  ],
+  "authentication": null,
+  "fields": [
+   {
+    "name": "provider",
+    "label": "Provider",
+    "type": "text",
+    "options": [],
+    "default": "jamf",
+    "help": null,
+    "placeholder": null,
+    "optional": false,
+    "hidden": true,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "base_url",
+    "label": "API origin",
+    "type": "text",
+    "options": [],
+    "default": "https://us.api.jamfcloud.com",
+    "help": null,
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "tenant_id",
+    "label": "Organization / tenant ID",
+    "type": "text",
+    "options": [],
+    "default": null,
+    "help": "Used to scope inventory identifiers. Use the source organization ID.",
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "api_token",
+    "label": "Read-only API token",
+    "type": "secret",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   }
+  ]
+ },
+ "gemini_agents": {
+  "source_kind": "managed_agents",
+  "adapter": null,
+  "upload_adapter": null,
+  "permissions": [
+   "Gemini API key for the project containing your saved agents, with Managed Agents access enabled."
+  ],
+  "authentication": null,
+  "fields": [
+   {
+    "name": "platform",
+    "label": "Platform",
+    "type": "text",
+    "options": [],
+    "default": "gemini",
+    "help": null,
+    "placeholder": null,
+    "optional": false,
+    "hidden": true,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "base_url",
+    "label": "API origin",
+    "type": "text",
+    "options": [],
+    "default": "https://generativelanguage.googleapis.com",
+    "help": null,
+    "placeholder": null,
+    "optional": false,
+    "hidden": true,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "scope_id",
+    "label": "Parent resource",
+    "type": "text",
+    "options": [],
+    "default": null,
+    "help": "Use the same project as AI Studio. Leave blank to use the API key project; set this if your API requires an explicit parent.",
+    "placeholder": "projects/my-project/locations/global",
+    "optional": true,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "api_key",
+    "label": "Gemini API key",
+    "type": "secret",
+    "options": [],
+    "default": null,
+    "help": "Reads saved agent inventory. Prompts, sessions and tool credentials are not retained.",
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   }
+  ]
+ },
+ "claude_agents": {
+  "source_kind": "managed_agents",
+  "adapter": null,
+  "upload_adapter": null,
+  "permissions": [
+   "Claude API key with Managed Agents read access in the selected workspace. Includes archived agents."
+  ],
+  "authentication": null,
+  "fields": [
+   {
+    "name": "platform",
+    "label": "Platform",
+    "type": "text",
+    "options": [],
+    "default": "claude",
+    "help": null,
+    "placeholder": null,
+    "optional": false,
+    "hidden": true,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "base_url",
+    "label": "API origin",
+    "type": "text",
+    "options": [],
+    "default": "https://api.anthropic.com",
+    "help": null,
+    "placeholder": null,
+    "optional": false,
+    "hidden": true,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "scope_id",
+    "label": "Workspace ID",
+    "type": "text",
+    "options": [],
+    "default": null,
+    "help": "Optional with a workspace-scoped key. Include it for credentials that can access multiple workspaces.",
+    "placeholder": "wrkspc_...",
+    "optional": true,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "api_key",
+    "label": "Claude API key",
+    "type": "secret",
+    "options": [],
+    "default": null,
+    "help": "Reads saved agent inventory. Prompts, sessions and tool credentials are not retained.",
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   }
+  ]
+ },
+ "openai_agents": {
+  "source_kind": "managed_agents",
+  "adapter": null,
+  "upload_adapter": null,
+  "permissions": [
+   "OpenAI project API key with permission to list agents; Agents API access must be enabled."
+  ],
+  "authentication": null,
+  "fields": [
+   {
+    "name": "platform",
+    "label": "Platform",
+    "type": "text",
+    "options": [],
+    "default": "openai",
+    "help": null,
+    "placeholder": null,
+    "optional": false,
+    "hidden": true,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "base_url",
+    "label": "API origin",
+    "type": "text",
+    "options": [],
+    "default": "https://api.openai.com",
+    "help": null,
+    "placeholder": null,
+    "optional": false,
+    "hidden": true,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "scope_id",
+    "label": "Project ID",
+    "type": "text",
+    "options": [],
+    "default": null,
+    "help": "Optional with a project-scoped key. Use the project where the agents were created.",
+    "placeholder": "proj_...",
+    "optional": true,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "api_key",
+    "label": "OpenAI API key",
+    "type": "secret",
+    "options": [],
+    "default": null,
+    "help": "Reads saved agent inventory. Prompts, sessions and tool credentials are not retained.",
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   }
+  ]
+ },
+ "servicenow_agents": {
+  "source_kind": "managed_agents",
+  "adapter": null,
+  "upload_adapter": null,
+  "permissions": [
+   "Read ACL on sn_aia_agent through the Table API; OAuth bearer token"
+  ],
+  "authentication": null,
+  "fields": [
+   {
+    "name": "platform",
+    "label": "Platform",
+    "type": "text",
+    "options": [],
+    "default": "servicenow",
+    "help": null,
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "base_url",
+    "label": "Instance URL",
+    "type": "text",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": "https://company.service-now.com",
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "api_key",
+    "label": "OAuth access token",
+    "type": "secret",
+    "options": [],
+    "default": null,
+    "help": "Use a read-only integration identity. Refresh expired tokens here.",
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   }
+  ]
+ },
+ "n8n_agents": {
+  "source_kind": "managed_agents",
+  "adapter": null,
+  "upload_adapter": null,
+  "permissions": [
+   "Public API access with workflow:read; no execution or credential read access needed"
+  ],
+  "authentication": null,
+  "fields": [
+   {
+    "name": "platform",
+    "label": "Platform",
+    "type": "text",
+    "options": [],
+    "default": "n8n",
+    "help": null,
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "base_url",
+    "label": "Instance URL",
+    "type": "text",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": "https://n8n.company.com",
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "api_key",
+    "label": "n8n API key",
+    "type": "secret",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   }
+  ]
+ },
+ "copilot_studio_agents": {
+  "source_kind": "managed_agents",
+  "adapter": null,
+  "upload_adapter": null,
+  "permissions": [
+   "Dataverse application user with read access to the bot table in this environment; access token for the Dataverse environment audience"
+  ],
+  "authentication": null,
+  "fields": [
+   {
+    "name": "platform",
+    "label": "Platform",
+    "type": "text",
+    "options": [],
+    "default": "copilot_studio",
+    "help": null,
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "base_url",
+    "label": "Dataverse environment URL",
+    "type": "text",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": "https://company.crm.dynamics.com",
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "api_key",
+    "label": "OAuth access token",
+    "type": "secret",
+    "options": [],
+    "default": null,
+    "help": "Use a read-only application user. Update expired tokens through this connection.",
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   }
+  ]
+ },
+ "langgraph_agents": {
+  "source_kind": "managed_agents",
+  "adapter": null,
+  "upload_adapter": null,
+  "permissions": [
+   "LangSmith API key with access to search assistants on this deployment"
+  ],
+  "authentication": null,
+  "fields": [
+   {
+    "name": "platform",
+    "label": "Platform",
+    "type": "text",
+    "options": [],
+    "default": "langgraph",
+    "help": null,
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "base_url",
+    "label": "Deployment URL",
+    "type": "text",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": "https://your-deployment.us.langgraph.app",
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "api_key",
+    "label": "LangSmith API key",
+    "type": "secret",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   }
+  ]
+ },
+ "dify_agents": {
+  "source_kind": "managed_agents",
+  "adapter": null,
+  "upload_adapter": null,
+  "permissions": [
+   "Application API key for the chosen Dify app; reads basic app metadata only, not workspace-wide inventory, models, tools or executions"
+  ],
+  "authentication": null,
+  "fields": [
+   {
+    "name": "platform",
+    "label": "Platform",
+    "type": "text",
+    "options": [],
+    "default": "dify",
+    "help": null,
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "base_url",
+    "label": "API origin",
+    "type": "text",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": "https://api.dify.ai",
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "app_id",
+    "label": "App ID",
+    "type": "text",
+    "options": [],
+    "default": null,
+    "help": "Each connection inventories this application. Add more connections for other apps.",
+    "placeholder": "UUID from the app's Studio URL",
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "api_key",
+    "label": "Application API key",
+    "type": "secret",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   }
+  ]
+ },
+ "defender_stream": {
+  "source_kind": "browser_upload",
+  "adapter": null,
+  "upload_adapter": "defender_stream",
+  "permissions": [
+   "Defender Streaming API envelope export. For continuous ingestion, deploy the Event Hubs bridge and tallyd collector receive --adapter defender-stream. See https://godel-labs.ai/docs/tally/connectors#uploads-scanner."
+  ],
+  "authentication": null,
+  "fields": []
+ },
+ "zscaler": {
+  "source_kind": "browser_upload",
+  "adapter": null,
+  "upload_adapter": "zscaler",
+  "permissions": [
+   "Authorized ZIA NSS web logs in JSON array or NDJSON format. For continuous Cloud NSS delivery, configure an authenticated HTTPS receiver on Tally infrastructure: tallyd collector receive --adapter zscaler --authorization-env TALLY_ZSCALER_AUTH. Point the feed at /ingest with the matching Authorization header. Keep source IDs stable across restarts; 204 means committed and 503 means retry. See docs/security-telemetry.md."
+  ],
+  "authentication": null,
+  "fields": []
+ },
+ "palo_alto": {
+  "source_kind": "browser_upload",
+  "adapter": null,
+  "upload_adapter": "palo_alto",
+  "permissions": [
+   "Authorized Strata Logging Service traffic/URL logs in JSON arrays or stacked HEC JSON; gzip is supported. For continuous delivery, run tallyd collector receive --adapter palo-alto --authorization-env TALLY_PALO_AUTH behind HTTPS on Tally infrastructure. Configure matching Basic or Splunk Authorization; proxy the vendor endpoint to /ingest. Every record must include DeviceSN, Type/LogType (TRAFFIC or URL), and SequenceNumber/SequenceNo. One feed may combine producers and log types; their sequence identities remain distinct. Feeds without a producer ID are unsupported. The receiver acknowledges committed batches only. See docs/security-telemetry.md."
+  ],
+  "authentication": null,
+  "fields": []
+ },
+ "route53_resolver": {
+  "source_kind": "browser_upload",
+  "adapter": null,
+  "upload_adapter": "route53_resolver",
+  "permissions": [
+   "Read existing Route 53 Resolver query logs, format 1.1. Upload JSON/NDJSON exports or send them through an existing authorized log forwarder to Tally's HTTPS receiver. Resolver caching limits coverage; profile-based logs without a VPC ID cannot identify a VPC from private IP. This connector does not enable AWS logging or scan networks. Setup and forwarding: docs/passive-network.md."
+  ],
+  "authentication": null,
+  "fields": []
+ },
+ "generic_saas_inventory": {
+  "source_kind": "browser_upload",
+  "adapter": null,
+  "upload_adapter": "generic_saas_inventory",
+  "permissions": [
+   "Authorized metadata export projected into docs/saas-inventory.md. Supply explicit tenant, scope, run, page and completion status. Only AI-matching records are retained. Commit returns a checkpoint for the next page; partial collection preserves the prior complete snapshot. No messages, repository content or usage hints."
+  ],
+  "authentication": null,
+  "fields": []
+ },
+ "generic_dns": {
+  "source_kind": "browser_upload",
+  "adapter": null,
+  "upload_adapter": "generic_dns",
+  "permissions": [
+   "Read authorized resolver logs and project the metadata contract in docs/passive-network.md. Every JSON/NDJSON record requires timestamp, producer, event_id and query. Unknown fields are rejected. Forward continuously using the authenticated receiver on Tally infrastructure; no device agent is needed."
+  ],
+  "authentication": null,
+  "fields": []
+ },
+ "generic_proxy": {
+  "source_kind": "browser_upload",
+  "adapter": null,
+  "upload_adapter": "generic_proxy",
+  "permissions": [
+   "Read authorized proxy logs and project the metadata contract in docs/passive-network.md. Every JSON/NDJSON record requires timestamp, producer, event_id and host. Supply only source-reported identities; exclude bodies, headers and full URLs. Continuous forwarding uses Tally's authenticated receiver."
+  ],
+  "authentication": null,
+  "fields": []
+ },
+ "nextdns": {
+  "source_kind": "nextdns_api",
+  "adapter": null,
+  "upload_adapter": null,
+  "permissions": [
+   "profile logs read through X-Api-Key"
+  ],
+  "authentication": null,
+  "fields": [
+   {
+    "name": "profile_id",
+    "label": "Profile ID",
+    "type": "text",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": "e.g. abc123def456",
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "api_key",
+    "label": "API Key",
+    "type": "secret",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": "NextDNS API key",
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "initial_backfill_seconds",
+    "label": "Initial Backfill (seconds)",
+    "type": "number",
+    "options": [],
+    "default": 3600,
+    "help": "Only the selected bounded window is read when the connector is first added (60 to 604800 seconds).",
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": 60,
+    "max": 604800,
+    "max_bytes": null
+   },
+   {
+    "name": "initial_record_limit",
+    "label": "Records per fetch",
+    "type": "number",
+    "options": [],
+    "default": 1000,
+    "help": "Maximum 1000 records; later pages resume from the connector cursor.",
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   }
+  ]
+ },
+ "ai_gateway": {
+  "source_kind": "ai_gateway_api",
+  "adapter": null,
+  "upload_adapter": null,
+  "permissions": [
+   "AI Gateway Read"
+  ],
+  "authentication": null,
+  "fields": [
+   {
+    "name": "account_id",
+    "label": "Account ID",
+    "type": "text",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": "Cloudflare account ID",
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "api_token",
+    "label": "API Token",
+    "type": "secret",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": "Cloudflare API token",
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "initial_backfill_seconds",
+    "label": "Initial Backfill (seconds)",
+    "type": "number",
+    "options": [],
+    "default": 3600,
+    "help": "Only the selected bounded window is sampled when the connector is first added (60 to 604800 seconds).",
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": 60,
+    "max": 604800,
+    "max_bytes": null
+   },
+   {
+    "name": "initial_record_limit",
+    "label": "Records per poll",
+    "type": "number",
+    "options": [],
+    "default": 1000,
+    "help": "Up to 5000 metadata-only AI Gateway logs per import. Tally splits busy time windows and catches up from its cursor.",
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   }
+  ]
+ },
+ "rapid7_edr": {
+  "source_kind": "rapid7_edr",
+  "adapter": null,
+  "upload_adapter": null,
+  "permissions": [
+   "Insight platform API key with read-only Log Search access to the selected DNS Query log. DNS telemetry must already be collected in InsightIDR; an endpoint agent alone does not supply this log."
+  ],
+  "authentication": null,
+  "fields": [
+   {
+    "name": "region",
+    "label": "Rapid7 region",
+    "type": "text",
+    "options": [],
+    "default": "us",
+    "help": "Supported regions: us, us2, us3, eu, ca, au, ap.",
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "log_id",
+    "label": "DNS Query log ID",
+    "type": "text",
+    "options": [],
+    "default": null,
+    "help": "Select a normalized DNS Query log. Raw Endpoint Agent process logs are not supported.",
+    "placeholder": "Log UUID from InsightIDR Log Search",
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "api_key",
+    "label": "Insight API key",
+    "type": "secret",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "initial_backfill_seconds",
+    "label": "Initial Backfill (seconds)",
+    "type": "number",
+    "options": [],
+    "default": 3600,
+    "help": "Reads a bounded window, then resumes from saved pages. Recent events settle for five minutes.",
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": 60,
+    "max": 604800,
+    "max_bytes": null
+   }
+  ]
+ },
+ "rapid7_processes": {
+  "source_kind": "rapid7_processes",
+  "adapter": null,
+  "upload_adapter": null,
+  "permissions": [
+   "Insight platform API key with read-only Log Search access to the selected Process Start log. Endpoint Activity telemetry and the required Rapid7 license must already exist. Tally installs and configures no endpoint agents."
+  ],
+  "authentication": null,
+  "fields": [
+   {
+    "name": "region",
+    "label": "Rapid7 region",
+    "type": "text",
+    "options": [],
+    "default": "us",
+    "help": "Supported regions: us, us2, us3, eu, ca, au, ap.",
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "log_id",
+    "label": "Process Start log ID",
+    "type": "text",
+    "options": [],
+    "default": null,
+    "help": "Select the Endpoint Activity Process Start log. This connection is separate from DNS discovery.",
+    "placeholder": "Log UUID from InsightIDR Log Search",
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "api_key",
+    "label": "Insight API key",
+    "type": "secret",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "initial_backfill_seconds",
+    "label": "Initial Backfill (seconds)",
+    "type": "number",
+    "options": [],
+    "default": 3600,
+    "help": "Reads a bounded window, then resumes from saved pages. Recent events settle for five minutes.",
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": 60,
+    "max": 604800,
+    "max_bytes": null
+   }
+  ]
+ },
+ "netskope": {
+  "source_kind": "netskope",
+  "adapter": null,
+  "upload_adapter": null,
+  "permissions": [
+   "REST API v2 token with Read access to /api/v2/events/data/page or /api/v2/events/data/application, matching the selected event type."
+  ],
+  "authentication": null,
+  "fields": [
+   {
+    "name": "tenant_url",
+    "label": "Netskope tenant URL",
+    "type": "text",
+    "options": [],
+    "default": null,
+    "help": "Use your commercial goskope.com tenant origin, without an API path.",
+    "placeholder": "https://company.goskope.com",
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "event_type",
+    "label": "Event type",
+    "type": "text",
+    "options": [],
+    "default": "page",
+    "help": "Use page for web access or application for cloud app activity. Add a separate connection for each type.",
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "api_token",
+    "label": "REST API v2 token",
+    "type": "secret",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "initial_backfill_seconds",
+    "label": "Initial Backfill (seconds)",
+    "type": "number",
+    "options": [],
+    "default": 3600,
+    "help": "Reads a bounded window, then resumes from saved pages. Recent events settle for five minutes.",
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": 60,
+    "max": 604800,
+    "max_bytes": null
+   }
+  ]
+ },
+ "crowdstrike_edr": {
+  "source_kind": "crowdstrike_edr",
+  "adapter": null,
+  "upload_adapter": null,
+  "permissions": [
+   "Falcon Insight EDR subscription with endpoint DNS telemetry",
+   "Falcon OAuth client with humio-auth-proxy:read access",
+   "Operator role with access to search Falcon EDR sensor events in LogScale"
+  ],
+  "authentication": null,
+  "fields": [
+   {
+    "name": "cloud",
+    "label": "Falcon Cloud",
+    "type": "text",
+    "options": [],
+    "default": "us-1",
+    "help": "Supported commercial clouds: us-1, us-2, and eu-1. Custom API origins are not accepted.",
+    "placeholder": "us-1",
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "client_id",
+    "label": "OAuth Client ID",
+    "type": "secret",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": "Falcon API client ID",
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "client_secret",
+    "label": "OAuth Client Secret",
+    "type": "secret",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": "Falcon API client secret",
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "initial_backfill_seconds",
+    "label": "Initial Backfill (seconds)",
+    "type": "number",
+    "options": [],
+    "default": 3600,
+    "help": "Reads only the selected bounded DNS-telemetry window on first setup (60 to 604800 seconds).",
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": 60,
+    "max": 604800,
+    "max_bytes": null
+   },
+   {
+    "name": "initial_record_limit",
+    "label": "DNS events per poll",
+    "type": "number",
+    "options": [],
+    "default": 1000,
+    "help": "Up to 5000 DNS events per import. Tally splits busy time windows and catches up from its durable cursor; recent events settle for five minutes.",
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   }
+  ]
+ },
+ "casb_api": {
+  "source_kind": "casb_api",
+  "adapter": null,
+  "upload_adapter": null,
+  "permissions": [
+   "Zero Trust Read"
+  ],
+  "authentication": null,
+  "fields": [
+   {
+    "name": "account_id",
+    "label": "Account ID",
+    "type": "text",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": "Cloudflare account ID",
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "api_token",
+    "label": "API Token",
+    "type": "secret",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": "Cloudflare API token",
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   }
+  ]
+ },
+ "zt_gateway": {
+  "source_kind": "cloudflare_zero_trust_gateway",
+  "adapter": null,
+  "upload_adapter": null,
+  "permissions": [
+   "Account Analytics Read for the default aggregate Gateway HTTP and DNS pull",
+   "Optional: a Gateway HTTP (gateway_http) or Network Sessions (zero_trust_network_sessions) Logpush job",
+   "Optional: bucket-scoped S3 ListBucket/GetObject credentials for that Logpush destination"
+  ],
+  "authentication": null,
+  "fields": [
+   {
+    "name": "account_id",
+    "label": "Cloudflare Account ID",
+    "type": "text",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": "32-character Cloudflare account ID",
+    "optional": false,
+    "hidden": false,
+    "section": "Default Gateway analytics",
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "api_token",
+    "label": "Cloudflare API Token",
+    "type": "secret",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": "Cloudflare API token",
+    "optional": false,
+    "hidden": false,
+    "section": "Default Gateway analytics",
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "window_seconds",
+    "label": "API Window (seconds)",
+    "type": "number",
+    "options": [],
+    "default": 3600,
+    "help": "Reads at most 1000 aggregate HTTP groups and 1000 aggregate DNS groups from closed minute buckets (60 to 604800 seconds). HTTP groups preserve the destination host plus Cloudflare-supplied email, user ID, device ID, and source-internal IP. DNS groups are empty when the account is not using Gateway DNS policies.",
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": "Default Gateway analytics",
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "endpoint_url",
+    "label": "S3-compatible Endpoint",
+    "type": "text",
+    "options": [],
+    "default": null,
+    "help": "Leave the endpoint, bucket, access key, and secret blank to use the default HTTP and DNS analytics API. If enabled, the bucket must receive gateway_http or zero_trust_network_sessions logs. Network sessions supply sent/received byte counters; HTTP and DNS analytics do not. AI Gateway logs use the separate AI Gateway connector.",
+    "placeholder": "https://<ACCOUNT_ID>.r2.cloudflarestorage.com",
+    "optional": true,
+    "hidden": false,
+    "section": "Optional Gateway Logpush",
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "bucket",
+    "label": "Bucket",
+    "type": "text",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": "gateway-http-logs",
+    "optional": true,
+    "hidden": false,
+    "section": "Optional Gateway Logpush",
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "prefix",
+    "label": "Object Prefix",
+    "type": "text",
+    "options": [],
+    "default": null,
+    "help": "Use a dedicated prefix containing only gateway_http and/or zero_trust_network_sessions records so Tally never reads unrelated objects.",
+    "placeholder": "tally/gateway-http/",
+    "optional": true,
+    "hidden": false,
+    "section": "Optional Gateway Logpush",
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "region",
+    "label": "Signing Region",
+    "type": "text",
+    "options": [],
+    "default": "auto",
+    "help": "Cloudflare R2 uses auto. Use the configured region for another S3-compatible service.",
+    "placeholder": null,
+    "optional": true,
+    "hidden": false,
+    "section": "Optional Gateway Logpush",
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "access_key_id",
+    "label": "Access Key ID",
+    "type": "secret",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": "S3-compatible access key ID",
+    "optional": true,
+    "hidden": false,
+    "section": "Optional Gateway Logpush",
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "secret_access_key",
+    "label": "Secret Access Key",
+    "type": "secret",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": "S3-compatible secret access key",
+    "optional": true,
+    "hidden": false,
+    "section": "Optional Gateway Logpush",
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "object_limit",
+    "label": "Objects per Poll",
+    "type": "number",
+    "options": [],
+    "default": 32,
+    "help": "Reads 1 to 128 objects in key order and resumes after the last successfully normalized object.",
+    "placeholder": null,
+    "optional": true,
+    "hidden": false,
+    "section": "Optional Gateway Logpush",
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   }
+  ]
+ },
+ "aws_bedrock": {
+  "source_kind": "managed_cloud",
+  "adapter": "aws_managed_ai_api",
+  "upload_adapter": null,
+  "permissions": [
+   "bedrock:ListProvisionedModelThroughputs",
+   "bedrock:ListAgents",
+   "bedrock:GetAgent",
+   "bedrock:GetInferenceProfile",
+   "cloudtrail:LookupEvents",
+   "sagemaker:ListEndpoints",
+   "sagemaker:ListModels"
+  ],
+  "authentication": {
+   "credentialFields": [
+    "aws_access_key_id",
+    "aws_secret_access_key"
+   ],
+   "credentialLabel": "Access keys",
+   "collectorIdentityLabel": "VM service account",
+   "collectorIdentityHelp": "Uses the IAM role attached to the Tally collector VM."
+  },
+  "fields": [
+   {
+    "name": "account_id",
+    "label": "AWS Account ID",
+    "type": "text",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": "123456789012",
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "aws_access_key_id",
+    "label": "Access Key ID",
+    "type": "secret",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": "AKIA...",
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "aws_secret_access_key",
+    "label": "Secret Access Key",
+    "type": "secret",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": "AWS secret access key",
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "region",
+    "label": "AWS Region",
+    "type": "text",
+    "options": [],
+    "default": "us-east-1",
+    "help": null,
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   }
+  ]
+ },
+ "aws_vpc_flow_logs": {
+  "source_kind": "cloud_network",
+  "adapter": "aws_cloud_flow_api",
+  "upload_adapter": null,
+  "permissions": [
+   "ec2:DescribeFlowLogs",
+   "logs:FilterLogEvents"
+  ],
+  "authentication": {
+   "credentialFields": [
+    "aws_access_key_id",
+    "aws_secret_access_key"
+   ],
+   "credentialLabel": "Access keys",
+   "collectorIdentityLabel": "VM service account",
+   "collectorIdentityHelp": "Uses the IAM role attached to the Tally collector VM."
+  },
+  "fields": [
+   {
+    "name": "account_id",
+    "label": "AWS Account ID",
+    "type": "text",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": "123456789012",
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "network_id",
+    "label": "VPC ID",
+    "type": "text",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": "vpc-0abc123def4567890",
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "region",
+    "label": "AWS Region",
+    "type": "text",
+    "options": [],
+    "default": "us-east-1",
+    "help": null,
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "log_group",
+    "label": "CloudWatch Log Group",
+    "type": "text",
+    "options": [],
+    "default": null,
+    "help": "A dedicated, active VPC-level CloudWatch Logs group using the default VPC Flow Logs v2 format",
+    "placeholder": "/aws/vpc/flowlogs",
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "aws_access_key_id",
+    "label": "Access Key ID",
+    "type": "secret",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": "AKIA...",
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "aws_secret_access_key",
+    "label": "Secret Access Key",
+    "type": "secret",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": "AWS secret access key",
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "initial_backfill_seconds",
+    "label": "Initial Backfill (seconds)",
+    "type": "number",
+    "options": [],
+    "default": 3600,
+    "help": "Must be between 300 and 3600 seconds",
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": 300,
+    "max": 3600,
+    "max_bytes": null
+   }
+  ]
+ },
+ "azure_vnet_flow_logs": {
+  "source_kind": "cloud_network",
+  "adapter": "azure_cloud_flow_api",
+  "upload_adapter": null,
+  "permissions": [
+   "Microsoft.Network/virtualNetworks/read",
+   "Microsoft.OperationalInsights/workspaces/read",
+   "Microsoft.OperationalInsights/workspaces/query/read",
+   "Microsoft.OperationalInsights/workspaces/query/NTANetAnalytics/read"
+  ],
+  "authentication": {
+   "credentialFields": [
+    "azure_tenant_id",
+    "azure_client_id",
+    "azure_client_secret"
+   ],
+   "credentialLabel": "Service principal",
+   "collectorIdentityLabel": "Collector identity",
+   "collectorIdentityHelp": "Uses the collector's Azure credential chain, including workload and managed identity."
+  },
+  "fields": [
+   {
+    "name": "account_id",
+    "label": "Subscription ID",
+    "type": "text",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": "00000000-0000-0000-0000-000000000000",
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "network_id",
+    "label": "Virtual Network Resource ID",
+    "type": "text",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": "/subscriptions/…/resourceGroups/production/providers/Microsoft.Network/virtualNetworks/main",
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "region",
+    "label": "Azure Region",
+    "type": "text",
+    "options": [],
+    "default": "eastus2",
+    "help": null,
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "workspace_resource",
+    "label": "Log Analytics Workspace Resource ID",
+    "type": "text",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": "/subscriptions/…/resourceGroups/production/providers/Microsoft.OperationalInsights/workspaces/network-logs",
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "azure_tenant_id",
+    "label": "Tenant ID",
+    "type": "text",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": "00000000-0000-0000-0000-000000000000",
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "azure_client_id",
+    "label": "Client ID",
+    "type": "text",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": "00000000-0000-0000-0000-000000000000",
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "azure_client_secret",
+    "label": "Client Secret",
+    "type": "secret",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": "Service principal secret",
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "initial_backfill_seconds",
+    "label": "Initial Backfill (seconds)",
+    "type": "number",
+    "options": [],
+    "default": 3600,
+    "help": "Must be between 300 and 3600 seconds",
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": 300,
+    "max": 3600,
+    "max_bytes": null
+   }
+  ]
+ },
+ "gcp_vpc_flow_logs": {
+  "source_kind": "cloud_network",
+  "adapter": "gcp_cloud_flow_api",
+  "upload_adapter": null,
+  "permissions": [
+   "logging.logEntries.list"
+  ],
+  "authentication": {
+   "credentialFields": [
+    "gcp_service_account_json"
+   ],
+   "credentialLabel": "Service account key",
+   "collectorIdentityLabel": "Collector identity",
+   "collectorIdentityHelp": "Uses application-default credentials, including a VM service account."
+  },
+  "fields": [
+   {
+    "name": "account_id",
+    "label": "GCP Project ID",
+    "type": "text",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": "my-project-id",
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "network_id",
+    "label": "VPC Network Name",
+    "type": "text",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": "production-network",
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "gcp_service_account_json",
+    "label": "Service Account Key JSON",
+    "type": "secret",
+    "options": [],
+    "default": null,
+    "help": "A service-account key JSON document with permission to list Cloud Logging entries",
+    "placeholder": "Paste service account key JSON",
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "initial_backfill_seconds",
+    "label": "Initial Backfill (seconds)",
+    "type": "number",
+    "options": [],
+    "default": 3600,
+    "help": "Must be between 300 and 3600 seconds",
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": 300,
+    "max": 3600,
+    "max_bytes": null
+   }
+  ]
+ },
+ "gcp_vertex": {
+  "source_kind": "managed_cloud",
+  "adapter": "gcp_vertex_ai_api",
+  "upload_adapter": null,
+  "permissions": [
+   "aiplatform.endpoints.list",
+   "aiplatform.models.list",
+   "logging.logEntries.list for Vertex AI Data Access invocation logs",
+   "logging.privateLogEntries.list for restricted Data Access invocation logs"
+  ],
+  "authentication": {
+   "credentialFields": [
+    "gcp_service_account_json"
+   ],
+   "credentialLabel": "Service account key",
+   "collectorIdentityLabel": "Collector identity",
+   "collectorIdentityHelp": "Uses application-default credentials, including a VM service account."
+  },
+  "fields": [
+   {
+    "name": "account_id",
+    "label": "GCP Project ID",
+    "type": "text",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": "my-project-id",
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "gcp_service_account_json",
+    "label": "Service Account Key JSON",
+    "type": "secret",
+    "options": [],
+    "default": null,
+    "help": "A service-account key JSON document with Vertex AI Viewer, Logs Viewer, and Private Logs Viewer access",
+    "placeholder": "Paste service account key JSON",
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "region",
+    "label": "GCP Region",
+    "type": "text",
+    "options": [],
+    "default": "us-central1",
+    "help": null,
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   }
+  ]
+ },
+ "azure_openai": {
+  "source_kind": "managed_cloud",
+  "adapter": "azure_openai_api",
+  "upload_adapter": null,
+  "permissions": [
+   "Microsoft.CognitiveServices/accounts/read",
+   "Microsoft.CognitiveServices/accounts/deployments/read",
+   "Microsoft.CognitiveServices/accounts/managedComputeDeployments/read",
+   "Microsoft.OperationalInsights/workspaces/read",
+   "Microsoft.OperationalInsights/workspaces/query/read"
+  ],
+  "authentication": {
+   "credentialFields": [
+    "azure_tenant_id",
+    "azure_client_id",
+    "azure_client_secret"
+   ],
+   "credentialLabel": "Service principal",
+   "collectorIdentityLabel": "Collector identity",
+   "collectorIdentityHelp": "Uses the collector's Azure credential chain, including workload and managed identity."
+  },
+  "fields": [
+   {
+    "name": "account_id",
+    "label": "Subscription ID",
+    "type": "text",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": "00000000-0000-0000-0000-000000000000",
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "scope_id",
+    "label": "Account Resource ID",
+    "type": "text",
+    "options": [],
+    "default": null,
+    "help": "Cognitive Services account resource ID that scopes the pull",
+    "placeholder": "/subscriptions/…/accounts/my-openai",
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "workspace_resource",
+    "label": "Log Analytics Workspace Resource ID",
+    "type": "text",
+    "options": [],
+    "default": null,
+    "help": "Required for Shadow AI request findings. Route AzureOpenAIRequestUsage and RequestResponse diagnostics from this account to the workspace.",
+    "placeholder": "/subscriptions/…/resourceGroups/production/providers/Microsoft.OperationalInsights/workspaces/openai-logs",
+    "optional": true,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "azure_tenant_id",
+    "label": "Tenant ID",
+    "type": "text",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": "00000000-0000-0000-0000-000000000000",
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "azure_client_id",
+    "label": "Client ID",
+    "type": "text",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": "00000000-0000-0000-0000-000000000000",
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "azure_client_secret",
+    "label": "Client Secret",
+    "type": "secret",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": "Service principal secret",
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "region",
+    "label": "Azure Region",
+    "type": "text",
+    "options": [],
+    "default": "eastus",
+    "help": null,
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   }
+  ]
+ },
+ "litellm": {
+  "source_kind": "litellm_api",
+  "adapter": null,
+  "upload_adapter": null,
+  "permissions": [
+   "LiteLLM key with read access to GET /model_group/info",
+   "LiteLLM key with read access to GET /spend/logs/v2"
+  ],
+  "authentication": null,
+  "fields": [
+   {
+    "name": "base_url",
+    "label": "Base URL",
+    "type": "text",
+    "options": [],
+    "default": null,
+    "help": "HTTPS is required except for an HTTP loopback origin used by the official local Docker quickstart.",
+    "placeholder": "http://localhost:4000",
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "api_key",
+    "label": "API Key",
+    "type": "secret",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": "sk-…",
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "initial_backfill_seconds",
+    "label": "Initial Backfill (seconds)",
+    "type": "number",
+    "options": [],
+    "default": 3600,
+    "help": "Only request logs from the selected bounded window are read on first setup (60 to 604800 seconds).",
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": 60,
+    "max": 604800,
+    "max_bytes": null
+   },
+   {
+    "name": "initial_record_limit",
+    "label": "Request records per poll",
+    "type": "number",
+    "options": [],
+    "default": 1000,
+    "help": "Up to 5000 metadata-only spend logs per import across bounded pages. Tally splits busy time windows and catches up from its cursor. LiteLLM must use a database for spend logging.",
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": 1,
+    "max": 5000,
+    "max_bytes": null
+   }
+  ]
+ },
+ "kubernetes": {
+  "source_kind": "kubernetes_api",
+  "adapter": null,
+  "upload_adapter": null,
+  "permissions": [
+   "get,list namespaces (kube-system included — the cluster identity derives from it)",
+   "get,list services",
+   "get,list deployments.apps",
+   "get,list statefulsets.apps",
+   "get,list daemonsets.apps",
+   "get,list jobs.batch",
+   "get,list cronjobs.batch",
+   "get,list pods"
+  ],
+  "authentication": null,
+  "fields": [
+   {
+    "name": "api_url",
+    "label": "API Server URL",
+    "type": "text",
+    "options": [],
+    "default": null,
+    "help": "HTTPS API server endpoint. Origin only — a path, query, or embedded credentials are rejected",
+    "placeholder": "https://cluster.internal.example:6443",
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "bearer_token",
+    "label": "Bearer Token",
+    "type": "secret",
+    "options": [],
+    "default": null,
+    "help": "A long-lived ServiceAccount token. Exec credentials such as aws eks get-token expire between polls",
+    "placeholder": "ServiceAccount token",
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "ca_pem",
+    "label": "CA Certificate",
+    "type": "file",
+    "options": [],
+    "default": null,
+    "help": "Select the cluster CA certificate from this browser. It is encrypted with the connector credentials; no console filesystem path is required. Leave empty only when the API server chains to a publicly trusted root.",
+    "placeholder": null,
+    "optional": true,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": 1048576
+   }
+  ]
+ },
+ "microsoft_defender": {
+  "source_kind": "microsoft_defender_api",
+  "adapter": null,
+  "upload_adapter": null,
+  "permissions": [
+   "Microsoft Graph application permission ThreatHunting.Read.All"
+  ],
+  "authentication": null,
+  "fields": [
+   {
+    "name": "dataset",
+    "label": "Dataset",
+    "type": "select",
+    "options": [
+     {
+      "value": "network",
+      "label": "Network events"
+     },
+     {
+      "value": "process",
+      "label": "Process starts"
+     },
+     {
+      "value": "device_info",
+      "label": "Device inventory"
+     }
+    ],
+    "default": "network",
+    "help": "Add a separate connection for each dataset. Each has independent access checks, freshness and a durable cursor. Process starts do not establish AI usage.",
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "tenant_id",
+    "label": "Tenant ID",
+    "type": "text",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": "Azure AD Tenant ID",
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "client_id",
+    "label": "Client ID",
+    "type": "text",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": "App Registration Client ID",
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "client_secret",
+    "label": "Client Secret",
+    "type": "secret",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": "App Registration Client Secret",
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "initial_backfill_seconds",
+    "label": "Initial Backfill (seconds)",
+    "type": "number",
+    "options": [],
+    "default": 3600,
+    "help": "Reads only the selected metadata window on first setup (60 to 604800 seconds).",
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": 60,
+    "max": 604800,
+    "max_bytes": null
+   },
+   {
+    "name": "initial_record_limit",
+    "label": "Records per poll",
+    "type": "number",
+    "options": [],
+    "default": 1000,
+    "help": "Up to 5000 source records per import. Tally splits busy time windows and catches up from its durable cursor; recent events settle for five minutes.",
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   }
+  ]
+ },
+ "cato_networks": {
+  "source_kind": "cato_networks_api",
+  "adapter": null,
+  "upload_adapter": null,
+  "permissions": [
+   "Cato API read access"
+  ],
+  "authentication": null,
+  "fields": [
+   {
+    "name": "account_id",
+    "label": "Account ID",
+    "type": "text",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": "Cato Account ID",
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "api_key",
+    "label": "API Key",
+    "type": "secret",
+    "options": [],
+    "default": null,
+    "help": null,
+    "placeholder": "Cato API Key",
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "api_hostname",
+    "label": "API Hostname",
+    "type": "text",
+    "options": [],
+    "default": "api.catonetworks.com",
+    "help": "Use the hostname for the region that hosts your Cato Management Application.",
+    "placeholder": "api.us1.catonetworks.com",
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": null,
+    "max": null,
+    "max_bytes": null
+   },
+   {
+    "name": "initial_backfill_seconds",
+    "label": "Initial Backfill (seconds)",
+    "type": "number",
+    "options": [],
+    "default": 3600,
+    "help": "Cato starts a new EventsFeed at the current queue position. This setting is retained for existing schedules; earlier queue history is unavailable without a prior marker.",
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": 60,
+    "max": 604800,
+    "max_bytes": null
+   },
+   {
+    "name": "initial_record_limit",
+    "label": "Events per poll",
+    "type": "number",
+    "options": [],
+    "default": 3000,
+    "help": "Cato returns up to 3000 events with one marker. Tally imports the full page before advancing that marker.",
+    "placeholder": null,
+    "optional": false,
+    "hidden": false,
+    "section": null,
+    "min": 3000,
+    "max": 3000,
+    "max_bytes": null
+   }
+  ]
+ }
+}

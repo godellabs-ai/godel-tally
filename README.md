@@ -25,7 +25,22 @@ what is sanctioned, what needs review, and which source supplied the evidence.
 
 *The built-in evaluation workspace. Real product names and realistic enterprise activity, generated for evaluation. No vendor connections are required.*
 
-The standalone overview now uses an expandable [agent estate map](docs/agent-estate-map.md), with source evidence and device correlation alongside the findings table.
+The standalone overview is a backend-grouped [AI inventory](docs/ai-inventory.md): which AI is present or observed, where, on what evidence, and which identities sources associate with it, with an investigation drawer, a top-down map and the raw event stream one click away.
+
+**See AI on your own computer first.** On an empty Overview, press **Scan this computer**
+(native installs), or run `tallyd cli scan` on any macOS or Linux computer. Tally finds AI
+used in the browser, AI apps and extensions, running agents, local models and MCP servers.
+Browser history is reduced on the computer to AI products and days; see
+[what is read, sent and stored](docs/local-host-privacy.md).
+
+The [Rust TUI and command line](docs/terminal.md) operate the same inventory, evidence,
+connector jobs and governance APIs: run `tallyd tui` (or the standalone `tally tui`), sign in or create the first administrator on its first screen, and connect sources from the Connectors page, with the keyboard or the mouse.
+
+[Passive MCP discovery](docs/mcp-discovery.md) adds a dedicated **AI Registry → MCP** tab,
+server decisions with tool overrides, and MCP server/tool nodes on the canvas. Existing
+proxy, EDR and Kubernetes evidence is matched against a dated 177-server catalog;
+Cloudflare MCP Portal, Kong and MCPX logs plus Docker configuration projections supply
+additional metadata through imports or the existing authenticated collector receiver.
 
 ## What can you answer?
 
@@ -66,7 +81,7 @@ manual startup. See the [installation guide](https://godel-labs.ai/docs/tally/in
 Fresh installations live under `~/.godel-tally`: `app/` holds Tally, `runtime/` holds
 versioned database binaries, `config/` holds settings and credentials, and `data/`
 holds persistent database data, logs, and certificates. Set `TALLY_HOME` before installing
-to choose another root. Legacy installations keep their saved paths and settings.
+to choose another root; an installation in another root gets its own service name (`ai.godel.tally.server-h<hash>` on macOS, `tally-server-h<hash>.service` on Linux, saved as `TALLY_SERVICE_SUFFIX` in `tally.env`) so it never replaces the one in `~/.godel-tally`. Legacy installations keep their saved paths, settings and service names.
 OS service registration files and Linux journal entries use the operating system's standard locations.
 
 ```text
@@ -108,6 +123,8 @@ EOF
 )
 docker compose up -d --wait
 ```
+
+The application container runs with a read-only root file system, no Docker socket, no added privileges and only the capabilities it needs to drop to an unprivileged user. Upgrading to Gödel Gate from the console needs the opt-in override described under [Gate upgrade deployment contract](#gate-upgrade-deployment-contract).
 
 If Compose reports `unhealthy`, inspect both startup progress and the last probe errors:
 
@@ -200,6 +217,11 @@ If another service already uses either port, Tally reports the database and port
 and refuses startup before starting either database. It leaves that service alone
 and does not automatically select another port.
 
+Tally also listens on loopback `127.0.0.1:8789` for the console's upgrade service (the
+console reaches it through the application, so it is never exposed). Change it with
+`TALLY_UPGRADE_BIND` (a loopback `host:port`) when another program or a second Tally on
+the same computer uses that port; startup names this port and variable if it cannot bind.
+
 With `--no-service`, run `bash ~/.godel-tally/app/tally.sh` and stop with Ctrl+C.
 Private database logs are `~/.godel-tally/data/postgres.log` and `clickhouse.log`.
 See [service management](https://godel-labs.ai/docs/tally/operations) for details.
@@ -281,7 +303,7 @@ removal for legacy package-based installations may use sudo. Private downloads n
 
 | Category | Sources |
 | --- | --- |
-| **AI agents & platforms** | ServiceNow AI Agents, n8n, Microsoft Copilot Studio, LangSmith / LangGraph, Dify; Amazon Bedrock / SageMaker, Azure OpenAI / AI Foundry, Google Vertex AI |
+| **AI agents & platforms** | Microsoft Teams installed apps, GitHub Apps / Copilot seats, typed SaaS metadata imports; ServiceNow AI Agents, n8n, Microsoft Copilot Studio, LangSmith / LangGraph, Dify; Amazon Bedrock / SageMaker, Azure OpenAI / AI Foundry, Google Vertex AI |
 | **AI gateways & proxies** | LiteLLM, Cloudflare AI Gateway |
 | **Internet access & security** | Microsoft Defender streaming and API sources, CrowdStrike, Zscaler, Palo Alto, NextDNS, Cato Networks, Cloudflare Gateway / Zero Trust and CASB |
 | **Infrastructure discovery** | AWS, Azure, and GCP network flows and resource mappings; Kubernetes |
@@ -292,6 +314,10 @@ telemetry alone cannot identify a local agent or a stdio MCP server. Client hint
 a particular running agent.
 
 The [connector catalog](apps/web/lib/connector-catalog.ts), [sanitized fixtures](testdata/connectors),
+the [continuous security telemetry guide](docs/security-telemetry.md),
+[Teams inventory](docs/teams-inventory.md), [GitHub inventory](docs/github-inventory.md),
+[AWS AgentCore runtime inventory](docs/agentcore-inventory.md),
+[Google Vertex Agent Engine inventory](docs/vertex-agent-inventory.md),
 and [user guide](https://godel-labs.ai/docs/tally/inventory-and-findings) describe the implementations. Evaluation coverage demonstrates the
 data model; it does not certify a live integration with each vendor.
 
@@ -420,9 +446,9 @@ Identity history defaults to 365 days (`TALLY_IDENTITY_HISTORY_RETENTION_DAYS`);
 
 ## Gate upgrade deployment contract
 
-The Compose upgrade path requires an accessible **local Docker Engine socket** and a writable host deployment root mounted at the **same absolute path** inside Tally. The UI launches a fixed-purpose same-image helper that shares source mounts, retains receipts in `/data/upgrade`, uses the source network and survives retiring Tally. Staging certificates and installer files live under the host deployment root so the host Docker daemon can mount them. PostgreSQL credentials and health checks use the appropriate container/network addresses.
+The default Compose stack does **not** mount the Docker socket: the application container has no control over the host. The in-console upgrade is opt-in through `docker-compose.gate-upgrade.yml`, which adds an accessible **local Docker Engine socket** and a writable host deployment root mounted at the **same absolute path** inside Tally. Download that file beside `docker-compose.yml`, set the two variables below, and start the stack with both files: `docker compose -f docker-compose.yml -f docker-compose.gate-upgrade.yml up -d`. Remove the override again after the upgrade. The UI launches a fixed-purpose same-image helper that shares source mounts, retains receipts in `/data/upgrade`, uses the source network and survives retiring Tally. Staging certificates and installer files live under the host deployment root so the host Docker daemon can mount them. PostgreSQL credentials and health checks use the appropriate container/network addresses.
 
-Set these in `.env` before adopting the new Compose configuration:
+Set these in `.env` before starting with the override:
 
 ```dotenv
 TALLY_DEPLOYMENT_ROOT=/absolute/host/path/tally-deploy
@@ -438,34 +464,6 @@ Tally-to-Gate upgrades continue regardless of whether the source database versio
 [Runtime capabilities](specs/runtime-capabilities.json) records the standalone-containerd feasibility result and remaining platform tests. Standalone containerd/nerdctl is unsupported because Gate still relies on Docker-specific installer, Compose, network, health and filesystem contracts. Fully Apple-containerized Tally is also unsupported; native macOS with Apple-managed source databases remains a separate supported source mode. Docker Desktop, arm64 and rootless production cutovers require the live platform matrix before release certification.
 
 If a helper is interrupted, inspect `/data/upgrade/gate-upgrade` and the recorded attempt log, source backup and maintenance markers. Restarting Tally does not resume retired writers. Use the UI's safe retry/cancel/reset paths only when their recorded state permits them; otherwise restore the retained source following the upgrade recovery procedure. Never manually start source writers alongside Gate writers.
-
-### Team validation and development handoff
-
-This branch implements issues [#2](https://github.com/godellabs-ai/godel-tally/issues/2), [#3](https://github.com/godellabs-ai/godel-tally/issues/3) and [#4](https://github.com/godellabs-ai/godel-tally/issues/4). The remaining release acceptance work is live customer connector coverage and a compatible, registered Gate cutover across the platform matrix. Those results are explicitly pending in the capability registers.
-
-Run `make check`, `make compose-check`, `make secret-scan` and `bash scripts/test-deployment.sh`. To exercise the identity lifecycle against PostgreSQL, create a **fresh disposable database** and run:
-
-```bash
-TALLY_DISPOSABLE_POSTGRES_URL=postgres://USER:PASSWORD@HOST:PORT/FRESH_TEST_DB \
-  cargo test --workspace --all-features --test identity_inventory -- --ignored --nocapture
-```
-
-This test covers source association/revision conflicts, idempotent usage, no-MDM inventory, authoritative directory aliases, shared owner roles across repeated complete snapshots, process ID reuse, source retirement, installation isolation, replay/restart, correction/undo and deletion. MDM HTTP fixtures verify method, pagination/continuation boundaries and source projection; they are separate from live verification.
-
-For the Docker executor lifecycle test, build the runtime stage and run:
-
-```bash
-docker build --target runtime -f deploy/compose/Dockerfile.tallyd -t tally-upgrade-runtime-test .
-python3 scripts/test-upgrade-container-executor.py
-```
-
-The development lab uses isolated PostgreSQL on `15433`, ClickHouse on `18124`, LiteLLM on `14500` and Ollama on `11435`. Tally listens on HTTP loopback `127.0.0.1:12357` behind a managed HTTPS proxy on port 443. Use the current public URL in the ignored `.local/handoff-runtime/accounts.json`; the internal port is not a public URL. The host services are `tally-handoff.service` and `tally-handoff-proxy.service`, with proxy configuration in `/etc/tally-handoff-proxy/nginx.conf`. The trusted IP certificate is renewed by `tally-handoff-certificate.timer`; renewal reloads the proxy. Both administrator/member sign-in and external retrieval of the public sign-in page were verified.
-
-The lab contains actual completed local model calls, registered administrator/member accounts and source-reported identities. It contains no fabricated live EDR/MDM/proxy events. Machine-private runtime settings, generated account passwords, browser evidence and logs are under the ignored `.local/handoff-runtime/`; model/gateway settings and actual request receipts are under `.local/live-lab/`. Keep `tally.env` and its secret key stable when restarting. Restart only this lab instance with `sudo systemctl restart tally-handoff.service` (or its private `restart.py` helper). Credentials, certificates and databases are intentionally absent from Git.
-
-Before release, connect each source with a read-only customer account and validate initial sync, continuation, credential rotation, empty/partial sync, identity role/tenant boundaries, actual model versus alias, field coverage and paused/deleted sources. Verify the finding drawer against individual raw vendor record IDs. Exercise NAT/DHCP/IPv6/shared-device uncertainty and out-of-order evidence with the team's sanitized fixtures. Keep unknown process/model/actor fields unknown when the source cannot establish them.
-
-Dependency audit note (2026-10-24): npm audit is clean after the transitive Zod update. `cargo deny` flags **RUSTSEC-2026-0387** in the existing `crypto-bigint 0.5.5` dependency brought by AWS SigV4a/P-256. The published AWS signer still includes the affected legacy dependency; this branch adds no advisory waiver. Resolve the upstream dependency path before release. The secret scanner allowlist contains only known synthetic fixture values.
 
 ## Status and contributing
 
@@ -496,6 +494,10 @@ issues. Report security vulnerabilities through [SECURITY.md](SECURITY.md).
 | Join the community | [Discord](https://discord.com/invite/HGXeCxJ532) |
 
 Licensed under [Apache 2.0](LICENSE).
+
+### Operational metrics
+
+`GET /api/v1/tally/metrics` returns OpenMetrics text with three gauges: process start time, uptime and build information. It requires a signed-in console session (a session cookie), so Prometheus cannot scrape it with a token today, and it reports no request, error or queue counters. Use `GET /api/v1/tally/health/ready` for liveness checks. Token-based scraping and richer metrics are not available yet.
 
 ### SCIM directory provisioning
 

@@ -17,7 +17,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{delete, get, post},
 };
-use chrono::{Duration, Utc};
+use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::{PgPool, Row};
@@ -34,6 +34,8 @@ pub struct AuthState {
     pub http: reqwest::Client,
     pub throttle: Arc<crate::throttle::Throttle>,
 }
+
+pub(crate) mod local_host;
 
 type ApiResult<T> = Result<T, (StatusCode, Json<serde_json::Value>)>;
 
@@ -56,10 +58,54 @@ fn client_ip(request: &axum::extract::Request) -> IpAddr {
 fn too_many_attempts(wait: std::time::Duration) -> (StatusCode, Json<serde_json::Value>) {
     let minutes = wait.as_secs().div_ceil(60).max(1);
     let unit = if minutes == 1 { "minute" } else { "minutes" };
-    error(
+    let (status, Json(mut body)) = error(
         StatusCode::TOO_MANY_REQUESTS,
         &format!("Too many attempts. Try again in {minutes} {unit}."),
-    )
+    );
+    // Turned into the Retry-After header by `with_retry_after`.
+    body["retry_after_seconds"] = serde_json::json!(wait.as_secs().max(1));
+    (status, Json(body))
+}
+
+/// Short, non-reversible tag for an email address in audit entries about failed sign-ins.
+fn email_tag(email: &str) -> String {
+    hex::encode(&Sha256::digest(email.as_bytes())[..8])
+}
+
+/// Records a failed or throttled sign-in (rate limited; the address and an email hash, never
+/// the email or any password material).
+async fn audit_sign_in_event(
+    state: &AuthState,
+    action: &str,
+    client: IpAddr,
+    email: &str,
+    detail: serde_json::Value,
+) {
+    if !state.throttle.audit_slot(action, client, email) {
+        return;
+    }
+    let tag = email_tag(email);
+    let mut detail = detail;
+    detail["client"] = serde_json::json!(client.to_string());
+    detail["email_hash"] = serde_json::json!(tag);
+    if let Err(error) = audit(&state.pool, "system", action, &tag, detail).await {
+        tracing::warn!(?error, "could not audit {action}");
+    }
+}
+
+/// Adds `Retry-After` (RFC 9110) to a 429 built by [`too_many_attempts`].
+fn with_retry_after((status, body): (StatusCode, Json<serde_json::Value>)) -> Response {
+    let seconds = body
+        .0
+        .get("retry_after_seconds")
+        .and_then(serde_json::Value::as_u64);
+    let mut response = (status, body).into_response();
+    if let Some(seconds) = seconds {
+        response
+            .headers_mut()
+            .insert(header::RETRY_AFTER, HeaderValue::from(seconds));
+    }
+    response
 }
 
 /// Records an account or access-control change in the audit log shown on the Audit page.
@@ -119,6 +165,26 @@ fn valid_request_origin(headers: &HeaderMap) -> bool {
     })
 }
 
+/// The 403 for a browser request whose Origin is not the address Tally is configured for. Say
+/// which address to use instead of a bare "Invalid request origin" (first run on `127.0.0.1` or a
+/// LAN name while `TALLY_URL` says localhost is otherwise a dead end).
+fn invalid_origin(headers: &HeaderMap) -> (StatusCode, Json<serde_json::Value>) {
+    let seen = headers
+        .get(header::ORIGIN)
+        .and_then(|value| value.to_str().ok())
+        .filter(|value| value.len() <= 200 && value.chars().all(|c| c.is_ascii_graphic()));
+    let message = match (request_origin(headers), seen) {
+        (Ok(expected), Some(seen)) if seen != expected => format!(
+            "Invalid request origin. Open Tally at {expected} (this page is at {seen}), or set TALLY_URL to the address you use."
+        ),
+        (Ok(expected), None) => format!(
+            "Invalid request origin: the request has no Origin header. Open Tally in a browser at {expected}."
+        ),
+        _ => "Invalid request origin".to_owned(),
+    };
+    error(StatusCode::FORBIDDEN, &message)
+}
+
 #[allow(clippy::needless_pass_by_value)] // Used directly as a map_err callback.
 fn db_error(cause: sqlx::Error) -> (StatusCode, Json<serde_json::Value>) {
     tracing::error!(%cause, "standalone auth database operation failed");
@@ -151,7 +217,18 @@ fn normalize_email(email: &str) -> ApiResult<String> {
     let (local, domain) = email
         .split_once('@')
         .ok_or_else(|| error(StatusCode::BAD_REQUEST, "Invalid email address"))?;
+    // The local part is limited to the RFC 5322 "atext" characters and dots, the domain to
+    // letters, digits, hyphens and dots, so markup such as `<script>@example.test` is refused.
+    let local_ok = local
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || ".!#$%&'*+/=?^_`{|}~-".contains(c));
+    let domain_ok = domain
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
+        && !domain.contains("..");
     if local.is_empty()
+        || !local_ok
+        || !domain_ok
         || domain.contains('@')
         || !domain.contains('.')
         || domain.starts_with('.')
@@ -508,7 +585,7 @@ async fn replacing_session(
     match attempt.await {
         Ok(response) => response,
         Err(e) => {
-            let mut response = e.into_response();
+            let mut response = with_retry_after(e);
             if ended {
                 clear_session_cookie(&mut response);
             }
@@ -622,6 +699,14 @@ async fn login(
 async fn sign_in(state: &AuthState, client: IpAddr, input: LoginInput) -> ApiResult<Response> {
     let email = normalize_email(&input.email)?;
     if let Some(wait) = state.throttle.sign_in_paused(client, &email) {
+        audit_sign_in_event(
+            state,
+            "auth.sign_in_throttled",
+            client,
+            &email,
+            serde_json::json!({ "retry_after_seconds": wait.as_secs().max(1) }),
+        )
+        .await;
         return Err(too_many_attempts(wait));
     }
     let user = load_user(&state.pool, &email).await?;
@@ -640,6 +725,14 @@ async fn sign_in(state: &AuthState, client: IpAddr, input: LoginInput) -> ApiRes
     .await;
     if !(verified && stored_hash.is_some()) {
         state.throttle.record_failure(client, &email);
+        audit_sign_in_event(
+            state,
+            "auth.sign_in_failed",
+            client,
+            &email,
+            serde_json::json!({ "reason": "invalid_credentials" }),
+        )
+        .await;
         if let Some(record) = user {
             let locked: Option<bool> = sqlx::query_scalar(RECORD_FAILED_ATTEMPT)
                 .bind(record.view.id)
@@ -920,10 +1013,11 @@ async fn new_reset_token(
         .await
         .map_err(db_error)?;
     let token = random_token()?;
-    let expires_at = Utc::now() + Duration::hours(1);
-    sqlx::query("INSERT INTO tally_auth_password_resets (token_hash, user_id, expires_at) VALUES ($1,$2,$3)")
-        .bind(token_hash(&token)).bind(user).bind(expires_at)
-        .execute(&mut **tx).await.map_err(db_error)?;
+    // The database clock both sets and checks the expiry (as for invitations and sessions), so a
+    // skewed application host cannot make a reset link expire at once or live for hours.
+    let expires_at: chrono::DateTime<Utc> = sqlx::query_scalar("INSERT INTO tally_auth_password_resets (token_hash, user_id, expires_at) VALUES ($1,$2,NOW() + INTERVAL '1 hour') RETURNING expires_at")
+        .bind(token_hash(&token)).bind(user)
+        .fetch_one(&mut **tx).await.map_err(db_error)?;
     Ok((token, expires_at))
 }
 
@@ -994,11 +1088,27 @@ async fn email_settings(
                 error = format!("{cause:#}"),
                 "could not read the email configuration"
             );
+            if is_secret_key_error(&cause) {
+                return error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Saved email settings cannot be decrypted with the current TALLY_SECRET_KEY. Start Tally with the key that was in use when they were saved, or enter the email credentials again.",
+                );
+            }
             error(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Email settings are unavailable",
             )
         })
+}
+
+/// Whether a stored secret could not be decrypted, which means `TALLY_SECRET_KEY` changed.
+fn is_secret_key_error(cause: &anyhow::Error) -> bool {
+    cause.chain().any(|source| {
+        matches!(
+            source.downcast_ref::<tally_config::ConfigError>(),
+            Some(tally_config::ConfigError::SecretCipher(_))
+        )
+    })
 }
 
 async fn save_email_settings(
@@ -1405,6 +1515,25 @@ pub async fn require_session(
     ) {
         return next.run(request).await;
     }
+    if let Some(scope) =
+        local_host::authorize(&state, request.method(), path, request.headers()).await
+    {
+        // A computer credential, not a person: it may only report its own source.
+        let mut request = request;
+        return match scope {
+            Ok(source) => {
+                request
+                    .extensions_mut()
+                    .insert(tally_api::LocalHostUploadScope(source));
+                tally_store_postgres::with_audit_actor(
+                    format!("local-host:{source}"),
+                    next.run(request),
+                )
+                .await
+            }
+            Err(response) => response,
+        };
+    }
     if collector_import_authorized(
         request.method(),
         path,
@@ -1419,7 +1548,7 @@ pub async fn require_session(
         Method::GET | Method::HEAD | Method::OPTIONS
     ) && !valid_request_origin(request.headers())
     {
-        return error(StatusCode::FORBIDDEN, "Invalid request origin").into_response();
+        return invalid_origin(request.headers()).into_response();
     }
     let mut response = match current_user(&state, request.headers()).await {
         Ok(user) if user.role != "admin" && admin_only(request.method(), path) => {
@@ -1443,13 +1572,16 @@ fn admin_only(method: &Method, path: &str) -> bool {
     };
     matches!(
         route,
-        "audit" | "data" | "data/delete" | "connectors/schedules"
+        "audit" | "data" | "data/delete" | "connectors/schedules" | "registry/mcp/sanctions"
     ) || route.starts_with("directory/")
         || route.starts_with("data/")
         || route.starts_with("imports")
+        || (route == "local-host/self-scan" && *method == Method::POST)
         || (route.starts_with("connectors/jobs/") && route.contains("/backfill"))
         || (route.starts_with("connectors/")
-            && (route.ends_with("/configuration") || *method == Method::DELETE))
+            && (route.ends_with("/configuration")
+                || route.ends_with("/schedule-state")
+                || *method == Method::DELETE))
 }
 
 fn collector_import_authorized(
@@ -1477,7 +1609,7 @@ pub(crate) async fn require_origin(request: axum::extract::Request, next: Next) 
         Method::GET | Method::HEAD | Method::OPTIONS
     ) && !valid_request_origin(request.headers())
     {
-        return error(StatusCode::FORBIDDEN, "Invalid request origin").into_response();
+        return invalid_origin(request.headers()).into_response();
     }
     let mut response = next.run(request).await;
     response
@@ -1504,6 +1636,7 @@ fn auth_access(path: &str) -> AuthAccess {
         | "/api/v1/auth/password-reset/request"
         | "/api/v1/auth/password-reset/confirm" => AuthAccess::Public,
         "/api/v1/auth/me" | "/api/v1/auth/me/password" => AuthAccess::Session,
+        _ if path.starts_with("/api/v1/auth/local-host/credentials") => AuthAccess::Session,
         _ => AuthAccess::Admin,
     }
 }
@@ -1531,17 +1664,21 @@ pub(crate) async fn auth_gate(
         Method::GET | Method::HEAD | Method::OPTIONS
     ) && !valid_request_origin(request.headers())
     {
-        return error(StatusCode::FORBIDDEN, "Invalid request origin").into_response();
+        return invalid_origin(request.headers()).into_response();
     }
     let client = client_ip(&request);
     if credential_route(request.method(), request.uri().path())
         && let Err(wait) = state.throttle.admit(client)
     {
-        let mut response = too_many_attempts(wait).into_response();
-        if let Ok(value) = HeaderValue::from_str(&wait.as_secs().to_string()) {
-            response.headers_mut().insert(header::RETRY_AFTER, value);
-        }
-        return response;
+        audit_sign_in_event(
+            &state,
+            "auth.request_throttled",
+            client,
+            "",
+            serde_json::json!({ "path": request.uri().path(), "retry_after_seconds": wait.as_secs().max(1) }),
+        )
+        .await;
+        return with_retry_after(too_many_attempts(wait));
     }
     let access = auth_access(request.uri().path());
     if access != AuthAccess::Public {
@@ -1593,8 +1730,17 @@ pub fn router(state: Arc<AuthState>) -> Router {
         .route("/api/v1/auth/users/{id}/role", post(update_user_role))
         .route("/api/v1/auth/invitations", get(invitations).post(invite))
         .route("/api/v1/auth/invitations/{id}", delete(revoke_invitation))
+        .route(
+            "/api/v1/auth/local-host/credentials",
+            get(local_host::list).post(local_host::mint),
+        )
+        .route(
+            "/api/v1/auth/local-host/credentials/{source_id}",
+            delete(local_host::revoke),
+        )
         .with_state(state.clone())
         .layer(axum::middleware::from_fn_with_state(state, auth_gate))
+        .layer(axum::middleware::from_fn(tally_api::problem_for_rejections))
 }
 
 #[cfg(test)]
@@ -1687,6 +1833,69 @@ mod tests {
     }
 
     #[test]
+    fn email_addresses_with_markup_or_odd_characters_are_refused() {
+        for good in [
+            "a@example.test",
+            "First.Last+tag@Sub.Example.test",
+            "o'brien@example.test",
+        ] {
+            assert!(normalize_email(good).is_ok(), "{good}");
+        }
+        for bad in [
+            "<script>@qa.test",
+            "a\"b@example.test",
+            "a(b)@example.test",
+            "a,b@example.test",
+            "a@exa_mple.test",
+            "a@example..test",
+            "a@exam<ple.test",
+            "a b@example.test",
+        ] {
+            assert!(normalize_email(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_changed_secret_key_is_recognised() {
+        let cause = anyhow::Error::new(tally_config::ConfigError::SecretCipher(
+            "decryption failed".into(),
+        ))
+        .context("decrypt the saved email settings");
+        assert!(is_secret_key_error(&cause));
+        assert!(!is_secret_key_error(&anyhow::anyhow!("connection refused")));
+    }
+
+    #[test]
+    fn invalid_origin_names_the_address_to_use() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "x-forwarded-host",
+            HeaderValue::from_static("localhost:2402"),
+        );
+        headers.insert("x-forwarded-proto", HeaderValue::from_static("https"));
+        headers.insert(
+            header::ORIGIN,
+            HeaderValue::from_static("https://127.0.0.1:2402"),
+        );
+        let (status, Json(body)) = invalid_origin(&headers);
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let message = body["error"].as_str().unwrap();
+        assert!(message.contains("https://localhost:2402"), "{message}");
+        assert!(message.contains("https://127.0.0.1:2402"), "{message}");
+        assert!(message.contains("TALLY_URL"), "{message}");
+        headers.remove(header::ORIGIN);
+        let (_, Json(body)) = invalid_origin(&headers);
+        assert!(body["error"].as_str().unwrap().contains("no Origin header"));
+        headers.insert(
+            header::ORIGIN,
+            HeaderValue::from_static("https://localhost:2402"),
+        );
+        headers.insert("x-forwarded-proto", HeaderValue::from_static("ftp"));
+        let (_, Json(body)) = invalid_origin(&headers);
+        assert_eq!(body["error"], "Invalid request origin");
+    }
+
+    #[test]
     fn request_origin_validates_authorities_and_supports_direct_http() {
         let mut headers = HeaderMap::new();
         headers.insert(header::HOST, HeaderValue::from_static("localhost:8788"));
@@ -1708,6 +1917,11 @@ mod tests {
 
     #[test]
     fn administrator_only_routes_cover_admin_pages_credentials_and_bulk_changes() {
+        assert!(admin_only(
+            &Method::POST,
+            "/api/v1/tally/registry/mcp/sanctions"
+        ));
+        assert!(!admin_only(&Method::GET, "/api/v1/tally/registry/mcp"));
         for (method, path) in [
             (Method::GET, "/api/v1/tally/directory/connections"),
             (Method::POST, "/api/v1/tally/directory/connections"),
@@ -1721,10 +1935,12 @@ mod tests {
             (Method::POST, "/api/v1/tally/data/sample"),
             (Method::POST, "/api/v1/tally/data/sample/delete"),
             (Method::POST, "/api/v1/tally/connectors/schedules"),
+            (Method::POST, "/api/v1/tally/connectors/abc/schedule-state"),
             (Method::GET, "/api/v1/tally/connectors/abc/configuration"),
             (Method::DELETE, "/api/v1/tally/connectors/abc"),
             (Method::POST, "/api/v1/tally/imports"),
             (Method::POST, "/api/v1/tally/imports/preview"),
+            (Method::POST, "/api/v1/tally/local-host/self-scan"),
             (Method::POST, "/api/v1/tally/connectors/jobs/abc/backfill"),
             (
                 Method::POST,
@@ -1736,11 +1952,16 @@ mod tests {
         for (method, path) in [
             (Method::GET, "/api/v1/tally/overview"),
             (Method::GET, "/api/v1/tally/connectors"),
+            (Method::GET, "/api/v1/tally/connectors/abc/runs"),
             (Method::POST, "/api/v1/tally/connectors/abc/sync"),
             (Method::POST, "/api/v1/tally/connectors/sync"),
             (Method::POST, "/api/v1/tally/registry/sanctions"),
             (Method::POST, "/api/v1/tally/estate/activity/query"),
             (Method::GET, "/api/v1/tally/findings"),
+            // Members scan their own computers.
+            (Method::GET, "/api/v1/tally/local-host/signatures"),
+            (Method::POST, "/api/v1/tally/local-host/snapshots"),
+            (Method::GET, "/api/v1/tally/local-host/self-scan"),
         ] {
             assert!(!admin_only(&method, path), "{method} {path}");
         }

@@ -68,3 +68,55 @@ pub(crate) async fn pull_network(
         _ => bail!("native cloud-network adapter is unsupported"),
     }
 }
+
+/// Uses the provider's own location for an Azure account instead of the region typed into the
+/// form, which is only a label (F-027). Returns the replaced region when it differed.
+pub(crate) fn apply_reported_region(
+    scope: &mut ManagedCloudScope,
+    reported: Option<&str>,
+) -> Option<String> {
+    let (ManagedCloudScope::Azure { region, .. }, Some(reported)) = (scope, reported) else {
+        return None;
+    };
+    if region.eq_ignore_ascii_case(reported) {
+        return None;
+    }
+    Some(std::mem::replace(region, reported.to_owned()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn azure(region: &str) -> ManagedCloudScope {
+        ManagedCloudScope::Azure {
+            subscription_id: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee".into(),
+            account_resource_id: "/subscriptions/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts/a".into(),
+            region: region.into(),
+            workspace_resource: None,
+            static_credentials: None,
+        }
+    }
+
+    #[test]
+    fn azure_account_location_replaces_a_wrong_form_region_only() {
+        let mut scope = azure("eastus");
+        assert_eq!(
+            apply_reported_region(&mut scope, Some("eastus2")).as_deref(),
+            Some("eastus")
+        );
+        assert!(matches!(&scope, ManagedCloudScope::Azure { region, .. } if region == "eastus2"));
+        // Same region, or no reported location: unchanged.
+        assert_eq!(apply_reported_region(&mut scope, Some("EASTUS2")), None);
+        assert_eq!(apply_reported_region(&mut scope, None), None);
+        assert!(matches!(&scope, ManagedCloudScope::Azure { region, .. } if region == "eastus2"));
+        // Other providers never take a reported region.
+        let mut aws = ManagedCloudScope::Aws {
+            account_id: "123456789012".into(),
+            region: "us-east-1".into(),
+            static_credentials: None,
+        };
+        assert_eq!(apply_reported_region(&mut aws, Some("eastus2")), None);
+        assert!(matches!(&aws, ManagedCloudScope::Aws { region, .. } if region == "us-east-1"));
+    }
+}

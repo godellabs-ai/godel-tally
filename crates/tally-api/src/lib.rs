@@ -2,10 +2,18 @@
 
 #![allow(dead_code)]
 
+mod ai_inventory;
+mod connector_operations;
 mod data_preview;
 mod estate;
 mod event_stream;
 mod identity;
+pub mod local_host;
+pub use local_host::LocalHostUploadScope;
+mod mcp;
+mod openapi_completion;
+mod read_limit;
+mod rejections;
 mod sample_data;
 pub mod scim;
 pub use estate::{read_inventory as estate_inventory, retain_ai_observations, with_clickhouse};
@@ -92,7 +100,7 @@ use tally_store_postgres::{
 use tokio::sync::Mutex;
 use tower_http::trace::TraceLayer;
 use url::Url;
-use utoipa::{OpenApi, ToSchema};
+use utoipa::{IntoParams, OpenApi, ToSchema};
 
 #[derive(Debug, Clone)]
 pub struct AppState {
@@ -271,11 +279,11 @@ pub fn embedded_registry() -> anyhow::Result<(RegistryBundle, RegistryManifest)>
     use anyhow::Context as _;
 
     let manifest = serde_json::from_str::<RegistryManifest>(include_str!(
-        "../../../registry-data/dist/tally-registry-2026.10.1.manifest.json"
+        "../../../registry-data/dist/tally-registry-2026.11.2.manifest.json"
     ))
     .context("parse embedded Tally registry manifest")?;
     let bundle = verify_artifact(
-        include_bytes!("../../../registry-data/dist/tally-registry-2026.10.1.json.zst"),
+        include_bytes!("../../../registry-data/dist/tally-registry-2026.11.2.json.zst"),
         &manifest,
     )
     .context("verify embedded Tally registry artifact")?;
@@ -294,6 +302,9 @@ pub fn embedded_registry() -> anyhow::Result<(RegistryBundle, RegistryManifest)>
 /// Tally routes without process-level CORS or tracing layers.
 ///
 /// Embedding products mount this router inside their own authentication and middleware stack.
+/// MCP registry administration belongs to the host. Standalone Tally adds its own MCP registry
+/// in [`router`]; exposing it here would collide with Gate's existing registry and decision store.
+#[allow(clippy::too_many_lines)] // The route table.
 pub fn routes(state: AppState) -> Router {
     const MAX_IMPORT_REQUEST_BYTES: usize = MAX_IMPORT_BYTES * 2 + 65_536;
     Router::new()
@@ -302,6 +313,13 @@ pub fn routes(state: AppState) -> Router {
         .route("/api/v1/tally/version", get(version))
         .route("/api/v1/tally/overview", get(overview))
         .route("/api/v1/tally/estate", get(estate::inventory))
+        .route("/api/v1/tally/ai-inventory", get(ai_inventory::list))
+        .route("/api/v1/tally/ai-inventory/graph", get(ai_inventory::graph))
+        .route("/api/v1/tally/ai-inventory/{key}", get(ai_inventory::item))
+        .route(
+            "/api/v1/tally/ai-inventory/{key}/identities",
+            get(ai_inventory::identities),
+        )
         .route("/api/v1/tally/estate/activity", get(estate::activity))
         .route(
             "/api/v1/tally/estate/activity/query",
@@ -319,6 +337,7 @@ pub fn routes(state: AppState) -> Router {
         .route("/api/v1/tally/registry/models", get(registry_models))
         .route("/api/v1/tally/registry/sanctions", post(registry_sanction))
         .route("/api/v1/tally/findings", get(findings))
+        .route("/api/v1/tally/findings/{finding_id}", get(finding_detail))
         .route(
             "/api/v1/tally/findings/{finding_id}/activity",
             get(identity::activity),
@@ -332,6 +351,14 @@ pub fn routes(state: AppState) -> Router {
             get(event_stream::event_stream),
         )
         .route("/api/v1/tally/connectors", get(connectors))
+        .route(
+            "/api/v1/tally/connectors/{connector_instance_id}/runs",
+            get(connector_operations::history),
+        )
+        .route(
+            "/api/v1/tally/connectors/{connector_instance_id}/schedule-state",
+            post(connector_operations::schedule_state),
+        )
         .route(
             "/api/v1/tally/connectors/schedules",
             post(upsert_connector_schedule),
@@ -357,6 +384,7 @@ pub fn routes(state: AppState) -> Router {
             "/api/v1/tally/connectors/jobs/{job_id}/backfill",
             post(commit_connector_backfill),
         )
+        .merge(local_host::routes(MAX_IMPORT_REQUEST_BYTES))
         .route(
             "/api/v1/tally/imports/preview",
             post(preview_import).layer(DefaultBodyLimit::max(MAX_IMPORT_REQUEST_BYTES)),
@@ -379,11 +407,25 @@ pub fn routes(state: AppState) -> Router {
         .route("/api/v1/tally/data/delete", post(delete_data))
         .route("/api/v1/tally/metrics", get(metrics))
         .with_state(state)
+        .layer(axum::middleware::from_fn_with_state(
+            read_limit::ReadLimiter::new(read_limit::MAX_CONCURRENT, read_limit::MAX_WAIT),
+            read_limit::limit,
+        ))
+        .layer(axum::middleware::from_fn(rejections::as_problem))
 }
+
+pub use rejections::as_problem as problem_for_rejections;
 
 /// Standalone Tally router, served through the console's same-origin API proxy.
 pub fn router(state: AppState) -> Router {
-    routes(state).layer(TraceLayer::new_for_http())
+    let mcp_registry = Router::new()
+        .route("/api/v1/tally/registry/mcp", get(mcp::registry))
+        .route("/api/v1/tally/registry/mcp/sanctions", post(mcp::update))
+        .with_state(state.clone())
+        .layer(axum::middleware::from_fn(rejections::as_problem));
+    routes(state)
+        .merge(mcp_registry)
+        .layer(TraceLayer::new_for_http())
 }
 
 #[utoipa::path(
@@ -1483,6 +1525,7 @@ async fn registry_sanction(
         )
         .await
         .map_err(ApiError::from_store)?;
+    ai_inventory::invalidate();
     Ok(Json(RegistrySanctionResponse { affected }))
 }
 
@@ -2936,7 +2979,45 @@ async fn connectors(
         .into_iter()
         .map(ConnectorJobResponse::from)
         .collect();
-    Ok(Json(ConnectorStatesResponse { items, jobs }))
+    let installation = state
+        .postgres
+        .get_or_create_installation_identity()
+        .await
+        .map_err(ApiError::dependency)?;
+    let software_coverage = state
+        .postgres
+        .software_coverage(installation.installation_id)
+        .await
+        .map_err(ApiError::dependency)?;
+    let oauth_coverage = state
+        .postgres
+        .oauth_coverage(installation.installation_id)
+        .await
+        .map_err(ApiError::dependency)?;
+    let oauth_runs = state
+        .postgres
+        .oauth_runs(installation.installation_id)
+        .await
+        .map_err(ApiError::dependency)?;
+    let saas_inventory_coverage = state
+        .postgres
+        .saas_inventory_coverage(installation.installation_id)
+        .await
+        .map_err(ApiError::dependency)?;
+    let saas_inventory_runs = state
+        .postgres
+        .saas_inventory_runs(installation.installation_id)
+        .await
+        .map_err(ApiError::dependency)?;
+    Ok(Json(ConnectorStatesResponse {
+        items,
+        jobs,
+        software_coverage,
+        oauth_coverage,
+        oauth_runs,
+        saas_inventory_coverage,
+        saas_inventory_runs,
+    }))
 }
 
 #[utoipa::path(
@@ -3256,16 +3337,23 @@ fn connector_source_family(connector_type: &str) -> Result<ConnectorSourceFamily
         || connector_type.contains("foundry")
     {
         ConnectorSourceFamily::ManagedCloud
-    } else if connector_type.contains("nextdns") || connector_type.contains("generic_dns") {
+    } else if connector_type.contains("nextdns")
+        || connector_type.contains("generic_dns")
+        || connector_type.contains("route53_resolver")
+    {
         ConnectorSourceFamily::Dns
     } else if connector_type.contains("cloudflare_gateway")
         || connector_type.contains("crowdstrike_edr")
         || connector_type.contains("rapid7_edr")
+        || connector_type.contains("rapid7_process")
         || connector_type.contains("netskope_events")
         || connector_type.contains("zscaler")
         || connector_type.contains("palo_alto")
+        || connector_type.contains("generic_proxy")
     {
         ConnectorSourceFamily::SecureWebGateway
+    } else if connector_type == "generic_saas_inventory_v1" {
+        ConnectorSourceFamily::FileImport
     } else if connector_type.contains("scanner") {
         ConnectorSourceFamily::NetworkScanner
     } else if connector_type.contains("kubernetes") {
@@ -3890,6 +3978,293 @@ fn connector_schedule_source_with_existing(
         ));
     }
     match source {
+        ConnectorScheduleSourceInput::OktaOAuth {
+            base_url,
+            client_id,
+            key_id,
+            private_key_pem,
+        } => {
+            let key =
+                retained_credential(private_key_pem, existing_credentials, "private_key_pem")?;
+            if !tally_connectors::oauth::valid_okta_configuration(base_url, client_id, key_id, &key)
+            {
+                return Err(schedule_invalid());
+            }
+            let origin =
+                tally_connectors::oauth::okta_origin(base_url).ok_or_else(schedule_invalid)?;
+            let credentials = credential_bundle([
+                ("base_url", origin.as_str()),
+                ("client_id", client_id.as_str()),
+                ("key_id", key_id.as_str()),
+                ("private_key_pem", key.as_str()),
+            ]);
+            Ok(ConnectorSchedulePlan {
+                descriptor: tally_connectors::oauth::descriptor(tally_core::OAuthProvider::Okta),
+                config_refs: serde_json::json!({"kind":"oauth_inventory_v1","provider":"okta"}),
+                credentials,
+                identity_suffix: Some(credential_identity(&["okta", &origin])),
+            })
+        }
+        ConnectorScheduleSourceInput::GoogleWorkspaceOAuth {
+            customer_id,
+            admin_email,
+            service_account_json,
+        } => {
+            let service_account_json = retained_credential(
+                service_account_json,
+                existing_credentials,
+                "service_account_json",
+            )?;
+            if !tally_connectors::oauth::valid_google_configuration(
+                customer_id,
+                admin_email,
+                &service_account_json,
+            ) {
+                return Err(schedule_invalid());
+            }
+            let mut credentials = credential_bundle([
+                ("customer_id", customer_id.as_str()),
+                ("admin_email", admin_email.as_str()),
+            ]);
+            credentials.insert("service_account_json".into(), service_account_json);
+            Ok(ConnectorSchedulePlan {
+                descriptor: tally_connectors::oauth::descriptor(
+                    tally_core::OAuthProvider::GoogleWorkspace,
+                ),
+                config_refs: serde_json::json!({"kind":"oauth_inventory_v1","provider":"google_workspace"}),
+                credentials,
+                identity_suffix: Some(credential_identity(&["google_workspace", customer_id])),
+            })
+        }
+        ConnectorScheduleSourceInput::VertexAgentInventory {
+            project_number,
+            region,
+            use_collector_identity,
+            gcp_service_account_json,
+        } => {
+            if !tally_connectors::saas_inventory::valid_vertex_project(project_number)
+                || !tally_connectors::saas_inventory::valid_vertex_region(region)
+                || existing_credentials
+                    .and_then(|c| c.get("tenant_id"))
+                    .is_some_and(|v| v != project_number)
+                || existing_credentials
+                    .and_then(|c| c.get("region"))
+                    .is_some_and(|v| v != region)
+            {
+                return Err(schedule_invalid());
+            }
+            let mut credentials = credential_bundle([
+                ("tenant_id", project_number.as_str()),
+                ("region", region.as_str()),
+            ]);
+            if !use_collector_identity {
+                let value = retained_credential(
+                    gcp_service_account_json,
+                    existing_credentials,
+                    "gcp_service_account_json",
+                )?;
+                if !tally_connectors::saas_inventory::valid_vertex_service_account(&value) {
+                    return Err(schedule_invalid());
+                }
+                credentials.insert("gcp_service_account_json".into(), value);
+            } else if !gcp_service_account_json.is_empty() {
+                return Err(schedule_invalid());
+            }
+            Ok(ConnectorSchedulePlan {
+                descriptor: tally_connectors::saas_inventory::descriptor(
+                    tally_core::SaasInventoryProvider::VertexAgentEngine,
+                ),
+                config_refs: serde_json::json!({"kind":"saas_inventory_v1","provider":"vertex_agent_engine","region":region,"credential_mode":if *use_collector_identity {"collector_identity"} else {"service_account"}}),
+                credentials,
+                identity_suffix: Some(credential_identity(&[
+                    "vertex_agent_engine",
+                    project_number,
+                    region,
+                ])),
+            })
+        }
+        ConnectorScheduleSourceInput::AwsAgentcoreInventory {
+            account_id,
+            region,
+            use_collector_identity,
+            aws_access_key_id,
+            aws_secret_access_key,
+            aws_session_token,
+            clear_session_token,
+        } => {
+            if !tally_connectors::saas_inventory::valid_aws_account(account_id)
+                || !tally_connectors::saas_inventory::valid_agentcore_region(region)
+                || existing_credentials
+                    .and_then(|c| c.get("tenant_id"))
+                    .is_some_and(|v| v != account_id)
+                || existing_credentials
+                    .and_then(|c| c.get("region"))
+                    .is_some_and(|v| v != region)
+            {
+                return Err(schedule_invalid());
+            }
+            let mut credentials = credential_bundle([
+                ("tenant_id", account_id.as_str()),
+                ("region", region.as_str()),
+            ]);
+            if !use_collector_identity {
+                for (name, submitted) in [
+                    ("aws_access_key_id", aws_access_key_id),
+                    ("aws_secret_access_key", aws_secret_access_key),
+                ] {
+                    let value = retained_credential(submitted, existing_credentials, name)?;
+                    let valid = if name == "aws_access_key_id" {
+                        (16..=128).contains(&value.len())
+                            && value
+                                .bytes()
+                                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+                    } else {
+                        (16..=256).contains(&value.len())
+                            && value
+                                .bytes()
+                                .all(|b| b.is_ascii_alphanumeric() || b"/+=".contains(&b))
+                    };
+                    if !valid {
+                        return Err(schedule_invalid());
+                    }
+                    credentials.insert(name.into(), value);
+                }
+                if *clear_session_token && aws_session_token.as_ref().is_some_and(|v| !v.is_empty())
+                {
+                    return Err(schedule_invalid());
+                }
+                if let Some(value) = (!*clear_session_token)
+                    .then(|| {
+                        retained_optional_credential(
+                            aws_session_token.as_deref(),
+                            existing_credentials,
+                            "aws_session_token",
+                        )
+                    })
+                    .flatten()
+                {
+                    // Explicit empty session token clears a previous temporary credential.
+                    if !value.is_empty() {
+                        if !safe_credential_value(&value) || value.len() > 4096 {
+                            return Err(schedule_invalid());
+                        }
+                        credentials.insert("aws_session_token".into(), value);
+                    }
+                }
+            } else if !aws_access_key_id.is_empty()
+                || !aws_secret_access_key.is_empty()
+                || aws_session_token.as_ref().is_some_and(|v| !v.is_empty())
+            {
+                return Err(schedule_invalid());
+            }
+            Ok(ConnectorSchedulePlan {
+                descriptor: tally_connectors::saas_inventory::descriptor(
+                    tally_core::SaasInventoryProvider::AwsAgentCore,
+                ),
+                config_refs: serde_json::json!({"kind":"saas_inventory_v1","provider":"aws_agent_core","region":region,"credential_mode":if *use_collector_identity {"collector_identity"}else{"access_keys"}}),
+                credentials,
+                identity_suffix: Some(credential_identity(&["aws_agent_core", account_id, region])),
+            })
+        }
+        ConnectorScheduleSourceInput::GithubInventory {
+            organization,
+            tenant_id,
+            api_token,
+            collect_copilot_seats,
+        } => {
+            if existing_credentials
+                .and_then(|c| c.get("tenant_id"))
+                .is_some_and(|existing| existing != tenant_id)
+                || !tally_connectors::saas_inventory::valid_github_organization(organization)
+                || tenant_id
+                    .parse::<u64>()
+                    .map_or(true, |id| id == 0 || id.to_string() != *tenant_id)
+            {
+                return Err(schedule_invalid());
+            }
+            let organization = organization.to_ascii_lowercase();
+            let mut credentials = credential_bundle([
+                ("organization", organization.as_str()),
+                ("tenant_id", tenant_id.as_str()),
+            ]);
+            credentials.insert(
+                "api_token".into(),
+                retained_credential(api_token, existing_credentials, "api_token")?,
+            );
+            Ok(ConnectorSchedulePlan {
+                descriptor: tally_connectors::saas_inventory::descriptor(
+                    tally_core::SaasInventoryProvider::GitHub,
+                ),
+                config_refs: serde_json::json!({"kind":"saas_inventory_v1","provider":"github","collect_copilot_seats":collect_copilot_seats}),
+                credentials,
+                identity_suffix: Some(credential_identity(&["github", tenant_id])),
+            })
+        }
+        ConnectorScheduleSourceInput::TeamsInventory {
+            tenant_id,
+            client_id,
+            client_secret,
+            collect_user_apps,
+        } => {
+            let tenant_id = uuid::Uuid::parse_str(tenant_id).map_err(|_| schedule_invalid())?;
+            let client_id = uuid::Uuid::parse_str(client_id).map_err(|_| schedule_invalid())?;
+            if tenant_id.is_nil() || client_id.is_nil() {
+                return Err(schedule_invalid());
+            }
+            let tenant_id = tenant_id.to_string();
+            let client_id = client_id.to_string();
+            let mut credentials = credential_bundle([
+                ("tenant_id", tenant_id.as_str()),
+                ("client_id", client_id.as_str()),
+            ]);
+            credentials.insert(
+                "client_secret".into(),
+                retained_credential(client_secret, existing_credentials, "client_secret")?,
+            );
+            Ok(ConnectorSchedulePlan {
+                descriptor: tally_connectors::saas_inventory::descriptor(
+                    tally_core::SaasInventoryProvider::Teams,
+                ),
+                config_refs: serde_json::json!({"kind":"saas_inventory_v1","provider":"teams","collect_user_apps":collect_user_apps}),
+                credentials,
+                identity_suffix: Some(credential_identity(&["teams", &tenant_id])),
+            })
+        }
+        ConnectorScheduleSourceInput::EntraOAuth {
+            tenant_id,
+            client_id,
+            client_secret,
+            collect_sign_ins,
+            sign_in_window_seconds,
+        } => {
+            if [tenant_id, client_id]
+                .iter()
+                .any(|value| uuid::Uuid::parse_str(value).map_or(true, |id| id.is_nil()))
+                || !(300..=604_800).contains(sign_in_window_seconds)
+            {
+                return Err(schedule_invalid());
+            }
+            let tenant_id = uuid::Uuid::parse_str(tenant_id)
+                .map_err(|_| schedule_invalid())?
+                .to_string();
+            let client_id = uuid::Uuid::parse_str(client_id)
+                .map_err(|_| schedule_invalid())?
+                .to_string();
+            let mut credentials = credential_bundle([
+                ("tenant_id", tenant_id.as_str()),
+                ("client_id", client_id.as_str()),
+            ]);
+            credentials.insert(
+                "client_secret".into(),
+                retained_credential(client_secret, existing_credentials, "client_secret")?,
+            );
+            Ok(ConnectorSchedulePlan {
+                descriptor: tally_connectors::oauth::descriptor(tally_core::OAuthProvider::Entra),
+                config_refs: serde_json::json!({"kind":"oauth_inventory_v1","provider":"entra","collect_sign_ins":collect_sign_ins,"sign_in_window_seconds":sign_in_window_seconds}),
+                credentials,
+                identity_suffix: Some(credential_identity(&["entra", &tenant_id])),
+            })
+        }
         ConnectorScheduleSourceInput::MdmInventory {
             provider,
             base_url,
@@ -4230,6 +4605,33 @@ fn connector_schedule_source_with_existing(
                 identity_suffix: Some(format!("rapid7:{}", credential_identity(&[region, log_id]))),
             })
         }
+        ConnectorScheduleSourceInput::Rapid7Processes {
+            region,
+            log_id,
+            api_key,
+            initial_backfill_seconds,
+        } => {
+            let api_key = retained_credential(api_key, existing_credentials, "api_key")?;
+            if tally_connectors::rapid7_api_origin(region).is_none()
+                || uuid::Uuid::parse_str(log_id).is_err()
+                || !safe_credential_value(&api_key)
+                || !valid_initial_backfill_seconds(*initial_backfill_seconds)
+            {
+                return Err(schedule_invalid());
+            }
+            Ok(ConnectorSchedulePlan {
+                descriptor: tally_connectors::SecurityLogSource::Rapid7Processes.descriptor(),
+                config_refs: serde_json::json!({"kind":"rapid7_process_start_api_v1", "source_lineage_id":"rapid7:process_start", "region":region, "backfill_seconds":initial_backfill_seconds.to_string(), "initial_start":(Utc::now().timestamp() - 300 - i64::from(*initial_backfill_seconds)) * 1000}),
+                credentials: credential_bundle([
+                    ("log_id", log_id.as_str()),
+                    ("api_key", api_key.as_str()),
+                ]),
+                identity_suffix: Some(format!(
+                    "rapid7-process:{}",
+                    credential_identity(&[region, log_id])
+                )),
+            })
+        }
         ConnectorScheduleSourceInput::Netskope {
             tenant_url,
             event_type,
@@ -4277,6 +4679,7 @@ fn connector_schedule_source_with_existing(
             )
         }
         ConnectorScheduleSourceInput::MicrosoftDefenderApi {
+            dataset,
             tenant_id,
             client_id,
             client_secret,
@@ -4287,6 +4690,7 @@ fn connector_schedule_source_with_existing(
             let client_secret =
                 retained_credential(client_secret, existing_credentials, "client_secret")?;
             connector_microsoft_defender_schedule(
+                dataset,
                 tenant_id,
                 &client_id,
                 &client_secret,
@@ -4491,13 +4895,15 @@ fn connector_crowdstrike_edr_schedule(
 }
 
 fn connector_microsoft_defender_schedule(
+    dataset: &str,
     tenant_id: &str,
     client_id: &str,
     client_secret: &str,
     initial_backfill_seconds: u32,
     initial_record_limit: u32,
 ) -> Result<ConnectorSchedulePlan, ApiError> {
-    if uuid::Uuid::parse_str(tenant_id).is_err()
+    if !matches!(dataset, "network" | "process" | "device_info")
+        || uuid::Uuid::parse_str(tenant_id).is_err()
         || uuid::Uuid::parse_str(client_id).is_err()
         || !safe_credential_value(client_secret)
         || !valid_initial_backfill_seconds(initial_backfill_seconds)
@@ -4509,7 +4915,8 @@ fn connector_microsoft_defender_schedule(
         descriptor: microsoft_defender_edr_api_descriptor(),
         config_refs: serde_json::json!({
             "kind": "microsoft_defender_graph_hunting_v1",
-            "source_lineage_id": "microsoft_defender:device_network_events",
+            "source_lineage_id": format!("microsoft_defender:{dataset}"),
+            "dataset": dataset,
             "backfill_seconds": initial_backfill_seconds.to_string(),
             "record_limit": initial_record_limit.to_string(),
         }),
@@ -4520,7 +4927,7 @@ fn connector_microsoft_defender_schedule(
         ]),
         identity_suffix: Some(format!(
             "microsoft-defender:{}",
-            credential_identity(&[tenant_id, client_id])
+            credential_identity(&[tenant_id, client_id, dataset])
         )),
     })
 }
@@ -5065,6 +5472,7 @@ async fn preview_import(
     axum::extract::State(state): axum::extract::State<AppState>,
     Json(body): Json<ImportPreviewRequest>,
 ) -> Result<Json<ImportPreviewResponse>, ApiError> {
+    reject_local_host_import(body.adapter)?;
     let identity = state
         .postgres
         .get_or_create_installation_identity()
@@ -5085,17 +5493,38 @@ async fn preview_import(
         (status = 422, body = ProblemDetails)
     )
 )]
-#[allow(clippy::too_many_lines)]
 async fn commit_import(
     axum::extract::State(state): axum::extract::State<AppState>,
     Json(body): Json<ImportCommitRequest>,
 ) -> Result<Json<ImportCommitResponse>, ApiError> {
+    reject_local_host_import(body.preview.adapter)?;
+    commit_admitted_import(state, body).await
+}
+
+/// Local-host snapshots carry source-binding and inventory-only rules that only the
+/// `/local-host/snapshots` route applies.
+fn reject_local_host_import(adapter: ImportAdapterInput) -> Result<(), ApiError> {
+    if matches!(adapter, ImportAdapterInput::LocalHost) {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "local_host_import_route",
+        ));
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_lines)]
+async fn commit_admitted_import(
+    state: AppState,
+    body: ImportCommitRequest,
+) -> Result<Json<ImportCommitResponse>, ApiError> {
+    let _estate_change = ai_inventory::EstateChange;
     let started_at = Utc::now();
     let identity = state
         .postgres
         .get_or_create_installation_identity()
         .await
-        .map_err(ApiError::dependency)?;
+        .map_err(ApiError::import_store)?;
     let (descriptor, outcome) = normalize_import(&body.preview, &identity)?;
     if outcome.batch.receipt.canonical_digest != body.confirm_canonical_digest {
         return Err(ApiError::new(
@@ -5111,7 +5540,7 @@ async fn commit_import(
         .postgres
         .connector_cursor(receipt.connector_instance_id)
         .await
-        .map_err(ApiError::dependency)?
+        .map_err(ApiError::import_store)?
         .unwrap_or_default();
     state
         .postgres
@@ -5122,15 +5551,15 @@ async fn commit_import(
             body.preview.friendly_name.as_deref(),
         )
         .await
-        .map_err(ApiError::dependency)?;
+        .map_err(ApiError::import_store)?;
     let admission = state
         .postgres
         .begin_ingestion(receipt)
         .await
-        .map_err(ApiError::dependency)?;
+        .map_err(ApiError::import_store)?;
     let run_id = uuid::Uuid::now_v7();
     let redaction_digest = hex::encode(Sha256::digest(
-        serde_json::to_vec(&outcome.redaction).map_err(ApiError::dependency)?,
+        serde_json::to_vec(&outcome.redaction).map_err(ApiError::import_store)?,
     ));
     let (status, accepted, deduplicated, findings_updated) = match admission.disposition {
         BatchDisposition::Accepted | BatchDisposition::Retry => {
@@ -5146,7 +5575,7 @@ async fn commit_import(
                     .postgres
                     .fail_ingestion(admission.batch_id, "observations_append_failed")
                     .await
-                    .map_err(ApiError::dependency)?;
+                    .map_err(ApiError::import_store)?;
                 let failed = import_run_record(
                     run_id,
                     started_at,
@@ -5163,7 +5592,7 @@ async fn commit_import(
                     .postgres
                     .record_connector_run(&failed)
                     .await
-                    .map_err(ApiError::dependency)?;
+                    .map_err(ApiError::import_store)?;
                 return Err(ApiError::dependency_message("observations_append_failed"));
             }
             let resolved = match state
@@ -5183,7 +5612,7 @@ async fn commit_import(
                         .postgres
                         .fail_ingestion(admission.batch_id, "finding_persist_failed")
                         .await
-                        .map_err(ApiError::dependency)?;
+                        .map_err(ApiError::import_store)?;
                     let failed = import_run_record(
                         run_id,
                         started_at,
@@ -5200,7 +5629,7 @@ async fn commit_import(
                         .postgres
                         .record_connector_run(&failed)
                         .await
-                        .map_err(ApiError::dependency)?;
+                        .map_err(ApiError::import_store)?;
                     return Err(ApiError::dependency_message("finding_persist_failed"));
                 }
             };
@@ -5258,8 +5687,11 @@ async fn commit_import(
         .postgres
         .record_connector_run(&run)
         .await
-        .map_err(ApiError::dependency)?;
+        .map_err(ApiError::import_store)?;
     Ok(Json(ImportCommitResponse {
+        saas_checkpoint: tally_connectors::saas_inventory::import_checkpoint(
+            &outcome.batch.observations,
+        ),
         run_id,
         batch_id: admission.batch_id,
         disposition: enum_name(admission.disposition, "accepted"),
@@ -5273,6 +5705,36 @@ async fn commit_import(
 }
 
 #[allow(clippy::too_many_lines)]
+/// How far past the receive time an observation may claim to be (clock skew between a source and
+/// this server).
+const FUTURE_SKEW_MINUTES: i64 = 10;
+
+/// Imports come from outside: a log line dated years ahead would pin "last used" there for good and
+/// outlive retention, and one from 1970 would be treated as ancient history. Times in the future are
+/// clamped to now; times before 2000 reject the import.
+fn clamp_observation_times(
+    observations: &mut [tally_core::Observation],
+    now: DateTime<Utc>,
+) -> Result<(), ApiError> {
+    let earliest = DateTime::parse_from_rfc3339("2000-01-01T00:00:00Z")
+        .map(|time| time.with_timezone(&Utc))
+        .expect("constant timestamp");
+    let latest = now + chrono::Duration::minutes(FUTURE_SKEW_MINUTES);
+    for observation in observations {
+        if observation.observed_at < earliest {
+            return Err(ApiError::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "import_time_out_of_range",
+            ));
+        }
+        if observation.observed_at > latest {
+            observation.observed_at = now;
+        }
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_lines)] // One branch per adapter family, then the shared time clamp.
 fn normalize_import(
     request: &ImportPreviewRequest,
     identity: &tally_store_postgres::InstallationIdentity,
@@ -5329,7 +5791,7 @@ fn normalize_import(
     let checkpoint = Cursor(request.checkpoint.clone());
     let pseudonymization_key = PseudonymizationKey::new(identity.pseudonymization_key())
         .map_err(|_| ApiError::dependency_message("installation_key_invalid"))?;
-    let outcome = if request.adapter.is_managed_cloud() {
+    let mut outcome = if request.adapter.is_managed_cloud() {
         if request.casb_account_id.is_some() {
             return Err(ApiError::new(
                 StatusCode::UNPROCESSABLE_ENTITY,
@@ -5384,7 +5846,7 @@ fn normalize_import(
             }
             _ => unreachable!("CASB branch accepts only CASB adapters"),
         }
-        .map_err(|_| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "import_invalid"))?
+        .map_err(ApiError::import_invalid)?
     } else {
         if request.cloud_scope.is_some() || request.observed_at.is_some() {
             return Err(ApiError::new(
@@ -5411,6 +5873,7 @@ fn normalize_import(
             .adapter
             .normalize_vendor(request.data.as_bytes(), &config)?
     };
+    clamp_observation_times(&mut outcome.batch.observations, Utc::now())?;
     Ok((descriptor, outcome))
 }
 
@@ -5489,7 +5952,7 @@ fn normalize_managed_cloud(
             ));
         }
     }
-    .map_err(|_| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "import_invalid"))?;
+    .map_err(ApiError::import_invalid)?;
     Ok(outcome.into())
 }
 
@@ -5585,6 +6048,51 @@ fn connector_form_configuration(
         return fields;
     };
     match kind {
+        "saas_inventory_v1" => {
+            if config_refs["provider"] == "vertex_agent_engine" {
+                add_reference_fields(&mut fields, config_refs, &["region", "credential_mode"]);
+                if let Some(project) = credentials.get("tenant_id") {
+                    fields.insert("project_number".into(), project.clone());
+                }
+            }
+            if config_refs["provider"] == "aws_agent_core" {
+                add_reference_fields(&mut fields, config_refs, &["region", "credential_mode"]);
+                if let Some(account) = credentials.get("tenant_id") {
+                    fields.insert("account_id".into(), account.clone());
+                }
+            }
+            add_reference_fields(&mut fields, config_refs, &["provider"]);
+            for name in ["collect_user_apps", "collect_copilot_seats"] {
+                if let Some(value) = config_refs.get(name) {
+                    fields.insert(name.into(), value.to_string());
+                }
+            }
+            add_credential_fields(
+                &mut fields,
+                credentials,
+                &["tenant_id", "client_id", "organization"],
+            );
+        }
+        "oauth_inventory_v1" => {
+            add_reference_fields(&mut fields, config_refs, &["provider"]);
+            for name in ["collect_sign_ins", "sign_in_window_seconds"] {
+                if let Some(value) = config_refs.get(name) {
+                    fields.insert(name.into(), value.to_string());
+                }
+            }
+            add_credential_fields(
+                &mut fields,
+                credentials,
+                &[
+                    "tenant_id",
+                    "client_id",
+                    "customer_id",
+                    "admin_email",
+                    "base_url",
+                    "key_id",
+                ],
+            );
+        }
         "mdm_inventory_v1" => {
             add_reference_fields(&mut fields, config_refs, &["provider"]);
             add_credential_fields(
@@ -5614,6 +6122,7 @@ fn connector_form_configuration(
         }
         "cloud_api_v1" => {
             add_reference_fields(&mut fields, config_refs, &["adapter", "region"]);
+            add_cloud_credential_mode(&mut fields, credentials);
             add_credential_fields(
                 &mut fields,
                 credentials,
@@ -5628,6 +6137,7 @@ fn connector_form_configuration(
         }
         "cloud_network_api_v1" => {
             add_reference_fields(&mut fields, config_refs, &["adapter", "region"]);
+            add_cloud_credential_mode(&mut fields, credentials);
             add_credential_fields(
                 &mut fields,
                 credentials,
@@ -5665,7 +6175,9 @@ fn connector_form_configuration(
                 "initial_record_limit",
             );
         }
-        "rapid7_edr_insightidr_api_v1" | "netskope_events_api_v1" => {
+        "rapid7_edr_insightidr_api_v1"
+        | "rapid7_process_start_api_v1"
+        | "netskope_events_api_v1" => {
             add_reference_fields(&mut fields, config_refs, &["region", "event_type"]);
             add_credential_fields(&mut fields, credentials, &["log_id", "tenant_url"]);
             add_renamed_reference_field(
@@ -5691,6 +6203,7 @@ fn connector_form_configuration(
             );
         }
         "microsoft_defender_graph_hunting_v1" => {
+            add_reference_fields(&mut fields, config_refs, &["dataset"]);
             add_credential_fields(&mut fields, credentials, &["tenant_id", "client_id"]);
             add_renamed_reference_field(
                 &mut fields,
@@ -5788,6 +6301,24 @@ fn add_renamed_reference_field(
     if let Some(value) = config_refs.get(source).and_then(serde_json::Value::as_str) {
         fields.insert(target.to_owned(), value.to_owned());
     }
+}
+
+/// How a cloud connector authenticates, from the names of its saved credentials only. The edit
+/// form needs it because every AWS and Google credential is secret and never returned.
+fn add_cloud_credential_mode(
+    fields: &mut BTreeMap<String, String>,
+    credentials: &BTreeMap<String, String>,
+) {
+    let mode = if credentials.contains_key("aws_secret_access_key") {
+        "access_keys"
+    } else if credentials.contains_key("gcp_service_account_json") {
+        "service_account"
+    } else if credentials.contains_key("azure_client_secret") {
+        "service_principal"
+    } else {
+        "collector_identity"
+    };
+    fields.insert("credential_mode".into(), mode.into());
 }
 
 fn add_credential_fields(
@@ -6121,6 +6652,9 @@ fn usages_from_observations(
         .collect()
 }
 
+/// The managed-cloud importer's action for an invocation the provider rejected.
+const CLOUD_INVOCATION_ATTEMPTED: &str = "model_invocation_attempted";
+
 #[allow(clippy::too_many_lines)]
 fn usage_from_observation(
     observation: &Observation,
@@ -6129,12 +6663,25 @@ fn usage_from_observation(
     // Preserve what the evidence actually proves. Generic inventory, capability, mapping, and
     // health records remain ineligible. An explicitly registry-matched Kubernetes runtime is an
     // actionable resource discovery, not a model invocation.
+    if observation.oauth.is_some() || observation.saas_inventory.is_some() {
+        return Ok(None);
+    }
     let evidence_kind = match observation.kind {
         ObservationKind::DnsQuery | ObservationKind::NetworkFlow => {
             FindingEvidenceKind::NetworkActivity
         }
         ObservationKind::ScanFingerprint | ObservationKind::KubernetesResource => {
             FindingEvidenceKind::ResourceDiscovery
+        }
+        ObservationKind::HttpMetadata if !observation.service.ai_request => {
+            FindingEvidenceKind::NetworkActivity
+        }
+        // A managed-cloud invocation the provider rejected (for example a CloudTrail errorCode)
+        // is contact with the service, not model usage.
+        ObservationKind::CloudUsage
+            if observation.outcome.action.as_deref() == Some(CLOUD_INVOCATION_ATTEMPTED) =>
+        {
+            FindingEvidenceKind::NetworkActivity
         }
         ObservationKind::HttpMetadata | ObservationKind::CloudUsage => FindingEvidenceKind::AiUsage,
         _ => return Ok(None),
@@ -6144,12 +6691,9 @@ fn usage_from_observation(
     {
         return Ok(None);
     }
-    if observation.kind == ObservationKind::HttpMetadata
-        && observation.service.ai_request_evaluated
-        && !observation.service.ai_request
-    {
-        return Ok(None);
-    }
+    // A checked HTTP record that is not a model request (for example a ChatGPT browser visit from
+    // Zscaler or Palo Alto) is network contact when its host is a known AI product, like the same
+    // visit from a proxy without URLs. An unknown host has no provider below and is dropped.
     let detection = detect(observation, registry)
         .map_err(|_| ApiError::dependency_message("registry_detection_failed"))?;
     let explicit_entry_id = observation
@@ -6740,6 +7284,9 @@ fn import_preview_response(
     outcome: &VendorImportOutcome,
 ) -> ImportPreviewResponse {
     ImportPreviewResponse {
+        saas_checkpoint: tally_connectors::saas_inventory::import_checkpoint(
+            &outcome.batch.observations,
+        ),
         descriptor: ImportDescriptorResponse {
             connector_type: descriptor.connector_type.clone(),
             display_name: descriptor.display_name.clone(),
@@ -6785,10 +7332,20 @@ fn import_preview_response(
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ImportAdapterInput {
+    CloudflareMcp,
+    KongMcp,
+    Mcpx,
+    DockerMcp,
     IruInventory,
     AddigyInventory,
     IntuneInventory,
     JamfInventory,
+    #[serde(rename = "entra_oauth")]
+    EntraOAuth,
+    #[serde(rename = "google_workspace_oauth")]
+    GoogleWorkspaceOAuth,
+    #[serde(rename = "okta_oauth")]
+    OktaOAuth,
     DefenderStream,
     ServicenowAgents,
     N8nAgents,
@@ -6803,6 +7360,17 @@ pub enum ImportAdapterInput {
     CloudflareGateway,
     Zscaler,
     PaloAlto,
+    TeamsInventory,
+    GithubInventory,
+    AwsAgentcoreInventory,
+    VertexAgentInventory,
+    GenericSaasInventory,
+    Route53Resolver,
+    GenericDns,
+    GenericProxy,
+    /// Snapshot from the local-host scanner; accepted only through `/local-host/snapshots`.
+    LocalHost,
+
     AwsManagedAi,
     AwsManagedAiApi,
     AzureOpenai,
@@ -6833,6 +7401,7 @@ pub enum ImportAdapterInput {
     CloudflareAiGatewayApi,
     CrowdstrikeEdr,
     Rapid7Edr,
+    Rapid7Processes,
     Netskope,
     MicrosoftDefenderApi,
     CatoNetworksApi,
@@ -6842,10 +7411,21 @@ pub enum ImportAdapterInput {
 impl ImportAdapterInput {
     fn descriptor(self) -> ConnectorDescriptor {
         match self {
+            Self::CloudflareMcp => tally_connectors::mcp::McpSource::Cloudflare.descriptor(),
+            Self::KongMcp => tally_connectors::mcp::McpSource::Kong.descriptor(),
+            Self::Mcpx => tally_connectors::mcp::McpSource::Mcpx.descriptor(),
+            Self::DockerMcp => tally_connectors::mcp::McpSource::Docker.descriptor(),
             Self::IruInventory => tally_connectors::MdmProvider::Iru.descriptor(),
             Self::AddigyInventory => tally_connectors::MdmProvider::Addigy.descriptor(),
             Self::IntuneInventory => tally_connectors::MdmProvider::Intune.descriptor(),
             Self::JamfInventory => tally_connectors::MdmProvider::Jamf.descriptor(),
+            Self::EntraOAuth => {
+                tally_connectors::oauth::descriptor(tally_core::OAuthProvider::Entra)
+            }
+            Self::OktaOAuth => tally_connectors::oauth::descriptor(tally_core::OAuthProvider::Okta),
+            Self::GoogleWorkspaceOAuth => {
+                tally_connectors::oauth::descriptor(tally_core::OAuthProvider::GoogleWorkspace)
+            }
             Self::DefenderStream => tally_connectors::defender_stream_descriptor(),
             Self::ServicenowAgents => tally_connectors::managed_agents_descriptor("servicenow"),
             Self::N8nAgents => tally_connectors::managed_agents_descriptor("n8n"),
@@ -6862,6 +7442,28 @@ impl ImportAdapterInput {
             Self::CloudflareGateway => cloudflare_gateway_descriptor(),
             Self::Zscaler => zscaler_descriptor(),
             Self::PaloAlto => palo_alto_descriptor(),
+            Self::TeamsInventory => tally_connectors::saas_inventory::descriptor(
+                tally_core::SaasInventoryProvider::Teams,
+            ),
+            Self::AwsAgentcoreInventory => tally_connectors::saas_inventory::descriptor(
+                tally_core::SaasInventoryProvider::AwsAgentCore,
+            ),
+            Self::VertexAgentInventory => tally_connectors::saas_inventory::descriptor(
+                tally_core::SaasInventoryProvider::VertexAgentEngine,
+            ),
+            Self::GithubInventory => tally_connectors::saas_inventory::descriptor(
+                tally_core::SaasInventoryProvider::GitHub,
+            ),
+            Self::GenericSaasInventory => tally_connectors::saas_inventory::descriptor(
+                tally_core::SaasInventoryProvider::Generic,
+            ),
+            Self::Route53Resolver => {
+                tally_connectors::PassiveNetworkSource::Route53Resolver.descriptor()
+            }
+            Self::GenericDns => tally_connectors::PassiveNetworkSource::GenericDns.descriptor(),
+            Self::GenericProxy => tally_connectors::PassiveNetworkSource::GenericProxy.descriptor(),
+            Self::LocalHost => tally_connectors::local_host::descriptor(),
+
             Self::AwsManagedAi => aws_managed_ai_descriptor(),
             Self::AwsManagedAiApi => aws_managed_ai_api_descriptor(),
             Self::AzureOpenai | Self::AzureAiFoundry => azure_managed_ai_descriptor(),
@@ -6889,6 +7491,9 @@ impl ImportAdapterInput {
             Self::CloudflareAiGateway => cloudflare_ai_gateway_descriptor(),
             Self::CloudflareAiGatewayApi => cloudflare_ai_gateway_api_descriptor(),
             Self::Rapid7Edr => tally_connectors::SecurityLogSource::Rapid7Edr.descriptor(),
+            Self::Rapid7Processes => {
+                tally_connectors::SecurityLogSource::Rapid7Processes.descriptor()
+            }
             Self::Netskope => tally_connectors::SecurityLogSource::Netskope.descriptor(),
             Self::CrowdstrikeEdr => crowdstrike_edr_api_descriptor(),
             Self::MicrosoftDefenderApi => microsoft_defender_edr_api_descriptor(),
@@ -6952,6 +7557,26 @@ impl ImportAdapterInput {
         config: &VendorImportConfig,
     ) -> Result<VendorImportOutcome, ApiError> {
         let outcome = match self {
+            Self::CloudflareMcp => tally_connectors::mcp::import_mcp_json(
+                input,
+                tally_connectors::mcp::McpSource::Cloudflare,
+                config,
+            ),
+            Self::KongMcp => tally_connectors::mcp::import_mcp_json(
+                input,
+                tally_connectors::mcp::McpSource::Kong,
+                config,
+            ),
+            Self::Mcpx => tally_connectors::mcp::import_mcp_json(
+                input,
+                tally_connectors::mcp::McpSource::Mcpx,
+                config,
+            ),
+            Self::DockerMcp => tally_connectors::mcp::import_mcp_json(
+                input,
+                tally_connectors::mcp::McpSource::Docker,
+                config,
+            ),
             Self::DefenderStream => tally_connectors::import_defender_stream_json(input, config),
             Self::ServicenowAgents
             | Self::N8nAgents
@@ -6979,11 +7604,66 @@ impl ImportAdapterInput {
                 tally_connectors::MdmProvider::Jamf,
                 config,
             ),
+            Self::EntraOAuth => tally_connectors::oauth::import_json(
+                input,
+                tally_core::OAuthProvider::Entra,
+                config,
+            ),
+            Self::OktaOAuth => {
+                tally_connectors::oauth::import_json(input, tally_core::OAuthProvider::Okta, config)
+            }
+            Self::GoogleWorkspaceOAuth => tally_connectors::oauth::import_json(
+                input,
+                tally_core::OAuthProvider::GoogleWorkspace,
+                config,
+            ),
             Self::Nextdns => import_nextdns_csv(input, config),
             Self::NextdnsApi => import_nextdns_api_json(input, config),
             Self::CloudflareGateway => import_cloudflare_gateway_ndjson(input, config),
             Self::Zscaler => import_zscaler_ndjson(input, config),
             Self::PaloAlto => import_palo_alto_ndjson(input, config),
+            Self::TeamsInventory => tally_connectors::saas_inventory::import_json(
+                input,
+                tally_core::SaasInventoryProvider::Teams,
+                config,
+            ),
+            Self::AwsAgentcoreInventory => tally_connectors::saas_inventory::import_json(
+                input,
+                tally_core::SaasInventoryProvider::AwsAgentCore,
+                config,
+            ),
+            Self::VertexAgentInventory => tally_connectors::saas_inventory::import_json(
+                input,
+                tally_core::SaasInventoryProvider::VertexAgentEngine,
+                config,
+            ),
+            Self::GithubInventory => tally_connectors::saas_inventory::import_json(
+                input,
+                tally_core::SaasInventoryProvider::GitHub,
+                config,
+            ),
+            Self::GenericSaasInventory => tally_connectors::saas_inventory::import_json(
+                input,
+                tally_core::SaasInventoryProvider::Generic,
+                config,
+            ),
+            Self::Route53Resolver => tally_connectors::import_passive_network_json(
+                input,
+                tally_connectors::PassiveNetworkSource::Route53Resolver,
+                config,
+            ),
+            Self::GenericDns => tally_connectors::import_passive_network_json(
+                input,
+                tally_connectors::PassiveNetworkSource::GenericDns,
+                config,
+            ),
+            Self::GenericProxy => tally_connectors::import_passive_network_json(
+                input,
+                tally_connectors::PassiveNetworkSource::GenericProxy,
+                config,
+            ),
+            Self::LocalHost => tally_connectors::local_host::import_local_host_json(input, config),
+
             Self::AwsCloudFlow => import_cloud_flow_json(input, CloudFlowProvider::Aws, config),
             Self::AwsNetworkMapping => {
                 import_cloud_mapping_json(input, CloudFlowProvider::Aws, config)
@@ -7025,6 +7705,11 @@ impl ImportAdapterInput {
                 tally_connectors::SecurityLogSource::Rapid7Edr,
                 config,
             ),
+            Self::Rapid7Processes => tally_connectors::import_security_logs_json(
+                input,
+                tally_connectors::SecurityLogSource::Rapid7Processes,
+                config,
+            ),
             Self::Netskope => tally_connectors::import_security_logs_json(
                 input,
                 tally_connectors::SecurityLogSource::Netskope,
@@ -7056,7 +7741,7 @@ impl ImportAdapterInput {
                 ));
             }
         }
-        .map_err(|_| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "import_invalid"))?;
+        .map_err(ApiError::import_invalid)?;
         Ok(outcome)
     }
 }
@@ -7383,21 +8068,43 @@ struct GovernanceFindingsResponse {
     unsanctioned: Vec<GovernanceFindingView>,
     authorization_queue: Vec<GovernanceFindingView>,
     sanctioned: Vec<GovernanceFindingView>,
+    /// Pass as `cursor` to fetch the next page; absent on the last page.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    next_cursor: Option<String>,
 }
 
-#[utoipa::path(get, path = "/api/v1/tally/findings", responses((status = 200, body = GovernanceFindingsResponse)))]
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct FindingsQuery {
+    /// Page size, 1 to 500 (default 500).
+    limit: Option<u16>,
+    /// `next_cursor` of the previous page.
+    cursor: Option<String>,
+}
+
+#[utoipa::path(get, path = "/api/v1/tally/findings", params(FindingsQuery), responses((status = 200, body = GovernanceFindingsResponse), (status = 400, description = "Invalid cursor")))]
 async fn findings(
     axum::extract::State(state): axum::extract::State<AppState>,
+    axum::extract::Query(query): axum::extract::Query<FindingsQuery>,
 ) -> Result<Json<GovernanceFindingsResponse>, ApiError> {
-    let items = state
+    // An empty `cursor=` is the same as none.
+    let offset = match query.cursor.as_deref().filter(|cursor| !cursor.is_empty()) {
+        Some(cursor) => cursor
+            .strip_prefix('o')
+            .and_then(|value| value.parse::<u32>().ok())
+            .ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "invalid_findings_cursor"))?,
+        None => 0,
+    };
+    let (items, next) = state
         .postgres
-        .list_governance_findings(500)
+        .list_governance_findings_page(query.limit.unwrap_or(500), offset)
         .await
         .map_err(ApiError::dependency)?;
     let mut response = GovernanceFindingsResponse {
         unsanctioned: Vec::new(),
         authorization_queue: Vec::new(),
         sanctioned: Vec::new(),
+        next_cursor: next.map(|offset| format!("o{offset}")),
     };
     for item in items {
         match item.status {
@@ -7411,19 +8118,85 @@ async fn findings(
     Ok(Json(response))
 }
 
+/// One finding with its complete evidence lists (the list endpoint returns the first 25 of each
+/// and the full counts in `*_total`).
+#[utoipa::path(get, path = "/api/v1/tally/findings/{finding_id}", params(("finding_id" = uuid::Uuid, Path)), responses((status = 200, body = tally_store_postgres::GovernanceFindingView), (status = 404, description = "No such finding")))]
+async fn finding_detail(
+    axum::extract::State(state): axum::extract::State<AppState>,
+    axum::extract::Path(finding_id): axum::extract::Path<uuid::Uuid>,
+) -> Result<Json<tally_store_postgres::GovernanceFindingView>, ApiError> {
+    state
+        .postgres
+        .governance_finding(finding_id)
+        .await
+        .map_err(ApiError::dependency)?
+        .map(Json)
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "finding_not_found"))
+}
+
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct AuditQuery {
+    /// Page size, 1 to 500 (default 500).
+    limit: Option<u16>,
+    /// `next_cursor` of the previous page.
+    cursor: Option<String>,
+    /// Exact actor (account email or system name).
+    actor: Option<String>,
+    /// Exact action, for example `auth.signed_in`.
+    action: Option<String>,
+    /// Only events at or after this time (RFC 3339).
+    since: Option<DateTime<Utc>>,
+    /// Only events before this time (RFC 3339).
+    until: Option<DateTime<Utc>>,
+}
+
+fn encode_audit_cursor(at: DateTime<Utc>, id: uuid::Uuid) -> String {
+    hex::encode(format!(
+        "{}~{id}",
+        at.to_rfc3339_opts(chrono::SecondsFormat::Micros, true)
+    ))
+}
+
+fn decode_audit_cursor(cursor: &str) -> Option<(DateTime<Utc>, uuid::Uuid)> {
+    let text = String::from_utf8(hex::decode(cursor).ok()?).ok()?;
+    let (at, id) = text.split_once('~')?;
+    Some((
+        DateTime::parse_from_rfc3339(at).ok()?.with_timezone(&Utc),
+        id.parse().ok()?,
+    ))
+}
+
 #[utoipa::path(
     get,
     path = "/api/v1/tally/audit",
-    responses((status = 200, body = AuditResponse))
+    params(AuditQuery),
+    responses((status = 200, body = AuditResponse), (status = 400, description = "Invalid cursor or filter"))
 )]
 async fn audit(
     axum::extract::State(state): axum::extract::State<AppState>,
+    axum::extract::Query(query): axum::extract::Query<AuditQuery>,
 ) -> Result<Json<AuditResponse>, ApiError> {
-    let items = state
+    let after = match query.cursor.as_deref().filter(|cursor| !cursor.is_empty()) {
+        Some(cursor) => Some(
+            decode_audit_cursor(cursor)
+                .ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "invalid_audit_cursor"))?,
+        ),
+        None => None,
+    };
+    let (events, next) = state
         .postgres
-        .list_audit_events(500)
+        .list_audit_page(&tally_store_postgres::AuditFilter {
+            limit: query.limit.unwrap_or(500),
+            actor: query.actor.filter(|value| !value.is_empty()),
+            action: query.action.filter(|value| !value.is_empty()),
+            since: query.since,
+            until: query.until,
+            after,
+        })
         .await
-        .map_err(ApiError::dependency)?
+        .map_err(ApiError::dependency)?;
+    let items = events
         .into_iter()
         .map(|event| AuditEventResponse {
             audit_id: event.audit_id,
@@ -7435,7 +8208,10 @@ async fn audit(
             detail: event.detail,
         })
         .collect();
-    Ok(Json(AuditResponse { items }))
+    Ok(Json(AuditResponse {
+        items,
+        next_cursor: next.map(|(at, id)| encode_audit_cursor(at, id)),
+    }))
 }
 
 #[utoipa::path(get, path = "/api/v1/tally/data", responses((status = 200, body = DataInventory)))]
@@ -7511,6 +8287,7 @@ async fn delete_data(
             "data_delete_request_invalid",
         ));
     }
+    let _estate_change = ai_inventory::EstateChange;
     let _guard = state.purge_lock.lock().await;
     let installation = state
         .postgres
@@ -8679,6 +9456,11 @@ pub struct ResolveResponse {
 pub struct ConnectorStatesResponse {
     pub items: Vec<ConnectorStateResponse>,
     pub jobs: Vec<ConnectorJobResponse>,
+    pub software_coverage: Vec<tally_store_postgres::software::SoftwareCoverage>,
+    pub oauth_coverage: Vec<tally_store_postgres::oauth::OAuthCoverage>,
+    pub oauth_runs: Vec<tally_store_postgres::oauth::OAuthRunView>,
+    pub saas_inventory_coverage: Vec<tally_store_postgres::saas_inventory::SaasInventoryCoverage>,
+    pub saas_inventory_runs: Vec<tally_store_postgres::saas_inventory::SaasInventoryRun>,
 }
 
 #[derive(Debug, Clone, Deserialize, ToSchema)]
@@ -8707,6 +9489,68 @@ pub struct ConnectorScheduleRequest {
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 #[serde(tag = "source_kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ConnectorScheduleSourceInput {
+    VertexAgentInventory {
+        project_number: String,
+        region: String,
+        use_collector_identity: bool,
+        #[serde(default)]
+        gcp_service_account_json: String,
+    },
+    AwsAgentcoreInventory {
+        account_id: String,
+        region: String,
+        use_collector_identity: bool,
+        #[serde(default)]
+        aws_access_key_id: String,
+        #[serde(default)]
+        aws_secret_access_key: String,
+        #[serde(default)]
+        aws_session_token: Option<String>,
+        #[serde(default)]
+        clear_session_token: bool,
+    },
+    GithubInventory {
+        organization: String,
+        tenant_id: String,
+        #[serde(default)]
+        api_token: String,
+        #[serde(default)]
+        collect_copilot_seats: bool,
+    },
+    TeamsInventory {
+        tenant_id: String,
+        client_id: String,
+        #[serde(default)]
+        client_secret: String,
+        #[serde(default)]
+        collect_user_apps: bool,
+    },
+    #[serde(rename = "okta_oauth")]
+    OktaOAuth {
+        base_url: String,
+        client_id: String,
+        key_id: String,
+        #[serde(default)]
+        private_key_pem: String,
+    },
+    #[serde(rename = "google_workspace_oauth")]
+    GoogleWorkspaceOAuth {
+        customer_id: String,
+        admin_email: String,
+        #[serde(default)]
+        service_account_json: String,
+    },
+    #[serde(rename = "entra_oauth")]
+    EntraOAuth {
+        tenant_id: String,
+        client_id: String,
+        #[serde(default)]
+        client_secret: String,
+        #[serde(default)]
+        collect_sign_ins: bool,
+        #[serde(default = "default_oauth_window")]
+        sign_in_window_seconds: u32,
+    },
     MdmInventory {
         provider: tally_connectors::MdmProvider,
         base_url: String,
@@ -8825,6 +9669,15 @@ pub enum ConnectorScheduleSourceInput {
         #[schema(minimum = 60, maximum = 604_800)]
         initial_backfill_seconds: u32,
     },
+    Rapid7Processes {
+        region: String,
+        log_id: String,
+        #[serde(default)]
+        api_key: String,
+        #[serde(default = "default_initial_backfill_seconds")]
+        #[schema(minimum = 60, maximum = 604_800)]
+        initial_backfill_seconds: u32,
+    },
     Netskope {
         tenant_url: String,
         event_type: String,
@@ -8847,6 +9700,7 @@ pub enum ConnectorScheduleSourceInput {
         initial_record_limit: u32,
     },
     MicrosoftDefenderApi {
+        dataset: String,
         tenant_id: String,
         #[serde(default)]
         client_id: String,
@@ -9209,6 +10063,8 @@ pub struct ImportSampleResponse {
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct ImportPreviewResponse {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub saas_checkpoint: Option<tally_connectors::saas_inventory::ImportCheckpoint>,
     pub descriptor: ImportDescriptorResponse,
     pub records_read: u64,
     pub accepted: u64,
@@ -9226,6 +10082,8 @@ pub struct ImportPreviewResponse {
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct ImportCommitResponse {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub saas_checkpoint: Option<tally_connectors::saas_inventory::ImportCheckpoint>,
     pub run_id: uuid::Uuid,
     pub batch_id: uuid::Uuid,
     pub disposition: String,
@@ -9373,6 +10231,9 @@ pub struct RiskFactorResponse {
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct AuditResponse {
     pub items: Vec<AuditEventResponse>,
+    /// Pass as `cursor` to fetch the next (older) page; absent on the last page.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -9510,6 +10371,10 @@ pub struct ProblemDetails {
     pub title: String,
     pub status: u16,
     pub code: String,
+    /// Human-readable explanation when the code alone is not enough (for example the failing
+    /// import row). Never contains source content.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
 }
 
 impl From<tally_store_postgres::ConnectorStateView> for ConnectorStateResponse {
@@ -9622,17 +10487,58 @@ fn parse_etag_revision(value: &str) -> Option<i64> {
 struct ApiError {
     status: StatusCode,
     code: &'static str,
+    detail: Option<String>,
 }
 
 impl ApiError {
     const fn new(status: StatusCode, code: &'static str) -> Self {
-        Self { status, code }
+        Self {
+            status,
+            code,
+            detail: None,
+        }
+    }
+
+    /// A rejected import: the importer's message names the failing row or field (it never
+    /// echoes source content), so operators can fix the file without guessing.
+    fn import_invalid<E: std::fmt::Display>(error: E) -> Self {
+        let detail: String = error
+            .to_string()
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(240)
+            .collect();
+        Self {
+            status: StatusCode::UNPROCESSABLE_ENTITY,
+            code: "import_invalid",
+            detail: Some(detail),
+        }
     }
 
     fn dependency<T: std::fmt::Display>(error: T) -> Self {
         // The response carries only the stable code, so the cause has to reach the log.
         tracing::error!(error = %error, "Tally dependency call failed");
         Self::dependency_message("dependency_unavailable")
+    }
+
+    /// Like [`Self::dependency`] for an import, except that a foreign-key violation (the
+    /// connector or its runs were deleted while the import was committing) is a retryable 409
+    /// instead of an apparent outage.
+    fn import_store<E: std::error::Error + 'static>(error: E) -> Self {
+        let deleted = (&error as &(dyn std::error::Error + 'static))
+            .downcast_ref::<PostgresStoreError>()
+            .is_some_and(|error| {
+                matches!(
+                    error,
+                    PostgresStoreError::Sql(sqlx::Error::Database(database))
+                        if database.code().as_deref() == Some("23503")
+                )
+            });
+        if deleted {
+            tracing::warn!(%error, "import target was deleted while the import was committing");
+            return Self::new(StatusCode::CONFLICT, "import_target_deleted");
+        }
+        Self::dependency(error)
     }
 
     const fn dependency_message(code: &'static str) -> Self {
@@ -9756,6 +10662,7 @@ impl IntoResponse for ApiError {
                 title,
                 status: self.status.as_u16(),
                 code: self.code.to_owned(),
+                detail: self.detail,
             }),
         )
             .into_response()
@@ -9780,10 +10687,21 @@ pub enum OverviewState {
     paths(
         identity::capabilities, identity::activity,
         estate::inventory,
+        ai_inventory::list,
+        ai_inventory::graph,
+        ai_inventory::item,
+        ai_inventory::identities,
         estate::activity,
         event_stream::event_stream,
         estate::activity_records,
         estate::review::update,
+        mcp::registry,
+        mcp::update,
+        local_host::signatures,
+        local_host::upload,
+        local_host::heartbeat,
+        local_host::self_scan_status,
+        local_host::self_scan,
         live,
         ready,
         version,
@@ -9792,8 +10710,10 @@ pub enum OverviewState {
         registry_provider_domains,
         registry_models,
         registry_sanction,
-        findings,
+        findings, finding_detail,
         connectors,
+        connector_operations::history,
+        connector_operations::schedule_state,
         connector_configuration,
         upsert_connector_schedule,
         sync_connector,
@@ -9862,6 +10782,7 @@ pub struct ApiDoc;
 pub fn openapi() -> utoipa::openapi::OpenApi {
     let mut document = ApiDoc::openapi();
     document.merge(scim::openapi());
+    openapi_completion::complete(&mut document);
     document
 }
 
@@ -9882,6 +10803,9 @@ fn safe_managed_origin(value: &str) -> bool {
 }
 
 #[cfg(test)]
+mod router_tests;
+
+#[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
 
@@ -9891,6 +10815,97 @@ mod tests {
     };
 
     use super::*;
+
+    #[test]
+    fn import_times_are_clamped_to_now_and_pre_2000_is_refused() {
+        let now = Utc::now();
+        let mut record = tests::usage_observation(tally_core::ObservationKind::HttpMetadata);
+        record.observed_at = now + chrono::Duration::days(365 * 73);
+        let mut skewed = record.clone();
+        skewed.observed_at = now + chrono::Duration::minutes(5);
+        let mut recent = record.clone();
+        recent.observed_at = now - chrono::Duration::days(3);
+        let mut batch = vec![record, skewed.clone(), recent.clone()];
+        clamp_observation_times(&mut batch, now).unwrap();
+        assert_eq!(batch[0].observed_at, now, "far future is clamped");
+        assert_eq!(
+            batch[1].observed_at, skewed.observed_at,
+            "small skew is kept"
+        );
+        assert_eq!(batch[2].observed_at, recent.observed_at);
+        let mut ancient = recent;
+        ancient.observed_at = DateTime::from_timestamp(0, 0).unwrap();
+        let error = clamp_observation_times(&mut [ancient], now).unwrap_err();
+        assert_eq!(error.code, "import_time_out_of_range");
+    }
+
+    #[derive(Debug)]
+    struct FakeDatabaseError(&'static str);
+    impl std::fmt::Display for FakeDatabaseError {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(f, "database error {}", self.0)
+        }
+    }
+    impl std::error::Error for FakeDatabaseError {}
+    impl sqlx::error::DatabaseError for FakeDatabaseError {
+        #[allow(clippy::unnecessary_literal_bound)] // The trait fixes the signature.
+        fn message(&self) -> &str {
+            "fake"
+        }
+        fn code(&self) -> Option<std::borrow::Cow<'_, str>> {
+            Some(self.0.into())
+        }
+        fn as_error(&self) -> &(dyn std::error::Error + Send + Sync + 'static) {
+            self
+        }
+        fn as_error_mut(&mut self) -> &mut (dyn std::error::Error + Send + Sync + 'static) {
+            self
+        }
+        fn into_error(self: Box<Self>) -> Box<dyn std::error::Error + Send + Sync + 'static> {
+            self
+        }
+        fn kind(&self) -> sqlx::error::ErrorKind {
+            sqlx::error::ErrorKind::Other
+        }
+    }
+
+    #[test]
+    fn an_import_that_loses_its_connector_is_a_conflict_not_an_outage() {
+        let deleted =
+            PostgresStoreError::Sql(sqlx::Error::Database(Box::new(FakeDatabaseError("23503"))));
+        let error = ApiError::import_store(deleted);
+        assert_eq!(
+            (error.status, error.code),
+            (StatusCode::CONFLICT, "import_target_deleted")
+        );
+        let other =
+            PostgresStoreError::Sql(sqlx::Error::Database(Box::new(FakeDatabaseError("40001"))));
+        let error = ApiError::import_store(other);
+        assert_eq!(
+            (error.status, error.code),
+            (StatusCode::SERVICE_UNAVAILABLE, "dependency_unavailable")
+        );
+    }
+
+    #[test]
+    fn audit_cursor_round_trips_and_rejects_garbage() {
+        let at = DateTime::parse_from_rfc3339("2026-11-17T10:20:30.123456Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let id = uuid::Uuid::now_v7();
+        assert_eq!(
+            decode_audit_cursor(&encode_audit_cursor(at, id)),
+            Some((at, id))
+        );
+        for bad in [
+            "",
+            "zz",
+            "6e6f2d7469646573",
+            &hex::encode("2026-11-17~not-a-uuid"),
+        ] {
+            assert_eq!(decode_audit_cursor(bad), None, "{bad}");
+        }
+    }
 
     fn governance_registry() -> RegistryBundle {
         let host_product =
@@ -9985,6 +11000,20 @@ mod tests {
         }
     }
 
+    #[test]
+    fn process_start_never_becomes_provider_or_model_usage() {
+        let (registry, _) = embedded_registry().expect("registry");
+        let mut observation = usage_observation(ObservationKind::ProcessStart);
+        observation.service.ai_request = true;
+        observation.service.declared_model_id = Some("gpt-4o".into());
+        observation.destination.host = Some(Hostname::parse("api.openai.com").unwrap());
+        assert!(
+            usage_from_observation(&observation, &registry)
+                .unwrap()
+                .is_none()
+        );
+    }
+
     pub(super) fn usage_observation(kind: ObservationKind) -> Observation {
         let mut observation = Observation::new(
             uuid::Uuid::now_v7(),
@@ -10024,6 +11053,22 @@ mod tests {
             tally_store_postgres::FindingObservationContext::from(&usage).request_client,
             usage.request_client
         );
+    }
+
+    #[test]
+    fn rejected_import_names_the_failing_row_without_echoing_content() {
+        // BUG-068: the repo's own CSV fixture is not the JSON the web adapter expects; the
+        // operator used to get a bare `import_invalid`.
+        let csv = include_bytes!("../../../testdata/connectors/generic-dns/v1/input.csv");
+        let error = ImportAdapterInput::GenericDns
+            .normalize_vendor(csv, &connector_import_config())
+            .expect_err("CSV is not an accepted web import format");
+        assert_eq!(error.code, "import_invalid");
+        let detail = error.detail.as_deref().expect("detail names the problem");
+        assert!(detail.contains("record 1"), "{detail}");
+        assert!(!detail.contains("api.openai.com"), "{detail}");
+        let response = error.into_response();
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
     }
 
     fn connector_import_config() -> VendorImportConfig {
@@ -10111,6 +11156,158 @@ mod tests {
                 && endpoint.value == "api.openai.com"
                 && endpoint.role == "local_service"
         }));
+    }
+
+    #[test]
+    fn cloud_edit_form_reports_how_credentials_are_saved_without_values() {
+        // F-017: an AWS connector saved with access keys opened in "VM service account" mode,
+        // because no AWS credential field is returned for display.
+        let form = |kind: &str, adapter: &str, credentials: &[(&str, &str)]| {
+            connector_form_configuration(
+                &serde_json::json!({"kind": kind, "adapter": adapter, "region": "us-east-1"}),
+                &credentials
+                    .iter()
+                    .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                    .collect(),
+            )
+        };
+        let aws = form(
+            "cloud_api_v1",
+            "aws_managed_ai_api",
+            &[
+                ("account_id", "123456789012"),
+                ("aws_access_key_id", "AKIAKEYIDCANARY0000"),
+                ("aws_secret_access_key", "aws-secret-canary"),
+            ],
+        );
+        assert_eq!(
+            aws.get("credential_mode").map(String::as_str),
+            Some("access_keys")
+        );
+        let network = form(
+            "cloud_network_api_v1",
+            "aws_cloud_flow_api",
+            &[
+                ("account_id", "123456789012"),
+                ("aws_access_key_id", "AKIAKEYIDCANARY0000"),
+                ("aws_secret_access_key", "aws-secret-canary"),
+            ],
+        );
+        assert_eq!(
+            network.get("credential_mode").map(String::as_str),
+            Some("access_keys")
+        );
+        let gcp = form(
+            "cloud_api_v1",
+            "gcp_vertex_ai_api",
+            &[
+                ("account_id", "proj"),
+                ("gcp_service_account_json", "gcp-key-canary"),
+            ],
+        );
+        assert_eq!(
+            gcp.get("credential_mode").map(String::as_str),
+            Some("service_account")
+        );
+        let azure = form(
+            "cloud_api_v1",
+            "azure_openai_api",
+            &[
+                ("azure_client_id", "client"),
+                ("azure_client_secret", "azure-secret-canary"),
+            ],
+        );
+        assert_eq!(
+            azure.get("credential_mode").map(String::as_str),
+            Some("service_principal")
+        );
+        let identity = form(
+            "cloud_api_v1",
+            "aws_managed_ai_api",
+            &[("account_id", "123456789012")],
+        );
+        assert_eq!(
+            identity.get("credential_mode").map(String::as_str),
+            Some("collector_identity")
+        );
+        for fields in [&aws, &network, &gcp, &azure] {
+            let shown = serde_json::to_string(fields).unwrap();
+            for secret in [
+                "AKIAKEYIDCANARY0000",
+                "aws-secret-canary",
+                "gcp-key-canary",
+                "azure-secret-canary",
+            ] {
+                assert!(!shown.contains(secret), "{shown}");
+            }
+        }
+    }
+
+    #[test]
+    fn bedrock_runtime_lookups_are_recognised_by_exact_regional_host_only() {
+        // F-012: Route 53 lookups of bedrock-runtime.<region>.amazonaws.com were not AI.
+        let (registry, _) = crate::embedded_registry().expect("embedded registry");
+        let lookup = |host: &str| {
+            let mut observation = usage_observation(ObservationKind::DnsQuery);
+            observation.service.vendor_application_id = None;
+            observation.destination.ip = None;
+            observation.destination.host = Some(Hostname::parse(host).expect("host"));
+            usage_from_observation(&observation, &registry).expect("projection")
+        };
+        for host in [
+            "bedrock-runtime.us-east-1.amazonaws.com",
+            "bedrock-runtime.eu-central-2.amazonaws.com",
+            "bedrock-runtime-fips.us-gov-west-1.amazonaws.com",
+        ] {
+            let usage = lookup(host).unwrap_or_else(|| panic!("{host} is Bedrock"));
+            assert_eq!(usage.provider_key, "aws-bedrock", "{host}");
+            assert_eq!(usage.evidence_kind, FindingEvidenceKind::NetworkActivity);
+        }
+        // Not Bedrock runtime: other AWS services, the control plane, unknown regions and
+        // lookalikes stay unrecognised.
+        for host in [
+            "s3.us-east-1.amazonaws.com",
+            "bedrock.us-east-1.amazonaws.com",
+            "bedrock-runtime.xx-fake-1.amazonaws.com",
+            "bedrock-runtime.us-east-1.amazonaws.com.evil.test",
+            "amazonaws.com",
+        ] {
+            assert!(lookup(host).is_none(), "{host}");
+        }
+    }
+
+    #[test]
+    fn a_rejected_cloud_invocation_is_contact_not_model_usage() {
+        // F-018: AWS rejected all six Bedrock Converse calls (CloudTrail errorCode). They were
+        // stored as model_invocation_attempted, yet became an ai_usage finding with count 6.
+        let registry = governance_registry();
+        let mut invocation = usage_observation(ObservationKind::CloudUsage);
+        invocation.service.vendor_application_id = None;
+        invocation.destination.host =
+            Some(Hostname::parse("bedrock-runtime.us-east-1.amazonaws.com").expect("host"));
+        invocation.cloud.provider = Some(tally_core::CloudProvider::Aws);
+        invocation.cloud.provider_service = Some(CloudProviderService::AwsBedrock);
+        invocation.cloud.usage_kind = Some(CloudUsageKind::Invocation);
+        invocation.service.ai_request = true;
+        invocation.service.ai_request_evaluated = true;
+        invocation.outcome.action = Some("model_invoked".to_owned());
+        invocation.outcome.result = Some("success".to_owned());
+        let used = usage_from_observation(&invocation, &registry)
+            .expect("successful invocation")
+            .expect("eligible");
+        assert_eq!(used.evidence_kind, FindingEvidenceKind::AiUsage);
+        assert_eq!(used.provider_key, "aws-bedrock");
+
+        invocation.outcome.action = Some("model_invocation_attempted".to_owned());
+        invocation.outcome.result = Some("failure".to_owned());
+        let attempted = usage_from_observation(&invocation, &registry)
+            .expect("rejected invocation")
+            .expect("an attempt is still contact with the service");
+        assert_eq!(
+            attempted.evidence_kind,
+            FindingEvidenceKind::NetworkActivity
+        );
+        assert_eq!(attempted.provider_key, "aws-bedrock");
     }
 
     #[test]
@@ -10467,7 +11664,7 @@ mod tests {
         );
 
         let palo_alto = import_palo_alto_ndjson(
-            br#"{"TimeGenerated":"2026-08-13T10:00:03Z","SequenceNo":"pa-1","Type":"traffic","SourceAddress":"10.0.0.11","DestinationAddress":"203.0.113.11","DestinationDeviceHost":"CHATGPT.COM","SourceUser":"palo@example.com","SourceDeviceHost":"LAPTOP-43","Protocol":"tcp","Action":"allow"}"#,
+            br#"{"DeviceSN":"fixture-firewall","TimeGenerated":"2026-08-13T10:00:03Z","SequenceNo":"1","Type":"traffic","SourceAddress":"10.0.0.11","DestinationAddress":"203.0.113.11","DestinationDeviceHost":"CHATGPT.COM","SourceUser":"palo@example.com","SourceDeviceHost":"LAPTOP-43","Protocol":"tcp","Action":"allow"}"#,
             &config,
         )
         .expect("Palo Alto import");
@@ -10518,17 +11715,40 @@ mod tests {
         regular_known_http.destination.host =
             Some(Hostname::parse("chatgpt.com").expect("known host"));
         regular_known_http.service.ai_request_evaluated = true;
+        // F-008: a checked browser visit to a known AI product (a URL that is not a model API
+        // path) is network contact, as the same visit is from a proxy without URLs. It is never a
+        // model request.
+        let checked = usage_from_observation(&regular_known_http, &registry)
+            .expect("checked regular HTTP projection")
+            .expect("checked visit to a known AI host is network contact");
+        assert_eq!(checked.evidence_kind, FindingEvidenceKind::NetworkActivity);
+        assert_eq!(checked.provider_key, "openai");
+        let mut checked_unknown = regular_known_http.clone();
+        checked_unknown.destination.host =
+            Some(Hostname::parse("notifications.example.com").expect("host"));
+        checked_unknown.destination.ip = None;
         assert!(
-            usage_from_observation(&regular_known_http, &registry)
-                .expect("checked regular HTTP projection")
-                .is_none()
+            usage_from_observation(&checked_unknown, &registry)
+                .expect("checked unknown HTTP projection")
+                .is_none(),
+            "a checked request to an unknown host stays out"
         );
 
         regular_known_http.service.ai_request_evaluated = false;
-        assert!(
+        assert_eq!(
             usage_from_observation(&regular_known_http, &registry)
                 .expect("domain-only projection")
-                .is_some()
+                .expect("known destination contact")
+                .evidence_kind,
+            FindingEvidenceKind::NetworkActivity
+        );
+        regular_known_http.service.ai_request = true;
+        assert_eq!(
+            usage_from_observation(&regular_known_http, &registry)
+                .unwrap()
+                .unwrap()
+                .evidence_kind,
+            FindingEvidenceKind::AiUsage
         );
 
         let mut ordinary_dns = usage_observation(ObservationKind::DnsQuery);
@@ -10563,7 +11783,7 @@ mod tests {
     #[test]
     fn integration_capability_manifest_is_bounded_read_only_and_content_free() {
         let registry: RegistryManifest = serde_json::from_str(include_str!(
-            "../../../registry-data/dist/tally-registry-2026.10.1.manifest.json"
+            "../../../registry-data/dist/tally-registry-2026.11.2.manifest.json"
         ))
         .expect("registry manifest");
         let manifest = build_integration_capability_manifest(
@@ -10614,6 +11834,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::too_many_lines)] // The test enumerates every public path deliberately.
     fn openapi_exposes_only_the_simplified_product_surface() {
         let document = serde_json::to_value(openapi()).expect("OpenAPI JSON");
         let paths = document["paths"].as_object().expect("OpenAPI paths");
@@ -10628,9 +11849,35 @@ mod tests {
             "/api/v1/tally/scim/v2/Users/{id}",
             "/api/v1/tally/scim/v2/Groups",
             "/api/v1/tally/scim/v2/Groups/{id}",
+            "/api/upgrade/{path}",
+            "/api/v1/auth/email",
+            "/api/v1/auth/email/test",
+            "/api/v1/auth/invitations",
+            "/api/v1/auth/invitations/{id}",
+            "/api/v1/auth/local-host/credentials",
+            "/api/v1/auth/local-host/credentials/{source_id}",
+            "/api/v1/auth/login",
+            "/api/v1/auth/logout",
+            "/api/v1/auth/me",
+            "/api/v1/auth/me/password",
+            "/api/v1/auth/password-reset/confirm",
+            "/api/v1/auth/password-reset/request",
+            "/api/v1/auth/register",
+            "/api/v1/auth/status",
+            "/api/v1/auth/users",
+            "/api/v1/auth/users/{id}",
+            "/api/v1/auth/users/{id}/name",
+            "/api/v1/auth/users/{id}/password-reset",
+            "/api/v1/auth/users/{id}/role",
+            "/api/v1/tally/metrics",
+            "/api/v1/tally/findings/{finding_id}",
             "/api/v1/tally/findings/{finding_id}/activity",
             "/api/v1/tally/connectors/capabilities",
             "/api/v1/tally/estate",
+            "/api/v1/tally/ai-inventory",
+            "/api/v1/tally/ai-inventory/graph",
+            "/api/v1/tally/ai-inventory/{key}",
+            "/api/v1/tally/ai-inventory/{key}/identities",
             "/api/v1/tally/estate/activity",
             "/api/v1/tally/estate/activity/query",
             "/api/v1/tally/registry/estate-reviews",
@@ -10642,6 +11889,8 @@ mod tests {
             "/api/v1/tally/connectors/{connector_instance_id}",
             "/api/v1/tally/connectors/{connector_instance_id}/configuration",
             "/api/v1/tally/connectors/{connector_instance_id}/sync",
+            "/api/v1/tally/connectors/{connector_instance_id}/runs",
+            "/api/v1/tally/connectors/{connector_instance_id}/schedule-state",
             "/api/v1/tally/data",
             "/api/v1/tally/data/delete",
             "/api/v1/tally/data/preview",
@@ -10653,10 +11902,16 @@ mod tests {
             "/api/v1/tally/health/ready",
             "/api/v1/tally/imports",
             "/api/v1/tally/imports/preview",
+            "/api/v1/tally/local-host/heartbeat",
+            "/api/v1/tally/local-host/self-scan",
+            "/api/v1/tally/local-host/signatures",
+            "/api/v1/tally/local-host/snapshots",
             "/api/v1/tally/overview",
             "/api/v1/tally/registry/sanctions",
             "/api/v1/tally/registry/models",
             "/api/v1/tally/registry/providers",
+            "/api/v1/tally/registry/mcp",
+            "/api/v1/tally/registry/mcp/sanctions",
             "/api/v1/tally/version",
         ];
         assert_eq!(paths.len(), expected.len());
@@ -11180,6 +12435,7 @@ mod tests {
                 1_000,
             ),
             connector_microsoft_defender_schedule(
+                "network",
                 "734a9822-652b-4efe-a23e-13afcb6e5578",
                 "11111111-2222-4333-8444-555555555555",
                 "client-secret",
@@ -11751,6 +13007,7 @@ mod tests {
     fn security_logs_schedule_seals_credentials_and_round_trips_edits() {
         for mut input in [
             serde_json::json!({"source_kind":"rapid7_edr", "region":"us", "log_id":"00000000-0000-0000-0000-000000000001", "api_key":"secret-canary", "initial_backfill_seconds":3600}),
+            serde_json::json!({"source_kind":"rapid7_processes", "region":"us", "log_id":"00000000-0000-0000-0000-000000000001", "api_key":"secret-canary", "initial_backfill_seconds":3600}),
             serde_json::json!({"source_kind":"netskope", "tenant_url":"https://company.goskope.com/", "event_type":"page", "api_token":"secret-canary", "initial_backfill_seconds":3600}),
         ] {
             let source: ConnectorScheduleSourceInput =
@@ -11825,6 +13082,7 @@ mod tests {
     fn defender_and_cato_schedules_are_bounded_and_seal_credentials() {
         let defender =
             connector_schedule_source(&ConnectorScheduleSourceInput::MicrosoftDefenderApi {
+                dataset: "network".into(),
                 tenant_id: "734a9822-652b-4efe-a23e-13afcb6e5578".into(),
                 client_id: "11111111-2222-4333-8444-555555555555".into(),
                 client_secret: "defender-secret-canary".into(),
@@ -12585,6 +13843,18 @@ mod tests {
         assert_ne!(first, other);
     }
 }
+#[cfg(test)]
+mod software_tests;
+
+const fn default_oauth_window() -> u32 {
+    86400
+}
+
+#[cfg(test)]
+mod oauth_tests;
+
+#[cfg(test)]
+mod saas_inventory_tests;
 
 #[cfg(test)]
 mod credential_rebinding_regression {

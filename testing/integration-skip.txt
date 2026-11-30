@@ -1,0 +1,37 @@
+# Ignored tests that `make test-integration` does not run: they need a live preview, an authorized
+# external service, a Postman simulation or a running server. One test-name fragment per line.
+
+# apps/tally-collector/src/saas_paging/native_tests.rs: requires authorized HTTPS preview, TALLY_AGENTCORE_E2E_SOURCE, TALLY_POSTGRES_URL and TALLY_SECRET_KEY
+agentcore_http_outbox_native_admission_and_restart
+# apps/tally-terminal/tests/native.rs: requires authorized TALLY_TERMINAL_NATIVE_URL/EMAIL/PASSWORD and TALLY_POSTGRES_URL for tally_enhancements_preview
+cli_and_terminal_operate_real_native_auth_inventory_schedules_and_history
+# apps/tally-collector/src/saas_paging/native_tests.rs: requires authorized native HTTPS preview, TALLY_POSTGRES_URL, TALLY_RECEIVER_E2E_API_URL, TALLY_GITHUB_E2E_SOURCE and TALLY_SECRET_KEY
+github_http_outbox_native_admission_and_restart
+# apps/tally-collector/src/google_oauth.rs: requires disposable native HTTPS TALLY_OAUTH_E2E_API_URL, TALLY_GOOGLE_E2E_SOURCE and TALLY_SECRET_KEY
+google_oauth_http_collection_to_authenticated_native_api
+# apps/tally-collector/src/managed_agents.rs: requires postman simulation run postman/simulations/managed-agents.sim.yaml --port 4917
+hosted_agents_postman_simulation
+# crates/tally-store-postgres/src/lib.rs: requires TALLY_POSTGRES_URL and a disposable installation scope
+live_connector_delete_held_by_host_state_is_refused
+# crates/tally-store-postgres/src/lib.rs: requires TALLY_POSTGRES_URL and a disposable installation scope
+live_connector_job_can_be_claimed_again_after_completing
+# apps/tally-collector/src/mdm/software.rs: requires disposable native HTTPS TALLY_MDM_E2E_API_URL, TALLY_MDM_E2E_SOURCE and TALLY_SECRET_KEY
+mdm_http_collection_to_authenticated_native_api
+# apps/tally-collector/src/oauth.rs: requires disposable native HTTPS TALLY_OAUTH_E2E_API_URL, TALLY_OAUTH_E2E_SOURCE and TALLY_SECRET_KEY
+oauth_http_collection_to_authenticated_native_api
+# apps/tally-collector/src/oauth_paging/native_tests.rs: requires authorized native HTTPS preview, TALLY_POSTGRES_URL, TALLY_OAUTH_E2E_API_URL, TALLY_OKTA_E2E_SOURCE and TALLY_SECRET_KEY
+oauth_paged_http_outbox_native_admission_and_restart
+# apps/tally-collector/src/okta_oauth.rs: requires disposable native HTTPS TALLY_OAUTH_E2E_API_URL, TALLY_OKTA_E2E_SOURCE and TALLY_SECRET_KEY
+okta_oauth_http_collection_to_authenticated_native_api
+# apps/tally-collector/src/receiver_tests.rs: requires authorized native HTTPS preview, PostgreSQL/ClickHouse, import credentials and test login
+passive_network_native_receiver_restart_replay_and_evidence
+# apps/tally-collector/src/process_tests.rs: requires native HTTPS API, PostgreSQL, ClickHouse and private preview environment
+process_native_admission_replay_identity_and_neutral_filters
+# apps/tally-collector/src/receiver_tests.rs: requires disposable native HTTPS API, PostgreSQL, TALLY_SECRET_KEY and test login
+receiver_native_intake_restart_replay_and_privacy
+# apps/tally-collector/src/security_logs.rs: requires the local Postman security-logs simulation
+security_logs_http_simulation
+# apps/tally-collector/src/saas_paging/native_tests.rs: requires authorized native HTTPS preview, TALLY_POSTGRES_URL, TALLY_RECEIVER_E2E_API_URL, TALLY_TEAMS_E2E_SOURCE and TALLY_SECRET_KEY
+teams_http_outbox_native_admission_and_restart
+# apps/tally-collector/src/saas_paging/native_tests.rs: requires authorized HTTPS preview, TALLY_VERTEX_E2E_SOURCE, TALLY_POSTGRES_URL and TALLY_SECRET_KEY
+vertex_http_outbox_native_admission_and_restart

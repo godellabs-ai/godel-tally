@@ -40,6 +40,14 @@ pub struct Observation {
     pub process: ProcessObservation,
     #[serde(default, skip_serializing_if = "InventoryObservation::is_empty")]
     pub inventory: InventoryObservation,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp: Option<crate::McpObservation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub software: Option<crate::SoftwareObservation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oauth: Option<crate::OAuthObservation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saas_inventory: Option<crate::SaasInventoryObservation>,
     pub source: EvidenceReceipt,
 }
 
@@ -70,6 +78,10 @@ impl Observation {
             agent: AgentObservation::default(),
             process: ProcessObservation::default(),
             inventory: InventoryObservation::default(),
+            mcp: None,
+            software: None,
+            oauth: None,
+            saas_inventory: None,
             source,
         }
     }
@@ -93,6 +105,18 @@ pub enum ObservationKind {
     HttpMetadata,
     NetworkFlow,
     NetworkMapping,
+    /// Source-reported process creation, not current liveness, inference or MCP invocation.
+    ProcessStart,
+    /// Source-reported installed software; never an inference or process event.
+    SoftwareInventory,
+    /// Installed `SaaS` applications, assigned seats and configured managed agents; never usage.
+    SaasInventory,
+    /// Application/grant configuration, separate from authorization decisions and usage.
+    #[serde(rename = "oauth_inventory")]
+    OAuthInventory,
+    /// Source-reported authentication attempt, never an AI request or MCP invocation.
+    #[serde(rename = "oauth_sign_in")]
+    OAuthSignIn,
     ScanFingerprint,
     CloudResource,
     CloudUsage,

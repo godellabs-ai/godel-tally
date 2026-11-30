@@ -5,6 +5,15 @@ export type ConnectorCategoryId =
   | "infrastructure";
 
 export type ConnectorSchemaId =
+  | "teams_inventory"
+  | "github_inventory"
+  | "aws_agentcore_inventory"
+  | "vertex_agent_inventory"
+  | "generic_saas_inventory"
+  | "entra_oauth"
+  | "google_workspace_oauth"
+  | "okta_oauth"
+  | "cloudflare_mcp" | "kong_mcp" | "mcpx" | "docker_mcp"
   | "iru_inventory" | "addigy_inventory" | "intune_inventory" | "jamf_inventory"
   | "servicenow_agents"
   | "n8n_agents"
@@ -17,9 +26,11 @@ export type ConnectorSchemaId =
   | "defender_stream"
   | "zscaler"
   | "palo_alto"
+  | "route53_resolver" | "generic_dns" | "generic_proxy"
   | "nextdns"
   | "ai_gateway"
   | "rapid7_edr"
+  | "rapid7_processes"
   | "netskope"
   | "crowdstrike_edr"
   | "casb_api"
@@ -68,12 +79,27 @@ export const CONNECTOR_CATEGORIES: ReadonlyArray<{
 ];
 
 export const CONNECTOR_CATALOG: readonly ConnectorDefinition[] = [
-  { schemaId: "iru_inventory", title: "Iru device inventory", vendorIdentifier: "iru", description: "Read-only device and user inventory with source timestamps and explicit identity roles.", category: "infrastructure", connectorTypes: ["iru_inventory_v1"] },
-  { schemaId: "addigy_inventory", title: "Addigy device inventory", vendorIdentifier: "addigy", description: "Read-only device and user inventory with source timestamps and explicit identity roles.", category: "infrastructure", connectorTypes: ["addigy_inventory_v1"] },
-  { schemaId: "intune_inventory", title: "Microsoft Intune inventory", vendorIdentifier: "intune", description: "Read-only device and user inventory with source timestamps and explicit identity roles.", category: "infrastructure", connectorTypes: ["intune_inventory_v1"] },
-  { schemaId: "jamf_inventory", title: "Jamf Platform inventory", vendorIdentifier: "jamf", description: "Read-only device and user inventory with source timestamps and explicit identity roles.", category: "infrastructure", connectorTypes: ["jamf_inventory_v1"] },
+  { schemaId: "vertex_agent_inventory", title: "Google Vertex Agent Engine runtimes", vendorIdentifier: "gcp", description: "Configured reasoning engines in one Google Cloud project and region, with paged inventory and freshness. Configuration does not establish execution or MCP invocation.", category: "ai-platforms", connectorTypes: ["vertex_agent_inventory_v1"] },
+  { schemaId: "aws_agentcore_inventory", title: "AWS AgentCore runtimes", vendorIdentifier: "aws", description: "Configured runtimes in one AWS account and region, with paged inventory and freshness. Configuration does not establish execution or MCP invocation.", category: "ai-platforms", connectorTypes: ["aws_agentcore_inventory_v1"] },
+  { schemaId: "route53_resolver", title: "Route 53 Resolver logs", vendorIdentifier: "aws", description: "Discover AI destination queries from existing AWS Resolver logs. Cache hits are absent; DNS queries do not establish AI usage.", category: "internet-security", connectorTypes: ["aws_route53_resolver_v1"] },
+  { schemaId: "github_inventory", title: "GitHub Apps & Copilot seats", vendorIdentifier: "github_copilot", description: "Installed AI app candidates and optional billed Copilot seat assignments in one GitHub.com organization. Inventory does not establish usage.", category: "ai-platforms", connectorTypes: ["github_inventory_v1"] },
+  { schemaId: "teams_inventory", title: "Microsoft Teams app inventory", vendorIdentifier: "teams", description: "Installed AI application candidates in teams and optional personal user scopes. Installation does not establish usage.", category: "ai-platforms", connectorTypes: ["teams_inventory_v1"] },
+  { schemaId: "generic_saas_inventory", title: "SaaS inventory metadata", vendorIdentifier: "saas", description: "Import authorized app installations, seat assignments and configured agent resources with explicit collection completeness. Inventory does not establish usage.", category: "ai-platforms", connectorTypes: ["generic_saas_inventory_v1"] },
+  { schemaId: "generic_dns", title: "Corporate DNS logs", vendorIdentifier: "dns", description: "Import or forward metadata from your existing resolvers, with explicit producer identities and network scopes. No endpoint installation.", category: "internet-security", connectorTypes: ["generic_dns_logs_v1"] },
+  { schemaId: "generic_proxy", title: "Corporate proxy logs", vendorIdentifier: "proxy", description: "Import or forward existing proxy metadata with source-reported device and authenticated-user evidence. Host contact does not establish inference or MCP invocation.", category: "internet-security", connectorTypes: ["generic_proxy_logs_v1"] },
+  { schemaId: "cloudflare_mcp", title: "Cloudflare MCP Portal logs", vendorIdentifier: "cloudflare", description: "Import or stream MCP Portal Logpush metadata: upstream server, reported tools and authenticated user. Separate from AI Gateway model logs.", category: "ai-gateways", connectorTypes: ["cloudflare_mcp_portal_v1"] },
+  { schemaId: "kong_mcp", title: "Kong MCP audit logs", vendorIdentifier: "kong", description: "Import or stream ai.mcp RPC and denied-tool audit metadata. Tool arguments, payloads and responses are discarded.", category: "ai-gateways", connectorTypes: ["kong_mcp_audit_v1"] },
+  { schemaId: "mcpx", title: "MCPX audit logs", vendorIdentifier: "mcpx", description: "Import or stream Lunar.dev MCPX tool_used and server-added audit events. Consumer tags remain client hints, not people.", category: "ai-gateways", connectorTypes: ["mcpx_audit_v1"] },
+  { schemaId: "docker_mcp", title: "Docker MCP inventory", vendorIdentifier: "docker", description: "Import a metadata-only projection of existing Docker MCP server configuration. Configuration does not prove a tool was invoked.", category: "ai-gateways", connectorTypes: ["docker_mcp_inventory_v1"] },
+  { schemaId: "iru_inventory", title: "Iru device inventory", vendorIdentifier: "iru", description: "Device and user identities plus AI-capable installed applications from the existing Iru API, with coverage and freshness.", category: "infrastructure", connectorTypes: ["iru_inventory_v1"] },
+  { schemaId: "addigy_inventory", title: "Addigy device inventory", vendorIdentifier: "addigy", description: "Device and user identities plus AI-capable installed applications, with software collection coverage. Installation does not establish AI usage.", category: "infrastructure", connectorTypes: ["addigy_inventory_v1"] },
+  { schemaId: "entra_oauth", title: "Microsoft Entra OAuth discovery", vendorIdentifier: "entra", description: "AI-capable application candidates, delegated and app-only grants, and optional user sign-ins. Consent and sign-ins do not establish AI usage.", category: "infrastructure", connectorTypes: ["entra_oauth_v1"] },
+  { schemaId: "okta_oauth", title: "Okta application discovery", vendorIdentifier: "okta", description: "AI application candidates across OIDC, SAML and other sign-on protocols, with separate OAuth consent and refresh-token metadata.", category: "infrastructure", connectorTypes: ["okta_oauth_v1"] },
+  { schemaId: "google_workspace_oauth", title: "Google Workspace OAuth discovery", vendorIdentifier: "google_workspace", description: "Per-user OAuth grants and aggregated AI application candidates. Consent does not establish installation or AI usage.", category: "infrastructure", connectorTypes: ["google_workspace_oauth_v1"] },
+  { schemaId: "intune_inventory", title: "Microsoft Intune inventory", vendorIdentifier: "intune", description: "Device and user identities plus AI-capable installed applications, with collection coverage and freshness. Installation does not establish AI usage.", category: "infrastructure", connectorTypes: ["intune_inventory_v1"] },
+  { schemaId: "jamf_inventory", title: "Jamf Platform inventory", vendorIdentifier: "jamf", description: "Device and user identities plus AI-capable installed applications, with software collection coverage. Installation does not establish AI usage.", category: "infrastructure", connectorTypes: ["jamf_inventory_v1"] },
 
-  { schemaId: "gemini_agents", title: "Gemini AI Studio Managed Agents", vendorIdentifier: "gcp", description: "Discover agents saved in Google AI Studio through the Gemini Agents API.", category: "ai-platforms", connectorTypes: ["gemini_agents_api_v1"] },
+  { schemaId: "gemini_agents", title: "Gemini AI Studio Managed Agents", vendorIdentifier: "gemini", description: "Discover agents saved in Google AI Studio through the Gemini Agents API.", category: "ai-platforms", connectorTypes: ["gemini_agents_api_v1"] },
   { schemaId: "claude_agents", title: "Claude Managed Agents", vendorIdentifier: "anthropic", description: "Discover saved agents, configured models and archived state from a Claude workspace.", category: "ai-platforms", connectorTypes: ["claude_agents_api_v1"] },
   { schemaId: "openai_agents", title: "OpenAI Agents", vendorIdentifier: "openai", description: "Discover saved agents and their configured models from an OpenAI project.", category: "ai-platforms", connectorTypes: ["openai_agents_api_v1"] },
   { schemaId: "servicenow_agents", title: "ServiceNow AI Agents", vendorIdentifier: "servicenow", description: "Inventory AI Agent Studio agents, active state and creator via the read-only Table API.", category: "ai-platforms", connectorTypes: ["servicenow_agents_api_v1"] },
@@ -170,6 +196,14 @@ export const CONNECTOR_CATALOG: readonly ConnectorDefinition[] = [
     connectorTypes: ["rapid7_edr_insightidr_api_v1"],
   },
   {
+    schemaId: "rapid7_processes",
+    title: "Rapid7 Process Start",
+    vendorIdentifier: "rapid7",
+    description: "Discover AI and MCP process-start candidates from existing InsightIDR Endpoint Activity logs. Starts do not establish inference or current liveness.",
+    category: "internet-security",
+    connectorTypes: ["rapid7_process_start_api_v1"],
+  },
+  {
     schemaId: "netskope",
     title: "Netskope",
     vendorIdentifier: "netskope",
@@ -189,7 +223,7 @@ export const CONNECTOR_CATALOG: readonly ConnectorDefinition[] = [
     schemaId: "zscaler",
     title: "Zscaler ZIA / NSS",
     vendorIdentifier: "zscaler",
-    description: "Upload a Zscaler NSS JSON export from this browser. Cloud NSS is a push stream and does not expose historical event bodies through a pull API.",
+    description: "Import ZIA NSS web-log exports or forward Cloud NSS continuously to an authenticated Tally receiver. Delivery setup runs on Tally infrastructure.",
     category: "internet-security",
     connectorTypes: ["zscaler_zia_nss_web_v1"],
   },
@@ -213,7 +247,7 @@ export const CONNECTOR_CATALOG: readonly ConnectorDefinition[] = [
     schemaId: "palo_alto",
     title: "Palo Alto Networks",
     vendorIdentifier: "palo_alto",
-    description: "Upload a Palo Alto Strata HTTPS JSON export from this browser.",
+    description: "Import Strata traffic/URL exports or forward gzip JSON continuously to an authenticated Tally receiver. Combined feeds require producer, log type and sequence identity on every record.",
     category: "internet-security",
     connectorTypes: ["palo_alto_strata_https_v1"],
   },
@@ -243,7 +277,7 @@ export const CONNECTOR_CATALOG: readonly ConnectorDefinition[] = [
     schemaId: "microsoft_defender",
     title: "Microsoft Defender EDR",
     vendorIdentifier: "microsoft",
-    description: "Observe endpoint events and threats from Microsoft Defender for Endpoint.",
+    description: "Collect network events, process-start candidates and device inventory independently from existing Defender telemetry.",
     category: "internet-security",
     connectorTypes: ["microsoft_defender_edr_api_v1"],
   },

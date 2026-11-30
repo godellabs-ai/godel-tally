@@ -21,6 +21,7 @@ pub(crate) fn report_due_age(job: &LeasedConnectorJob, now: DateTime<Utc>) {
 
 /// Sources that commit one time slice at a time can run again promptly while behind. This is
 /// checked only after the import has durably advanced the cursor, so retries cannot skip data.
+#[allow(clippy::too_many_lines)] // One dispatcher for the existing source-specific durable checkpoints.
 pub(crate) async fn needs_catch_up(
     postgres: &PostgresStore,
     job: &LeasedConnectorJob,
@@ -30,6 +31,18 @@ pub(crate) async fn needs_catch_up(
         .config_refs
         .get("kind")
         .and_then(serde_json::Value::as_str);
+    if kind == Some("saas_inventory_v1") {
+        let cursor = postgres.connector_cursor(job.connector_instance_id).await?;
+        return Ok(cursor
+            .as_deref()
+            .is_some_and(crate::saas_paging::cursor_has_more));
+    }
+    if kind == Some("oauth_inventory_v1") {
+        let cursor = postgres.connector_cursor(job.connector_instance_id).await?;
+        return Ok(cursor
+            .as_deref()
+            .is_some_and(crate::oauth_paging::cursor_has_more));
+    }
     if matches!(
         kind,
         Some("cloudflare_gateway_logpush_s3_v1" | "cloudflare_zero_trust_gateway_v1")
@@ -85,6 +98,9 @@ pub(crate) async fn needs_catch_up(
         Some("rapid7_edr_insightidr_api_v1") => {
             Some(tally_connectors::SecurityLogSource::Rapid7Edr)
         }
+        Some("rapid7_process_start_api_v1") => {
+            Some(tally_connectors::SecurityLogSource::Rapid7Processes)
+        }
         Some("netskope_events_api_v1") => Some(tally_connectors::SecurityLogSource::Netskope),
         _ => None,
     } {
@@ -126,6 +142,9 @@ pub(crate) async fn needs_catch_up(
 pub(crate) struct NativeCloudSnapshot {
     pub data: Vec<u8>,
     pub record_count: usize,
+    /// The provider's own location for the configured account, when it was read. Azure only:
+    /// the region a person typed into the form is a label and can be wrong (F-027).
+    pub region: Option<String>,
 }
 
 #[derive(Debug)]

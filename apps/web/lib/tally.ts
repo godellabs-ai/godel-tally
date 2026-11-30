@@ -1,5 +1,5 @@
 import { hostBearerToken, hostSuppliesBearerToken } from "./host-auth";
-import { returnToSignIn } from "./session";
+import { authFetch, returnToSignIn } from "./session";
 export { returnToSignIn } from "./session";
 
 export interface TallyOverviewSummary {
@@ -101,6 +101,13 @@ export interface GovernanceFinding {
     first_seen: string;
     last_seen: string;
   }>;
+  /** Full row counts; a findings page carries at most the first 25 rows of each list. */
+  endpoints_total?: number;
+  destinations_total?: number;
+  users_total?: number;
+  connectors_total?: number;
+  workloads_total?: number;
+  clients_total?: number;
 }
 
 export interface GovernanceFindingsResponse {
@@ -156,7 +163,8 @@ export interface ConnectorJob {
   updated_at: string;
 }
 
-export interface ConnectorStatesResponse { items: ConnectorState[]; jobs: ConnectorJob[] }
+export interface SoftwareCoverage { connector_instance_id: string; devices: number; complete: number; access_denied: number; incomplete: number; not_collected: number; unsupported: number; stale: number; last_device_snapshot: string }
+export interface ConnectorStatesResponse { items: ConnectorState[]; jobs: ConnectorJob[]; software_coverage?: SoftwareCoverage[]; saas_inventory_coverage?: OAuthCoverage[]; saas_inventory_runs?: OAuthRun[]; oauth_coverage?: OAuthCoverage[]; oauth_runs?: OAuthRun[] }
 export interface ConnectorConfigurationResponse { fields: Record<string, string>; credential_reentry_required: boolean }
 export interface ConnectorSyncResponse { requested_at: string; job: ConnectorJob; content_retained: false }
 export interface ConnectorSyncSweepResponse { requested_at: string; triggered: number; skipped_leased: number; skipped_paused: number; jobs: ConnectorJob[]; content_retained: false }
@@ -164,11 +172,14 @@ export interface ConnectorDeleteResponse { connector_instance_id: string; connec
 
 export interface AuditResponse {
   items: Array<{ audit_id: string; at: string; actor: string; action: string; entity_type: string; entity_id: string; detail: Record<string, unknown> }>;
+  /** Present while older events exist; pass it as `cursor` to fetch them. */
+  next_cursor?: string;
 }
 export type AuditEvent = AuditResponse["items"][number];
 
-export type ImportAdapter = "openai_agents" | "claude_agents" | "gemini_agents" | "defender_stream" | "servicenow_agents" | "n8n_agents" | "nextdns" | "cloudflare_gateway" | "zscaler" | "palo_alto" | "aws_managed_ai" | "azure_openai" | "azure_ai_foundry" | "gcp_vertex_ai" | "aws_cloud_flow" | "aws_network_mapping" | "azure_cloud_flow" | "azure_network_mapping" | "gcp_cloud_flow" | "gcp_network_mapping" | "cloudflare_casb" | "kubernetes_api" | "litellm" | "cloudflare_ai_gateway";
+export type ImportAdapter = "generic_saas_inventory" | "cloudflare_mcp" | "kong_mcp" | "mcpx" | "docker_mcp" | "openai_agents" | "claude_agents" | "gemini_agents" | "defender_stream" | "servicenow_agents" | "n8n_agents" | "nextdns" | "cloudflare_gateway" | "zscaler" | "palo_alto" | "route53_resolver" | "generic_dns" | "generic_proxy" | "aws_managed_ai" | "azure_openai" | "azure_ai_foundry" | "gcp_vertex_ai" | "aws_cloud_flow" | "aws_network_mapping" | "azure_cloud_flow" | "azure_network_mapping" | "gcp_cloud_flow" | "gcp_network_mapping" | "cloudflare_casb" | "kubernetes_api" | "litellm" | "cloudflare_ai_gateway";
 export interface ImportPreviewResponse {
+  saas_checkpoint?: SaasImportCheckpoint;
   descriptor: { connector_type: string; display_name: string; source_vendor: string; source_product: string; transport: string; required_permissions: string[]; requested_fields: string[]; prohibited_fields: string[]; privacy_contract: string };
   records_read: number;
   accepted: number;
@@ -183,7 +194,7 @@ export interface ImportPreviewResponse {
   source_bytes_retained: false;
   content_retained: false;
 }
-export interface ImportCommitResponse { run_id: string; batch_id: string; disposition: "accepted" | "retry" | "duplicate"; status: "completed" | "duplicate"; accepted: number; deduplicated: number; findings_updated: number; canonical_digest: string; content_retained: false }
+export interface ImportCommitResponse { saas_checkpoint?: SaasImportCheckpoint; run_id: string; batch_id: string; disposition: "accepted" | "retry" | "duplicate"; status: "completed" | "duplicate"; accepted: number; deduplicated: number; findings_updated: number; canonical_digest: string; content_retained: false }
 
 export interface DataInventory { ai_logs: number; inventory_entities: number; findings: number; endpoint_hosts: number; destination_hosts: number; endpoint_users: number; connectors: number; connector_runs: number; ingestion_receipts: number; scanner_runs: number; audit_events: number; registry_sanctions: number }
 export type TallyMutationResult<T> = { ok: true; data: T } | { ok: false; error: string };
@@ -195,7 +206,7 @@ export function getProviderDomains(cookie?: string) { return getTallyJson<Record
 export function getRegistryModels(cookie?: string) { return getTallyJson<RegistryModel[]>("/registry/models", cookie); }
 export function getGovernanceFindings(cookie?: string) { return getTallyJson<GovernanceFindingsResponse>("/findings", cookie); }
 export function getTallyConnectors(cookie?: string) { return getTallyJson<ConnectorStatesResponse>("/connectors", cookie); }
-export function getTallyAudit(cookie?: string) { return getTallyJson<AuditResponse>("/audit", cookie); }
+export function getTallyAudit(cookie?: string, query = "") { return getTallyJson<AuditResponse>(`/audit${query}`, cookie); }
 export function getDataInventory(cookie?: string) { return getTallyJson<DataInventory>("/data", cookie); }
 export function getConnectorConfiguration(id: string) { return getTallyJson<ConnectorConfigurationResponse>(`/connectors/${encodeURIComponent(id)}/configuration`); }
 
@@ -237,6 +248,9 @@ async function mutateTallyJson<T>(path: string, body: unknown): Promise<TallyMut
 }
 
 const problemMessages: Record<string, string> = {
+  container: "Tally runs in a container here, so it cannot see your computer. Run `tally scan` on the computer instead.",
+  unsupported_os: "Scanning this computer is not supported on its operating system yet.",
+  local_host_scan_failed: "The scan could not finish on this computer. Run `tally scan` in a terminal to see why.",
   sample_connector_read_only: "Evaluation connectors are inactive and cannot connect to live sources. Add a separate connection for your environment.",
   sample_removal_in_progress: "Evaluation data removal is incomplete. Finish removing it before adding a new evaluation workspace.",
   connector_delete_blocked: "A connector is still enforcing a blocklist in its vendor account, so nothing was deleted. Turn off enforcement for that connector, wait for its rules to be removed, and try again.",
@@ -278,7 +292,44 @@ export interface SampleDataStatus {
   present: boolean; state: "absent" | "adding" | "ready" | "partial" | "removing";
   created_at: string | null; counts: DataInventory; connector_types: string[]; categories: string[]; observation_kinds: string[];
 }
+export interface LocalHostSelfScanStatus { available: boolean; reason?: string }
+export interface LocalHostScanResult { source_id: string; run_id: string; status: string; accepted: number; browser_products: number; records: number }
+export function getLocalHostSelfScan() { return getTallyJson<LocalHostSelfScanStatus>("/local-host/self-scan"); }
+export function runLocalHostSelfScan() { return mutateTallyJson<LocalHostScanResult>("/local-host/self-scan", {}); }
+/** A computer whose `tally scan` is watching with its own credential. */
+export interface LocalHostCredential { source_id: string; created_by: string; created_at: string; last_used_at: string | null }
+/** Watching computers this user may stop; empty when the host has no standalone accounts. */
+export async function getLocalHostCredentials(): Promise<LocalHostCredential[]> {
+  try {
+    const response = await authFetch("local-host/credentials", { cache: "no-store", signal: AbortSignal.timeout(10_000) });
+    return response.ok ? (await response.json()) as LocalHostCredential[] : [];
+  } catch { return []; }
+}
+/** Keeps watching a computer that was just scanned. For the server's own computer this is the
+ * whole switch; the credential's token is not needed and is discarded here. */
+export async function startLocalHostWatching(sourceId: string): Promise<boolean> {
+  try {
+    const response = await authFetch("local-host/credentials", { method: "POST", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify({ source_id: sourceId }) });
+    return response.ok;
+  } catch { return false; }
+}
+/** Stops a computer's watcher at its next check. Its findings stay until deleted. */
+export async function stopLocalHostScanning(sourceId: string): Promise<TallyMutationResult<null>> {
+  try {
+    const response = await authFetch(`local-host/credentials/${encodeURIComponent(sourceId)}`, { method: "DELETE", cache: "no-store" });
+    return response.ok ? { ok: true, data: null } : { ok: false, error: await problemMessage(response) };
+  } catch { return { ok: false, error: "Could not reach Tally." }; }
+}
+/** A watcher checks in every minute by default; three missed checks means it is not live. */
+export const LOCAL_HOST_LIVE_MS = 3 * 60_000;
+export const LOCAL_HOST_CONNECTOR_TYPE = "local_host_v1";
+
 export function getSampleData() { return getTallyJson<SampleDataStatus>("/data/sample"); }
 export function addSampleData() { return mutateTallyJson<SampleDataStatus>("/data/sample", {}); }
 export function removeSampleData() { return mutateTallyJson<SampleDataStatus>("/data/sample/delete", { confirmation: "delete evaluation data" }); }
 export function previewTallyData(request: { scopes: string[]; before: string | null }) { return mutateTallyJson<DataInventory>("/data/preview", request); }
+
+export interface OAuthRun { connector_instance_id: string; run_id: string; provider: string; status: string; started_at: string; updated_at: string; pages: number; scopes: number; complete_scopes: number; failed_scopes: number; examined: number; matched: number }
+export interface OAuthCoverage { collecting: number; pages: number; connector_instance_id: string; dataset: string; scopes: number; complete: number; access_denied: number; incomplete: number; not_collected: number; unsupported: number; stale: number; examined: number; matched: number; last_attempt: string; last_complete: string | null }
+
+export interface SaasImportCheckpoint {run_id:string; next_sequence:number; previous_digest:string; status:string; scopes:Array<{dataset:string; scope_kind:string; scope_id:string; next_page:number; previous_digest:string; final_page:boolean}>}
