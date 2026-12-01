@@ -50,6 +50,345 @@ pub(super) fn badge(text: &str, tone: Tone) -> Span<'static> {
     Span::styled(format!(" {text} "), Style::new().fg(fg).bg(bg).bold())
 }
 
+// ───────────────────────────── the item drawer ─────────────────────────────
+
+/// Greedy word wrap to `width` columns (a word longer than the line stays whole).
+fn wrap_words(text: &str, width: usize) -> Vec<String> {
+    let width = width.max(8);
+    let mut rows = vec![String::new()];
+    for word in text.split_whitespace() {
+        let row = rows.last_mut().expect("one row");
+        if !row.is_empty() && row.chars().count() + 1 + word.chars().count() > width {
+            rows.push(word.to_owned());
+        } else {
+            if !row.is_empty() {
+                row.push(' ');
+            }
+            row.push_str(word);
+        }
+    }
+    rows
+}
+
+/// A paragraph whose wrapped lines hang under `indent` columns; `lead` fills the first line's
+/// indent (a bullet, a label) and must be exactly `indent` columns wide.
+fn hanging(
+    lead: Vec<Span<'static>>,
+    indent: usize,
+    text: &str,
+    style: Style,
+    width: usize,
+) -> Vec<Line<'static>> {
+    let mut rows = wrap_words(text, width.saturating_sub(indent)).into_iter();
+    let mut first = lead;
+    first.push(Span::styled(rows.next().unwrap_or_default(), style));
+    let mut out = vec![Line::from(first)];
+    out.extend(rows.map(|row| Line::from(Span::styled(format!("{:indent$}{row}", ""), style))));
+    out
+}
+
+fn section(title: &str, width: usize) -> Vec<Line<'static>> {
+    let rule = width.saturating_sub(title.chars().count() + 1);
+    vec![
+        Line::raw(""),
+        Line::from(vec![
+            Span::styled(title.to_owned(), Style::new().fg(super::PURPLE_HI).bold()),
+            Span::styled(
+                format!(" {}", "─".repeat(rule)),
+                Style::new().fg(super::PANEL_EDGE),
+            ),
+        ]),
+        Line::raw(""),
+    ]
+}
+
+fn state_badge(state: &Value) -> Span<'static> {
+    let label = s(state, "/label").unwrap_or("—");
+    if state["value"] == "running" {
+        badge(&format!("● {label}"), Tone::Good)
+    } else if state["activity"] == true {
+        badge(label, Tone::Info)
+    } else {
+        badge(label, Tone::Neutral)
+    }
+}
+
+/// An opened AI item, laid out like the web console's drawer: title, status chips, a summary
+/// table, then the evidence, identities and timeline as separated sections.
+#[allow(clippy::too_many_lines)] // One linear rendering of the investigation sections.
+pub(super) fn item_drawer(detail: &Value, width: usize) -> Vec<Line<'static>> {
+    let item = &detail["item"];
+    let dim = Style::new().fg(Color::Rgb(130, 130, 150));
+    let list = |value: &Value, key: &str| -> Vec<Value> {
+        value
+            .get(key)
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    };
+    let when = |value: &Value| crate::model::when(value);
+    let clean = |value: Option<&str>, fallback: &str| safe(value.unwrap_or(fallback));
+    let mut out = vec![
+        Line::from(Span::styled(
+            clean(s(item, "/name"), "—"),
+            Style::new().bold(),
+        )),
+        Line::from(Span::styled(
+            format!(
+                "{} · {}",
+                clean(s(item, "/category/label"), "—"),
+                clean(s(item, "/location/display"), "Location not reported")
+            ),
+            dim,
+        )),
+        Line::raw(""),
+    ];
+    let mut chips = vec![state_badge(&item["state"])];
+    if let Some(review) = match item["review"]["status"].as_str() {
+        Some("sanctioned") => Some(badge("● Sanctioned", Tone::Good)),
+        Some("unsanctioned") => Some(badge("● Unsanctioned", Tone::Bad)),
+        Some("authorization_queue") => Some(badge("● Awaiting decision", Tone::Warn)),
+        _ => None,
+    } {
+        chips.extend([Span::raw("  "), review]);
+    }
+    if item["review"]["flagged"] == true {
+        chips.extend([Span::raw("  "), badge("⚑ Flagged", Tone::Bad)]);
+    }
+    out.push(Line::from(chips));
+
+    // Summary: aligned label and value rows; long values hang under the value column.
+    out.extend(section("Summary", width));
+    let review = match item["review"]["status"].as_str() {
+        Some("sanctioned") => "Sanctioned",
+        Some("unsanctioned") => "Unsanctioned",
+        Some("authorization_queue") => "Awaiting decision (authorization queue)",
+        Some(_) => "No decision applies (neutral inventory)",
+        None => "Not reported",
+    };
+    let identity = format!(
+        "{} — {}",
+        clean(s(item, "/identity/summary/label"), "—"),
+        clean(s(item, "/identity/summary/detail"), "—")
+    );
+    let mut rows = vec![
+        ("Evidence", clean(s(item, "/state/summary"), "—")),
+        ("Inventory", clean(s(item, "/lifecycle/label"), "—")),
+        ("Identity", identity),
+        ("Review", review.to_owned()),
+    ];
+    if item["location"]["hostname_keyed"] == true {
+        rows.push((
+            "Device",
+            "Matched by the hostname the source reported".into(),
+        ));
+    }
+    for (label, value) in rows {
+        out.extend(hanging(
+            vec![Span::styled(format!("{label:<16}"), dim)],
+            16,
+            &value,
+            Style::new(),
+            width,
+        ));
+    }
+    if let Some(meaning) = detail["meaning"].as_str() {
+        out.extend(section("What this means", width));
+        out.extend(hanging(vec![], 0, &safe(meaning), Style::new(), width));
+    }
+
+    let evidence = list(detail, "evidence");
+    let title = match detail["evidence_total"].as_u64() {
+        Some(total) if total > evidence.len() as u64 => {
+            format!(
+                "Evidence chain ({} kinds · {total} records)",
+                evidence.len()
+            )
+        }
+        _ => format!("Evidence chain ({})", evidence.len()),
+    };
+    out.extend(section(&title, width));
+    for (index, e) in evidence.iter().enumerate() {
+        if index > 0 {
+            out.push(Line::raw(""));
+        }
+        let muted = e["in_scope"] == false;
+        let mut head = vec![
+            Span::styled(format!("{:>2}  ", index + 1), dim),
+            state_badge(&e["state"]),
+        ];
+        if muted {
+            head.extend([
+                Span::raw(" "),
+                badge("Outside the activity window", Tone::Neutral),
+            ]);
+        }
+        out.push(Line::from(head));
+        let sentence_style = if muted { dim } else { Style::new() };
+        out.extend(hanging(
+            vec![Span::raw("    ")],
+            4,
+            &clean(s(e, "/sentence"), "—"),
+            sentence_style,
+            width,
+        ));
+        let related = s(e, "/related/name")
+            .map(|name| format!(" · {}", safe(name)))
+            .unwrap_or_default();
+        out.extend(hanging(
+            vec![Span::raw("    ")],
+            4,
+            &format!(
+                "First seen {} · last seen {}{related}",
+                when(&e["first_seen"]),
+                when(&e["last_seen"])
+            ),
+            dim,
+            width,
+        ));
+    }
+    if evidence.is_empty() {
+        out.push(Line::from(Span::styled(
+            "No evidence retained for this item.",
+            dim,
+        )));
+    }
+
+    let associations = list(&item["identity"], "associations");
+    out.extend(section("Associated identities", width));
+    let total = item["identity"]["total"].as_u64().unwrap_or(0);
+    if total > associations.len() as u64 {
+        let roles: Vec<String> = list(&item["identity"], "roles")
+            .iter()
+            .map(|r| format!("{} {}", r["count"], clean(s(r, "/role_label"), "—")))
+            .collect();
+        out.push(Line::from(Span::styled(
+            format!(
+                "{} · showing {} of {total}",
+                roles.join(" · "),
+                associations.len()
+            ),
+            dim,
+        )));
+        out.push(Line::raw(""));
+    }
+    if associations.is_empty() {
+        out.push(Line::from(Span::styled(
+            "No source reports an associated person or service identity.",
+            dim,
+        )));
+    }
+    for (index, a) in associations.iter().enumerate() {
+        if index > 0 {
+            out.push(Line::raw(""));
+        }
+        let status = a["status"].as_str().unwrap_or("observed");
+        let mut head = vec![
+            Span::styled("●  ", Style::new().fg(super::PURPLE_HI)),
+            Span::styled(
+                clean(s(a, "/label"), "Identity not reported"),
+                Style::new().bold(),
+            ),
+            Span::styled(
+                format!(" · {}", clean(s(a, "/role_label"), "—")),
+                Style::new(),
+            ),
+        ];
+        if status != "observed" {
+            head.extend([
+                Span::raw("  "),
+                badge(
+                    status,
+                    if status == "ambiguous" {
+                        Tone::Warn
+                    } else {
+                        Tone::Neutral
+                    },
+                ),
+            ]);
+        }
+        out.push(Line::from(head));
+        out.extend(hanging(
+            vec![Span::raw("   ")],
+            3,
+            &clean(s(a, "/basis"), ""),
+            dim,
+            width,
+        ));
+    }
+    if item["identity"]["truncated"] == true {
+        out.push(Line::raw(""));
+        out.push(Line::from(Span::styled(
+            "Only the newest supporting observations were resolved.",
+            dim,
+        )));
+    }
+    out.push(Line::raw(""));
+    out.extend(hanging(
+        vec![],
+        0,
+        "An owner, a user who consented or a seat assignee is an association, not proof of use.",
+        dim,
+        width,
+    ));
+
+    out.extend(section("Timeline", width));
+    let created = if detail["creator"]["reported"] == true {
+        list(&detail["creator"], "associations")
+            .iter()
+            .filter_map(|a| a["label"].as_str().map(safe))
+            .collect::<Vec<_>>()
+            .join(", ")
+    } else {
+        "Not reported".into()
+    };
+    for (label, value) in [
+        (
+            "First observed",
+            when(&detail["timeline"]["first_observed"]),
+        ),
+        ("Last observed", when(&detail["timeline"]["last_observed"])),
+        ("Created by", created),
+    ] {
+        out.extend(hanging(
+            vec![Span::styled(format!("{label:<16}"), dim)],
+            16,
+            &value,
+            Style::new(),
+            width,
+        ));
+    }
+    for note in list(&detail["timeline"], "notes") {
+        out.extend(hanging(
+            vec![],
+            0,
+            &safe(note.as_str().unwrap_or_default()),
+            dim,
+            width,
+        ));
+    }
+
+    let related = list(detail, "related_items");
+    if !related.is_empty() {
+        out.extend(section("Other AI at this location", width));
+        for r in related {
+            out.push(Line::from(vec![
+                Span::styled("•  ", dim),
+                Span::styled(clean(s(&r, "/name"), "—"), Style::new().bold()),
+                Span::styled(
+                    format!(
+                        " · {} · {}",
+                        clean(s(&r, "/surface"), "—"),
+                        clean(s(&r, "/state"), "—")
+                    ),
+                    dim,
+                ),
+            ]));
+        }
+    }
+    out
+}
+
 /// The decision badge: only items that take a decision carry one.
 fn decision(sanctioned: &Value) -> Span<'static> {
     match sanctioned.as_bool() {

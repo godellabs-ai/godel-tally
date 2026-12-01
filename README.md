@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src=".github/assets/header.webp" alt="Gödel Tally" width="100%">
+<img src=".github/assets/ribbon.png" alt="Gödel Tally" width="420">
 
 ### Know which AI is in your organization. Know who is using it.
 
@@ -21,6 +21,11 @@ assistant to company tools. Your approved vendor list sees none of it.
 **Tally turns cloud, gateway, endpoint, and network metadata into an AI inventory you can investigate.**
 Follow the relationships between people, devices, agents, MCP servers, providers, and models. See
 what is sanctioned, what needs review, and which source supplied the evidence.
+
+<div align="center">
+<img src=".github/assets/tour.gif" alt="A short tour of Tally: the Overview map, an item's details, the Connectors page, the terminal console and the command line" width="100%">
+<br><sub>A 15-second tour: the map, the evidence behind an item, connectors, the terminal console and the command line.</sub>
+</div>
 
 <div align="center">
 <img src=".github/assets/works-with.png" alt="Works with OpenAI, Anthropic, Gemini, Microsoft, AWS, Azure, Google Cloud, Cloudflare, Okta, Entra, Intune, Jamf, Kong, Docker, Kubernetes, Palo Alto Networks, Zscaler, GitHub Copilot, Ollama, LiteLLM, LangGraph and n8n" width="92%">
