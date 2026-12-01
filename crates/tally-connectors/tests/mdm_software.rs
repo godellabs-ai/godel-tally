@@ -40,7 +40,7 @@ fn installs_are_ai_only_source_scoped_and_not_multiplied_by_owners() {
         assert_eq!(apps.len(), 1);
         let event = apps[0];
         let app = event.software.as_ref().unwrap();
-        assert_eq!(app.name, "Cursor");
+        assert_eq!(app.name, "Grok Build (Cursor)");
         assert!(app.reported_at.is_none());
         assert!(event.actor.identity.is_none());
         assert!(event.inventory.user_role.is_none());
