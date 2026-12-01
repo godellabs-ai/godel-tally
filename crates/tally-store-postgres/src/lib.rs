@@ -192,7 +192,7 @@ const FINDING_LIST_ITEMS: i64 = 25;
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations/postgres");
 
 /// Latest `PostgreSQL` schema version understood by this Tally binary.
-pub const POSTGRES_MIGRATION_HEAD: i64 = 26;
+pub const POSTGRES_MIGRATION_HEAD: i64 = 27;
 
 const RELATIONSHIP_JSON_SELECT: &str = r"
     SELECT jsonb_build_object(

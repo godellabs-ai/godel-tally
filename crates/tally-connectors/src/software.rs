@@ -103,7 +103,9 @@ mod tests {
             bundle_id: None,
             reported_at: None,
         };
-        assert_eq!(identify_software(&app).unwrap().0.name, "Cursor");
+        assert_eq!(identify_software(&app).unwrap().0.id, "cursor");
+        app.name = "Grok Build.app".into();
+        assert_eq!(identify_software(&app).unwrap().0.id, "cursor");
         app.name = "Cursor 0.48.1".into();
         assert!(identify_software(&app).is_some());
         for name in [

@@ -28,6 +28,7 @@ impl Provider {
                 | "databricks"
                 | "snowflake"
                 | "ibm-watsonx"
+                | "xai"
         )
     }
 }

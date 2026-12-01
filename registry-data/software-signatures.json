@@ -1,5 +1,5 @@
 {
-  "version": "2026-11-12.1",
+  "version": "2026-12-02.1",
   "source": "https://github.com/AmanSK5/shadow-ai-guard",
   "source_revision": "451bc29ea9d058625a0e184e24461e8b23b72eee",
   "source_path": "charts/ai-guard/files/registry.json",
@@ -39,8 +39,10 @@
     },
     {
       "id": "cursor",
-      "name": "Cursor",
+      "name": "Grok Build (Cursor)",
       "names": [
+        "Grok Build.app",
+        "Grok Build",
         "Cursor.app",
         "Cursor",
         "Cursor.exe"
