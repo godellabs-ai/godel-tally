@@ -62,7 +62,7 @@ interface ConnectorsHubProps {
 
 function StandaloneScan({ onScanned }: { onScanned: () => void }) {
   const user = useCurrentUser();
-  return <div className={!user || user.role === "admin" ? "min-h-[345px] md:min-h-[190px]" : undefined}>
+  return <div className={!user || user.role === "admin" ? "min-h-[140px] md:min-h-[68px]" : undefined}>
     {user && <LocalHostScan isAdmin={user.role === "admin"} onScanned={onScanned} />}
   </div>;
 }
