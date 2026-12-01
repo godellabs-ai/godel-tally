@@ -1488,7 +1488,6 @@ fn export(path: &str, value: &Value) -> Result<()> {
 fn tone(style: Tone) -> Style {
     match style {
         Tone::Heading => Style::new().cyan().bold(),
-        Tone::Text => Style::new(),
         Tone::Muted => Style::new().fg(Color::DarkGray),
         Tone::Warn => Style::new().yellow(),
     }
@@ -1498,7 +1497,7 @@ fn safe(value: &str) -> String {
     terminal_text(value, 1024)
 }
 
-fn detail_text(detail: &Detail) -> Text<'static> {
+fn detail_text(detail: &Detail, width: u16) -> Text<'static> {
     if detail.raw || detail.data.is_none() {
         let value = detail.data.as_ref().unwrap_or(&detail.row.detail);
         let mut lines = vec![
@@ -1526,12 +1525,10 @@ fn detail_text(detail: &Detail) -> Text<'static> {
         );
         return Text::from(lines);
     }
-    Text::from(
-        model::item_lines(detail.data.as_ref().expect("loaded detail"))
-            .into_iter()
-            .map(|(style, line)| Line::from(Span::styled(safe(&line), tone(style))))
-            .collect::<Vec<_>>(),
-    )
+    Text::from(pages::item_drawer(
+        detail.data.as_ref().expect("loaded detail"),
+        usize::from(width),
+    ))
 }
 
 #[allow(clippy::too_many_lines)]
@@ -1613,9 +1610,28 @@ fn render_sidebar(frame: &mut Frame, app: &mut App, area: Rect) {
         Rect::new(inner.x + 1, inner.y + 4, inner.width.saturating_sub(2), 1),
     );
 
-    // Sections: a number badge and the name; the current one is a filled pill.
+    // Sections: a number badge and the name; the current one is a filled pill. Tall
+    // terminals get 3-row pills with group labels and breathing room; short ones stay tight.
+    let tall = inner.height >= 40;
     let roomy = inner.height >= 26;
+    let item_h: u16 = if tall { 3 } else { 1 };
+    let gap: u16 = if inner.height >= 48 {
+        1
+    } else if tall {
+        0
+    } else {
+        u16::from(roomy)
+    };
+    let footer_rows: u16 = if tall { 11 } else { 6 };
+    let label_style = base.fg(Color::Rgb(110, 110, 135)).bold();
     let mut y = inner.y + 6;
+    if tall && open {
+        frame.render_widget(
+            Paragraph::new("  WORKSPACE").style(label_style),
+            Rect::new(inner.x, y, inner.width, 1),
+        );
+        y += 1;
+    }
     let sections = Tab::sections(app.who.admin);
     for (index, (label, _)) in sections.iter().enumerate() {
         if index == Tab::MEMBER_SECTIONS {
@@ -1629,15 +1645,15 @@ fn render_sidebar(frame: &mut Frame, app: &mut App, area: Rect) {
                 )
             };
             frame.render_widget(
-                Paragraph::new(text).style(base.fg(Color::Rgb(110, 110, 135)).bold()),
+                Paragraph::new(text).style(label_style),
                 Rect::new(inner.x, y, inner.width, 1),
             );
-            y += if roomy { 2 } else { 1 };
+            y += if roomy && !tall { 2 } else { 1 };
         }
-        if y + 1 >= inner.bottom().saturating_sub(4) {
+        if y + item_h > inner.bottom().saturating_sub(footer_rows) {
             break;
         }
-        let rect = Rect::new(inner.x + 1, y, inner.width.saturating_sub(2), 1);
+        let rect = Rect::new(inner.x + 1, y, inner.width.saturating_sub(2), item_h);
         let active = index == app.tab.section();
         let hot = hovered(rect, mouse);
         let row = if active {
@@ -1657,9 +1673,15 @@ fn render_sidebar(frame: &mut Frame, app: &mut App, area: Rect) {
                     .fg(Color::Rgb(200, 200, 215))
             },
         );
+        let accent = if active && tall {
+            Span::styled("▌", Style::new().fg(PURPLE_HI).bg(ACTIVE))
+        } else {
+            Span::raw(" ")
+        };
         let line = if open {
             Line::from(vec![
-                Span::raw(" "),
+                accent.clone(),
+                Span::raw(if tall { "  " } else { " " }),
                 number,
                 Span::raw("  "),
                 Span::raw(*label),
@@ -1667,18 +1689,36 @@ fn render_sidebar(frame: &mut Frame, app: &mut App, area: Rect) {
         } else {
             Line::from(vec![Span::raw("   "), number])
         };
-        frame.render_widget(Paragraph::new(line).style(row), rect);
+        let lines = if tall {
+            vec![Line::from(accent.clone()), line, Line::from(accent)]
+        } else {
+            vec![line]
+        };
+        frame.render_widget(Paragraph::new(lines).style(row), rect);
         let digit = char::from_digit(u32::try_from(index + 1).unwrap_or(1), 10).unwrap_or('1');
         app.hits.add(rect, Click::Key(KeyCode::Char(digit)));
-        y += if roomy { 2 } else { 1 };
+        y += item_h + gap;
     }
 
-    // The signed-in account and Sign out.
+    // The signed-in account and Sign out. Tall terminals separate them with a rule and
+    // leave a blank row between each button.
     let bottom = inner.bottom();
     if bottom < inner.y + 16 {
         return;
     }
-    let card = Rect::new(inner.x + 1, bottom - 5, inner.width.saturating_sub(2), 2);
+    let (card_y, out_y, theme_y) = if tall {
+        (bottom - 8, bottom - 5, bottom - 3)
+    } else {
+        (bottom - 5, bottom - 3, bottom - 2)
+    };
+    if tall {
+        frame.render_widget(
+            Paragraph::new("─".repeat(usize::from(inner.width.saturating_sub(2))))
+                .style(base.fg(PANEL_EDGE)),
+            Rect::new(inner.x + 1, bottom - 10, inner.width.saturating_sub(2), 1),
+        );
+    }
+    let card = Rect::new(inner.x + 1, card_y, inner.width.saturating_sub(2), 2);
     let avatar = Span::styled(
         format!(" {} ", initials(&app.who.name)),
         Style::new().bg(PURPLE).fg(Color::White).bold(),
@@ -1717,12 +1757,7 @@ fn render_sidebar(frame: &mut Frame, app: &mut App, area: Rect) {
             card,
         );
     }
-    let rect = Rect::new(
-        inner.x + 1,
-        bottom.saturating_sub(3),
-        inner.width.saturating_sub(2),
-        1,
-    );
+    let rect = Rect::new(inner.x + 1, out_y, inner.width.saturating_sub(2), 1);
     let style = if hovered(rect, mouse) {
         Style::new().fg(Color::White).bg(Color::Rgb(120, 40, 50))
     } else {
@@ -1735,12 +1770,7 @@ fn render_sidebar(frame: &mut Frame, app: &mut App, area: Rect) {
     app.hits.add(rect, Click::Key(KeyCode::Char('L')));
 
     // Last: switch between the light and the dark look.
-    let theme = Rect::new(
-        inner.x + 1,
-        bottom.saturating_sub(2),
-        inner.width.saturating_sub(2),
-        1,
-    );
+    let theme = Rect::new(inner.x + 1, theme_y, inner.width.saturating_sub(2), 1);
     let light = crate::logo::light_terminal();
     let label = match (open, light) {
         (true, true) => "  ◑  Dark mode",
@@ -2026,7 +2056,7 @@ fn render_drawer(frame: &mut Frame, app: &mut App, body: Rect) {
     }
     frame.render_widget(Clear, area);
     frame.render_widget(
-        Paragraph::new(detail_text(detail))
+        Paragraph::new(detail_text(detail, area.width.saturating_sub(6)))
             .wrap(Wrap { trim: false })
             .scroll((detail.scroll, 0))
             .block(
@@ -2037,7 +2067,7 @@ fn render_drawer(frame: &mut Frame, app: &mut App, body: Rect) {
                         format!(" {} ", safe(&title)),
                         Style::new().bold(),
                     ))
-                    .padding(ratatui::widgets::Padding::horizontal(1)),
+                    .padding(ratatui::widgets::Padding::new(2, 2, 1, 1)),
             ),
         area,
     );
@@ -2052,13 +2082,13 @@ fn render_drawer(frame: &mut Frame, app: &mut App, body: Rect) {
     );
     app.hits.add(close, Click::Key(KeyCode::Esc));
     // How much of the item is off screen (wrapped lines counted).
-    let inside = usize::from(area.width.saturating_sub(4)).max(1);
-    let total: usize = detail_text(detail)
+    let inside = usize::from(area.width.saturating_sub(6)).max(1);
+    let total: usize = detail_text(detail, area.width.saturating_sub(6))
         .lines
         .iter()
         .map(|l| l.width().div_ceil(inside).max(1))
         .sum();
-    let visible = usize::from(area.height.saturating_sub(2));
+    let visible = usize::from(area.height.saturating_sub(4));
     let scrolled = usize::from(detail.scroll);
     pages::scroll_hint(
         frame,
