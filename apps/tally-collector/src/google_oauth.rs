@@ -28,7 +28,7 @@ pub(crate) async fn prepare(
 ) -> Result<PreparedJob, &'static str> {
     prepare_inner(store, credentials, client, job)
         .await
-        .map_err(|_| "google_oauth_collection_failed")
+        .map_err(|error| crate::pull_failure::code(&error, "google_oauth_collection_failed"))
 }
 
 async fn prepare_inner(

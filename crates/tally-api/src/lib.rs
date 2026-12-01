@@ -48,13 +48,14 @@ use tally_connectors::{
     cloud_flow_api_descriptor, cloud_flow_descriptor, cloud_mapping_api_descriptor,
     cloud_mapping_descriptor, cloudflare_ai_gateway_api_descriptor,
     cloudflare_ai_gateway_descriptor, cloudflare_casb_api_descriptor, cloudflare_casb_descriptor,
-    cloudflare_gateway_descriptor, cloudflare_zero_trust_gateway_descriptor,
-    crowdstrike_edr_api_descriptor, gcp_vertex_ai_api_descriptor, gcp_vertex_ai_descriptor,
-    import_aws_managed_ai_json, import_azure_managed_ai_json, import_cato_networks_json,
-    import_cloud_flow_api_json, import_cloud_flow_json, import_cloud_mapping_api_json,
-    import_cloud_mapping_json, import_cloudflare_ai_gateway_api_json,
-    import_cloudflare_ai_gateway_json, import_cloudflare_casb_api_json,
-    import_cloudflare_casb_json, import_cloudflare_gateway_ndjson,
+    cloudflare_gateway_descriptor, cloudflare_gateway_logpush_s3_descriptor,
+    cloudflare_zero_trust_gateway_descriptor, crowdstrike_edr_api_descriptor,
+    gcp_vertex_ai_api_descriptor, gcp_vertex_ai_descriptor, import_aws_managed_ai_json,
+    import_azure_managed_ai_json, import_cato_networks_json, import_cloud_flow_api_json,
+    import_cloud_flow_json, import_cloud_mapping_api_json, import_cloud_mapping_json,
+    import_cloudflare_ai_gateway_api_json, import_cloudflare_ai_gateway_json,
+    import_cloudflare_casb_api_json, import_cloudflare_casb_json,
+    import_cloudflare_gateway_logpush_s3_ndjson, import_cloudflare_gateway_ndjson,
     import_cloudflare_zero_trust_gateway_ndjson, import_crowdstrike_edr_dns_json,
     import_gcp_vertex_ai_json, import_kubernetes_api_json, import_kubernetes_api_pull_json,
     import_litellm_model_groups_api_json, import_litellm_model_groups_json,
@@ -75,14 +76,14 @@ use tally_core::{
     Observation, ObservationKind, ReportMetricContribution, ReportSectionContribution,
     RiskSeverity,
 };
-use tally_detect::{DetectionClassification, detect};
+use tally_detect::{DetectionClassification, detect_indexed};
 use tally_observation_buffer::{OBSERVATION_BUFFER_VERSION, ObservationBuffer};
 #[cfg(feature = "embedded-registry")]
 use tally_registry_lib::verify_artifact;
 use tally_registry_lib::{
-    Evidence, EvidenceType, FingerprintAssertion, MatchProduces, Matcher, MatcherRule, ProofKind,
-    REGISTRY_SCHEMA_VERSION, RegistryBundle, RegistryEntry, RegistryEntryKind, RegistryEntryStatus,
-    RegistryManifest, RegistryOverlay, apply_overlays,
+    Evidence, EvidenceType, FingerprintAssertion, IndexedRegistry, MatchProduces, Matcher,
+    MatcherRule, ProofKind, REGISTRY_SCHEMA_VERSION, RegistryBundle, RegistryEntry,
+    RegistryEntryKind, RegistryEntryStatus, RegistryManifest, RegistryOverlay, apply_overlays,
 };
 use tally_resolve::{resolve_cloud_network, resolve_cloud_usage, resolve_cloud_usage_conflict};
 use tally_risk::{
@@ -124,7 +125,7 @@ pub struct AppState {
 #[derive(Debug)]
 pub struct RegistryRuntime {
     base: RegistryBundle,
-    effective: StandardRwLock<RegistryBundle>,
+    effective: StandardRwLock<Arc<IndexedRegistry>>,
     overlays: StandardRwLock<Vec<RegistryOverlay>>,
     mutation_lock: Mutex<()>,
 }
@@ -139,7 +140,7 @@ impl RegistryRuntime {
         base: RegistryBundle,
         overlays: Vec<RegistryOverlay>,
     ) -> Result<Self, tally_registry_lib::RegistryError> {
-        let effective = apply_overlays(&base, &overlays)?;
+        let effective = Arc::new(IndexedRegistry::new(apply_overlays(&base, &overlays)?)?);
         Ok(Self {
             base,
             effective: StandardRwLock::new(effective),
@@ -148,7 +149,14 @@ impl RegistryRuntime {
         })
     }
 
-    fn snapshot(&self) -> RegistryBundle {
+    /// Captures the active registry, including tenant overlays, for a DNS/HTTP feed that
+    /// identifies AI solely by its destination. Other evidence types use full admission.
+    pub fn network_host_filter(&self) -> impl Fn(&str) -> bool + Send + Sync + 'static {
+        let registry = self.snapshot();
+        move |host| registry.matches_host(host) || tally_connectors::mcp::match_host(host).is_some()
+    }
+
+    fn snapshot(&self) -> Arc<IndexedRegistry> {
         self.effective
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -166,7 +174,17 @@ impl RegistryRuntime {
         &self,
         overlays: Vec<RegistryOverlay>,
     ) -> Result<(), tally_registry_lib::RegistryError> {
-        let effective = apply_overlays(&self.base, &overlays)?;
+        if *self
+            .overlays
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            == overlays
+        {
+            return Ok(());
+        }
+        let effective = Arc::new(IndexedRegistry::new(apply_overlays(
+            &self.base, &overlays,
+        )?)?);
         *self
             .effective
             .write()
@@ -5582,7 +5600,11 @@ async fn preview_import(
         .get_or_create_installation_identity()
         .await
         .map_err(ApiError::dependency)?;
-    let (descriptor, outcome) = normalize_import(&body, &identity)?;
+    let (descriptor, mut outcome) = normalize_import(&body, &identity)?;
+    let mut admission =
+        estate::Admission::for_import(&state, &mut outcome, &state.registry.snapshot()).await?;
+    outcome.batch.observations = admission.events;
+    outcome.batch.observations.append(&mut admission.mappings);
     Ok(Json(import_preview_response(&descriptor, &outcome)))
 }
 
@@ -5629,7 +5651,7 @@ async fn commit_admitted_import(
         .get_or_create_installation_identity()
         .await
         .map_err(ApiError::import_store)?;
-    let (descriptor, outcome) = normalize_import(&body.preview, &identity)?;
+    let (descriptor, mut outcome) = normalize_import(&body.preview, &identity)?;
     if outcome.batch.receipt.canonical_digest != body.confirm_canonical_digest {
         return Err(ApiError::new(
             StatusCode::CONFLICT,
@@ -5638,7 +5660,29 @@ async fn commit_admitted_import(
     }
     sample_data::require_live_connector(&state, outcome.batch.receipt.connector_instance_id)
         .await?;
-    let usages = findings_from_observations(&state, &outcome.batch.observations).await?;
+    let source_range = (
+        outcome
+            .batch
+            .observations
+            .iter()
+            .map(|o| o.observed_at)
+            .min(),
+        outcome
+            .batch
+            .observations
+            .iter()
+            .map(|o| o.observed_at)
+            .max(),
+    );
+    let registry = state.registry.snapshot();
+    let mut ai = estate::Admission::for_import(&state, &mut outcome, &registry).await?;
+    let saas_checkpoint = tally_connectors::saas_inventory::import_checkpoint(&ai.events);
+    let mut usages = usages_from_observations(&ai.events, &registry)?;
+    if !ai.correlated.is_empty() {
+        let linked: HashSet<_> = ai.correlated.iter().map(|u| u.observation_id).collect();
+        usages.retain(|u| !linked.contains(&u.observation_id));
+        usages.append(&mut ai.correlated);
+    }
     let receipt = &outcome.batch.receipt;
     let cursor_before = state
         .postgres
@@ -5667,14 +5711,7 @@ async fn commit_admitted_import(
     ));
     let (status, accepted, deduplicated, findings_updated) = match admission.disposition {
         BatchDisposition::Accepted | BatchDisposition::Retry => {
-            if estate::append_ai(
-                &state,
-                &outcome.batch.observations,
-                &receipt.canonical_digest,
-            )
-            .await
-            .is_err()
-            {
+            if ai.append(&state, &receipt.canonical_digest).await.is_err() {
                 state
                     .postgres
                     .fail_ingestion(admission.batch_id, "observations_append_failed")
@@ -5685,6 +5722,7 @@ async fn commit_admitted_import(
                     started_at,
                     cursor_before,
                     &outcome,
+                    source_range,
                     admission.batch_id,
                     ConnectorRunStatus::Failed,
                     0,
@@ -5722,6 +5760,7 @@ async fn commit_admitted_import(
                         started_at,
                         cursor_before,
                         &outcome,
+                        source_range,
                         admission.batch_id,
                         ConnectorRunStatus::Failed,
                         0,
@@ -5749,13 +5788,9 @@ async fn commit_admitted_import(
         // different connector that arrived later (for example, a VPC flow) can still attach after
         // a restart. finding_observations keeps usage_count replay-safe.
         BatchDisposition::Duplicate => {
-            estate::append_ai(
-                &state,
-                &outcome.batch.observations,
-                &receipt.canonical_digest,
-            )
-            .await
-            .map_err(|_| ApiError::dependency_message("observations_append_failed"))?;
+            ai.append(&state, &receipt.canonical_digest)
+                .await
+                .map_err(|_| ApiError::dependency_message("observations_append_failed"))?;
             let resolved = state
                 .postgres
                 .record_usages(&usages)
@@ -5780,6 +5815,7 @@ async fn commit_admitted_import(
         started_at,
         cursor_before,
         &outcome,
+        source_range,
         admission.batch_id,
         status,
         accepted,
@@ -5793,9 +5829,7 @@ async fn commit_admitted_import(
         .await
         .map_err(ApiError::import_store)?;
     Ok(Json(ImportCommitResponse {
-        saas_checkpoint: tally_connectors::saas_inventory::import_checkpoint(
-            &outcome.batch.observations,
-        ),
+        saas_checkpoint,
         run_id,
         batch_id: admission.batch_id,
         disposition: enum_name(admission.disposition, "accepted"),
@@ -5865,7 +5899,7 @@ fn normalize_import(
             "import_size_invalid",
         ));
     }
-    if !safe_import_checkpoint(&request.checkpoint) {
+    if !safe_import_checkpoint(request.adapter, &request.checkpoint) {
         return Err(ApiError::new(
             StatusCode::UNPROCESSABLE_ENTITY,
             "import_checkpoint_invalid",
@@ -5977,6 +6011,15 @@ fn normalize_import(
             .adapter
             .normalize_vendor(request.data.as_bytes(), &config)?
     };
+    let ignored = u64::from(request.source_rows_ignored);
+    if ignored > MAX_IMPORT_BYTES as u64 {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "invalid_source_row_count",
+        ));
+    }
+    outcome.stats.ignored += ignored;
+    outcome.stats.records_read += ignored;
     clamp_observation_times(&mut outcome.batch.observations, Utc::now())?;
     Ok((descriptor, outcome))
 }
@@ -6060,12 +6103,69 @@ fn normalize_managed_cloud(
     Ok(outcome.into())
 }
 
-fn safe_import_checkpoint(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 2_048
-        && value
+fn safe_import_checkpoint(adapter: ImportAdapterInput, value: &str) -> bool {
+    use ImportAdapterInput as Adapter;
+    if value.is_empty() {
+        return false;
+    }
+    if value.len() <= 2_048 {
+        return value
             .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b':' | b'_' | b'-'))
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b':' | b'_' | b'-'));
+    }
+    let (prefix, max_encoded, hexadecimal) = match adapter {
+        Adapter::EntraOAuth | Adapter::GoogleWorkspaceOAuth | Adapter::OktaOAuth => {
+            ("oauth-page:", 65_536 - "oauth-page:".len(), false)
+        }
+        Adapter::TeamsInventory
+        | Adapter::GithubInventory
+        | Adapter::AwsAgentcoreInventory
+        | Adapter::VertexAgentInventory => ("saas-page:", 65_536 - "saas-page:".len(), false),
+        Adapter::Rapid7Edr => ("rapid7-v1:page:", 32_768, true),
+        Adapter::Rapid7Processes => ("rapid7-process-v1:page:", 32_768, true),
+        Adapter::Netskope => ("netskope-v1:page:", 32_768, true),
+        Adapter::CatoNetworksApi => ("cato-events-v1:", 16_384, true),
+        Adapter::OpenaiAgents
+        | Adapter::ClaudeAgents
+        | Adapter::GeminiAgents
+        | Adapter::ServicenowAgents
+        | Adapter::N8nAgents
+        | Adapter::CopilotStudioAgents
+        | Adapter::LanggraphAgents
+        | Adapter::DifyAgents => ("agents-encoded:", 12_000, false),
+        Adapter::CloudflareGatewayLogpushS3 | Adapter::CloudflareZeroTrustGateway => {
+            let prefix = if matches!(adapter, Adapter::CloudflareZeroTrustGateway) {
+                "cfzt1:s3-backlog1:"
+            } else {
+                "s3-backlog1:"
+            };
+            let valid_key = |key: &str| {
+                key.strip_prefix("cfs31:").is_some_and(|hex| {
+                    !hex.is_empty()
+                        && hex.len() <= 2000
+                        && hex.len().is_multiple_of(2)
+                        && hex.bytes().all(|b| b.is_ascii_hexdigit())
+                })
+            };
+            return value
+                .strip_prefix(prefix)
+                .and_then(|s| s.split_once(":scan:"))
+                .is_some_and(|(saved, scan)| {
+                    (saved.is_empty() || valid_key(saved)) && valid_key(scan)
+                });
+        }
+        _ => return false,
+    };
+    value.strip_prefix(prefix).is_some_and(|encoded| {
+        encoded.len() <= max_encoded
+            && if hexadecimal {
+                encoded.len().is_multiple_of(2) && encoded.bytes().all(|b| b.is_ascii_hexdigit())
+            } else {
+                encoded
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+            }
+    })
 }
 
 fn safe_import_source_lineage(value: &str) -> bool {
@@ -6512,7 +6612,7 @@ async fn resolve_recent_observations(
     let mut unknown_candidates = 0_u64;
     let mut insufficient_metadata = 0_u64;
     for observation in &observations {
-        let detection = detect(observation, &registry).map_err(ApiError::dependency)?;
+        let detection = detect_indexed(observation, &registry).map_err(ApiError::dependency)?;
         match detection.classification {
             DetectionClassification::Classified => classified += 1,
             DetectionClassification::UnknownCandidate => unknown_candidates += 1,
@@ -6574,7 +6674,7 @@ async fn findings_from_observations(
 fn correlate_cloud_flows(
     current: &[Observation],
     candidates: &[Observation],
-    registry: &RegistryBundle,
+    registry: &IndexedRegistry,
 ) -> Result<Vec<ObservedUsage>, ApiError> {
     let current_ids = current
         .iter()
@@ -6763,7 +6863,7 @@ fn private_ip_address(address: &IpAddress) -> bool {
 
 fn usages_from_observations(
     observations: &[Observation],
-    registry: &RegistryBundle,
+    registry: &IndexedRegistry,
 ) -> Result<Vec<ObservedUsage>, ApiError> {
     observations
         .iter()
@@ -6778,7 +6878,7 @@ const CLOUD_INVOCATION_ATTEMPTED: &str = "model_invocation_attempted";
 #[allow(clippy::too_many_lines)]
 fn usage_from_observation(
     observation: &Observation,
-    registry: &RegistryBundle,
+    registry: &IndexedRegistry,
 ) -> Result<Option<ObservedUsage>, ApiError> {
     // Preserve what the evidence actually proves. Generic inventory, capability, mapping, and
     // health records remain ineligible. An explicitly registry-matched Kubernetes runtime is an
@@ -6814,7 +6914,7 @@ fn usage_from_observation(
     // A checked HTTP record that is not a model request (for example a ChatGPT browser visit from
     // Zscaler or Palo Alto) is network contact when its host is a known AI product, like the same
     // visit from a proxy without URLs. An unknown host has no provider below and is dropped.
-    let detection = detect(observation, registry)
+    let detection = detect_indexed(observation, registry)
         .map_err(|_| ApiError::dependency_message("registry_detection_failed"))?;
     let explicit_entry_id = observation
         .workload
@@ -7357,6 +7457,7 @@ fn import_run_record(
     started_at: DateTime<Utc>,
     cursor_before: String,
     outcome: &VendorImportOutcome,
+    (first_source_at, last_source_at): (Option<DateTime<Utc>>, Option<DateTime<Utc>>),
     batch_id: uuid::Uuid,
     status: ConnectorRunStatus,
     accepted: u64,
@@ -7364,18 +7465,6 @@ fn import_run_record(
     error_code: Option<String>,
     redaction_digest: String,
 ) -> ConnectorRunRecord {
-    let first_source_at = outcome
-        .batch
-        .observations
-        .iter()
-        .map(|observation| observation.observed_at)
-        .min();
-    let last_source_at = outcome
-        .batch
-        .observations
-        .iter()
-        .map(|observation| observation.observed_at)
-        .max();
     ConnectorRunRecord {
         run_id,
         connector_instance_id: outcome.batch.receipt.connector_instance_id,
@@ -7525,6 +7614,7 @@ pub enum ImportAdapterInput {
     Netskope,
     MicrosoftDefenderApi,
     CatoNetworksApi,
+    CloudflareGatewayLogpushS3,
     CloudflareZeroTrustGateway,
 }
 
@@ -7618,6 +7708,7 @@ impl ImportAdapterInput {
             Self::CrowdstrikeEdr => crowdstrike_edr_api_descriptor(),
             Self::MicrosoftDefenderApi => microsoft_defender_edr_api_descriptor(),
             Self::CatoNetworksApi => cato_networks_api_descriptor(),
+            Self::CloudflareGatewayLogpushS3 => cloudflare_gateway_logpush_s3_descriptor(),
             Self::CloudflareZeroTrustGateway => cloudflare_zero_trust_gateway_descriptor(),
         }
     }
@@ -7838,6 +7929,9 @@ impl ImportAdapterInput {
             Self::CrowdstrikeEdr => import_crowdstrike_edr_dns_json(input, config),
             Self::MicrosoftDefenderApi => import_microsoft_defender_json(input, config),
             Self::CatoNetworksApi => import_cato_networks_json(input, config),
+            Self::CloudflareGatewayLogpushS3 => {
+                import_cloudflare_gateway_logpush_s3_ndjson(input, config)
+            }
             Self::CloudflareZeroTrustGateway => {
                 import_cloudflare_zero_trust_gateway_ndjson(input, config)
             }
@@ -10105,6 +10199,9 @@ impl ConnectorBackfillCommitResponse {
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ImportPreviewRequest {
+    /// Aggregate source rows discarded by a scheduled collector before normalization.
+    #[serde(default)]
+    pub source_rows_ignored: u32,
     pub adapter: ImportAdapterInput,
     #[serde(default)]
     pub connector_instance_id: Option<uuid::Uuid>,
@@ -11034,7 +11131,7 @@ mod tests {
         }
     }
 
-    fn governance_registry() -> RegistryBundle {
+    fn governance_registry() -> IndexedRegistry {
         let host_product =
             |id: &str, name: &str, provider_ref: &str, host: &str| -> RegistryEntry {
                 let verified_at = "2026-08-26".parse().expect("date");
@@ -11072,7 +11169,7 @@ mod tests {
                     status: RegistryEntryStatus::Active,
                 }
             };
-        RegistryBundle {
+        IndexedRegistry::new(RegistryBundle {
             schema_version: REGISTRY_SCHEMA_VERSION.to_owned(),
             version: "test-v1".to_owned(),
             source_sha256: "0".repeat(64),
@@ -11124,12 +11221,14 @@ mod tests {
                     "chat.deepseek.com",
                 ),
             ],
-        }
+        })
+        .expect("valid registry")
     }
 
     #[test]
     fn process_start_never_becomes_provider_or_model_usage() {
         let (registry, _) = embedded_registry().expect("registry");
+        let registry = IndexedRegistry::new(registry).unwrap();
         let mut observation = usage_observation(ObservationKind::ProcessStart);
         observation.service.ai_request = true;
         observation.service.declared_model_id = Some("gpt-4o".into());
@@ -11214,7 +11313,7 @@ mod tests {
 
     fn assert_finding_attribution(
         observation: &Observation,
-        registry: &RegistryBundle,
+        registry: &IndexedRegistry,
         destination_hostname: &str,
         source_hostname: Option<&str>,
         user_email: Option<&str>,
@@ -11374,6 +11473,7 @@ mod tests {
     fn bedrock_runtime_lookups_are_recognised_by_exact_regional_host_only() {
         // F-012: Route 53 lookups of bedrock-runtime.<region>.amazonaws.com were not AI.
         let (registry, _) = crate::embedded_registry().expect("embedded registry");
+        let registry = IndexedRegistry::new(registry).unwrap();
         let lookup = |host: &str| {
             let mut observation = usage_observation(ObservationKind::DnsQuery);
             observation.service.vendor_application_id = None;
@@ -12137,14 +12237,40 @@ mod tests {
 
     #[test]
     fn import_checkpoints_accept_only_bounded_machine_labels() {
-        assert!(safe_import_checkpoint("browser-file:4096:1735689600000"));
-        assert!(safe_import_checkpoint(&format!(
-            "nd1:1786615200000:{}",
-            "a".repeat(512)
-        )));
-        assert!(!safe_import_checkpoint(""));
-        assert!(!safe_import_checkpoint("contains user@example.com"));
-        assert!(!safe_import_checkpoint(&"a".repeat(2_049)));
+        assert!(safe_import_checkpoint(
+            ImportAdapterInput::GenericDns,
+            "browser-file:4096:1735689600000"
+        ));
+        assert!(safe_import_checkpoint(
+            ImportAdapterInput::GenericDns,
+            &format!("nd1:1786615200000:{}", "a".repeat(512))
+        ));
+        assert!(!safe_import_checkpoint(ImportAdapterInput::GenericDns, ""));
+        assert!(!safe_import_checkpoint(
+            ImportAdapterInput::GenericDns,
+            "contains user@example.com"
+        ));
+        assert!(!safe_import_checkpoint(
+            ImportAdapterInput::GenericDns,
+            &"a".repeat(2_049)
+        ));
+        let paged = format!("oauth-page:{}", "a".repeat(8192));
+        assert!(safe_import_checkpoint(
+            ImportAdapterInput::EntraOAuth,
+            &paged
+        ));
+        assert!(!safe_import_checkpoint(
+            ImportAdapterInput::GenericDns,
+            &paged
+        ));
+        assert!(!safe_import_checkpoint(
+            ImportAdapterInput::EntraOAuth,
+            &format!("{paged}@")
+        ));
+        assert!(!safe_import_checkpoint(
+            ImportAdapterInput::EntraOAuth,
+            &format!("oauth-page:{}", "a".repeat(65_536))
+        ));
         assert!(safe_import_source_lineage("nextdns_api:profile_1"));
         assert!(!safe_import_source_lineage("contains user@example.com"));
     }

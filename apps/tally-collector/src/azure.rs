@@ -36,7 +36,6 @@ const MAX_PAGE_BYTES: usize = 16 * 1_024 * 1_024;
 // watermark behind that stage so an empty poll cannot advance past records that have not reached
 // NTANetAnalytics yet. The 10-minute analytics interval took more than 20 minutes in live testing.
 const FLOW_INGESTION_DELAY_MINUTES: i64 = 30;
-const FLOW_OVERLAP_MINUTES: i64 = 5;
 const MAPPING_LOOKBACK_MINUTES: i64 = 10;
 const MAPPING_FUTURE_MINUTES: i64 = 5;
 const AZURE_CURSOR_PREFIX: &str = "azure-network-v1:";
@@ -941,11 +940,11 @@ mod network {
     use super::{
         AZURE_COMPUTE_API_VERSION, AZURE_CURSOR_PREFIX, AZURE_LOGS_SCOPE, AZURE_MANAGEMENT_SCOPE,
         AZURE_NETWORK_API_VERSION, AZURE_WORKSPACE_API_VERSION, Context, DateTime, Deserialize,
-        DeserializeOwned, Duration, FLOW_INGESTION_DELAY_MINUTES, FLOW_OVERLAP_MINUTES, HashMap,
-        HashSet, Hostname, IpAddr, MAPPING_FUTURE_MINUTES, MAPPING_LOOKBACK_MINUTES,
-        MAX_IMPORT_BYTES, MAX_PAGE_BYTES, MAX_PROVIDER_PAGES, MAX_PROVIDER_RECORDS,
-        NativeNetworkPull, NativeNetworkSnapshot, Response, Result, SecondsFormat, Serialize, Url,
-        Utc, VendorAdapter, anyhow, bail, ensure, header,
+        DeserializeOwned, Duration, FLOW_INGESTION_DELAY_MINUTES, HashMap, HashSet, Hostname,
+        IpAddr, MAPPING_FUTURE_MINUTES, MAPPING_LOOKBACK_MINUTES, MAX_IMPORT_BYTES, MAX_PAGE_BYTES,
+        MAX_PROVIDER_PAGES, MAX_PROVIDER_RECORDS, NativeNetworkPull, NativeNetworkSnapshot,
+        Response, Result, SecondsFormat, Serialize, Url, Utc, VendorAdapter, anyhow, bail, ensure,
+        header,
     };
     pub(super) async fn pull_azure(
         request: &NativeNetworkPull<'_>,
@@ -1085,28 +1084,24 @@ mod network {
         request: &NativeNetworkPull<'_>,
         workspace_id: &str,
     ) -> Result<NativeNetworkSnapshot> {
-        let end = request.now - Duration::minutes(FLOW_INGESTION_DELAY_MINUTES);
-        let start = if request.cursor_before.is_empty() {
-            end - Duration::seconds(i64::from(request.initial_lookback_seconds))
-        } else {
-            parse_cursor(request.cursor_before, AZURE_CURSOR_PREFIX, "Azure")?
-                - Duration::minutes(FLOW_OVERLAP_MINUTES)
-        };
-        let cursor_after = format!("{AZURE_CURSOR_PREFIX}{}", end.timestamp_millis());
-        if start >= end {
-            return serialize_snapshot(
-                &FlowEnvelope {
-                    provider: "azure",
-                    account_id: request.account_id,
-                    region: request.region,
-                    network_id: request.network_id,
-                    ignored_records: 0,
-                    records: Vec::new(),
-                },
-                0,
-                cursor_after,
-            );
-        }
+        crate::flow_paging::collect(
+            AZURE_CURSOR_PREFIX,
+            request.cursor_before,
+            request.now - Duration::minutes(FLOW_INGESTION_DELAY_MINUTES),
+            request.initial_lookback_seconds,
+            |start, end| fetch_azure_flows(client, token, request, workspace_id, start, end),
+        )
+        .await
+    }
+
+    async fn fetch_azure_flows(
+        client: &reqwest::Client,
+        token: &str,
+        request: &NativeNetworkPull<'_>,
+        workspace_id: &str,
+        start: DateTime<Utc>,
+        end: DateTime<Utc>,
+    ) -> Result<NativeNetworkSnapshot> {
         let query = azure_flow_query(request.network_id, start, end)?;
         let query_request = AzureLogsQueryRequest {
             query: &query,
@@ -1137,7 +1132,6 @@ mod network {
             .next()
             .ok_or_else(|| anyhow!("Azure VNet flow-log query returned no table"))?;
         let records = table.minimal_flows(request.network_id, workspace_id)?;
-        enforce_record_cap(records.len(), "Azure VNet flow-log")?;
         let count = records.len();
         serialize_snapshot(
             &FlowEnvelope {
@@ -1149,7 +1143,7 @@ mod network {
                 records,
             },
             count,
-            cursor_after,
+            String::new(),
         )
     }
 
@@ -1443,15 +1437,6 @@ mod network {
         safe_azure_resource_id(value) && !value.contains(['"', '\'', '\\'])
     }
 
-    fn parse_cursor(value: &str, prefix: &str, provider: &str) -> Result<DateTime<Utc>> {
-        let millis = value
-            .strip_prefix(prefix)
-            .and_then(|value| value.parse::<i64>().ok())
-            .ok_or_else(|| anyhow!("{provider} network cursor is invalid"))?;
-        DateTime::from_timestamp_millis(millis)
-            .ok_or_else(|| anyhow!("{provider} network cursor is invalid"))
-    }
-
     async fn bounded_json<T: DeserializeOwned>(
         mut response: Response,
         operation: &str,
@@ -1471,7 +1456,7 @@ mod network {
         if let Some(length) = response.content_length() {
             ensure!(
                 length <= u64::try_from(MAX_PAGE_BYTES).unwrap_or(u64::MAX),
-                "{operation} response exceeded the page byte cap"
+                crate::flow_paging::WindowTooLarge
             );
         }
         let mut bytes = Vec::new();
@@ -1482,7 +1467,7 @@ mod network {
         {
             ensure!(
                 bytes.len().saturating_add(chunk.len()) <= MAX_PAGE_BYTES,
-                "{operation} response exceeded the page byte cap"
+                crate::flow_paging::WindowTooLarge
             );
             bytes.extend_from_slice(&chunk);
         }
@@ -1507,7 +1492,7 @@ mod network {
             serde_json::to_vec(value).context("serialize minimal cloud-network projection")?;
         ensure!(
             !data.is_empty() && data.len() <= MAX_IMPORT_BYTES,
-            "minimal cloud-network projection exceeded the import byte cap"
+            crate::flow_paging::WindowTooLarge
         );
         Ok(NativeNetworkSnapshot {
             data,
@@ -1604,7 +1589,7 @@ mod network {
             );
             ensure!(
                 self.rows.len() <= MAX_PROVIDER_RECORDS,
-                "Azure VNet flow-log exceeded the record cap"
+                crate::flow_paging::WindowTooLarge
             );
             self.rows
                 .into_iter()

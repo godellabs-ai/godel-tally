@@ -14,6 +14,7 @@ pub(super) async fn commit_through_in_process_api(
     );
     let data = std::str::from_utf8(source.input).context("connector source must be UTF-8")?;
     let preview_request = ApiImportPreviewRequest {
+        source_rows_ignored: source.source_rows_ignored,
         adapter: source.adapter.key(),
         connector_instance_id: source.connector_instance_id,
         source_lineage_id: source.source_lineage_id,

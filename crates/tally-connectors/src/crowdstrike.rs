@@ -419,6 +419,12 @@ fn registry_entry_for_event(
     Ok(registry_entry_for_label(domain))
 }
 
+/// Source-provided product labels in native EDR and Cato feeds can also identify AI.
+#[must_use]
+pub fn recognized_vendor_destination(value: &str) -> bool {
+    registry_entry_for_label(value).is_some()
+}
+
 pub(crate) fn registry_entry_for_label(value: &str) -> Option<&'static str> {
     let raw = value.trim().to_ascii_lowercase();
     let token = raw.replace([' ', '_'], "-");

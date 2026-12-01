@@ -2,8 +2,8 @@ mod legacy;
 pub(super) mod review;
 
 use super::{
-    ApiError, AppState, Arc, CloudUsageKind, Deserialize, Hostname, IpAddress, Json, Observation,
-    ObservationBuffer, Query, RegistryBundle, StatusCode, Utc, detect,
+    ApiError, AppState, Arc, CloudUsageKind, Deserialize, Hostname, IndexedRegistry, IpAddress,
+    Json, Observation, ObservationBuffer, Query, StatusCode, Utc, detect_indexed,
 };
 
 /// Attach persistent AI telemetry using a caller-supplied `ClickHouse` database. Gate supplies its
@@ -43,106 +43,290 @@ pub async fn with_clickhouse(
 /// Common admission boundary for every connector. AI model/control-plane inventory
 /// is retained even without invocation evidence. Checked non-AI HTTP is kept only when it
 /// reaches a known AI product, as network contact, never as a model request.
-#[allow(clippy::too_many_lines)] // Admission, identification and enrichment share one evidence boundary.
-fn retained_ai(
-    observations: &[Observation],
-    registry: &RegistryBundle,
-) -> Result<Vec<Observation>, ApiError> {
-    let mut retained = Vec::new();
-    for observation in observations {
-        if observation
-            .saas_inventory
-            .as_ref()
-            .is_some_and(|p| !p.valid_for(observation))
-            || (observation.kind == tally_core::ObservationKind::SaasInventory
-                && observation.saas_inventory.is_none())
-        {
-            return Err(ApiError::new(
-                StatusCode::BAD_REQUEST,
-                "invalid_saas_inventory_evidence",
+fn enrich_ai(observation: &mut Observation, registry: &IndexedRegistry) -> Result<bool, ApiError> {
+    if observation
+        .saas_inventory
+        .as_ref()
+        .is_some_and(|p| !p.valid_for(observation))
+        || (observation.kind == tally_core::ObservationKind::SaasInventory
+            && observation.saas_inventory.is_none())
+    {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "invalid_saas_inventory_evidence",
+        ));
+    }
+    if observation
+        .oauth
+        .as_ref()
+        .is_some_and(|oauth| !oauth.valid_for(observation))
+    {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "invalid_oauth_evidence",
+        ));
+    }
+    tally_connectors::mcp::enrich(observation);
+    // A checked HTTP record that is not a model request is still retained when it reaches a
+    // known AI product (F-008); without a registry match it is dropped below like any other
+    // non-AI record.
+    let detection = detect_indexed(observation, registry)
+        .map_err(|_| ApiError::dependency_message("registry_detection_failed"))?;
+    let cloud_ai = observation.cloud.provider_service.is_some()
+        && (observation.cloud.usage_kind == Some(CloudUsageKind::Invocation)
+            || matches!(
+                observation.cloud.resource_kind,
+                Some(
+                    tally_core::CloudResourceKind::Agent
+                        | tally_core::CloudResourceKind::FoundationModel
+                        | tally_core::CloudResourceKind::ModelArtifact
+                        | tally_core::CloudResourceKind::ModelDeployment
+                        | tally_core::CloudResourceKind::InferenceEndpoint
+                        | tally_core::CloudResourceKind::KnowledgeBase
+                )
             ));
-        }
-        if observation
-            .oauth
-            .as_ref()
-            .is_some_and(|oauth| !oauth.valid_for(observation))
-        {
-            return Err(ApiError::new(
-                StatusCode::BAD_REQUEST,
-                "invalid_oauth_evidence",
+    let explicit = observation
+        .workload
+        .runtime_registry_entry_id
+        .as_deref()
+        .or(observation.service.vendor_application_id.as_deref());
+    let entry = explicit
+        .and_then(|id| registry.entries.iter().find(|entry| entry.id == id))
+        .or_else(|| {
+            detection.matches.first().and_then(|hit| {
+                registry
+                    .entries
+                    .iter()
+                    .find(|entry| entry.id == hit.entry_id)
+            })
+        });
+    if observation.agent.key.is_none()
+        && !cloud_ai
+        && entry.is_none()
+        && !observation.service.ai_request
+        && observation.mcp.is_none()
+        && observation.software.is_none()
+        && observation.oauth.is_none()
+        && observation.saas_inventory.is_none()
+    {
+        return Ok(false);
+    }
+    if let Some(entry) = entry {
+        observation.service.vendor_application_id = Some(entry.id.clone());
+        if entry.id == "runtime.mcp_streamable_http" && observation.agent.key.is_none() {
+            let host = observation
+                .destination
+                .host
+                .as_ref()
+                .map(Hostname::as_str)
+                .or_else(|| observation.destination.ip.as_ref().map(IpAddress::as_str))
+                .unwrap_or("unknown");
+            observation.agent.key = Some(format!(
+                "mcp:{host}:{}",
+                observation.destination.port.unwrap_or(443)
             ));
+            observation.agent.name = Some(format!("MCP server · {host}"));
+            observation.agent.kind = Some("mcp_server".into());
+            observation.agent.platform = Some("remote".into());
+            observation.agent.state = Some("observed".into());
         }
-        let mut enriched = observation.clone();
-        tally_connectors::mcp::enrich(&mut enriched);
-        let observation = &enriched;
-        // A checked HTTP record that is not a model request is still retained when it reaches a
-        // known AI product (F-008); without a registry match it is dropped below like any other
-        // non-AI record.
-        let detection = detect(observation, registry)
-            .map_err(|_| ApiError::dependency_message("registry_detection_failed"))?;
-        let cloud_ai = observation.cloud.provider_service.is_some()
-            && (observation.cloud.usage_kind == Some(CloudUsageKind::Invocation)
-                || matches!(
-                    observation.cloud.resource_kind,
-                    Some(
-                        tally_core::CloudResourceKind::Agent
-                            | tally_core::CloudResourceKind::FoundationModel
-                            | tally_core::CloudResourceKind::ModelArtifact
-                            | tally_core::CloudResourceKind::ModelDeployment
-                            | tally_core::CloudResourceKind::InferenceEndpoint
-                            | tally_core::CloudResourceKind::KnowledgeBase
-                    )
-                ));
-        let explicit = observation
-            .workload
-            .runtime_registry_entry_id
-            .as_deref()
-            .or(observation.service.vendor_application_id.as_deref());
-        let entry = explicit
-            .and_then(|id| registry.entries.iter().find(|entry| entry.id == id))
-            .or_else(|| {
-                detection.matches.first().and_then(|hit| {
-                    registry
-                        .entries
-                        .iter()
-                        .find(|entry| entry.id == hit.entry_id)
-                })
-            });
-        if observation.agent.key.is_none()
-            && !cloud_ai
-            && entry.is_none()
-            && !observation.service.ai_request
-            && observation.mcp.is_none()
-            && observation.software.is_none()
-            && observation.oauth.is_none()
-            && observation.saas_inventory.is_none()
-        {
-            continue;
-        }
-        let mut observation = observation.clone();
-        if let Some(entry) = entry {
-            observation.service.vendor_application_id = Some(entry.id.clone());
-            if entry.id == "runtime.mcp_streamable_http" && observation.agent.key.is_none() {
-                let host = observation
-                    .destination
-                    .host
-                    .as_ref()
-                    .map(Hostname::as_str)
-                    .or_else(|| observation.destination.ip.as_ref().map(IpAddress::as_str))
-                    .unwrap_or("unknown");
-                observation.agent.key = Some(format!(
-                    "mcp:{host}:{}",
-                    observation.destination.port.unwrap_or(443)
-                ));
-                observation.agent.name = Some(format!("MCP server · {host}"));
-                observation.agent.kind = Some("mcp_server".into());
-                observation.agent.platform = Some("remote".into());
-                observation.agent.state = Some("observed".into());
+    }
+    Ok(true)
+}
+
+pub(super) struct Admission {
+    pub events: Vec<Observation>,
+    pub mappings: Vec<Observation>,
+    pending: Vec<Observation>,
+    promoted: Vec<Observation>,
+    pub correlated: Vec<super::ObservedUsage>,
+}
+
+impl Admission {
+    pub(super) async fn prepare(
+        state: &AppState,
+        observations: Vec<Observation>,
+        registry: &IndexedRegistry,
+    ) -> Result<Self, ApiError> {
+        let mut events = Vec::new();
+        let mut mappings = Vec::new();
+        let mut pending = Vec::new();
+        for mut observation in observations {
+            if enrich_ai(&mut observation, registry)? {
+                events.push(observation);
+            } else if observation.kind == tally_core::ObservationKind::NetworkMapping {
+                // Explicit device/directory snapshots support attribution independently of traffic.
+                mappings.push(observation);
+            } else if super::cloud_flow_is_correlation_candidate(&observation) {
+                pending.push(observation);
             }
         }
-        retained.push(observation);
+        let mut result = Self {
+            events,
+            mappings,
+            pending,
+            promoted: Vec::new(),
+            correlated: Vec::new(),
+        };
+        let mut current = result.pending.clone();
+        current.extend(
+            result
+                .events
+                .iter()
+                .filter(|o| {
+                    o.cloud.usage_kind == Some(CloudUsageKind::Invocation)
+                        || super::cloud_flow_is_correlation_candidate(o)
+                })
+                .cloned(),
+        );
+        if current.is_empty() {
+            return Ok(result);
+        }
+        let candidates = correlation_candidates(state, &current).await?;
+        result.correlated = super::correlate_cloud_flows(&current, &candidates, registry)?;
+        let current_ids = current
+            .iter()
+            .map(|o| o.observation_id)
+            .collect::<std::collections::HashSet<_>>();
+        let mut retained_ids = result
+            .events
+            .iter()
+            .map(|o| o.observation_id)
+            .collect::<std::collections::HashSet<_>>();
+        for usage in &result.correlated {
+            if !retained_ids.insert(usage.observation_id) {
+                continue;
+            }
+            if let Some(flow) = candidates
+                .iter()
+                .find(|o| o.observation_id == usage.observation_id)
+            {
+                let mut flow = flow.clone();
+                flow.agent.attribution_confidence = Some("inferred".into());
+                flow.agent.attribution_basis = Some("Unique cloud service, account and time-window match to an AI invocation; not an IP-based person join".into());
+                flow.service.vendor_application_id = registry
+                    .entries
+                    .iter()
+                    .find(|e| {
+                        e.id == usage.provider_key
+                            || e.id == format!("provider.{}", usage.provider_key)
+                    })
+                    .map(|e| e.id.clone());
+                if current_ids.contains(&flow.observation_id) {
+                    result.events.push(flow);
+                } else {
+                    result.promoted.push(flow);
+                }
+            }
+        }
+        Ok(result)
     }
-    Ok(retained)
+
+    pub(super) async fn for_import(
+        state: &AppState,
+        outcome: &mut super::VendorImportOutcome,
+        registry: &IndexedRegistry,
+    ) -> Result<Self, ApiError> {
+        let rows = std::mem::take(&mut outcome.batch.observations);
+        let total = rows.len();
+        let admission = Self::prepare(state, rows, registry).await?;
+        let admitted = admission.events.len() + admission.mappings.len();
+        let ignored = (total - admitted) as u64;
+        outcome.stats.ignored += ignored;
+        outcome.stats.accepted = outcome.stats.accepted.saturating_sub(ignored);
+        outcome.batch.receipt.observation_count = admitted as u64;
+        Ok(admission)
+    }
+
+    pub(super) async fn append(mut self, state: &AppState, digest: &str) -> Result<(), ApiError> {
+        self.events.append(&mut self.promoted);
+        let event_count = self.events.len();
+        if event_count == 0 && !self.mappings.is_empty() {
+            // A complete-empty device/software snapshot can retract prior membership.
+            // Require the observation store to be available even when it has no AI rows to append.
+            state
+                .observations
+                .ping()
+                .await
+                .map_err(ApiError::dependency)?;
+        }
+        self.events.append(&mut self.mappings);
+        let inventory = self
+            .events
+            .iter()
+            .any(|o| o.oauth.is_some() || o.saas_inventory.is_some());
+        let mut tx = if inventory {
+            let mut tx = state
+                .postgres
+                .pool()
+                .begin()
+                .await
+                .map_err(ApiError::dependency)?;
+            tally_store_postgres::PostgresStore::record_inventory_in_transaction(
+                &mut tx,
+                &self.events,
+            )
+            .await
+            .map_err(ApiError::dependency)?;
+            Some(tx)
+        } else {
+            None
+        };
+        if !self.events.is_empty() {
+            state
+                .observations
+                .record_coverage(&self.events)
+                .await
+                .map_err(ApiError::dependency)?;
+            state
+                .observations
+                .append_observations(&self.events[..event_count], digest)
+                .await
+                .map_err(ApiError::dependency)?;
+        }
+        if !self.pending.is_empty() {
+            state
+                .pending_flows
+                .append_observations(&self.pending, digest)
+                .await
+                .map_err(ApiError::dependency)?;
+        }
+        if !self.pending.is_empty() || !self.correlated.is_empty() {
+            state
+                .pending_flows
+                .delete_selected(
+                    true,
+                    false,
+                    Some((Utc::now() - chrono::Duration::minutes(30)).timestamp_millis()),
+                )
+                .await
+                .map_err(ApiError::dependency)?;
+        }
+        if let Some(tx) = tx.take() {
+            tx.commit().await.map_err(ApiError::dependency)?;
+        } else if !self.events.is_empty() {
+            state
+                .postgres
+                .record_identity_observations(&self.events)
+                .await
+                .map_err(ApiError::dependency)?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+fn retained_ai(
+    observations: &[Observation],
+    registry: &IndexedRegistry,
+) -> Result<Vec<Observation>, ApiError> {
+    let mut events = Vec::new();
+    for mut o in observations.iter().cloned() {
+        if enrich_ai(&mut o, registry)? {
+            events.push(o);
+        }
+    }
+    Ok(events)
 }
 
 /// Embedding hosts feed normalized, content-free metadata through the same AI admission boundary.
@@ -163,96 +347,26 @@ pub(super) async fn append_ai(
     observations: &[Observation],
     digest: &str,
 ) -> Result<(), ApiError> {
-    // Validate chained inventory admission under the existing inventory transaction before
-    // writing immutable logs. Publish membership only after every append succeeds.
-    let mut inventory_admission = if observations
-        .iter()
-        .any(|o| o.oauth.is_some() || o.saas_inventory.is_some())
-    {
-        let mut tx = state
-            .postgres
-            .pool()
-            .begin()
-            .await
-            .map_err(ApiError::dependency)?;
-        tally_store_postgres::PostgresStore::record_inventory_in_transaction(&mut tx, observations)
-            .await
-            .map_err(ApiError::dependency)?;
-        Some(tx)
-    } else {
-        None
-    };
-    state
-        .observations
-        .record_coverage(observations)
+    Admission::prepare(state, observations.to_vec(), &state.registry.snapshot())
+        .await?
+        .append(state, digest)
         .await
-        .map_err(ApiError::dependency)?;
-    let registry = state.registry.snapshot();
-    let mut retained = retained_ai(observations, &registry)?;
-    let candidates = correlation_candidates(state, observations).await?;
-    for usage in super::correlate_cloud_flows(observations, &candidates, &registry)? {
-        if retained
-            .iter()
-            .any(|o| o.observation_id == usage.observation_id)
-        {
-            continue;
-        }
-        if let Some(flow) = candidates
-            .iter()
-            .find(|o| o.observation_id == usage.observation_id)
-        {
-            let mut flow = flow.clone();
-            flow.agent.attribution_confidence = Some("inferred".into());
-            flow.agent.attribution_basis = Some("Unique cloud service, account and time-window match to an AI invocation; not an IP-based person join".into());
-            flow.service.vendor_application_id = registry
-                .entries
-                .iter()
-                .find(|e| {
-                    e.id == usage.provider_key || e.id == format!("provider.{}", usage.provider_key)
-                })
-                .map(|e| e.id.clone());
-            retained.push(flow);
-        }
-    }
-    state
-        .observations
-        .append_observations(&retained, digest)
-        .await
-        .map_err(ApiError::dependency)?;
-    let pending = observations
-        .iter()
-        .filter(|o| super::cloud_flow_is_correlation_candidate(o))
-        .cloned()
-        .collect::<Vec<_>>();
-    state
-        .pending_flows
-        .append_observations(&pending, digest)
-        .await
-        .map_err(ApiError::dependency)?;
-    state
-        .pending_flows
-        .delete_selected(
-            true,
-            false,
-            Some((Utc::now() - chrono::Duration::minutes(30)).timestamp_millis()),
-        )
-        .await
-        .map_err(ApiError::dependency)?;
-    if let Some(tx) = inventory_admission.take() {
-        tx.commit().await.map_err(ApiError::dependency)
-    } else {
-        state
-            .postgres
-            .record_identity_observations(observations)
-            .await
-            .map_err(ApiError::dependency)
-    }
 }
 
 pub(super) async fn correlation_candidates(
     state: &AppState,
     current: &[Observation],
 ) -> Result<Vec<Observation>, ApiError> {
+    // A correlation must include a cloud invocation or flow from this batch. Ordinary
+    // HTTP and DNS pages cannot extend a historical pair.
+    if !current.iter().any(|o| {
+        matches!(
+            o.kind,
+            tally_core::ObservationKind::CloudUsage | tally_core::ObservationKind::NetworkFlow
+        )
+    }) {
+        return Ok(Vec::new());
+    }
     let mut candidates = state
         .observations
         .list_recent_observations(500, None)
@@ -829,6 +943,7 @@ mod tests {
     #[test]
     fn admission_discards_non_ai_and_preserves_agents_without_network() {
         let (registry, _) = crate::embedded_registry().expect("registry");
+        let registry = IndexedRegistry::new(registry).unwrap();
         let ordinary = crate::tests::usage_observation(tally_core::ObservationKind::DnsQuery);
         let mut ordinary = ordinary;
         ordinary.destination.host = Some(Hostname::parse("example.org").unwrap());
@@ -846,6 +961,7 @@ mod tests {
         // F-008: Zscaler and Palo Alto mark every URL as checked; a ChatGPT browser visit is not
         // a model API request but is still contact with a known AI product.
         let (registry, _) = crate::embedded_registry().expect("registry");
+        let registry = IndexedRegistry::new(registry).unwrap();
         let mut visit = crate::tests::usage_observation(tally_core::ObservationKind::HttpMetadata);
         visit.service = tally_core::ServiceObservation::default();
         visit.service.ai_request_evaluated = true;

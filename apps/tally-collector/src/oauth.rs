@@ -24,7 +24,7 @@ pub(crate) async fn prepare(
 ) -> Result<PreparedJob, &'static str> {
     prepare_inner(store, credentials, client, job)
         .await
-        .map_err(|_| "oauth_collection_failed")
+        .map_err(|error| crate::pull_failure::code(&error, "oauth_collection_failed"))
 }
 async fn prepare_inner(
     store: &PostgresStore,

@@ -1,8 +1,10 @@
 use crate::{JobCredentials, PreparedJob, VendorAdapter, litellm, pull_support};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::Utc;
 use reqwest::{Client, RequestBuilder, Url};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::borrow::Cow;
 use tally_connectors::{Cursor, PseudonymizationKey, VendorImportConfig};
 use tally_store_postgres::{LeasedConnectorJob, PostgresStore};
 
@@ -20,7 +22,40 @@ fn cursor_prefix(platform: &str, base: &Url, key: &str, scope: Option<&str>) -> 
     format!("agents-v2:{}:", hex::encode(digest.finalize()))
 }
 
+// A provider token may be a complete OData URL or padded base64. Wrap it for the import
+// wire format, preserving existing plain and scope-bound checkpoints on reads.
+fn checkpoint(prefix: &str, next: &str) -> String {
+    let value = format!("{prefix}{next}");
+    if value.len() <= 2048
+        && next
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b':' | b'_' | b'-'))
+    {
+        value
+    } else {
+        format!("agents-encoded:{}", URL_SAFE_NO_PAD.encode(value))
+    }
+}
+
+fn decoded_checkpoint(value: &str) -> Result<Cow<'_, str>, &'static str> {
+    let Some(encoded) = value.strip_prefix("agents-encoded:") else {
+        return Ok(Cow::Borrowed(value));
+    };
+    if encoded.len() > 12_000 {
+        return Err("connector_cursor_invalid");
+    }
+    let bytes = URL_SAFE_NO_PAD
+        .decode(encoded)
+        .map_err(|_| "connector_cursor_invalid")?;
+    String::from_utf8(bytes)
+        .map(Cow::Owned)
+        .map_err(|_| "connector_cursor_invalid")
+}
+
 pub(crate) fn cursor_has_more(cursor: &str) -> bool {
+    let Ok(cursor) = decoded_checkpoint(cursor) else {
+        return false;
+    };
     cursor
         .strip_prefix("agents-v1:")
         .or_else(|| {
@@ -75,14 +110,15 @@ pub(crate) async fn prepare(
     let key = credentials.require("api_key")?;
     // A scope or credential edit must not replay a cursor from another project/workspace.
     let prefix = cursor_prefix(platform, &base, key, scope_id);
-    let cursor = cursor_before.strip_prefix(&prefix).unwrap_or("");
+    let decoded = decoded_checkpoint(&cursor_before)?;
+    let cursor = decoded.strip_prefix(&prefix).unwrap_or("");
     let app_id = if platform == "dify" {
         Some(credentials.require("app_id")?)
     } else {
         None
     };
     let page = read_page(client, platform, &base, key, cursor, app_id, scope_id).await?;
-    let checkpoint = format!("{prefix}{}", page.next);
+    let checkpoint = checkpoint(&prefix, &page.next);
     if page.records.is_empty() {
         return Ok(PreparedJob::EmptyPoll {
             descriptor,
@@ -249,7 +285,7 @@ async fn read_page(
         .map_err(|_| "managed_agent_api_unreachable")?;
     let bytes = pull_support::bounded_response(response, "managed agent inventory")
         .await
-        .map_err(|_| "managed_agent_read_failed")?;
+        .map_err(|error| crate::pull_failure::code(&error, "managed_agent_read_failed"))?;
     let response: Value =
         serde_json::from_slice(&bytes).map_err(|_| "managed_agent_response_invalid")?;
     parse_page(platform, base, cursor, &response, app_id)

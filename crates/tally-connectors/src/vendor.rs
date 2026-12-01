@@ -435,9 +435,36 @@ pub fn import_nextdns_csv(
 ///
 /// Returns [`VendorImportError`] for oversized, malformed, or unsafe responses.
 pub fn inspect_nextdns_api_page(input: &[u8]) -> Result<NextDnsApiPageMetadata, VendorImportError> {
+    nextdns_page_metadata(&parse_nextdns_page(input)?)
+}
+
+/// Filters a source page before hashing device identifiers. Pagination metadata covers all rows.
+/// # Errors
+/// Returns an error for malformed source data or an unusable continuation.
+pub fn filter_nextdns_api_page(
+    input: &mut Vec<u8>,
+    keep: impl Fn(&str) -> bool,
+) -> Result<(NextDnsApiPageMetadata, usize), VendorImportError> {
+    let mut page = parse_nextdns_page(input)?;
+    let metadata = nextdns_page_metadata(&page)?;
+    page.data.retain(|row| keep(&row.domain));
+    let remaining = page.data.len();
+    if remaining == 0 {
+        input.clear();
+    } else if remaining != metadata.record_count {
+        *input = serde_json::to_vec(&page).map_err(|_| VendorImportError::Serialization)?;
+    }
+    Ok((metadata, remaining))
+}
+
+fn parse_nextdns_page(input: &[u8]) -> Result<NextDnsApiEnvelope, VendorImportError> {
     check_import_size(input)?;
-    let envelope: NextDnsApiEnvelope =
-        serde_json::from_slice(input).map_err(|_| VendorImportError::MalformedRecord { row: 1 })?;
+    serde_json::from_slice(input).map_err(|_| VendorImportError::MalformedRecord { row: 1 })
+}
+
+fn nextdns_page_metadata(
+    envelope: &NextDnsApiEnvelope,
+) -> Result<NextDnsApiPageMetadata, VendorImportError> {
     let mut last_observed_at: Option<DateTime<Utc>> = None;
     for (index, record) in envelope.data.iter().enumerate() {
         let observed_at = parse_time(TimeValue::Text(record.timestamp.clone()), index + 1)?;
@@ -446,9 +473,10 @@ pub fn inspect_nextdns_api_page(input: &[u8]) -> Result<NextDnsApiPageMetadata, 
     }
     let next_page_cursor = envelope
         .meta
-        .and_then(|meta| meta.pagination)
-        .and_then(|pagination| pagination.cursor)
-        .map(|cursor| validate_nextdns_cursor(&cursor))
+        .as_ref()
+        .and_then(|meta| meta.pagination.as_ref())
+        .and_then(|p| p.cursor.as_deref())
+        .map(validate_nextdns_cursor)
         .transpose()?;
     Ok(NextDnsApiPageMetadata {
         next_page_cursor,
@@ -659,26 +687,26 @@ fn normalize_records<T>(
     })
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 struct NextDnsApiEnvelope {
     data: Vec<NextDnsApiRecord>,
     #[serde(default)]
     meta: Option<NextDnsApiMeta>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 struct NextDnsApiMeta {
     #[serde(default)]
     pagination: Option<NextDnsApiPagination>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 struct NextDnsApiPagination {
     #[serde(default)]
     cursor: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct NextDnsApiRecord {
     timestamp: String,
@@ -703,7 +731,7 @@ struct NextDnsApiRecord {
     reasons: Option<serde_json::Value>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct NextDnsApiDevice {
     #[serde(default)]
@@ -1176,6 +1204,74 @@ enum CloudflareZeroTrustRecordInput {
     Session(Box<CloudflareNetworkSession>),
     Dns(CloudflareGraphqlDnsRecord),
     Http(Box<CloudflareHttpRecord>),
+}
+
+/// Retain only potentially relevant Gateway rows before hashing endpoints and users. Feed
+/// continuations are established on the original provider response. Unrecognized shapes
+/// are passed to the adapter's validator.
+pub fn filter_gateway_feed(
+    data: &mut Vec<u8>,
+    graphql: bool,
+    matches_host: impl Fn(&str) -> bool,
+) -> usize {
+    if data.trim_ascii_start().starts_with(b"[") {
+        return 0;
+    }
+    let mut written = 0;
+    let mut skipped = 0;
+    let mut start = 0;
+    while start < data.len() {
+        let end = data[start..]
+            .iter()
+            .position(|b| *b == b'\n')
+            .map_or(data.len(), |at| start + at + 1);
+        let ordinary =
+            match serde_json::from_slice::<CloudflareZeroTrustRecordInput>(&data[start..end]) {
+                Ok(CloudflareZeroTrustRecordInput::Session(s)) => {
+                    let host = s
+                        .sni
+                        .as_deref()
+                        .filter(|v| !v.trim().is_empty())
+                        .or(s.resolved_fqdn.as_deref());
+                    !host.is_some_and(&matches_host)
+                }
+                Ok(CloudflareZeroTrustRecordInput::Dns(d))
+                    if graphql && d.tally_source == "graphql_dns" =>
+                {
+                    !matches_host(&d.query_name)
+                }
+                Ok(CloudflareZeroTrustRecordInput::Http(h))
+                    if !graphql
+                        || h.tally_source
+                            .as_deref()
+                            .is_none_or(|s| s == "graphql_http" && h.request_count.is_some()) =>
+                {
+                    let url = h.url.as_deref();
+                    let host = h
+                        .http_host
+                        .filter(|v| !v.trim().is_empty())
+                        .or_else(|| url.and_then(extract_url_host));
+                    !host.as_deref().is_some_and(&matches_host)
+                        && !url.is_some_and(ai_request_path)
+                        && url
+                            .and_then(|v| Url::parse(v).ok())
+                            .as_ref()
+                            .is_none_or(|u| crate::mcp::match_endpoint(u).is_none())
+                }
+                _ => false,
+            };
+        if ordinary {
+            skipped += 1;
+        } else {
+            if written != start {
+                data.copy_within(start..end, written);
+            }
+            written += end - start;
+        }
+        start = end;
+    }
+    data.truncate(written);
+    skipped
 }
 
 fn normalize_cloudflare_input(
@@ -3001,6 +3097,47 @@ mod tests {
         assert_eq!(observation.destination.port, Some(443));
         let serialized = serde_json::to_string(&outcome).expect("serialize");
         assert!(!serialized.contains("discarded=true"));
+    }
+
+    #[test]
+    fn gateway_source_filter_keeps_ai_path_and_catalog_evidence_on_shared_hosts() {
+        let mut data = Vec::new();
+        for (host, path) in [
+            ("news.example", "/weather"),
+            ("tenant.example", "/v1/chat/completions"),
+            ("overlay.example", "/"),
+            ("mcp.context7.com", "/mcp"),
+        ] {
+            let record = serde_json::json!({
+                "datetime":"2026-10-01T00:00:00Z","httphost":host,"url":format!("https://{host}{path}")
+            });
+            data.extend(serde_json::to_vec(&record).unwrap());
+            data.push(b'\n');
+        }
+        assert_eq!(
+            filter_gateway_feed(&mut data, false, |h| h == "overlay.example"),
+            1
+        );
+        let input = String::from_utf8(data).unwrap();
+        assert_eq!(input.lines().count(), 3);
+        assert!(!input.contains("news.example"));
+    }
+
+    #[test]
+    fn nextdns_filtered_page_keeps_watermark_and_continuation_from_all_rows() {
+        let mut data = br#"{"data":[{"timestamp":"2026-10-01T00:00:00Z","domain":"overlay.example"},{"timestamp":"2026-10-01T00:05:00Z","domain":"ordinary.example"}],"meta":{"pagination":{"cursor":"next"}}}"#.to_vec();
+        let (metadata, remaining) =
+            filter_nextdns_api_page(&mut data, |h| h == "overlay.example").unwrap();
+        assert_eq!(remaining, 1);
+        assert_eq!(metadata.record_count, 2);
+        assert_eq!(metadata.next_page_cursor.as_deref(), Some("next"));
+        assert_eq!(
+            metadata.last_observed_at.unwrap().to_rfc3339(),
+            "2026-10-01T00:05:00+00:00"
+        );
+        assert!(!std::str::from_utf8(&data).unwrap().contains("ordinary"));
+        assert_eq!(filter_nextdns_api_page(&mut data, |_| false).unwrap().1, 0);
+        assert_eq!(data.as_slice(), b"");
     }
 
     #[test]

@@ -582,15 +582,16 @@ impl ObservationBuffer {
         for observation in observations {
             buffer.insert(observation.observation_id, observation.clone());
         }
-        while buffer.len() > MAX_BUFFERED_OBSERVATIONS {
-            let oldest = buffer
-                .iter()
-                .min_by_key(|(_, item)| (item.received_at, item.observation_id))
-                .map(|(id, _)| *id);
-            if let Some(oldest) = oldest {
-                buffer.remove(&oldest);
-            } else {
-                break;
+        if buffer.len() > MAX_BUFFERED_OBSERVATIONS {
+            // Evict a dense page in one pass. Sorting ties by ID keeps retention deterministic.
+            let excess = buffer.len() - MAX_BUFFERED_OBSERVATIONS;
+            let mut ages: Vec<_> = buffer
+                .values()
+                .map(|o| (o.received_at, o.observation_id))
+                .collect();
+            ages.select_nth_unstable(excess);
+            for (_, id) in &ages[..excess] {
+                buffer.remove(id);
             }
         }
         Ok(())

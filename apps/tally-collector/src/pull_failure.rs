@@ -70,12 +70,15 @@ impl Reason {
             | "UnauthorizedOperation"
             | "AuthorizationError"
             | "OptInRequired" => Some(Self::PermissionDenied),
-            "ResourceNotFoundException" | "NoSuchEntity" | "NotFoundException" => {
-                Some(Self::ResourceNotFound)
-            }
+            "ResourceNotFoundException"
+            | "NoSuchEntity"
+            | "NotFoundException"
+            | "NoSuchBucket"
+            | "NoSuchKey" => Some(Self::ResourceNotFound),
             "ThrottlingException"
             | "Throttling"
             | "TooManyRequestsException"
+            | "SlowDown"
             | "RequestLimitExceeded" => Some(Self::RateLimited),
             _ => None,
         }
@@ -165,6 +168,13 @@ pub(crate) fn azure_token(error: &azure_core::Error, message: impl Into<String>)
     use azure_core::error::ErrorKind;
     let inner = error.downcast_ref::<azure_core::Error>().unwrap_or(error);
     let reason = match (error.kind(), inner.kind()) {
+        (
+            _,
+            ErrorKind::HttpResponse {
+                status: azure_core::http::StatusCode::TooManyRequests,
+                ..
+            },
+        ) => Some(Reason::RateLimited),
         (_, ErrorKind::HttpResponse { status, .. }) if status.is_server_error() => None,
         (_, ErrorKind::HttpResponse { .. }) => Some(Reason::CredentialsRejected),
         (ErrorKind::Io, _) | (_, ErrorKind::Io) => Some(Reason::Unreachable),
