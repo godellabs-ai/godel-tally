@@ -487,21 +487,7 @@ also forgotten, the database operator can look up the enabled administrator in
 
 ## How it works
 
-```mermaid
-flowchart LR
-    Sources["Cloud · Gateways · Endpoint & network telemetry · This computer"] --> Normalize[Normalize metadata]
-    Normalize --> Evidence[AI observations & evidence]
-    Registry[Provider & model registry] --> Evidence
-    Evidence --> Inventory[Inventory & relationships]
-    Evidence --> Findings[Findings & governance review]
-    Inventory --> Surfaces["Five surfaces: coding agents · models · browsers · framework agents · AI apps"]
-    Surfaces --> Web[Web console]
-    Surfaces --> CLI[tally CLI]
-    Surfaces --> TUI[Terminal UI]
-    Findings --> Web
-    Findings --> CLI
-    Findings --> TUI
-```
+<img src=".github/assets/how-it-works.webp" alt="How Tally works: your sources go into Tally, which finds the AI, keeps the evidence and groups it into five surfaces. You see it in the web console, the command line and the terminal console." width="100%">
 
 The primary production package is **one Rust executable, `tallyd`**, with its web console embedded.
 It runs the API, authentication, connector worker, registry, and upgrade runtime. PostgreSQL stores
