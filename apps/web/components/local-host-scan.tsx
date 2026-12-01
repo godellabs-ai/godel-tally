@@ -50,7 +50,8 @@ export function LocalHostScan({ empty = false, isAdmin, onScanned }: { empty?: b
     if (!empty || !selfScan || loadedAt === 0 || computers.length > 0 || pending || autoTried.current) return;
     autoTried.current = true;
     try { if (window.sessionStorage.getItem("tally-auto-scan")) return; window.sessionStorage.setItem("tally-auto-scan", "1"); } catch { /* scan once per visit anyway */ }
-    void scan();
+    // Start on the next tick: the scan sets state, which an effect must not do synchronously.
+    window.setTimeout(() => void scan(), 0);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [empty, selfScan, loadedAt, computers.length, pending]);
   return <Card id="scan-this-computer" className={`gap-0 p-0 scroll-mt-4 ${empty ? "border-primary/25" : ""}`} aria-label="Scan a computer">

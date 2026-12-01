@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { Search, X } from "lucide-react";
 import { inventoryOnlyCount, reviewLabels, windowOptions, type InventoryFacet, type InventoryFilters, type InventoryReview } from "../../lib/ai-inventory";
 import { Select } from "../ui/select";
@@ -21,7 +21,6 @@ export function InventoryToolbar({ filters, query, onQuery, onChange, categories
 }) {
   const count = filters.category.length + filters.surface.length + filters.evidence.length + (filters.review ? 1 : 0) + (filters.window !== 30 ? 1 : 0);
   const categoryOptions = categories.filter(facet => facet.count > 0 || filters.category.includes(facet.value)).map(facet => ({ value: facet.value, label: facet.label, count: facet.count }));
-  const surfaceOptions = surfaces.filter(facet => facet.count > 0 || filters.surface.includes(facet.value)).map(facet => ({ value: facet.value, label: facet.label, count: facet.count }));
   const label = (facets: InventoryFacet[], value: string) => facets.find(facet => facet.value === value)?.label ?? value.replaceAll("_", " ");
   const active: Array<{ key: string; text: string; clear: () => void }> = [
     ...(filters.q ? [{ key: "q", text: `Search: ${filters.q}`, clear: () => { onQuery(""); onChange({ ...filters, q: "" }); } }] : []),
