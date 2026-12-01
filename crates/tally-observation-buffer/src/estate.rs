@@ -853,7 +853,7 @@ mod tests {
 
     #[test]
     fn mdm_device_without_a_dns_hostname_keeps_its_inventory_name() {
-        // F-014: Intune reports "Ramanan’s MacBook Pro (2)", which is not a valid hostname, so
+        // F-014: Intune reports "Avery’s MacBook Pro (2)", which is not a valid hostname, so
         // the device had no hostname and was drawn as "Unresolved endpoint".
         let mut o = Observation::new(
             Uuid::from_u128(1),
@@ -871,23 +871,23 @@ mod tests {
             },
         );
         o.actor.device_key = Some("intune-device-1".into());
-        o.inventory.display_name = Some("Ramanan’s MacBook Pro (2)".into());
+        o.inventory.display_name = Some("Avery’s MacBook Pro (2)".into());
         let records = project(&o);
         let device = records
             .iter()
             .find(|r| r.record_type == "node" && r.detail.kind == "device")
             .expect("device node");
-        assert_eq!(device.detail.name, "Ramanan’s MacBook Pro (2)");
+        assert_eq!(device.detail.name, "Avery’s MacBook Pro (2)");
         // A hostname, when there is one, still names the device; the inventory name is a label
         // only and never part of the device key.
         let key = device.id;
-        o.actor.hostname = Some("ramanans-mbp".into());
+        o.actor.hostname = Some("averys-mbp".into());
         let named = project(&o);
         let device = named
             .iter()
             .find(|r| r.record_type == "node" && r.detail.kind == "device")
             .unwrap();
-        assert_eq!(device.detail.name, "ramanans-mbp");
+        assert_eq!(device.detail.name, "averys-mbp");
         o.actor.hostname = None;
         o.inventory.display_name = Some("Someone else’s Mac".into());
         let renamed = project(&o);
