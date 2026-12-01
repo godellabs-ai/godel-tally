@@ -221,9 +221,10 @@ export function ConnectorsHub({
               disabled={syncingAll}
               aria-label={syncingAll ? "Syncing All Feeds..." : "Sync All Feeds"}
               title="Sync all feeds"
-              className="h-auto shrink-0 self-stretch rounded-lg bg-card px-3.5 shadow-xs"
+              className="h-8 shrink-0 gap-2 rounded-lg bg-card px-3 shadow-xs"
             >
               <RefreshCw className={`size-4 ${syncingAll ? "animate-spin" : ""}`} />
+              <span className="text-xs font-semibold">{syncingAll ? "Syncing…" : "Sync all"}</span>
             </Button> : null;
 
   return (
@@ -259,9 +260,9 @@ export function ConnectorsHub({
 
       {/* Available integrations */}
       <div id="integration-catalog" className="space-y-4">
-        {activeConnectors.some(connector => connector.sample) && !embedded ? <p className="text-xs text-muted-foreground">Evaluation data is installed. Connect a source to collect live activity.</p> : null}
+        {!embedded ? <div className="flex min-h-8 items-center justify-between gap-3">{activeConnectors.some(connector => connector.sample) && !embedded ? <p className="text-xs text-muted-foreground">Evaluation data is installed. Connect a source to collect live activity.</p> : <span />}{syncButton}</div> : activeConnectors.some(connector => connector.sample) ? <p className="text-xs text-muted-foreground">Evaluation data is installed. Connect a source to collect live activity.</p> : null}
         <Tabs value={activeCategory} defaultValue="ai-platforms">
-          {!embedded ? <div className="flex items-stretch gap-2"><TabsList className="flex h-auto min-w-0 flex-1 flex-wrap items-center justify-start gap-1 rounded-lg border border-border bg-card p-1 shadow-xs group-data-[orientation=horizontal]/tabs:h-auto">
+          {!embedded ? <TabsList className="grid h-auto w-full grid-cols-1 items-stretch gap-1.5 rounded-xl border border-border bg-card p-1.5 shadow-xs sm:grid-cols-2 2xl:grid-cols-5 group-data-[orientation=horizontal]/tabs:h-auto">
             {CONNECTOR_CATEGORIES.map((category) => {
               const Icon = CONNECTOR_CATEGORY_ICONS[category.id];
               const count =
@@ -270,17 +271,17 @@ export function ConnectorsHub({
                 <TabsTrigger
                   key={category.id}
                   value={category.id}
-                  className="group h-auto flex-none gap-2 rounded-md px-3 py-1.5 text-sm font-bold text-muted-foreground transition-all hover:bg-muted hover:text-foreground data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-sm dark:data-[state=active]:border-transparent dark:data-[state=active]:bg-primary dark:data-[state=active]:text-primary-foreground"
+                  className="group h-10 w-full min-w-0 flex-none justify-start gap-1.5 rounded-lg px-2.5 text-[13px] font-semibold text-muted-foreground transition-all hover:bg-muted hover:text-foreground data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-sm dark:data-[state=active]:border-transparent dark:data-[state=active]:bg-primary dark:data-[state=active]:text-primary-foreground"
                 >
                   <Icon className="size-4 shrink-0 transition-transform duration-200 group-hover:scale-110" />
-                  {category.label}
-                  <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-muted-foreground transition-colors group-data-[state=active]:bg-primary-foreground group-data-[state=active]:text-primary">
+                  <span className="min-w-0 truncate">{category.label}</span>
+                  <span className="ml-auto rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-muted-foreground transition-colors group-data-[state=active]:bg-primary-foreground group-data-[state=active]:text-primary">
                     {count}
                   </span>
                 </TabsTrigger>
               );
             })}
-          </TabsList>{syncButton}</div> : null}
+          </TabsList> : null}
 
           {CONNECTOR_CATEGORIES.map((category) => {
             const items = CONNECTOR_CATALOG.filter((item) => item.category === category.id);
