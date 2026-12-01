@@ -27,11 +27,6 @@ what is sanctioned, what needs review, and which source supplied the evidence.
 <br><sub>A 15-second tour: the map, the evidence behind an item, connectors, the terminal console and the command line.</sub>
 </div>
 
-<div align="center">
-<img src=".github/assets/works-with.png" alt="Works with OpenAI, Anthropic, Gemini, Microsoft, AWS, Azure, Google Cloud, Cloudflare, Okta, Entra, Intune, Jamf, Kong, Docker, Kubernetes, Palo Alto Networks, Zscaler, GitHub Copilot, Ollama, LiteLLM, LangGraph and n8n" width="92%">
-<br><sub>Some of the sources and AI that Tally reads. Product names and logos belong to their owners. <a href="https://godel-labs.ai/docs/tally/connectors">See every connector</a>.</sub>
-</div>
-
 ## Start with your own computer
 
 Tally scans your own computer **by default**, so there is something to see straight away.
@@ -68,8 +63,6 @@ connector and governance APIs, so what you see in one is what the others show.
 
 ### 1. The map
 
-<img src=".github/assets/posters/poster-map.webp" alt="The Overview map: the AI estate, its surfaces, the locations and the AI found there" width="100%">
-
 The Overview **Map** reads left to right: the AI estate, then its **surface**, then the
 **location** where the AI was found, then each AI item. Every item sits under one of five surfaces:
 
@@ -87,8 +80,6 @@ computers). Counts are exact; long branches link to the list.
 
 ### 2. The evidence
 
-<img src=".github/assets/posters/poster-investigate.webp" alt="An AI item's details: what each source reported, the associated identities and the timeline" width="100%">
-
 Open any item to see what each source reported, which identities sources associate with it, and
 when. An installed application, a configured agent, a network connection, and an inference request
 are different evidence, and Tally keeps them apart. An owner, a user who consented, or a seat
@@ -97,23 +88,17 @@ assignee is an association, not proof that the person used the AI. See
 
 ### 3. The sources
 
-<img src=".github/assets/posters/poster-connect.webp" alt="The Connectors page: category tabs and connector cards" width="100%">
-
 [Connect the sources you already have](#connect-the-sources-you-already-have): cloud AI platforms,
 gateways, endpoint security, identity, SaaS, MDM, DNS and network security. Every connector is
 read-only and keeps metadata, not prompts.
 
 ### 4. The start page
 
-<img src=".github/assets/posters/poster-startpage.webp" alt="The Start page: setup progress and four getting-started steps" width="100%">
-
 New installations open on **Start**: connect a discovery source, scan this computer, review the
 findings, and decide what is sanctioned. Tally marks each step done when what it asks for exists,
 so the page always shows where you are.
 
 ## Command line
-
-<img src=".github/assets/posters/poster-cli.webp" alt="A terminal running tally ai, tally overview and tally status" width="100%">
 
 Ten commands cover everyday use. In a terminal they print readable tables and summaries; piped or
 redirected, they print the API's JSON unchanged, with exit codes a script can trust. Inside the
@@ -141,8 +126,6 @@ tally decide mcp github deny --tool create_issue
 Every earlier command name still works in scripts. See the [command line guide](docs/terminal.md#command-line).
 
 ## Terminal console
-
-<img src=".github/assets/posters/poster-tui.webp" alt="The terminal console: the Overview inventory filtered to Coding agents, with the estate summary" width="100%">
 
 `tally tui` is the web console in your terminal: Start, Overview, Connectors and AI Registry,
 with the keyboard or the mouse. It follows your terminal's light or dark background, signs in (or
