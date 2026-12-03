@@ -22,7 +22,7 @@ assistant to company tools. Your approved vendor list sees none of it.
 Follow the relationships between people, devices, agents, MCP servers, providers, and models. See
 what is sanctioned, what needs review, and which source supplied the evidence.
 
-https://github.com/user-attachments/assets/6e7947b5-3773-4dd3-af3a-952074dfffdd
+https://github.com/user-attachments/assets/17b65eec-bb5c-4eda-aef5-a7798d984a35
 
 <details>
 <summary><b>Table of contents</b></summary>
