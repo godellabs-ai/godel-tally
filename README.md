@@ -23,10 +23,8 @@ Follow the relationships between people, devices, agents, MCP servers, providers
 what is sanctioned, what needs review, and which source supplied the evidence.
 
 <div align="center">
-<video src="https://dl.godel-labs.ai/godel-tally/tally-readme-video.mp4" poster="https://dl.godel-labs.ai/godel-tally/tally-readme-video-poster.png" controls playsinline preload="metadata" width="100%">
 <a href="https://dl.godel-labs.ai/godel-tally/tally-readme-video.mp4"><img src=".github/assets/tally-launch-poster.png" alt="Play the tour of Tally: the start page of the web console, the terminal console and the command line" width="100%"></a>
-</video>
-<br><sub>A short tour of Tally on the web console, the terminal console and the command line. <a href="https://dl.godel-labs.ai/godel-tally/tally-readme-video.mp4">Open the video in its own tab</a> if it does not play here.</sub>
+<br><sub>A short tour of Tally on the web console, the terminal console and the command line.</sub>
 </div>
 
 <details>
