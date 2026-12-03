@@ -23,8 +23,8 @@ Follow the relationships between people, devices, agents, MCP servers, providers
 what is sanctioned, what needs review, and which source supplied the evidence.
 
 <div align="center">
-<img src=".github/assets/tour.gif" alt="A short tour of Tally: the Overview map, an item's details, the Connectors page, the terminal console and the command line" width="100%">
-<br><sub>A 15-second tour: the map, the evidence behind an item, connectors, the terminal console and the command line.</sub>
+<a href=".github/assets/tally-launch.mp4"><img src=".github/assets/tally-launch-poster.png" alt="Play the 37-second tour of Tally: the Start page on the web console, the AI map, the evidence behind an item, a sanction decision, and the terminal and command-line consoles" width="100%"></a>
+<br><sub>Watch the 37-second tour (video, with sound): the AI map, the evidence behind an item, a sanction decision, and the web, terminal and command-line consoles.</sub>
 </div>
 
 <details>
