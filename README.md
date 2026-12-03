@@ -22,10 +22,7 @@ assistant to company tools. Your approved vendor list sees none of it.
 Follow the relationships between people, devices, agents, MCP servers, providers, and models. See
 what is sanctioned, what needs review, and which source supplied the evidence.
 
-<div align="center">
-<a href="https://dl.godel-labs.ai/godel-tally/tally-readme-video.mp4"><img src=".github/assets/tally-launch-poster.png" alt="Play the tour of Tally" width="100%"></a>
-<br><sub>A short tour of Tally on the web console, the terminal console and the command line.</sub>
-</div>
+https://github.com/user-attachments/assets/917de442-2153-42f1-97f9-306f29f4f151
 
 <details>
 <summary><b>Table of contents</b></summary>
