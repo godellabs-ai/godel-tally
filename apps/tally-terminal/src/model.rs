@@ -449,6 +449,109 @@ pub(crate) enum Tone {
     Warn,
 }
 
+/// The registry decision an event can be switched on: `None` when none applies (installation,
+/// sign-in and inventory evidence are neutral), `Some(None)` while it awaits a decision.
+/// `row` is an event row: `{observation, findings, mcp_decisions, …}`.
+#[allow(clippy::option_option)] // Three states: no switch, awaiting a decision, decided.
+pub(crate) fn event_decision(row: &Value) -> Option<Option<bool>> {
+    let event = &row["observation"];
+    let neutral = ["saas_inventory", "oauth", "software"]
+        .iter()
+        .any(|k| event.get(*k).is_some_and(|v| !v.is_null()))
+        || event["kind"] == "process_start";
+    if neutral {
+        return None;
+    }
+    if event.get("mcp").is_some_and(|v| !v.is_null()) {
+        return Some(row["mcp_decisions"]["sanctioned"].as_bool());
+    }
+    let findings = row["findings"].as_array().filter(|f| !f.is_empty())?;
+    let states: Vec<Option<bool>> = findings
+        .iter()
+        .flat_map(|f| {
+            [
+                Some(&f["provider"]),
+                f.get("model").filter(|m| m.is_object()),
+            ]
+        })
+        .flatten()
+        .map(|entity| entity["sanctioned"].as_bool())
+        .collect();
+    Some(if states.contains(&Some(false)) {
+        Some(false)
+    } else if states.contains(&None) || states.is_empty() {
+        None
+    } else {
+        Some(true)
+    })
+}
+
+/// The registry change that makes an event's providers and models `sanctioned`: only those not
+/// already so are sent, as the web findings table does. `None` when nothing would change.
+pub(crate) fn event_change(row: &Value, sanctioned: bool) -> Option<(String, String, Value)> {
+    event_decision(row)?;
+    let event = &row["observation"];
+    let verb = if sanctioned {
+        "Sanction"
+    } else {
+        "Mark unsanctioned"
+    };
+    if let Some(server) = event.get("mcp").filter(|v| !v.is_null()) {
+        if row["mcp_decisions"]["sanctioned"].as_bool() == Some(sanctioned) {
+            return None;
+        }
+        return Some((
+            format!("{verb} MCP server {}?", text(server, "/server_name")),
+            "/api/v1/tally/registry/mcp/sanctions".into(),
+            json!({"server_keys":[server["server_key"]],"tool_name":Value::Null,"sanctioned":sanctioned}),
+        ));
+    }
+    let (mut providers, mut models) = (Vec::new(), Vec::new());
+    let (mut provider_names, mut model_names) = (Vec::new(), Vec::new());
+    for finding in row["findings"].as_array().into_iter().flatten() {
+        for (entity, ids, names) in [
+            (
+                Some(&finding["provider"]),
+                &mut providers,
+                &mut provider_names,
+            ),
+            (
+                finding.get("model").filter(|m| m.is_object()),
+                &mut models,
+                &mut model_names,
+            ),
+        ] {
+            let Some(entity) = entity else { continue };
+            let (Some(id), false) = (
+                entity["id"].as_str(),
+                entity["sanctioned"].as_bool() == Some(sanctioned),
+            ) else {
+                continue;
+            };
+            if !ids.iter().any(|known: &String| known == id) {
+                ids.push(id.to_owned());
+                names.push(text(entity, "/name"));
+            }
+        }
+    }
+    if providers.is_empty() && models.is_empty() {
+        return None;
+    }
+    let named = [
+        (!provider_names.is_empty()).then(|| format!("provider {}", provider_names.join(", "))),
+        (!model_names.is_empty()).then(|| format!("model {}", model_names.join(", "))),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" and ");
+    Some((
+        format!("{verb} {named}?"),
+        "/api/v1/tally/registry/sanctions".into(),
+        json!({"provider_ids":providers,"model_ids":models,"sanctioned":sanctioned}),
+    ))
+}
+
 /// Which decision a reviewer can record on an inventory record, routed to its existing authority.
 pub(crate) fn review_change(record: &Value, action: &str) -> Option<(String, Value)> {
     let detail = &record["detail"];

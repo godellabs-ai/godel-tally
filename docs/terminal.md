@@ -96,13 +96,14 @@ is grouped in the terminal. The Map view is web-only.
 | f / v / g / w / x (Overview) | Cycle surface, evidence state and decision, cycle the activity window, clear filters |
 | n / b | Next/previous page |
 | o (in an AI item) | Follow its newest evidence into Events; Esc returns to the item |
-| a / d (in an AI item) | Sanction/unsanction where a decision applies (provider/model registry, MCP, reviewable resources) |
+| Space, or click the switch (Overview, Events, AI Registry) | Flip the row's decision, like the web switch: `●━━` is off, `━━●` is on. Tally asks you to confirm first. Enter does the same in the AI Registry. An Overview row loads its item first, and an event changes the provider and model it was linked to |
+| a / d (in an AI item or an event) | Sanction/unsanction where a decision applies (provider/model registry, MCP, reviewable resources). The drawer has the same choice as buttons: Undecided, Sanctioned, Unsanctioned |
 | f (in an AI item) | Flag or unflag for review; installed software, OAuth and SaaS inventory stay neutral |
-| x (in a detail) | Toggle the raw JSON record |
+| x (in a detail) | Show or hide the raw JSON record. An event opens as sections (summary, authorization, person and endpoint, AI service and destination, evidence, source references), like the web drawer |
 | Enter, [ ] (Connectors) | Connect a card (or list its connections); switch category |
 | N, Enter, D, s, p, h (a card's connections) | New connection, edit, delete, queue a sync, pause/resume, run history |
 | S (Connectors) | Sync every connection |
-| a / d / c (AI Registry) | Sanction, unsanction, clear an MCP override |
+| Space, Enter, a / d / c (AI Registry) | Flip the switch, sanction, unsanction, clear an MCP override |
 | B, L | Collapse the sidebar, sign out |
 | r, e, ?, q | Refresh, export what is on screen as JSON, help, quit |
 

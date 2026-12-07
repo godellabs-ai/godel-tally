@@ -8,11 +8,14 @@ use std::sync::LazyLock;
 
 use ratatui::{
     Frame,
-    layout::{Alignment, Constraint, Layout, Rect},
+    layout::{Alignment, Constraint, Flex, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span, Text},
     widgets::{Block, BorderType, Cell, Clear, Paragraph, Row as TableRow, Table, Wrap},
 };
+mod event_drawer;
+pub(super) use event_drawer::event_drawer;
+
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -553,6 +556,47 @@ fn table(
     rows: Vec<Vec<Text<'static>>>,
     row_height: u16,
 ) {
+    table_with(frame, app, area, headers, rows, row_height, None);
+}
+
+/// The web console's switch, with its decision beside it: `●━━` is off, `━━●` is on. A click on
+/// it (or Space on the row) asks to flip the decision.
+pub(super) fn switch(sanctioned: Option<bool>) -> Line<'static> {
+    let (knob, color, word) = knob(sanctioned);
+    Line::from(vec![
+        knob,
+        Span::styled(format!(" {word}"), Style::new().fg(color)),
+    ])
+}
+
+/// Just the switch: `●━━` off, `━━●` on, coloured by the decision it shows.
+fn knob(sanctioned: Option<bool>) -> (Span<'static>, Color, &'static str) {
+    let (glyph, color, word) = match sanctioned {
+        Some(true) => ("━━●", Color::Rgb(110, 231, 160), "Sanctioned"),
+        Some(false) => ("●━━", Color::Rgb(252, 140, 140), "Unsanctioned"),
+        None => ("●━━", Color::Rgb(250, 204, 90), "Awaiting decision"),
+    };
+    (
+        Span::styled(
+            format!(" {glyph} "),
+            Style::new().fg(color).bg(Color::Rgb(32, 32, 46)).bold(),
+        ),
+        color,
+        word,
+    )
+}
+
+/// A table like [`table`], whose `toggle` column holds a switch: `(column, decidable rows)`.
+/// Every decidable visible row's switch is a click target that flips that row's decision.
+fn table_with(
+    frame: &mut Frame,
+    app: &mut App,
+    area: Rect,
+    headers: &[(&str, Constraint)],
+    rows: Vec<Vec<Text<'static>>>,
+    row_height: u16,
+    toggle: Option<(usize, Vec<bool>)>,
+) {
     // The last row is kept for the "more below" hint.
     let (area, hint_row) = (
         Rect::new(area.x, area.y, area.width, area.height.saturating_sub(1)),
@@ -570,7 +614,7 @@ fn table(
             .bottom_margin(1)
     });
     frame.render_stateful_widget(
-        Table::new(body, constraints)
+        Table::new(body, constraints.clone())
             .header(header)
             .column_spacing(2)
             .row_highlight_style(Style::new().bg(SELECTED))
@@ -586,6 +630,25 @@ fn table(
     });
     let visible = usize::from(area.height.saturating_sub(2) / (row_height + 1)).max(1);
     let offset = app.selection.offset();
+    if let Some((column, decidable)) = toggle {
+        // The highlight symbol takes one column; the rest is laid out like the table does.
+        let inside = Rect::new(area.x + 1, area.y, area.width.saturating_sub(1), 1);
+        let columns = Layout::horizontal(&constraints)
+            .spacing(2)
+            .flex(Flex::Start)
+            .split(inside);
+        if let Some(column) = columns.get(column) {
+            for index in offset..total.min(offset + visible) {
+                let y = area.y + 2 + u16::try_from(index - offset).unwrap_or(0) * (row_height + 1);
+                if decidable.get(index) == Some(&true) && y < area.bottom() {
+                    app.hits.add(
+                        Rect::new(column.x, y, column.width.min(25), 1),
+                        Click::Toggle(index),
+                    );
+                }
+            }
+        }
+    }
     scroll_hint(
         frame,
         app,
@@ -1274,18 +1337,25 @@ pub(super) fn overview_list(frame: &mut Frame, app: &mut App, area: Rect) {
         .iter()
         .map(|row| inventory_cells(&row.detail, &row.seen))
         .collect();
-    table(
+    let decidable = app
+        .rows
+        .iter()
+        .map(|row| inventory_decision(&row.detail).is_some())
+        .collect();
+    table_with(
         frame,
         app,
         list,
         &[
-            ("AI and where", Constraint::Percentage(30)),
-            ("Evidence", Constraint::Percentage(34)),
-            ("Associated identity", Constraint::Percentage(24)),
-            ("Last evidence", Constraint::Percentage(12)),
+            ("AI and where", Constraint::Percentage(25)),
+            ("Evidence", Constraint::Percentage(26)),
+            ("Associated identity", Constraint::Percentage(18)),
+            ("Decision", Constraint::Length(25)),
+            ("Last evidence", Constraint::Percentage(10)),
         ],
         rows,
         2,
+        Some((3, decidable)),
     );
     let total = app.data["total"].as_u64().unwrap_or(0);
     let start = (app.page - 1) * 100;
@@ -1334,14 +1404,6 @@ fn inventory_cells(item: &Value, seen: &str) -> Vec<Text<'static>> {
             Tone::Warn,
         ));
     }
-    match item["review"]["status"].as_str() {
-        Some("sanctioned") => badges.extend([Span::raw(" "), badge("Sanctioned", Tone::Good)]),
-        Some("unsanctioned") => badges.extend([Span::raw(" "), badge("Unsanctioned", Tone::Bad)]),
-        Some("authorization_queue") => {
-            badges.extend([Span::raw(" "), badge("Awaiting decision", Tone::Warn)]);
-        }
-        _ => {}
-    }
     let unknown = matches!(
         item["identity"]["summary"]["kind"].as_str(),
         Some("unknown" | "expired")
@@ -1372,9 +1434,34 @@ fn inventory_cells(item: &Value, seen: &str) -> Vec<Text<'static>> {
                 Style::new().fg(MUTED),
             ),
         ]),
+        Text::from(vec![
+            inventory_decision(item).map_or_else(
+                || Line::styled("No decision applies", Style::new().fg(MUTED)),
+                switch,
+            ),
+            if item["review"]["flagged"] == true {
+                Line::from(badge("⚑ Flagged", Tone::Bad))
+            } else {
+                Line::raw("")
+            },
+        ]),
         Text::from(Line::styled(seen.to_owned(), Style::new().fg(MUTED)))
             .alignment(Alignment::Right),
     ]
+}
+
+/// What an inventory item's switch shows: `None` when no decision applies to it.
+#[allow(clippy::option_option)] // Three states: no switch, awaiting a decision, decided.
+pub(super) fn inventory_decision(item: &Value) -> Option<Option<bool>> {
+    if item["review"]["decidable"] == false {
+        return None;
+    }
+    match item["review"]["status"].as_str() {
+        Some("sanctioned") => Some(Some(true)),
+        Some("unsanctioned") => Some(Some(false)),
+        Some("authorization_queue") => Some(None),
+        _ => None,
+    }
 }
 
 /// One group of the Filters dialog: its title, filter and `(value, label)` options.
@@ -1568,7 +1655,12 @@ pub(super) fn overview_events(frame: &mut Frame, app: &mut App, area: Rect) {
         .iter()
         .map(|row| event_cells(&row.detail, &sources))
         .collect();
-    table(
+    let decidable = app
+        .rows
+        .iter()
+        .map(|row| crate::model::event_decision(&row.detail).is_some())
+        .collect();
+    table_with(
         frame,
         app,
         list,
@@ -1583,6 +1675,7 @@ pub(super) fn overview_events(frame: &mut Frame, app: &mut App, area: Rect) {
         ],
         rows,
         2,
+        Some((1, decidable)),
     );
     let total = app.data["total"].as_u64().unwrap_or(0);
     let pages = app.data["total_pages"].as_u64().unwrap_or(1);
@@ -1772,7 +1865,16 @@ fn event_cells(row: &Value, sources: &Value) -> Vec<Text<'static>> {
         .map(str::to_owned);
     vec![
         date,
-        Text::from(Line::from(event_status(row))),
+        match crate::model::event_decision(row) {
+            Some(state) => Text::from(vec![
+                Line::from(event_status(row)),
+                Line::from(vec![
+                    knob(state).0,
+                    Span::styled(" Space to change", Style::new().fg(MUTED)),
+                ]),
+            ]),
+            None => Text::from(Line::from(event_status(row))),
+        },
         two(person, "Not identified", None),
         endpoint,
         two(
@@ -2253,7 +2355,7 @@ pub(super) fn registry(frame: &mut Frame, app: &mut App, area: Rect) {
                         ))),
                         Text::styled(n(p, "/model_count"), Style::new().bold()),
                         Text::styled(n(p, "/finding_count"), Style::new().bold()),
-                        Text::from(Line::from(decision(&p["sanctioned"]))),
+                        Text::from(switch(p["sanctioned"].as_bool())),
                     ]
                 })
                 .collect(),
@@ -2301,7 +2403,7 @@ pub(super) fn registry(frame: &mut Frame, app: &mut App, area: Rect) {
                         Text::styled(safe(&summary), Style::new().fg(MUTED)),
                         Text::from(Line::from(capabilities)),
                         Text::styled(n(m, "/finding_count"), Style::new().bold()),
-                        Text::from(Line::from(decision(&m["sanctioned"]))),
+                        Text::from(switch(m["sanctioned"].as_bool())),
                     ]
                 })
                 .collect(),
@@ -2332,7 +2434,9 @@ pub(super) fn registry(frame: &mut Frame, app: &mut App, area: Rect) {
             app.rows.iter().map(mcp_cells).collect(),
         ),
     };
-    table(frame, app, inner, &headers, rows, 2);
+    // The last column is a switch on every registry list except Gate's tool page.
+    let toggle = (!gate || app.tab != Tab::Mcp).then(|| (4, vec![true; app.rows.len()]));
+    table_with(frame, app, inner, &headers, rows, 2, toggle);
 }
 
 fn mcp_cells(row: &super::Row) -> Vec<Text<'static>> {
@@ -2369,7 +2473,7 @@ fn mcp_cells(row: &super::Row) -> Vec<Text<'static>> {
             Text::raw(""),
             Text::raw(""),
             Text::from(vec![
-                Line::from(decision(&tool["decision"]["sanctioned"])),
+                switch(tool["decision"]["sanctioned"].as_bool()),
                 Line::styled(source, Style::new().fg(MUTED)),
             ]),
         ];
@@ -2411,7 +2515,7 @@ fn mcp_cells(row: &super::Row) -> Vec<Text<'static>> {
             Style::new().bold(),
         ),
         Text::styled(catalog, Style::new().fg(MUTED)),
-        Text::from(Line::from(decision(&server["decision"]["sanctioned"]))),
+        Text::from(switch(server["decision"]["sanctioned"].as_bool())),
     ]
 }
 
