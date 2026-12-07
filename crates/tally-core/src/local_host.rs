@@ -146,6 +146,11 @@ pub enum ExtensionHost {
     Edge,
     Brave,
     Firefox,
+    // VS Code-compatible editors. Added after the original hosts so existing ordering holds.
+    Antigravity,
+    Kiro,
+    Trae,
+    Vscodium,
 }
 
 #[derive(
@@ -156,6 +161,8 @@ pub enum ModelStore {
     Ollama,
     HuggingFace,
     LmStudio,
+    LlamaCpp,
+    Gpt4all,
 }
 
 impl ExtensionHost {
@@ -170,6 +177,10 @@ impl ExtensionHost {
             Self::Edge => "Edge",
             Self::Brave => "Brave",
             Self::Firefox => "Firefox",
+            Self::Antigravity => "Antigravity",
+            Self::Kiro => "Kiro",
+            Self::Trae => "Trae",
+            Self::Vscodium => "VSCodium",
         }
     }
 }
@@ -181,6 +192,8 @@ impl ModelStore {
             Self::Ollama => "Ollama",
             Self::HuggingFace => "Hugging Face",
             Self::LmStudio => "LM Studio",
+            Self::LlamaCpp => "llama.cpp",
+            Self::Gpt4all => "GPT4All",
         }
     }
 }

@@ -18,14 +18,19 @@ const validPage = (page: InventoryPage) => Array.isArray(page.items) && Number.i
 const validDetail = (detail: InventoryDetail) => Boolean(detail.item?.key) && Array.isArray(detail.evidence) && Array.isArray(detail.records) && Boolean(detail.timeline) && Boolean(detail.scope);
 const validGraph = (graph: InventoryGraph) => Array.isArray(graph.root?.children) && Number.isFinite(graph.total);
 
-/** One server page at a time. Previous pages are revisited by their cursors, never merged. */
-export function useInventoryPage(filters: InventoryFilters, refreshToken: number, fresh = false) {
-  const generation = JSON.stringify([filters, refreshToken]);
+/**
+ * One server page at a time. Previous pages are revisited by their cursors, never merged. A decision or
+ * flag refetches in the background: the rows stay on screen and the page number stays, and `refreshing`
+ * says an answer is on the way. Only a new filter or a full reload (`epoch`) starts again from page one.
+ */
+export function useInventoryPage(filters: InventoryFilters, refreshToken: number, fresh = false, epoch = 0) {
+  const generation = JSON.stringify([filters, epoch]);
   const [cursors, setCursors] = useState<{ generation: string; stack: (string | undefined)[] }>({ generation, stack: [undefined] });
   const stack = cursors.generation === generation ? cursors.stack : [undefined];
   const cursor = stack[stack.length - 1];
-  const key = JSON.stringify([generation, cursor]);
-  const [result, setResult] = useState<{ key: string; data?: InventoryPage; error?: string } | null>(null);
+  const scope = JSON.stringify([generation, cursor]);
+  const key = JSON.stringify([scope, refreshToken]);
+  const [result, setResult] = useState<{ key: string; scope: string; data?: InventoryPage; error?: string } | null>(null);
   const [retry, setRetry] = useState(0);
   // A refresh rebuilds once; later filter or page changes read the rebuilt snapshot.
   const freshFor = useRef<number | null>(null);
@@ -35,35 +40,40 @@ export function useInventoryPage(filters: InventoryFilters, refreshToken: number
     if (rebuild) freshFor.current = refreshToken;
     const query = inventoryQuery(filters, { limit: String(PAGE_SIZE), cursor, fresh: rebuild ? "true" : undefined });
     load<InventoryPage>(`/ai-inventory?${query}`, controller.signal, "AI inventory", validPage)
-      .then(data => { if (!controller.signal.aborted) setResult({ key, data }); })
-      .catch(cause => { if (!controller.signal.aborted) setResult({ key, error: cause instanceof Error ? cause.message : "AI inventory unavailable." }); });
+      .then(data => { if (!controller.signal.aborted) setResult({ key, scope, data }); })
+      .catch(cause => { if (!controller.signal.aborted) setResult({ key, scope, error: cause instanceof Error ? cause.message : "AI inventory unavailable." }); });
     return () => controller.abort();
     // `key` captures filters, refresh and cursor; `retry` re-requests the same page.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, retry]);
   const current = result?.key === key ? result : null;
+  // The same page one refresh ago is still the right thing to show while the new answer loads.
+  const shown = current ?? (result?.scope === scope && result.data ? result : null);
   return {
-    data: current?.data, error: current?.error, loading: !current,
+    data: shown?.data, error: current?.error, loading: !shown, refreshing: !current,
     page: stack.length, pageSize: PAGE_SIZE,
-    next: current?.data?.next_cursor ? () => setCursors({ generation, stack: [...stack, current.data!.next_cursor!] }) : undefined,
+    next: shown?.data?.next_cursor ? () => setCursors({ generation, stack: [...stack, shown.data!.next_cursor!] }) : undefined,
     previous: stack.length > 1 ? () => setCursors({ generation, stack: stack.slice(0, -1) }) : undefined,
     retry: () => setRetry(value => value + 1),
   };
 }
 
 export function useInventoryItem(key: string | null, window: number, refreshToken: number) {
-  const id = JSON.stringify([key, window, refreshToken]);
-  const [result, setResult] = useState<{ id: string; data?: InventoryDetail; error?: string } | null>(null);
+  const scope = JSON.stringify([key, window]);
+  const id = JSON.stringify([scope, refreshToken]);
+  const [result, setResult] = useState<{ id: string; scope: string; data?: InventoryDetail; error?: string } | null>(null);
   useEffect(() => {
     if (!key) return;
     const controller = new AbortController();
     load<InventoryDetail>(`/ai-inventory/${encodeURIComponent(key)}?window_days=${window}`, controller.signal, "AI item", validDetail)
-      .then(data => { if (!controller.signal.aborted) setResult({ id, data }); })
-      .catch(cause => { if (!controller.signal.aborted) setResult({ id, error: cause instanceof Error ? cause.message : "AI item unavailable." }); });
+      .then(data => { if (!controller.signal.aborted) setResult({ id, scope, data }); })
+      .catch(cause => { if (!controller.signal.aborted) setResult({ id, scope, error: cause instanceof Error ? cause.message : "AI item unavailable." }); });
     return () => controller.abort();
-  }, [id, key, window]);
+  }, [id, key, window, scope]);
   const current = result?.id === id ? result : null;
-  return { data: current?.data, error: current?.error, loading: Boolean(key) && !current };
+  // The open item stays as it was while a decision or flag reloads it, so the panel does not blink to "Loading…".
+  const shown = current ?? (result?.scope === scope && result.data ? result : null);
+  return { data: shown?.data, error: current?.error, loading: Boolean(key) && !shown };
 }
 
 export function useInventoryGraph(filters: InventoryFilters, refreshToken: number, enabled: boolean, fresh = false) {
@@ -82,5 +92,8 @@ export function useInventoryGraph(filters: InventoryFilters, refreshToken: numbe
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, enabled]);
   const current = result?.id === id ? result : null;
-  return { data: current?.data, error: current?.error, loading: enabled && !current };
+  // Keep drawing the previous map while a new one loads. Without this, flagging an item (which
+  // reloads the graph) swapped the whole map for an empty placeholder until the answer came back.
+  const shown = current ?? result;
+  return { data: shown?.data, error: current?.error, loading: enabled && !current };
 }

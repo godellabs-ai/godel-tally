@@ -162,6 +162,12 @@ pub(crate) fn artifacts(home: &Path) -> (Vec<LocalHostRecord>, LocalHostCollecto
             }
         }
     }
+    // Single-file GGUF stores: the file name is the model.
+    for (store, root) in gguf_roots(home) {
+        for model in gguf_models(&root) {
+            found.insert((store, model));
+        }
+    }
     let examined = u32::try_from(found.len()).unwrap_or(u32::MAX);
     let records = found
         .into_iter()
@@ -176,6 +182,47 @@ pub(crate) fn artifacts(home: &Path) -> (Vec<LocalHostRecord>, LocalHostCollecto
         examined,
     };
     (records, collector)
+}
+
+/// Where `llama.cpp` (`-hf` downloads) and `GPT4All` keep downloaded `.gguf` files on each OS.
+fn gguf_roots(home: &Path) -> Vec<(ModelStore, PathBuf)> {
+    vec![
+        (ModelStore::LlamaCpp, home.join(".cache/llama.cpp")),
+        (ModelStore::LlamaCpp, home.join("Library/Caches/llama.cpp")),
+        (ModelStore::LlamaCpp, home.join("AppData/Local/llama.cpp")),
+        (ModelStore::Gpt4all, home.join(".cache/gpt4all")),
+        (
+            ModelStore::Gpt4all,
+            home.join(".local/share/nomic.ai/GPT4All"),
+        ),
+        (
+            ModelStore::Gpt4all,
+            home.join("Library/Application Support/nomic.ai/GPT4All"),
+        ),
+        (
+            ModelStore::Gpt4all,
+            home.join("AppData/Local/nomic.ai/GPT4All"),
+        ),
+    ]
+}
+
+/// `.gguf` file names directly inside `dir`, without the extension. Contents are never read.
+fn gguf_models(dir: &Path) -> Vec<String> {
+    fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter(|entry| entry.path().is_file())
+                .filter_map(|entry| {
+                    let name = entry.file_name().into_string().ok()?;
+                    let stem = name
+                        .strip_suffix(".gguf")
+                        .or_else(|| name.strip_suffix(".GGUF"))?;
+                    (!stem.starts_with('.')).then(|| stem.to_owned())
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn names(dir: &Path) -> Vec<String> {
@@ -296,5 +343,40 @@ mod tests {
         let (records, collector) = servers(&signatures).await;
         assert_eq!(records, [] as [LocalHostRecord; 0]);
         assert_eq!(collector.examined, 1);
+    }
+
+    #[test]
+    fn gguf_files_are_named_by_store_without_being_read() {
+        let home = tempfile::tempdir().unwrap();
+        let llama = home.path().join(".cache/llama.cpp");
+        fs::create_dir_all(&llama).unwrap();
+        fs::write(
+            llama.join("ggml-org_gemma-3-1b-it-GGUF_gemma-3-1b-it-Q4_K_M.gguf"),
+            "x",
+        )
+        .unwrap();
+        fs::write(llama.join("notes.txt"), "x").unwrap();
+        let gpt4all = home.path().join(".local/share/nomic.ai/GPT4All");
+        fs::create_dir_all(&gpt4all).unwrap();
+        fs::write(gpt4all.join("Llama-3.2-3B-Instruct-Q4_0.gguf"), "x").unwrap();
+        fs::write(gpt4all.join(".hidden.gguf"), "x").unwrap();
+        let (records, _) = artifacts(home.path());
+        let found = records
+            .iter()
+            .filter_map(|record| match record {
+                LocalHostRecord::ModelArtifact { store, model } => Some((*store, model.as_str())),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert!(found.contains(&(
+            ModelStore::LlamaCpp,
+            "ggml-org_gemma-3-1b-it-GGUF_gemma-3-1b-it-Q4_K_M"
+        )));
+        assert!(found.contains(&(ModelStore::Gpt4all, "Llama-3.2-3B-Instruct-Q4_0")));
+        assert_eq!(
+            found.len(),
+            2,
+            "text files and hidden files are not models: {found:?}"
+        );
     }
 }

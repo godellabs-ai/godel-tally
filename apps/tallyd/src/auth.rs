@@ -35,6 +35,7 @@ pub struct AuthState {
     pub throttle: Arc<crate::throttle::Throttle>,
 }
 
+pub(crate) mod device;
 pub(crate) mod local_host;
 
 type ApiResult<T> = Result<T, (StatusCode, Json<serde_json::Value>)>;
@@ -1572,7 +1573,12 @@ fn admin_only(method: &Method, path: &str) -> bool {
     };
     matches!(
         route,
-        "audit" | "data" | "data/delete" | "connectors/schedules" | "registry/mcp/sanctions"
+        "audit"
+            | "audit/exports"
+            | "data"
+            | "data/delete"
+            | "connectors/schedules"
+            | "registry/mcp/sanctions"
     ) || route.starts_with("directory/")
         || route.starts_with("data/")
         || route.starts_with("imports")
@@ -1634,7 +1640,12 @@ fn auth_access(path: &str) -> AuthAccess {
         | "/api/v1/auth/login"
         | "/api/v1/auth/logout"
         | "/api/v1/auth/password-reset/request"
-        | "/api/v1/auth/password-reset/confirm" => AuthAccess::Public,
+        | "/api/v1/auth/password-reset/confirm"
+        // The terminal has no session yet: it starts a request and polls with a secret.
+        | "/api/v1/auth/device"
+        | "/api/v1/auth/device/token" => AuthAccess::Public,
+        // Looking at or deciding a request is for a signed-in person.
+        _ if path.starts_with("/api/v1/auth/device/") => AuthAccess::Session,
         "/api/v1/auth/me" | "/api/v1/auth/me/password" => AuthAccess::Session,
         _ if path.starts_with("/api/v1/auth/local-host/credentials") => AuthAccess::Session,
         _ => AuthAccess::Admin,
@@ -1643,15 +1654,22 @@ fn auth_access(path: &str) -> AuthAccess {
 
 /// Routes that check a credential or send mail; each request spends from the client's budget.
 fn credential_route(method: &Method, path: &str) -> bool {
-    *method == Method::POST
+    // Starting a request, and looking up or deciding one by its short code (guessing a code
+    // spends the same budget as guessing a password). Polling with the long secret does not:
+    // it is checked every couple of seconds and cannot be guessed.
+    let device_lookup =
+        path.starts_with("/api/v1/auth/device/") && path != "/api/v1/auth/device/token";
+    (*method == Method::POST
         && matches!(
             path,
             "/api/v1/auth/register"
                 | "/api/v1/auth/login"
+                | "/api/v1/auth/device"
                 | "/api/v1/auth/me/password"
                 | "/api/v1/auth/password-reset/request"
                 | "/api/v1/auth/password-reset/confirm"
-        )
+        ))
+        || device_lookup
 }
 
 pub(crate) async fn auth_gate(
@@ -1705,6 +1723,11 @@ pub fn router(state: Arc<AuthState>) -> Router {
         .route("/api/v1/auth/register", post(register))
         .route("/api/v1/auth/login", post(login))
         .route("/api/v1/auth/logout", post(logout))
+        .route("/api/v1/auth/device", post(device::start))
+        .route("/api/v1/auth/device/token", post(device::token))
+        .route("/api/v1/auth/device/{code}", get(device::info))
+        .route("/api/v1/auth/device/{code}/approve", post(device::approve))
+        .route("/api/v1/auth/device/{code}/deny", post(device::deny))
         .route("/api/v1/auth/me", get(me).post(update_me))
         .route("/api/v1/auth/me/password", post(change_password))
         .route(
@@ -1928,6 +1951,7 @@ mod tests {
             (Method::POST, "/api/v1/tally/directory/connections/id/token"),
             (Method::DELETE, "/api/v1/tally/directory/connections/id"),
             (Method::GET, "/api/v1/tally/audit"),
+            (Method::POST, "/api/v1/tally/audit/exports"),
             (Method::GET, "/api/v1/tally/data"),
             (Method::POST, "/api/v1/tally/data/delete"),
             (Method::POST, "/api/v1/tally/data/preview"),

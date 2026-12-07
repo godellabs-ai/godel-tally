@@ -19,7 +19,7 @@ def check_make_up():
         (root / "scripts").mkdir()
         for name in ["Makefile", "prod-run.sh"]:
             shutil.copy(repo / name, root / name)
-        for name in ["ensure-tally-tls.sh", "check-tls-host.sh", "runtime-common.sh"]:
+        for name in ["ensure-tally-tls.sh", "check-tls-host.sh", "runtime-common.sh", "announce-ready.sh"]:
             shutil.copy(repo / "scripts" / name, root / "scripts" / name)
         (root / "scripts/data-services.sh").write_text("#!/bin/bash\nexit 0\n")
         binary = root / "tallyd"

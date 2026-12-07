@@ -1602,6 +1602,242 @@ async fn configure_dry_run_checks_the_file_offline() {
     assert!(!text(&out.stdout).contains("sk-canary-secret"));
 }
 
+/// A server offering browser sign-in: it asks for approval for a while, then hands over a session.
+fn device_app(
+    polls: &Arc<AtomicUsize>,
+    waiting_polls: usize,
+    verdict: StatusCode,
+    path: &'static str,
+) -> Router {
+    let polls = polls.clone();
+    Router::new()
+        .route(
+            "/api/v1/auth/device",
+            post(move |Json(body): Json<Value>| async move {
+                assert!(body.get("label").is_some(), "the computer's name is sent");
+                Json(json!({
+                    "device_code": "d".repeat(64),
+                    "user_code": "WDJB-MJHT",
+                    "verification_path": path,
+                    "expires_in": 600,
+                    "interval": 1
+                }))
+            }),
+        )
+        .route(
+            "/api/v1/auth/device/token",
+            post(move |Json(body): Json<Value>| {
+                let polls = polls.clone();
+                async move {
+                    assert_eq!(body["device_code"], "d".repeat(64));
+                    let seen = polls.fetch_add(1, Ordering::SeqCst);
+                    if seen < waiting_polls {
+                        return (StatusCode::ACCEPTED, Json(json!({"status":"pending"}))).into_response();
+                    }
+                    if verdict != StatusCode::OK {
+                        return (verdict, Json(json!({"error":"no"}))).into_response();
+                    }
+                    (
+                        [("set-cookie", "tally_session=browser-canary; HttpOnly; Secure; SameSite=Lax")],
+                        Json(json!({"user":{"display_name":"Ada","role":"admin","email":"ada@example.test"}})),
+                    )
+                        .into_response()
+                }
+            }),
+        )
+}
+
+/// `login --browser` shows a link and a code, waits while the person approves, then saves the
+/// session; no password is asked for or sent.
+#[tokio::test]
+async fn login_through_the_browser_waits_for_approval_then_saves_the_session() {
+    let polls = Arc::new(AtomicUsize::new(0));
+    let (origin, server) = spawn(device_app(
+        &polls,
+        2,
+        StatusCode::OK,
+        "/connect-terminal?code=WDJB-MJHT",
+    ))
+    .await;
+    let directory = private_dir();
+    let out = execute(
+        &origin,
+        directory.path(),
+        &["login", "--browser", "--no-browser", "--no-scan"],
+        None,
+    )
+    .await;
+    let stderr = text(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    assert!(
+        stderr.contains(&format!("{origin}/connect-terminal?code=WDJB-MJHT")),
+        "the link is shown: {stderr}"
+    );
+    assert!(stderr.contains("Your code is WDJB-MJHT"), "{stderr}");
+    assert!(
+        !stderr.to_lowercase().contains("password"),
+        "no password is asked for: {stderr}"
+    );
+    assert_eq!(
+        polls.load(Ordering::SeqCst),
+        3,
+        "two waits, then the session"
+    );
+    let saved = std::fs::read_to_string(directory.path().join("session.json")).unwrap();
+    assert!(saved.contains("browser-canary"), "the session is saved");
+    assert!(
+        !text(&out.stdout).contains("browser-canary"),
+        "the session never reaches the screen"
+    );
+    assert!(!stderr.contains("browser-canary"));
+    server.abort();
+}
+
+/// Denying in the browser ends the wait with a sentence, saves nothing and exits non-zero.
+#[tokio::test]
+async fn a_denied_browser_sign_in_says_so_and_saves_nothing() {
+    let polls = Arc::new(AtomicUsize::new(0));
+    let (origin, server) = spawn(device_app(
+        &polls,
+        1,
+        StatusCode::FORBIDDEN,
+        "/connect-terminal?code=WDJB-MJHT",
+    ))
+    .await;
+    let directory = private_dir();
+    let out = execute(
+        &origin,
+        directory.path(),
+        &["login", "--browser", "--no-browser", "--no-scan"],
+        None,
+    )
+    .await;
+    assert!(!out.status.success());
+    let stderr = text(&out.stderr);
+    assert!(stderr.contains("denied in the browser"), "{stderr}");
+    assert!(!stderr.contains("HTTP 403"), "no status codes: {stderr}");
+    assert!(!directory.path().join("session.json").exists());
+    server.abort();
+}
+
+/// An expired link is explained, not shown as an HTTP error.
+#[tokio::test]
+async fn an_expired_browser_sign_in_asks_to_run_the_command_again() {
+    let polls = Arc::new(AtomicUsize::new(0));
+    let (origin, server) = spawn(device_app(
+        &polls,
+        0,
+        StatusCode::GONE,
+        "/connect-terminal?code=WDJB-MJHT",
+    ))
+    .await;
+    let directory = private_dir();
+    let out = execute(
+        &origin,
+        directory.path(),
+        &["login", "--browser", "--no-browser", "--no-scan"],
+        None,
+    )
+    .await;
+    assert!(!out.status.success());
+    let stderr = text(&out.stderr);
+    assert!(
+        stderr.contains("expired") && stderr.contains("again"),
+        "{stderr}"
+    );
+    assert!(!directory.path().join("session.json").exists());
+    server.abort();
+}
+
+/// A link that does not stay on the server is never shown or opened, and nothing is polled.
+#[tokio::test]
+async fn a_sign_in_link_pointing_elsewhere_is_refused() {
+    let polls = Arc::new(AtomicUsize::new(0));
+    let (origin, server) = spawn(device_app(
+        &polls,
+        0,
+        StatusCode::OK,
+        "//evil.example/connect",
+    ))
+    .await;
+    let directory = private_dir();
+    let out = execute(
+        &origin,
+        directory.path(),
+        &["login", "--browser", "--no-browser", "--no-scan"],
+        None,
+    )
+    .await;
+    assert!(!out.status.success());
+    let stderr = text(&out.stderr);
+    assert!(!stderr.contains("evil.example"), "never shown: {stderr}");
+    assert_eq!(polls.load(Ordering::SeqCst), 0);
+    server.abort();
+}
+
+/// An older Tally without browser sign-in: asking for the browser explains it.
+#[tokio::test]
+async fn an_older_server_without_browser_sign_in_is_explained() {
+    let (origin, server) = spawn(Router::new()).await;
+    let directory = private_dir();
+    let out = execute(
+        &origin,
+        directory.path(),
+        &["login", "--browser", "--no-browser", "--no-scan"],
+        None,
+    )
+    .await;
+    assert!(!out.status.success());
+    let stderr = text(&out.stderr);
+    assert!(
+        stderr.contains("cannot sign in through the browser yet")
+            && stderr.contains("email and password"),
+        "{stderr}"
+    );
+    server.abort();
+}
+
+/// The password way is untouched: with an email it never contacts the browser routes.
+#[tokio::test]
+async fn an_email_keeps_the_password_sign_in_and_never_asks_for_the_browser() {
+    let (logins, logouts) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let polls = Arc::new(AtomicUsize::new(0));
+    let app = login_app(&logins, &logouts).merge(device_app(
+        &polls,
+        0,
+        StatusCode::OK,
+        "/connect-terminal?code=WDJB-MJHT",
+    ));
+    let (origin, server) = spawn(app).await;
+    let directory = private_dir();
+    let out = execute(
+        &origin,
+        directory.path(),
+        &[
+            "login",
+            "--email",
+            "ada@example.test",
+            "--password-stdin",
+            "--no-scan",
+        ],
+        Some("pw\n"),
+    )
+    .await;
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(logins.load(Ordering::SeqCst), 1);
+    assert_eq!(polls.load(Ordering::SeqCst), 0);
+    // The two ways cannot be combined.
+    let both = execute(
+        &origin,
+        directory.path(),
+        &["login", "--browser", "--password"],
+        None,
+    )
+    .await;
+    assert_eq!(both.status.code(), Some(2), "{}", text(&both.stderr));
+    server.abort();
+}
+
 /// `login` remembers the server, so later commands need no --url; `status` reports where the
 /// address came from and exits 3 when the server cannot be reached and 4 when not signed in.
 #[tokio::test]
@@ -1668,6 +1904,50 @@ fn refs(args: &[String]) -> Vec<&str> {
 
 /// Connectors can be named by ID prefix, exact name or a unique part of the name; `sync --wait`
 /// reports the run's outcome; a change without a terminal asks for --yes.
+#[tokio::test]
+async fn connectors_show_rejects_an_id_no_connector_has() {
+    const KNOWN: &str = "11111111-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    let (logins, logouts) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let app = login_app(&logins, &logouts).route(
+        "/api/v1/tally/connectors",
+        get(|| async {
+            Json(json!({"items":[
+                {"connector_instance_id":KNOWN,"friendly_name":"Corporate proxy","health":"healthy"}
+            ],"jobs":[]}))
+        }),
+    );
+    let (origin, _server) = spawn(app).await;
+    let directory = private_dir();
+    let session = directory.path().join("session.json");
+    sign_in(&origin, &session).await;
+    let show = |id: &'static str| {
+        vec![
+            "--url".to_owned(),
+            origin.clone(),
+            "--session-file".to_owned(),
+            session.to_str().unwrap().to_owned(),
+            "connectors".to_owned(),
+            "show".to_owned(),
+            id.to_owned(),
+        ]
+    };
+    // A well-formed ID that no connector has is an error, not a record full of nulls.
+    let out = tally(
+        &refs(&show("99999999-cccc-4ccc-8ccc-cccccccccccc")),
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stdout));
+    assert!(
+        text(&out.stderr).contains("No connector matches"),
+        "{}",
+        text(&out.stderr)
+    );
+    let out = tally(&refs(&show(KNOWN)), &[], None).await;
+    assert!(out.status.success(), "{}", text(&out.stderr));
+}
+
 #[tokio::test]
 async fn connectors_resolve_by_prefix_or_name_and_sync_waits_for_the_outcome() {
     const PROXY: &str = "11111111-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -1803,6 +2083,9 @@ async fn help_lists_only_the_essential_commands_and_old_names_still_run() {
             "connectors",
             "decide",
             "scan",
+            "start",
+            "stop",
+            "restart",
             "tui",
             "help"
         ],

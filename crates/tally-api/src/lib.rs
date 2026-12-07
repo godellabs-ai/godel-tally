@@ -417,6 +417,7 @@ pub fn routes(state: AppState) -> Router {
             post(commit_import).layer(DefaultBodyLimit::max(MAX_IMPORT_REQUEST_BYTES)),
         )
         .route("/api/v1/tally/audit", get(audit))
+        .route("/api/v1/tally/audit/exports", post(record_export))
         .route("/api/v1/tally/data", get(data_inventory))
         .route("/api/v1/tally/data/preview", post(data_preview::preview))
         .route(
@@ -1524,11 +1525,18 @@ struct RegistrySanctionRequest {
     #[serde(default)]
     model_ids: Vec<uuid::Uuid>,
     sanctioned: bool,
+    /// Also apply the decision to every model the listed providers own. Models that other
+    /// providers merely host are left alone.
+    #[serde(default)]
+    include_models: bool,
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
 struct RegistrySanctionResponse {
     affected: u64,
+    /// Models changed because their owning provider was in the request.
+    #[serde(default)]
+    models_included: u64,
 }
 
 #[utoipa::path(post, path = "/api/v1/tally/registry/sanctions", request_body = RegistrySanctionRequest, responses((status = 200, body = RegistrySanctionResponse)))]
@@ -1543,17 +1551,21 @@ async fn registry_sanction(
             "registry_sanction_invalid",
         ));
     }
-    let affected = state
+    let (affected, models_included) = state
         .postgres
         .set_registry_sanctions(
             &request.provider_ids,
             &request.model_ids,
             request.sanctioned,
+            request.include_models,
         )
         .await
         .map_err(ApiError::from_store)?;
     ai_inventory::invalidate();
-    Ok(Json(RegistrySanctionResponse { affected }))
+    Ok(Json(RegistrySanctionResponse {
+        affected,
+        models_included,
+    }))
 }
 
 const ANALYTICS_OBSERVATION_LIMIT: u32 = 100_000;
@@ -3815,6 +3827,8 @@ async fn sync_connector(
     axum::extract::State(state): axum::extract::State<AppState>,
     Path(connector_instance_id): Path<uuid::Uuid>,
 ) -> Result<Json<ConnectorSyncResponse>, ApiError> {
+    // Evaluation connectors are listed but have no schedule; say so instead of "not found".
+    sample_data::require_live_connector(&state, connector_instance_id).await?;
     let installation_id = state
         .postgres
         .get_or_create_installation_identity()
@@ -8428,6 +8442,77 @@ async fn audit(
     }))
 }
 
+#[derive(Debug, Clone, Copy, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+enum ExportDataset {
+    Events,
+    Registry,
+    Audit,
+    Inventory,
+}
+
+impl ExportDataset {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Events => "events",
+            Self::Registry => "registry",
+            Self::Audit => "audit",
+            Self::Inventory => "inventory",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+enum ExportFormat {
+    Csv,
+    Json,
+}
+
+/// What a browser download contained. The file itself never reaches the server.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ExportRecord {
+    dataset: ExportDataset,
+    format: ExportFormat,
+    /// Number of rows in the file.
+    rows: u32,
+    /// The filters on screen, as short text such as `Last 7 days`. Capped at 300 characters.
+    filters: Option<String>,
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/tally/audit/exports",
+    request_body = ExportRecord,
+    responses((status = 200, description = "The export was recorded in the audit log"), (status = 400, description = "Invalid request"))
+)]
+async fn record_export(
+    axum::extract::State(state): axum::extract::State<AppState>,
+    Json(record): Json<ExportRecord>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let filters: String = record
+        .filters
+        .unwrap_or_default()
+        .chars()
+        .filter(|character| !character.is_control())
+        .take(300)
+        .collect();
+    sqlx::query("INSERT INTO audit_log (audit_id,actor,action,entity_type,entity_id,detail) VALUES ($1,$2,'export.download','export',$3,$4)")
+        .bind(uuid::Uuid::now_v7())
+        .bind(tally_store_postgres::audit_actor())
+        .bind(record.dataset.name())
+        .bind(serde_json::json!({
+            "format": match record.format { ExportFormat::Csv => "csv", ExportFormat::Json => "json" },
+            "rows": record.rows,
+            "filters": filters,
+        }))
+        .execute(state.postgres.pool())
+        .await
+        .map_err(ApiError::dependency)?;
+    Ok(Json(serde_json::json!({"recorded": true})))
+}
+
 #[utoipa::path(get, path = "/api/v1/tally/data", responses((status = 200, body = DataInventory)))]
 async fn data_inventory(
     axum::extract::State(state): axum::extract::State<AppState>,
@@ -10943,6 +11028,7 @@ pub enum OverviewState {
         preview_import,
         commit_import,
         audit,
+        record_export,
         data_inventory,
         data_preview::preview,
         sample_data::status,
@@ -10951,6 +11037,9 @@ pub enum OverviewState {
         delete_data
     ),
     components(schemas(
+        ExportRecord,
+        ExportDataset,
+        ExportFormat,
         HealthResponse,
         HealthStatus,
         DependencyHealth,
@@ -11108,6 +11197,32 @@ mod tests {
         assert_eq!(
             (error.status, error.code),
             (StatusCode::SERVICE_UNAVAILABLE, "dependency_unavailable")
+        );
+    }
+
+    #[test]
+    fn export_record_accepts_only_known_datasets_and_fields() {
+        let ok: ExportRecord = serde_json::from_value(serde_json::json!({
+            "dataset": "events", "format": "csv", "rows": 12, "filters": "Last 7 days"
+        }))
+        .unwrap();
+        assert_eq!(ok.dataset.name(), "events");
+        let inventory: ExportRecord = serde_json::from_value(serde_json::json!({
+            "dataset": "inventory", "format": "json", "rows": 3
+        }))
+        .unwrap();
+        assert_eq!(inventory.dataset.name(), "inventory");
+        assert!(
+            serde_json::from_value::<ExportRecord>(serde_json::json!({
+                "dataset": "users", "format": "csv", "rows": 1
+            }))
+            .is_err()
+        );
+        assert!(
+            serde_json::from_value::<ExportRecord>(serde_json::json!({
+                "dataset": "audit", "format": "json", "rows": 1, "rows_sample": []
+            }))
+            .is_err()
         );
     }
 
@@ -12077,6 +12192,11 @@ mod tests {
             "/api/v1/tally/scim/v2/Groups",
             "/api/v1/tally/scim/v2/Groups/{id}",
             "/api/upgrade/{path}",
+            "/api/v1/auth/device",
+            "/api/v1/auth/device/token",
+            "/api/v1/auth/device/{code}",
+            "/api/v1/auth/device/{code}/approve",
+            "/api/v1/auth/device/{code}/deny",
             "/api/v1/auth/email",
             "/api/v1/auth/email/test",
             "/api/v1/auth/invitations",
@@ -12110,6 +12230,7 @@ mod tests {
             "/api/v1/tally/registry/estate-reviews",
             "/api/v1/tally/registry/provider-domains",
             "/api/v1/tally/audit",
+            "/api/v1/tally/audit/exports",
             "/api/v1/tally/connectors",
             "/api/v1/tally/connectors/schedules",
             "/api/v1/tally/connectors/sync",
@@ -12204,6 +12325,12 @@ mod tests {
         }))
         .expect("sanction request");
         assert!(request.sanctioned);
+        assert!(!request.include_models, "models follow only when asked");
+        let cascading = serde_json::from_value::<RegistrySanctionRequest>(serde_json::json!({
+            "provider_ids": [], "model_ids": [], "sanctioned": false, "include_models": true
+        }))
+        .expect("cascading request");
+        assert!(cascading.include_models);
         assert!(
             serde_json::from_value::<RegistrySanctionRequest>(serde_json::json!({
                 "provider_ids": [],

@@ -78,7 +78,7 @@ pub(crate) fn tui_hint(error: &anyhow::Error) -> String {
             "Renew the certificate on the server, then choose Try again".to_owned()
         }
         _ => format!(
-            "Check the address and that Tally is running, then Try again  ·  {cli} --url https://host:port tui"
+            "Check the address and that Tally is running, then Try again  ·  {cli} --url https://host:port tui  ·  On this computer: {cli} start"
         ),
     }
 }
@@ -163,7 +163,7 @@ fn certificate_failure(
                     path.display()
                 ),
                 None => format!(
-                    "The TLS certificate presented by {url} is not trusted (unknown issuer or self-signed). If it was issued by a private CA, pass --ca-cert /path/to/ca.pem."
+                    "The TLS certificate presented by {url} is not trusted (unknown issuer or self-signed). If it was issued by a private CA, pass --ca-cert /path/to/ca.pem. A local install keeps its certificate at .local/tls/tally.crt in the Tally folder, or ~/.godel-tally/data/tls/tally.crt."
                 ),
             },
         ),

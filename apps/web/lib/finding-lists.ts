@@ -14,3 +14,19 @@ export function findingListsTruncated(finding: Partial<GovernanceFinding>): bool
 
 export const findingEndpointCount = (finding: Pick<GovernanceFinding, "endpoints" | "endpoints_total">) => finding.endpoints_total ?? finding.endpoints.length;
 export const findingUserCount = (finding: Pick<GovernanceFinding, "users" | "users_total">) => finding.users_total ?? finding.users.length;
+
+/**
+ * Why a finding is waiting in the Authorization Queue. A decision exists at two levels, the
+ * provider and the model, and the finding waits until both have one. A sanctioned provider with
+ * an undecided model is still waiting, which is easy to mistake for a mistake.
+ */
+export function missingDecision(finding: Pick<GovernanceFinding, "provider" | "model">): string | null {
+  const provider = finding.provider.sanctioned === null;
+  const model = finding.model !== null && finding.model.sanctioned === null;
+  const providerName = finding.provider.name;
+  const modelName = finding.model?.name ?? "this model";
+  if (provider && model) return `Neither ${providerName} nor ${modelName} has a decision yet.`;
+  if (provider) return `${providerName} has no decision yet.`;
+  if (model) return `${providerName} is decided. ${modelName} has no decision yet.`;
+  return null;
+}

@@ -35,4 +35,6 @@ bash scripts/data-services.sh up
 bash scripts/ensure-tally-tls.sh
 export TALLY_TLS_CERT_FILE="${TALLY_TLS_CERT_FILE:-$root/.local/tls/tally.crt}"
 export TALLY_TLS_KEY_FILE="${TALLY_TLS_KEY_FILE:-$root/.local/tls/tally.key}"
+# The server takes over this terminal below, so a helper waits for it and says when it is ready.
+bash scripts/announce-ready.sh "$TALLY_URL" &
 exec "$binary"

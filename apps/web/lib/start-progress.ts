@@ -24,11 +24,16 @@ export function startSteps(facts: StartFacts): StartStep[] {
   const real = facts.connectors?.filter((item) => !item.sample) ?? [];
   const scanned = real.some((item) => item.connector_type === LOCAL_HOST_CONNECTOR_TYPE);
   const sources = real.some((item) => item.connector_type !== LOCAL_HOST_CONNECTOR_TYPE);
+  // The totals behind "review" and "decide" include evaluation data. While evaluation data is
+  // installed they only count once a real source or scan exists, so loading the demo does not
+  // tick steps the person has not done.
+  const evaluating = facts.connectors?.some((item) => item.sample) ?? false;
+  const countsReal = !evaluating || scanned || sources;
   const doneBy = {
     connect: sources,
     scan: scanned,
-    review: (facts.inventoryTotal ?? 0) > 0,
-    decide: (facts.decided ?? 0) > 0,
+    review: countsReal && (facts.inventoryTotal ?? 0) > 0,
+    decide: countsReal && (facts.decided ?? 0) > 0,
   };
   return DEFINITIONS.filter((step) => !step.admin || facts.admin).map((step) => ({
     id: step.id, title: step.title, text: step.text, href: step.href, done: doneBy[step.id],

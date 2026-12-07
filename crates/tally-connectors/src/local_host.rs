@@ -96,7 +96,7 @@ pub fn extension_signatures() -> Vec<LocalHostExtensionSignature> {
         .collect()
 }
 
-pub const PROCESS_SIGNATURE_VERSION: &str = "tally-local-process-signatures-2026.11.12";
+pub const PROCESS_SIGNATURE_VERSION: &str = "tally-local-process-signatures-2026.12.04";
 
 /// Exact executable names. macOS app executables keep their capitalization, which
 /// distinguishes Claude Desktop (`Claude`) from Claude Code (`claude`).
@@ -111,6 +111,16 @@ pub fn process_signatures() -> Vec<LocalHostProcessSignature> {
         ("windsurf", "agent", "Windsurf"),
         ("Windsurf", "agent", "Windsurf"),
         ("aider", "agent", "Aider"),
+        ("antigravity", "agent", "Google Antigravity"),
+        ("Antigravity", "agent", "Google Antigravity"),
+        ("kiro", "agent", "Kiro"),
+        ("Kiro", "agent", "Kiro"),
+        ("trae", "agent", "Trae"),
+        ("Trae", "agent", "Trae"),
+        ("zed", "agent", "Zed"),
+        ("Zed", "agent", "Zed"),
+        ("opencode", "agent", "opencode"),
+        ("cursor-agent", "agent", "Cursor Agent CLI"),
         ("gemini", "agent", "Gemini CLI"),
         ("copilot", "agent", "GitHub Copilot CLI"),
         ("ChatGPT", "agent", "ChatGPT desktop"),
@@ -608,6 +618,8 @@ fn store_slug(store: ModelStore) -> &'static str {
         ModelStore::Ollama => "ollama",
         ModelStore::HuggingFace => "hugging_face",
         ModelStore::LmStudio => "lm_studio",
+        ModelStore::LlamaCpp => "llama_cpp",
+        ModelStore::Gpt4all => "gpt4all",
     }
 }
 
