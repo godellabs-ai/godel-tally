@@ -39,8 +39,10 @@
     },
     {
       "id": "cursor",
-      "name": "Cursor",
+      "name": "Grok Build (Cursor)",
       "names": [
+        "Grok Build.app",
+        "Grok Build",
         "Cursor.app",
         "Cursor",
         "Cursor.exe"

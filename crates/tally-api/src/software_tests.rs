@@ -445,7 +445,7 @@ async fn software_inventory_durable_admission_lifecycle_and_api() {
     assert!(
         records
             .iter()
-            .any(|r| r.detail.kind == "software" && r.detail.name == "Cursor")
+            .any(|r| r.detail.kind == "software" && r.detail.name == "Grok Build (Cursor)")
     );
     assert!(!records.iter().any(|r| r.detail.kind == "agent"));
     let estate = crate::estate::read_inventory(&restarted, Some(2000), None)
