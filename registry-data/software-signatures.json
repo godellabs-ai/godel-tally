@@ -1,5 +1,5 @@
 {
-  "version": "2026-11-12.1",
+  "version": "2026-12-04.1",
   "source": "https://github.com/AmanSK5/shadow-ai-guard",
   "source_revision": "451bc29ea9d058625a0e184e24461e8b23b72eee",
   "source_path": "charts/ai-guard/files/registry.json",
@@ -165,10 +165,75 @@
         "Fireflies.exe"
       ],
       "bundle_ids": []
+    },
+    {
+      "id": "antigravity",
+      "name": "Google Antigravity",
+      "names": [
+        "Antigravity.app",
+        "Antigravity",
+        "Antigravity.exe"
+      ],
+      "bundle_ids": []
+    },
+    {
+      "id": "kiro",
+      "name": "Kiro",
+      "names": [
+        "Kiro.app",
+        "Kiro",
+        "Kiro.exe"
+      ],
+      "bundle_ids": []
+    },
+    {
+      "id": "trae",
+      "name": "Trae",
+      "names": [
+        "Trae.app",
+        "Trae",
+        "Trae.exe"
+      ],
+      "bundle_ids": []
+    },
+    {
+      "id": "zed",
+      "name": "Zed",
+      "names": [
+        "Zed.app",
+        "Zed",
+        "Zed.exe"
+      ],
+      "bundle_ids": []
+    },
+    {
+      "id": "aider",
+      "name": "Aider",
+      "names": [
+        "aider"
+      ],
+      "bundle_ids": []
+    },
+    {
+      "id": "opencode",
+      "name": "opencode",
+      "names": [
+        "opencode"
+      ],
+      "bundle_ids": []
+    },
+    {
+      "id": "cursor-agent",
+      "name": "Cursor Agent CLI",
+      "names": [
+        "cursor-agent"
+      ],
+      "bundle_ids": []
     }
   ],
   "local_adjustments": [
     "Notion is labelled as an application; its installation does not prove that optional AI features are enabled.",
-    "Codex is matched by name only: on some Macs ChatGPT.app and Codex.app both report the bundle identifier com.openai.codex."
+    "Codex is matched by name only: on some Macs ChatGPT.app and Codex.app both report the bundle identifier com.openai.codex.",
+    "Antigravity, Kiro, Trae, Zed and the aider, opencode and cursor-agent commands are matched by name only until their bundle identifiers are confirmed on a real install."
   ]
 }

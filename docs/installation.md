@@ -52,6 +52,19 @@ Database downloads are pinned and verified against SHA-256 hashes shipped with T
 reinstalling reuses complete cached runtimes. Database version changes require a new
 Tally release; the installer does not fetch an untested “latest” database version.
 
+After the installer finishes, the three ways to use Tally are:
+
+```bash
+https://localhost:2357    # the web console: create the first administrator here
+tally tui                 # the terminal console (inside the install: tallyd tui)
+tally login               # command line: shows a link, you approve it in the browser
+```
+
+`tally start`, `tally stop` and `tally restart` bring the installation back up or stop it
+(see [Operating Tally](operations.md#start-stop-and-restart)). On Linux the service stops when you
+log out unless you run `loginctl enable-linger` once. The terminal signs in separately from the
+web console, so the first `tally login` needs one approval in the browser.
+
 Choose another HTTPS port with `--port`, for example `bash install-tally.sh --port 9443`.
 Reinstalling without this option keeps the saved port.
 

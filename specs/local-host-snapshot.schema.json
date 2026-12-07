@@ -77,7 +77,11 @@
         "chrome",
         "edge",
         "brave",
-        "firefox"
+        "firefox",
+        "antigravity",
+        "kiro",
+        "trae",
+        "vscodium"
       ]
     },
     "LocalHostAccount": {
@@ -469,7 +473,9 @@
       "enum": [
         "ollama",
         "hugging_face",
-        "lm_studio"
+        "lm_studio",
+        "llama_cpp",
+        "gpt4all"
       ]
     },
     "SnapshotCollectionStatus": {

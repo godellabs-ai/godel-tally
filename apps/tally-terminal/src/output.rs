@@ -347,6 +347,29 @@ fn decision(sanctioned: Option<bool>) -> Cell {
 // Renderers, one per command. Each returns the whole text to print.
 // ---------------------------------------------------------------------------------------------
 
+/// Replaces the overview's decision counts with the inventory's review counts, which are the
+/// numbers the web Overview shows. The overview endpoint counts registry findings instead
+/// (providers and models with a decision), so the two used to disagree on the same data.
+pub(crate) fn use_inventory_review_counts(overview: &mut Value, inventory: &Value) {
+    let Some(facets) = inventory
+        .pointer("/facets/review")
+        .and_then(Value::as_array)
+    else {
+        return;
+    };
+    let Some(fields) = overview.as_object_mut() else {
+        return;
+    };
+    for key in ["sanctioned", "unsanctioned", "authorization_queue"] {
+        let count = facets
+            .iter()
+            .find(|facet| facet.get("value").and_then(Value::as_str) == Some(key))
+            .and_then(|facet| facet.get("count").and_then(Value::as_u64))
+            .unwrap_or(0);
+        fields.insert(key.to_owned(), Value::from(count));
+    }
+}
+
 pub(crate) fn overview(out: &Out, v: &Value, server: &str) -> String {
     let row = |label: &str, value: String| format!("  {label:<20}{value}");
     let empty = [
@@ -814,4 +837,47 @@ pub(crate) fn whoami(out: &Out, v: &Value, server: &str, expires: Option<DateTim
         ),
     ]
     .join("\n")
+}
+
+#[cfg(test)]
+mod overview_counts_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn decision_counts_come_from_the_inventory_the_web_shows() {
+        let mut overview =
+            json!({"sanctioned": 32, "unsanctioned": 20, "authorization_queue": 0, "users": 6});
+        let inventory = json!({"facets": {"review": [
+            {"value": "sanctioned", "label": "Sanctioned", "count": 82},
+            {"value": "unsanctioned", "label": "Unsanctioned", "count": 42},
+            {"value": "authorization_queue", "label": "Awaiting decision", "count": 120},
+            {"value": "not_applicable", "label": "Inventory", "count": 14}
+        ]}});
+        use_inventory_review_counts(&mut overview, &inventory);
+        assert_eq!(overview["sanctioned"], 82);
+        assert_eq!(overview["unsanctioned"], 42);
+        assert_eq!(overview["authorization_queue"], 120);
+        assert_eq!(overview["users"], 6, "other fields are left alone");
+    }
+
+    #[test]
+    fn an_inventory_without_review_facets_changes_nothing() {
+        let mut overview = json!({"sanctioned": 32, "unsanctioned": 20, "authorization_queue": 0});
+        let before = overview.clone();
+        use_inventory_review_counts(&mut overview, &json!({"items": []}));
+        assert_eq!(overview, before);
+    }
+
+    #[test]
+    fn a_missing_review_state_counts_as_zero() {
+        let mut overview = json!({"sanctioned": 32, "unsanctioned": 20, "authorization_queue": 7});
+        use_inventory_review_counts(
+            &mut overview,
+            &json!({"facets": {"review": [{"value": "sanctioned", "count": 3}]}}),
+        );
+        assert_eq!(overview["sanctioned"], 3);
+        assert_eq!(overview["unsanctioned"], 0);
+        assert_eq!(overview["authorization_queue"], 0);
+    }
 }

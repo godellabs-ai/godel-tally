@@ -16,7 +16,22 @@ For first-time setup see [Installing Tally](installation.md). For directory prov
 
 ## Start, stop, and restart
 
-After installation, Tally runs as your user. On **Linux**:
+The simplest way, on Linux and macOS, is Tally's own command. It finds this computer's
+installation, waits until Tally is ready after a start, and prints where to open it:
+
+```bash
+tallyd cli start      # or: tally start
+tallyd cli stop       # stops Tally and its private databases; your data is kept
+tallyd cli restart
+tallyd cli status     # shows the service, the connection and your sign-in
+```
+
+Tally starts again by itself the next time you log in. On Linux a user service also stops when
+you log out, unless you run `loginctl enable-linger` once. For a container or manual
+(`--no-service`) installation the command prints the exact command to run instead of guessing.
+
+The commands below do the same thing with the system's own tools. After installation, Tally
+runs as your user. On **Linux**:
 
 ```bash
 systemctl --user start tally-server

@@ -19,7 +19,7 @@ pub(crate) struct ApiStatus {
     pub status: StatusCode,
     /// The server's machine-readable `code` (or `error`), when it sent one.
     pub code: Option<String>,
-    message: String,
+    pub(crate) message: String,
 }
 
 impl std::fmt::Display for ApiStatus {
@@ -395,7 +395,7 @@ fn friendly_code(code: &str) -> Option<String> {
             "Tally is not allowed to connect to that address; use a destination your administrator permits".to_owned()
         }
         "sample_connector_read_only" => {
-            "That connector is sample data and cannot be changed".to_owned()
+            "That connector is evaluation data. It is listed for exploring Tally and cannot be changed or synced".to_owned()
         }
         "inventory_item_not_found" => format!(
             "That AI inventory item was not found; find its key with `{cli} ai`"

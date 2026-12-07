@@ -1,6 +1,6 @@
 "use client";
 import { useState, type ReactNode } from "react";
-import { ExternalLink } from "lucide-react";
+import { ExternalLink, Flag, Loader2 } from "lucide-react";
 import { Drawer, DrawerContent, DrawerDescription, DrawerTitle } from "../ui/drawer";
 import { Button } from "../ui/button";
 import { TocRail, useSectionSpy, type TocSection } from "../ui/toc-rail";
@@ -15,6 +15,7 @@ import { OAuthDetails } from "../oauth-details";
 import { SaasInventoryDetails } from "../saas-inventory-details";
 import { SoftwareDetails } from "../estate-record-table";
 import { AiMark, LifecycleBadge, StateBadge } from "./inventory-list";
+import { DecisionToggle, decisionOf } from "./decision-toggle";
 
 function Section({ id, title, children, open = true }: { id: string; title: string; children: ReactNode; open?: boolean }) {
   return <details data-sec={id} open={open} className="group border-t border-border px-5 py-4">
@@ -45,19 +46,28 @@ function RelatedAtLocation({ items, location, onOpen }: { items: InventoryDetail
   </div>;
 }
 
+/** One record's decision as a three-way selector, its current status, and the flag toggle. */
 function Review({ record, onChanged }: { record: EstateRecord; onChanged: () => void }) {
-  const [saving, setSaving] = useState(false), [error, setError] = useState("");
+  const [saving, setSaving] = useState<EstateReviewAction | null>(null), [error, setError] = useState("");
   const options = estateReviewOptions(record);
-  const actions = [...(options.sanction ? [["sanction", "Sanction"], ["unsanction", "Unsanction"]] : []), ...(options.clear ? [["clear_sanction", "Use source policy"]] : []), [record.flagged ? "clear_flag" : "flag", record.flagged ? "Remove flag" : "Flag for review"]] as [EstateReviewAction, string][];
+  const flagIcon = saving === "flag" || saving === "clear_flag" ? <Loader2 aria-hidden="true" className="animate-spin"/> : <Flag aria-hidden="true"/>;
+  const flagTone = (on: boolean) => on ? "border-amber-500/60 bg-amber-500/15 text-amber-700 hover:bg-amber-500/25 dark:text-amber-300" : "border-amber-500/40 text-amber-700 hover:bg-amber-500/10 dark:text-amber-300";
   async function run(action: EstateReviewAction) {
-    setSaving(true); setError("");
+    setSaving(action); setError("");
     try { await reviewEstateRecord(record, action); onChanged(); }
     catch (cause) { setError(cause instanceof Error ? cause.message : "Could not save the review decision."); }
-    finally { setSaving(false); }
+    finally { setSaving(null); }
   }
-  return <div className="space-y-2">
+  return <div className="space-y-3">
     <p className="text-xs text-muted-foreground">{authority(record)}</p>
-    <div className="flex flex-wrap gap-2">{actions.map(([action, label]) => <Button key={action} size="xs" variant="outline" disabled={saving} onClick={() => void run(action)}>{label}</Button>)}</div>
+    {options.sanction ? <>
+      <DecisionToggle current={decisionOf(record.sanctioned)} saving={saving} canClear={options.clear} onSelect={action => void run(action)} name={record.detail.name}/>
+      <div className="flex items-center gap-2 border-t border-border pt-3">
+        <span className="text-xs text-muted-foreground">Current status</span>
+        <span className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold ${record.sanctioned === true ? "bg-pass/15 text-pass" : record.sanctioned === false ? "bg-destructive/15 text-destructive" : "bg-muted text-muted-foreground"}`}><span aria-hidden="true" className={`size-[7px] rounded-full ${record.sanctioned === true ? "bg-pass" : record.sanctioned === false ? "bg-destructive" : "bg-muted-foreground"}`}/>{record.sanctioned === true ? "Sanctioned" : record.sanctioned === false ? "Unsanctioned" : "Undecided"}</span>
+      </div>
+    </> : null}
+    <Button type="button" size="xs" variant="outline" disabled={saving !== null} aria-pressed={Boolean(record.flagged)} onClick={() => void run(record.flagged ? "clear_flag" : "flag")} className={flagTone(Boolean(record.flagged))}>{flagIcon}{record.flagged ? "Flagged for review · remove" : "Flag for review"}</Button>
     {error ? <p role="alert" className="text-xs text-destructive">{error}</p> : null}
   </div>;
 }
@@ -75,7 +85,7 @@ export function InventoryDrawer({ itemKey, detail, preview, loading, error, onCl
   const reviewable = detail?.records.filter(record => item?.ai_ids.includes(record.id) || ["provider", "model", "mcp_tool"].includes(record.detail.kind)) ?? [];
   const hasRelated = Boolean(detail && (detail.related_items.length || item?.related_count));
   const sections: TocSection[] = item ? [{ id: "overview", title: "Overview" }, ...(detail ? [
-    { id: "evidence", title: "Evidence" }, { id: "identities", title: "Identities" }, { id: "timeline", title: "Timeline" }, { id: "creator", title: "Created by" }, { id: "review", title: "Review" },
+    { id: "review", title: "Decision" }, { id: "evidence", title: "Evidence" }, { id: "identities", title: "Identities" }, { id: "timeline", title: "Timeline" }, { id: "creator", title: "Created by" },
     ...(hasRelated ? [{ id: "related", title: "Related" }] : []), { id: "technical", title: "Technical" },
   ] : [])] : [];
   const { scroller, active: activeSection, pad, go, scrollProps } = useSectionSpy(sections.map(section => section.id));
@@ -101,6 +111,10 @@ export function InventoryDrawer({ itemKey, detail, preview, loading, error, onCl
         {!detail ? <div className="border-t border-border px-5 py-4">
           {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : <p role="status" className="text-sm text-muted-foreground">Loading evidence and identity context…</p>}
         </div> : <>
+        <Section id="review" title="Decision and review">
+          {reviewable.length ? reviewable.map(record => <div key={record.id} className="space-y-1"><p className="font-medium">{record.detail.name} <span className="text-xs font-normal text-muted-foreground">· {entityKind(record.detail.kind)}</span></p><Review record={record} onChanged={onChanged}/></div>)
+            : <p className="text-muted-foreground">No review decision applies to this item.</p>}
+        </Section>
         <Section id="evidence" title={detail.evidence_total && detail.evidence_total > detail.evidence.length ? `Evidence chain (${detail.evidence.length} ${detail.evidence.length === 1 ? "kind" : "kinds"} · ${detail.evidence_total} records)` : `Evidence chain (${detail.evidence.length})`}>
           <ol className="space-y-3">{detail.evidence.map(evidence => <li key={`${evidence.record_id}:${evidence.state.value}:${evidence.observation_id}`} className={`rounded-lg border border-border p-3 ${evidence.in_scope ? "" : "opacity-70"}`}>
             <div className="flex flex-wrap items-center gap-1.5"><StateBadge state={evidence.state.label} value={evidence.state.value} activity={["request_observed", "running", "network_contact", "browser_visit", "dns_lookup", "activity_reported", "process_start", "stopped"].includes(evidence.state.value)}/>{(evidence.count ?? 1) > 1 ? <span className="text-[11px] font-semibold text-muted-foreground">{evidence.count} records</span> : null}{evidence.in_scope ? null : <span className="text-[11px] text-muted-foreground">Outside the {detail.scope.window_days}-day activity window</span>}</div>
@@ -134,10 +148,6 @@ export function InventoryDrawer({ itemKey, detail, preview, loading, error, onCl
         </Section>
         <Section id="creator" title="Created or provisioned by" open={false}>
           {detail.creator.reported ? <ul className="space-y-1">{detail.creator.associations.map((creator, index) => <li key={index}>{creator.label ?? "Identity not reported"} <span className="text-xs text-muted-foreground">· {creator.basis}</span></li>)}</ul> : <p className="text-muted-foreground">Not reported by any connected source.</p>}
-        </Section>
-        <Section id="review" title="Review and governance">
-          {reviewable.length ? reviewable.map(record => <div key={record.id} className="space-y-1"><p className="font-medium">{record.detail.name} <span className="text-xs font-normal text-muted-foreground">· {entityKind(record.detail.kind)}</span></p><Review record={record} onChanged={onChanged}/></div>)
-            : <p className="text-muted-foreground">No review decision applies to this item.</p>}
         </Section>
         {detail.related_items.length || item.related_count ? <Section id="related" title="Related" open={false}>
           {detail.related_items.length ? <RelatedAtLocation items={detail.related_items} location={item.location?.display} onOpen={onOpen}/> : null}

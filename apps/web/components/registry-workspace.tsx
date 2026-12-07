@@ -17,11 +17,14 @@ import { useMemo, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { RegistrySelectionActions, SANCTION_OPTIONS, SanctionSwitch } from "./registry-controls";
 import { CustomTable, type Column } from "@/components/ui/custom-table";
+import { ExportButtons, type ExportRows } from "./export-buttons";
+import { describeFilters } from "../lib/export";
 import { SearchableDropdown } from "@/components/ui/searchable-dropdown";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import {
   setRegistrySanction,
+  getRegistryModels,
   type RegistryModel,
   type RegistryProvider,
 } from "../lib/tally";
@@ -195,15 +198,32 @@ export function RegistryWorkspace({
     }
     if (kind === "provider") {
       setProviders((rows) => rows.map((item) => ids.includes(item.provider_id) ? { ...item, sanctioned } : item));
+      // The provider's own models changed with it; read them back rather than guess which.
+      if (result.data.models_included) { const fresh = await getRegistryModels(); if (fresh) setModels(fresh); }
     } else {
       setModels((rows) => rows.map((item) => ids.includes(item.model_id) ? { ...item, sanctioned } : item));
     }
     setSelected(new Set());
-    setNotice(`${result.data.affected} ${kind}${result.data.affected === 1 ? "" : "s"} ${sanctioned ? "sanctioned" : "unsanctioned"}.`);
+    const count = kind === "provider" ? ids.length : result.data.affected, included = result.data.models_included ?? 0;
+    setNotice(`${count} ${kind}${count === 1 ? "" : "s"} ${sanctioned ? "sanctioned" : "unsanctioned"}${included ? `, and ${included} of ${count === 1 ? "its" : "their"} model${included === 1 ? "" : "s"}` : ""}.`);
     onChanged?.();
   }
 
   const selectedList = useMemo(() => Array.from(selected).map(String), [selected]);
+
+  // What the export holds: every row the tab, search and sanction filter match, in the order shown.
+  const decision = (sanctioned: boolean | null) => sanctioned === true ? "Sanctioned" : sanctioned === false ? "Unsanctioned" : "No decision";
+  async function collectExport(): Promise<ExportRows> {
+    if (tab === "models") return {
+      columns: ["name", "family", "key", "providers", "decision", "capabilities", "modalities", "country", "findings", "last_used_at"],
+      records: sortedModels.map(item => ({ name: item.name, family: item.family, key: item.key, providers: item.provider_names.join(", "), decision: decision(item.sanctioned), capabilities: item.capabilities.join(", "), modalities: item.modalities.join(", "), country: item.country_code ?? "", findings: item.finding_count, last_used_at: item.last_used_at ?? "" })),
+    };
+    return {
+      columns: ["name", "key", "type", "domains", "decision", "models", "findings", "country", "last_used_at"],
+      records: sortedProviders.map(item => ({ name: item.name, key: item.key, type: categoryLabel(item.category), domains: (providerDomains?.[item.key] ?? []).join(", "), decision: decision(item.sanctioned), models: item.model_count, findings: item.finding_count, country: item.country_code ?? "", last_used_at: item.last_used_at ?? "" })),
+    };
+  }
+  const exportFilters = () => describeFilters([tab === "models" ? "AI Models" : categoryLabel(tab as ProviderCategory), sanctionFilter !== "all" && (SANCTION_OPTIONS.find(option => option.value === sanctionFilter)?.label ?? sanctionFilter), capability !== "all" && `capability ${capability}`, query.trim() && `search "${query.trim().slice(0, 80)}"`]);
 
   // Provider columns
   const providerColumns: Column<RegistryProvider>[] = [
@@ -353,6 +373,8 @@ export function RegistryWorkspace({
     },
   ];
 
+  const exportButtons = <ExportButtons dataset="registry" filters={exportFilters()} collect={collectExport} disabled={(tab === "models" ? sortedModels : sortedProviders).length === 0} />;
+
   return (
     <div className="space-y-6">
       <Tabs value={tab} onValueChange={changeTab}>
@@ -387,7 +409,7 @@ export function RegistryWorkspace({
               <Count value={models.length} />
             </TabsTrigger>
             {extensions.map((extension) => (
-              <TabsTrigger key={extension.value} value={extension.value} className="px-3.5 text-xs font-semibold">
+              <TabsTrigger key={extension.value} value={extension.value} className="group h-auto flex-none shrink-0 whitespace-nowrap gap-1.5 rounded-md px-3.5 py-1.5 text-xs font-semibold text-muted-foreground transition-all duration-150 hover:bg-muted/70 hover:text-foreground data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-xs">
                 {extension.label}
               </TabsTrigger>
             ))}
@@ -455,6 +477,7 @@ export function RegistryWorkspace({
               }}
               totalItemsCount={sortedProviders.length}
               itemsName="providers"
+              toolbarEnd={exportButtons}
               emptyStateTitle={`No ${categoryLabel(tab as ProviderCategory).toLowerCase()} matching the filter criteria`}
               emptyStateDescription="Try adjusting your search query or sanction status."
               filters={
@@ -527,6 +550,7 @@ export function RegistryWorkspace({
             }}
             totalItemsCount={sortedModels.length}
             itemsName="models"
+            toolbarEnd={exportButtons}
             emptyStateTitle="No AI models matching the filter criteria"
             emptyStateDescription="Try adjusting your search query, capabilities filter, or sanction status."
             filters={

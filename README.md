@@ -46,7 +46,7 @@ https://github.com/user-attachments/assets/17b65eec-bb5c-4eda-aef5-a7798d984a35
 Tally scans your own computer **by default**, so there is something to see straight away.
 
 - **`tally login`** scans this computer once after you sign in. It asks for your agreement the
-  first time (`Scan this computer for AI? [Y/n]`) and reads nothing before that. Skip it with
+  first time for each server (`Scan this computer for AI? [Y/n]`) and reads nothing before that. Skip it with
   `tally login --no-scan`, or set `TALLY_NO_AUTO_SCAN=1`.
 - **`tally tui`** does the same when it starts with a saved session and this computer has not been
   scanned.
@@ -101,19 +101,20 @@ computers). Counts are exact; long branches link to the list.
 
 ## Command line
 
-Ten commands cover everyday use. In a terminal they print readable tables and summaries; piped or
+A few commands cover everyday use. In a terminal they print readable tables and summaries; piped or
 redirected, they print the API's JSON unchanged, with exit codes a script can trust. Inside the
 installed binary, write `tallyd cli <command>` and `tallyd tui` in place of `tally`.
 
 | Command | What it does |
 | --- | --- |
-| `tally login` · `logout` · `status` | Sign in (guided), sign out, check the server and your account |
+| `tally login` · `logout` · `status` | Sign in through your browser (a link and a code, no password to type), sign out, check the server and your account |
 | `tally scan` | Find AI on this computer. Asks before reading anything |
 | `tally overview` | Your AI estate at a glance |
 | `tally ai` | The AI found, by surface. `tally ai KEY` shows one item's evidence |
 | `tally events` | The activity events Tally has kept |
 | `tally connectors` | List connectors; `sync`, `history`, `pause`, `resume`, `configure`, `show`, `delete` |
 | `tally decide` | Sanction a provider or model, or allow or deny an MCP server |
+| `tally start` · `stop` · `restart` | Start or stop Tally on this computer. `start` waits until it is ready and shows where to open it |
 | `tally tui` | The interactive terminal console |
 
 ```bash
@@ -174,7 +175,11 @@ binary; Docker, Node.js, and nginx are not required. It runs as your normal user
 Homebrew, apt/yum, Python, or sudo.
 
 Open **https://localhost:2357** (or your selected port) and create the first administrator
-account. The local certificate is self-signed. Then connect one real source, sync it, and follow a
+account. The local certificate is self-signed, so your browser will say the connection is not
+private. That is expected: choose **Advanced**, then **Continue to localhost**.
+Tally keeps running in the background, also when you close the terminal. Stop or start it any
+time (your data is kept) with `tallyd cli stop` and `tallyd cli start`. On Linux, a service
+stops when you log out unless you run `loginctl enable-linger` once. Then connect one real source, sync it, and follow a
 finding back to its evidence. With no connectors ready yet, click **Add evaluation data** on an
 empty Overview.
 

@@ -235,6 +235,8 @@ struct Gate {
     notice: String,
     welcome_back: Option<String>,
     server: String,
+    /// This computer's own certificate, when it was found and used without being asked.
+    local_cert: Option<String>,
     mouse: Option<(u16, u16)>,
     hits: Hits<Act>,
 }
@@ -253,6 +255,7 @@ impl Gate {
             notice: notice.unwrap_or_default(),
             welcome_back: None,
             server,
+            local_cert: None,
             mouse: None,
             hits: Hits::default(),
         }
@@ -615,7 +618,7 @@ fn draw_home(frame: &mut Frame, gate: &mut Gate, busy_frame: u64) {
     let features = area.height >= 25;
     let down = matches!(gate.link, Link::Down(_));
     // A connection failure names the address and the fix, which can run to several lines.
-    let status_rows: u16 = if down { 7 } else { 2 };
+    let status_rows: u16 = if down { 7 } else { 4 };
     // Everything but the wordmark: tagline, gaps, features, buttons and status.
     let rest: u16 = 2 + 1 + 1 + 3 + 1 + status_rows + if features { 7 } else { 0 };
     let logo = crate::logo::pick(
@@ -771,6 +774,18 @@ fn draw_home(frame: &mut Frame, gate: &mut Gate, busy_frame: u64) {
                     Style::new().fg(Color::Gray),
                 ),
             ]));
+            if let Some(path) = &gate.local_cert {
+                lines.push(Line::styled(
+                    format!("Using the local certificate at {path}"),
+                    Style::new().fg(Color::DarkGray),
+                ));
+            }
+            if !gate.first_user {
+                lines.push(Line::styled(
+                    "The terminal console signs in separately from the web.",
+                    Style::new().fg(Color::DarkGray),
+                ));
+            }
             lines.push(Line::styled(
                 if gate.first_user {
                     "No accounts yet — create the first administrator to get started."
@@ -1178,9 +1193,11 @@ pub(crate) async fn run(
     session_file: &Path,
     origin_name: &str,
     notice: Option<String>,
+    local_cert: Option<&Path>,
 ) -> Result<Exit> {
     let resumed_after_expiry = notice.is_some();
     let mut gate = Gate::new(origin_name.to_owned(), notice);
+    gate.local_cert = local_cert.map(|path| path.display().to_string());
     let mut frames = 0_u64;
     terminal.draw(|f| draw(f, &mut gate, frames))?;
 
@@ -1421,6 +1438,24 @@ mod tests {
         assert!(short.contains("Sign in"));
         let tiny = screen(&mut gate, 40, 10);
         assert!(tiny.contains("too small"));
+    }
+
+    #[test]
+    fn the_intro_says_the_terminal_signs_in_separately_and_names_a_local_certificate() {
+        let mut gate = ready();
+        let plain = screen(&mut gate, 110, 40);
+        assert!(
+            plain.contains("signs in separately from the web"),
+            "{plain}"
+        );
+        assert!(!plain.contains("local certificate"), "{plain}");
+        gate.local_cert = Some("/home/me/tally/.local/tls/tally.crt".into());
+        let text = screen(&mut gate, 110, 40);
+        assert!(
+            text.contains("Using the local certificate at /home/me/tally/.local/tls/tally.crt"),
+            "{text}"
+        );
+        assert!(text.contains("Sign in"), "{text}");
     }
 
     #[test]

@@ -30,8 +30,18 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
+import { Select } from "@/components/ui/select";
+import { ExportButtons, type ExportRows } from "./export-buttons";
 import { getTallyAudit, type AuditEvent } from "../lib/tally";
 import { formatDateTime } from "../lib/datetime";
+import { describeFilters, MAX_EXPORT_ROWS } from "../lib/export";
+
+const ranges = [{ value: "all", label: "All retained events" }, { value: "168", label: "Last 7 days" }, { value: "720", label: "Last 30 days" }];
+const rangeLabel = (value: string) => ranges.find(range => range.value === value)?.label ?? "All retained events";
+const exportColumns = ["audit_id", "at", "actor", "action", "entity_type", "entity_id", "detail"];
+/** The `?since=` part of an audit request for the chosen range, or nothing for all events. */
+const sinceQuery = (range: string) => range === "all" ? [] : [`since=${encodeURIComponent(new Date(Date.now() - Number(range) * 3_600_000).toISOString())}`];
+const matchesSearch = (event: AuditEvent, query: string) => !query || [event.action, event.actor, event.entity_type, event.entity_id, JSON.stringify(event.detail)].join(" ").toLowerCase().includes(query);
 
 interface AuditWorkspaceProps {
   events: AuditEvent[];
@@ -44,13 +54,48 @@ export function AuditWorkspace({ events: firstPage, nextCursor: firstCursor }: A
   const [nextCursor, setNextCursor] = React.useState<string | undefined>(firstCursor);
   const [loadingMore, setLoadingMore] = React.useState(false);
   const [loadError, setLoadError] = React.useState<string | null>(null);
+  const [range, setRange] = React.useState("all");
+  const [rangeLoading, setRangeLoading] = React.useState(false);
+
+  async function changeRange(next: string) {
+    setRange(next);
+    setRangeLoading(true);
+    setLoadError(null);
+    try {
+      const page = await getTallyAudit(undefined, next === "all" ? "" : `?${sinceQuery(next).join("&")}`);
+      if (!page) throw new Error("no page");
+      setEvents(page.items);
+      setNextCursor(page.next_cursor);
+      setCurrentPage(1);
+    } catch {
+      setLoadError("That time range could not be loaded. Try again.");
+    } finally {
+      setRangeLoading(false);
+    }
+  }
+
+  /** Every event the range and search match, newest first, up to the export cap. */
+  async function collectExport(): Promise<ExportRows> {
+    const needle = query.trim().toLowerCase();
+    const records: AuditEvent[] = [];
+    let cursor: string | undefined;
+    let more = true;
+    while (more) {
+      const page = await getTallyAudit(undefined, `?${[...sinceQuery(range), "limit=500", ...(cursor ? [`cursor=${encodeURIComponent(cursor)}`] : [])].join("&")}`);
+      if (!page) throw new Error("The audit log could not be read. Try again.");
+      records.push(...page.items.filter(event => matchesSearch(event, needle)));
+      cursor = page.next_cursor;
+      more = Boolean(cursor) && records.length < MAX_EXPORT_ROWS;
+    }
+    return { columns: exportColumns, records: records.slice(0, MAX_EXPORT_ROWS) as unknown as Record<string, unknown>[], total: cursor ? undefined : records.length };
+  }
 
   async function loadOlder() {
     if (!nextCursor) return;
     setLoadingMore(true);
     setLoadError(null);
     try {
-      const page = await getTallyAudit(undefined, `?cursor=${encodeURIComponent(nextCursor)}`);
+      const page = await getTallyAudit(undefined, `?${[...sinceQuery(range), `cursor=${encodeURIComponent(nextCursor)}`].join("&")}`);
       if (!page) throw new Error("no page");
       setEvents((current) => [...current, ...page.items]);
       setNextCursor(page.next_cursor);
@@ -70,19 +115,7 @@ export function AuditWorkspace({ events: firstPage, nextCursor: firstCursor }: A
 
   const filtered = React.useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return events;
-    return events.filter((e) => {
-      const haystack = [
-        e.action,
-        e.actor,
-        e.entity_type,
-        e.entity_id,
-        JSON.stringify(e.detail),
-      ]
-        .join(" ")
-        .toLowerCase();
-      return haystack.includes(q);
-    });
+    return q ? events.filter((e) => matchesSearch(e, q)) : events;
   }, [events, query]);
 
   const totalPages = Math.ceil(filtered.length / pageSize);
@@ -119,6 +152,10 @@ export function AuditWorkspace({ events: firstPage, nextCursor: firstCursor }: A
             className="w-full bg-transparent outline-none text-foreground"
           />
         </label>
+        <div className="w-48 shrink-0">
+          <Select label="Time range" hideLabel compact neutral="all" options={ranges} value={range} onChange={(value) => void changeRange(value)} />
+        </div>
+        <ExportButtons dataset="audit" disabled={rangeLoading} filters={describeFilters([range !== "all" && rangeLabel(range), query.trim() && `search "${query.trim().slice(0, 80)}"`])} collect={collectExport} />
       </div>
 
       {/* Audit Table */}

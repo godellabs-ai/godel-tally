@@ -221,12 +221,16 @@ class Deployment(unittest.TestCase):
                     'TALLY_TLS_DIR','TALLY_MAINTENANCE_DIR','TALLY_UPGRADE_STATE_DIR','TALLY_PG_BIN','TALLY_CLICKHOUSE_BIN']:
             self.assertTrue(Path(settings[key]).is_relative_to(root),(key,settings[key]))
         self.assertTrue((root/'app/tallyd').is_file())
+        # The command is linked into a user folder so `tallyd cli` works after install (BUG-12).
+        link=self.home/'.local/bin/tallyd'
+        self.assertTrue(link.is_symlink() and link.resolve()==(root/'app/tallyd').resolve(),link)
         self.assertTrue((root/'app/scripts/runtime-common.sh').is_file())
         self.assertTrue((root/'data/postgres/PG_VERSION').is_file())
         self.assertTrue((root/'data/clickhouse').is_dir())
         self.assertFalse((self.home/'.local/share/godel-tally').exists())
         self.run_script(ROOT/'uninstall.sh')
         self.assertFalse((root/'app/tallyd').exists())
+        self.assertFalse(link.is_symlink(),'uninstall removes the link it made')
         self.assertTrue((root/'data/postgres/PG_VERSION').exists())
     def test_fresh_install_uses_one_home_directory(self):
         self.check_single_root()

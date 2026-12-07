@@ -13,6 +13,8 @@ import { tallyFetch } from "../lib/tally";
 import { connectorTypeLabel } from "../lib/connector-catalog";
 import { authorizationFilters, eventDestination, eventKinds, eventLabel, eventModels, eventPerson, eventProviders, eventStatus, sourceAddresses, type EventAuthorizationStatus, type EventRow, type EventStreamResponse } from "../lib/event-stream";
 import { browserTimeZone, formatDate, formatDateTime, formatTime } from "../lib/datetime";
+import { ExportMenu, type ExportRange, type ExportRows } from "./export-buttons";
+import { describeFilters, MAX_EXPORT_ROWS } from "../lib/export";
 
 const defaults = { q: "", window: "all", kind: "", connector_id: "", outcome: "", from: "", until: "" };
 const badRange = (filters: typeof defaults) => filters.window === "custom" && (!filters.from || !filters.until || new Date(filters.from) > new Date(filters.until));
@@ -20,6 +22,36 @@ const fieldLabel = "grid gap-1.5 text-xs font-semibold text-muted-foreground";
 const statusChips = authorizationFilters.map(filter => ({ value: filter.value, label: filter.label, solid: filter.value === "all", dot: filter.value === "all" ? undefined : decisionDot[filter.value] }));
 const windows = [["all", "All retained events"], ["24", "Last 24 hours"], ["168", "Last 7 days"], ["720", "Last 30 days"], ["custom", "Custom range"]].map(([value, label]) => ({ value, label }));
 const orders = [{ value: "newest", label: "Newest first" }, { value: "oldest", label: "Oldest first" }];
+
+const exportColumns = ["observed_at", "authorization", "event_type", "person", "endpoint", "source_ips", "ai_provider", "model", "destination", "connector", "connector_type", "observation_id"];
+const windowLabel = (value: string) => windows.find(window => window.value === value)?.label ?? value;
+
+function eventRows(data: EventStreamResponse): EventRow[] {
+  return data.items.map(event => ({ event, saas_inventory: data.saas_inventory_states?.[event.observation_id], oauth: data.oauth_states?.[event.observation_id], software: data.software_states?.[event.observation_id], mcp: data.mcp_decisions?.[event.observation_id], findings: data.findings.filter(f => f.observation_id === event.observation_id), connector: data.sources.find(source => source.connector_id === event.connector.instance_id)?.label ?? connectorTypeLabel(event.connector.connector_type) }));
+}
+
+/** One flat line per event, the same fields the table shows, in plain text. */
+function exportRecord(row: EventRow) {
+  const { event } = row;
+  return {
+    observed_at: event.observed_at, authorization: eventLabel(eventStatus(row)), event_type: eventLabel(event.kind), person: eventPerson(event) ?? "",
+    endpoint: event.actor?.hostname ?? "", source_ips: sourceAddresses(event).join(" "), ai_provider: eventProviders(row).join(", "), model: eventModels(row).join(", "),
+    destination: eventDestination(event) ?? "", connector: row.connector, connector_type: connectorTypeLabel(event.connector.connector_type), observation_id: event.observation_id,
+  };
+}
+
+/** The request for one page of events under `filters`; `anchor` pins the snapshot so pages do not shift. */
+function eventParams(filters: typeof defaults, status: EventAuthorizationStatus, sort: string, anchor: number, page: number, size: number) {
+  const params = new URLSearchParams({ page: String(page), page_size: String(size), sort, snapshot: String(anchor), status });
+  for (const field of ["q", "kind", "connector_id", "outcome"] as const) if (filters[field]) params.set(field, filters[field]);
+  if (filters.window === "custom") {
+    if (filters.from) params.set("from", String(new Date(filters.from).getTime()));
+    if (filters.until) params.set("until", String(new Date(filters.until).getTime()));
+  } else if (filters.window !== "all") {
+    params.set("from", String(anchor - Number(filters.window) * 60 * 60 * 1000));
+  }
+  return params;
+}
 
 export function EventStream({ refreshToken = 0, status, onStatusChange, initialQuery = "", onReviewed, pinnedSnapshot, onReload, waitingForSnapshot = false, leading }: { refreshToken?: number; status: EventAuthorizationStatus; onStatusChange: (status: EventAuthorizationStatus) => void; initialQuery?: string; onReviewed?: () => void; pinnedSnapshot?: number; onReload?: () => void; waitingForSnapshot?: boolean; /** Sits at the start of the toolbar row, for the view tabs. */ leading?: ReactNode }) {
   const initialFilters = { ...defaults, q: initialQuery };
@@ -41,15 +73,7 @@ export function EventStream({ refreshToken = 0, status, onStatusChange, initialQ
     const controller = new AbortController();
     const scope = JSON.stringify([request.filters, request.status, request.revision, refreshToken, pinnedSnapshot]);
     const anchor = pinnedSnapshot ?? (snapshot.current?.scope === scope ? snapshot.current.value : Date.now());
-    const params = new URLSearchParams({ page: String(request.page), page_size: String(request.size), sort: request.sort, snapshot: String(anchor), status: request.status });
-    const filters = request.filters;
-    for (const field of ["q", "kind", "connector_id", "outcome"] as const) if (filters[field]) params.set(field, filters[field]);
-    if (filters.window === "custom") {
-      if (filters.from) params.set("from", String(new Date(filters.from).getTime()));
-      if (filters.until) params.set("until", String(new Date(filters.until).getTime()));
-    } else if (filters.window !== "all") {
-      params.set("from", String(anchor - Number(filters.window) * 60 * 60 * 1000));
-    }
+    const params = eventParams(request.filters, request.status, request.sort, anchor, request.page, request.size);
     async function load() {
       try {
         const response = await tallyFetch(`/event-stream?${params}`, { cache: "no-store", signal: controller.signal });
@@ -71,7 +95,26 @@ export function EventStream({ refreshToken = 0, status, onStatusChange, initialQ
     setFormError(""); snapshot.current = null;
     setRequest(old => ({ ...old, filters, page: 1, revision: old.revision + 1 }));
   }
-  const rows: EventRow[] = (data?.items ?? []).map(event => ({ event, saas_inventory: data?.saas_inventory_states?.[event.observation_id], oauth: data?.oauth_states?.[event.observation_id], software: data?.software_states?.[event.observation_id], mcp: data?.mcp_decisions?.[event.observation_id], findings: data?.findings.filter(f => f.observation_id === event.observation_id) ?? [], connector: data?.sources.find(source => source.connector_id === event.connector.instance_id)?.label ?? connectorTypeLabel(event.connector.connector_type) }));
+  const rows: EventRow[] = data ? eventRows(data) : [];
+  /** Every event the applied filters match, not only the page on screen: pages of 500, up to the export cap. */
+  async function collectExport(range?: string): Promise<ExportRows> {
+    const filters = range ? { ...request.filters, window: range } : request.filters;
+    const anchor = data?.snapshot ?? Date.now();
+    const records: Record<string, unknown>[] = [];
+    let total = 0;
+    for (let page = 1; records.length < MAX_EXPORT_ROWS; page += 1) {
+      const response = await tallyFetch(`/event-stream?${eventParams(filters, request.status, request.sort, anchor, page, 500)}`, { cache: "no-store" });
+      if (!response.ok) throw new Error("Events could not be read for the export. Try again.");
+      const next: EventStreamResponse = await response.json();
+      if (!Array.isArray(next.items) || !Number.isFinite(next.total)) throw new Error("Events could not be read for the export. Try again.");
+      total = next.total;
+      records.push(...eventRows(next).map(exportRecord));
+      if (page >= next.total_pages) break;
+    }
+    return { columns: exportColumns, records: records.slice(0, MAX_EXPORT_ROWS), total };
+  }
+  const exportRanges: ExportRange[] = [{ value: "all", label: "All", detail: "Every retained event." }, { value: "24", label: "24 hours", days: 1 }, { value: "168", label: "7 days", days: 7 }, { value: "720", label: "30 days", days: 30 }, ...(request.filters.window === "custom" ? [{ value: "custom", label: "Custom", detail: "The custom dates in your filters." }] : [])];
+  const exportFilters = (range = request.filters.window) => describeFilters([request.status !== "all" && eventLabel(request.status), range !== "all" && windowLabel(range), request.filters.kind && `type ${request.filters.kind}`, request.filters.connector_id && "one connector", request.filters.outcome && `outcome "${request.filters.outcome.slice(0, 80)}"`, request.filters.q && `search "${request.filters.q.slice(0, 80)}"`, request.sort === "oldest" && "oldest first"]);
   const active = request.status !== "all" || Object.entries(request.filters).some(([field, value]) => value !== defaults[field as keyof typeof defaults]);
   const columns: Column<EventRow>[] = [
     { header: "Date", sortKey: "observed_at", className: "w-[104px]", cell: ({ event }) => <time dateTime={event.observed_at} title={`${formatDateTime(event.observed_at)} (${browserTimeZone()})`} className="text-xs tabular-nums"><span className="block font-medium">{formatDate(event.observed_at)}</span><span className="mt-1 block text-[11px] text-muted-foreground">{formatTime(event.observed_at)}</span></time> },
@@ -109,6 +152,7 @@ export function EventStream({ refreshToken = 0, status, onStatusChange, initialQ
         <Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-2 size-4 text-muted-foreground"/>
         <Input aria-label="Search events" maxLength={256} placeholder="Find person, host, IP, model, tool…" value={draft.q} onChange={event => setDraft({ ...draft, q: event.target.value })} className="h-8 rounded-full bg-card pl-8 text-[13px]"/>
       </label>
+      <ExportMenu dataset="events" align="right" title="Export events" ranges={exportRanges} defaultRange={request.filters.window} filters={exportFilters} collect={collectExport} disabled={loading || Boolean(error) || !data?.total}/>
     </div>
     {formError ? <p role="alert" className="text-xs text-destructive">{formError}</p> : null}
     {active ? <p className="flex flex-wrap items-center gap-x-2 text-[11px] text-muted-foreground">Filters applied · Times shown in your local timezone<button type="button" onClick={reset} className="font-semibold text-primary hover:underline">Reset filters</button></p> : null}

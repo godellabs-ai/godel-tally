@@ -6586,7 +6586,8 @@ impl PostgresStore {
         provider_ids: &[Uuid],
         model_ids: &[Uuid],
         sanctioned: bool,
-    ) -> Result<u64, PostgresStoreError> {
+        include_models: bool,
+    ) -> Result<(u64, u64), PostgresStoreError> {
         let mut transaction = self.pool.begin().await?;
         let provider_count = sqlx::query(
             "UPDATE ai_providers p SET sanctioned = $2, updated_at = now() WHERE p.provider_id = ANY($1) AND EXISTS (SELECT 1 FROM ai_provider_domains d WHERE d.provider_key = p.key)",
@@ -6607,7 +6608,24 @@ impl PostgresStore {
         .execute(&mut *transaction)
         .await?
         .rows_affected();
-        let affected = provider_count.saturating_add(model_count);
+        // A provider's own models follow it. Hosting is not ownership: a cloud that serves
+        // another lab's model does not decide that model.
+        let included = if include_models && !provider_ids.is_empty() {
+            sqlx::query(
+                "UPDATE ai_models SET sanctioned = $2, updated_at = now() WHERE owner_provider_id = ANY($1) AND model_id <> ALL($3) AND sanctioned IS DISTINCT FROM $2",
+            )
+            .bind(provider_ids)
+            .bind(sanctioned)
+            .bind(model_ids)
+            .execute(&mut *transaction)
+            .await?
+            .rows_affected()
+        } else {
+            0
+        };
+        let affected = provider_count
+            .saturating_add(model_count)
+            .saturating_add(included);
         sqlx::query(
             r"
             INSERT INTO audit_log (audit_id, actor, action, entity_type, entity_id, detail)
@@ -6627,13 +6645,15 @@ impl PostgresStore {
             "sanctioned": sanctioned,
             "provider_ids": provider_ids,
             "model_ids": model_ids,
+            "include_models": include_models,
+            "models_included": included,
             "affected": affected
         }))
         .bind(audit_actor())
         .execute(&mut *transaction)
         .await?;
         transaction.commit().await?;
-        Ok(affected)
+        Ok((affected, included))
     }
 
     /// Lists unique findings with their endpoint, user, and connector context.

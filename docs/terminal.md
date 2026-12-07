@@ -13,18 +13,39 @@ certificate), so later commands need no flags:
 
 ```sh
 tally             # welcome: sign-in state and next steps
-tally login       # guided: address, certificate, email, password
+tally login       # shows a link: approve it in your browser, no password to type
 tally status      # server, connection, who you are, when the session expires
 tally overview
 tally tui         # the interactive console
 ```
 
-In a terminal, `tally login` asks for the address (offering the last one), checks that it
-answers, and when its certificate is not trusted, asks for the CA certificate file before the
-email and password. With flags it asks nothing it was given; for scripts use
-`tally login --url https://your-tally-host --ca-cert ca.pem --email you@example.com --password-stdin`.
+In a terminal, `tally login` signs you in through your browser, like other developer tools:
 
-Inside `tallyd`, use `tallyd cli <command>` and `tallyd tui` instead of `tally`. The password
+```text
+  To sign in, open this link in your browser:
+
+    https://localhost:2357/connect-terminal?code=WDJB-MJHT
+
+  Your code is WDJB-MJHT. Check that the page shows the same code.
+  Waiting for you to approve in the browser… 9:41 left
+```
+
+The link opens a page in the web console where you are already signed in (or asked to sign in,
+and brought back). It shows the code, the computer's name and when it asked; check the code
+matches and choose **Approve**. The terminal then signs in by itself, with the same 12-hour
+session as the web, and no password is typed into it. Over SSH, open the link on any computer
+where you can sign in; the code is single-use and expires after ten minutes. Approving and
+denying are recorded in the audit log.
+
+It does not ask for the address when Tally answers where this computer's installation says it
+is. When it does not, it asks for the web address you open Tally at, and, when its certificate
+is not trusted, for the CA certificate file. To type your email and password in the terminal
+instead, use `tally login --password` (or give `--email`). `--no-browser` only shows the link;
+`--browser` insists on the browser even without a terminal. For scripts use
+`tally login --url https://your-tally-host --ca-cert ca.pem --email you@example.com --password-stdin`,
+which is unchanged. A Tally server older than this feature falls back to the password prompt.
+
+Inside `tallyd`, use `tallyd cli <command>` and `tallyd tui` instead of `tally`. A typed password
 is prompted for without echo (or read with `--password-stdin`). The `tui` also signs in by
 itself: its introduction offers **Sign in**, **Use invitation** and, on a new installation,
 **Create account** for the first administrator.
@@ -140,7 +161,7 @@ redirected they print the API's JSON unchanged, so scripts keep working; `--json
 in a terminal too. Colour is used only in a terminal and is turned off by `NO_COLOR`.
 Responses keep their pagination and coverage metadata; one page is not a whole-tenant export.
 
-Ten commands cover everyday use (`tally --help` lists them):
+The everyday commands (`tally --help` lists them):
 
 | Command | What it does |
 | --- | --- |
@@ -151,6 +172,7 @@ Ten commands cover everyday use (`tally --help` lists them):
 | `events` | The activity events Tally has kept |
 | `connectors` | List connectors; `sync`, `history`, `pause`, `resume`, `configure`, `show`, `delete`, `template` |
 | `decide` | Sanction a provider or model, or allow or deny an MCP server |
+| `start`, `stop`, `restart` | Start or stop Tally on this computer; no sign-in needed. `start` waits until it is ready |
 | `tui` | The interactive console |
 
 ```sh

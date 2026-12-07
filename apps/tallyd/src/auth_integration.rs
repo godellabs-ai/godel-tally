@@ -982,6 +982,236 @@ async fn auth_integration() {
             .status(),
         401
     );
+    // Browser sign-in for the terminal: ask, approve in the web console, collect a session.
+    state.throttle.clear();
+    let started = body(
+        api.call(
+            "POST",
+            "/api/v1/auth/device",
+            "",
+            json!({"label":"test-laptop"}),
+        )
+        .await,
+    )
+    .await;
+    let device = started["device_code"].as_str().unwrap().to_owned();
+    let code = started["user_code"].as_str().unwrap().to_owned();
+    assert_eq!(device.len(), 64);
+    assert_eq!(
+        started["verification_path"],
+        format!("/connect-terminal?code={code}")
+    );
+    let collect = |device: &str| {
+        api.call(
+            "POST",
+            "/api/v1/auth/device/token",
+            "",
+            json!({"device_code":device}),
+        )
+    };
+    assert_eq!(collect(&device).await.status(), 202, "waiting for approval");
+    // Nobody can look at or decide a request without a web session.
+    assert_eq!(
+        api.call("GET", &format!("/api/v1/auth/device/{code}"), "", json!({}))
+            .await
+            .status(),
+        401
+    );
+    assert_eq!(
+        api.call(
+            "POST",
+            &format!("/api/v1/auth/device/{code}/approve"),
+            "",
+            json!({})
+        )
+        .await
+        .status(),
+        401
+    );
+    assert_eq!(
+        collect(&device).await.status(),
+        202,
+        "an anonymous approve changes nothing"
+    );
+    // The approval page sees what it needs, also for a code typed in lower case without the dash.
+    let typed = code.replace('-', "").to_lowercase();
+    let info = body(
+        api.call(
+            "GET",
+            &format!("/api/v1/auth/device/{typed}"),
+            &admin_cookie,
+            json!({}),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(info["user_code"], code);
+    assert_eq!(info["label"], "test-laptop");
+    assert_eq!(info["status"], "pending");
+    assert_eq!(info["signed_in_as"], admin_email);
+    assert_eq!(
+        api.call(
+            "GET",
+            "/api/v1/auth/device/AEIO-UAEI",
+            &admin_cookie,
+            json!({})
+        )
+        .await
+        .status(),
+        404
+    );
+    // Approve: the terminal collects its own working session, once.
+    assert_eq!(
+        body(
+            api.call(
+                "POST",
+                &format!("/api/v1/auth/device/{code}/approve"),
+                &admin_cookie,
+                json!({})
+            )
+            .await
+        )
+        .await["status"],
+        "approved"
+    );
+    let collected = collect(&device).await;
+    assert_eq!(collected.status(), 200);
+    assert!(
+        collected.headers()["cache-control"]
+            .to_str()
+            .unwrap()
+            .contains("no-store")
+    );
+    let terminal_cookie = cookie(collected);
+    let me = body(
+        api.call("GET", "/api/v1/auth/me", &terminal_cookie, json!({}))
+            .await,
+    )
+    .await;
+    assert_eq!(me["user"]["email"], admin_email);
+    assert_eq!(
+        collect(&device).await.status(),
+        410,
+        "a request signs in once"
+    );
+    assert_eq!(
+        api.call(
+            "POST",
+            &format!("/api/v1/auth/device/{code}/approve"),
+            &admin_cookie,
+            json!({})
+        )
+        .await
+        .status(),
+        404,
+        "a used code cannot be approved again"
+    );
+    // Deny: the terminal is told, and gets no session.
+    let second = body(api.call("POST", "/api/v1/auth/device", "", json!({})).await).await;
+    let (device2, code2) = (
+        second["device_code"].as_str().unwrap().to_owned(),
+        second["user_code"].as_str().unwrap().to_owned(),
+    );
+    assert_ne!(code2, code);
+    assert_eq!(
+        api.call(
+            "POST",
+            &format!("/api/v1/auth/device/{code2}/deny"),
+            &admin_cookie,
+            json!({})
+        )
+        .await
+        .status(),
+        200
+    );
+    let denied = collect(&device2).await;
+    assert_eq!(denied.status(), 403);
+    assert!(denied.headers().get("set-cookie").is_none());
+    // Wrong or malformed secrets are refused without a session.
+    assert_eq!(collect(&"0".repeat(64)).await.status(), 404);
+    assert_eq!(collect("short").await.status(), 400);
+    // An expired request can be neither approved nor collected.
+    let third = body(api.call("POST", "/api/v1/auth/device", "", json!({})).await).await;
+    let (device3, code3) = (
+        third["device_code"].as_str().unwrap().to_owned(),
+        third["user_code"].as_str().unwrap().to_owned(),
+    );
+    sqlx::query("UPDATE tally_auth_device_codes SET expires_at = NOW() - INTERVAL '1 second' WHERE user_code = $1")
+        .bind(&code3)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(collect(&device3).await.status(), 410);
+    assert_eq!(
+        api.call(
+            "POST",
+            &format!("/api/v1/auth/device/{code3}/approve"),
+            &admin_cookie,
+            json!({})
+        )
+        .await
+        .status(),
+        404
+    );
+    let expired = body(
+        api.call(
+            "GET",
+            &format!("/api/v1/auth/device/{code3}"),
+            &admin_cookie,
+            json!({}),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(expired["status"], "expired");
+    // Every step is in the audit log, and no secret is.
+    let audited: Vec<String> = sqlx::query_scalar(
+        "SELECT action FROM audit_log WHERE action LIKE 'auth.device.%' ORDER BY action",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    for action in [
+        "auth.device.requested",
+        "auth.device.approved",
+        "auth.device.denied",
+    ] {
+        assert!(
+            audited.iter().any(|a| a == action),
+            "{action} in {audited:?}"
+        );
+    }
+    let leaked: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM audit_log WHERE detail::text LIKE '%' || $1 || '%'",
+    )
+    .bind(&device)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(leaked, 0, "the secret device code is never audited");
+    let stored: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM tally_auth_device_codes WHERE encode(device_hash, 'hex') = $1",
+    )
+    .bind(&device)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(stored, 0, "only a hash of the secret is stored");
+    // Waiting requests are capped, so the table cannot be filled from one address.
+    let mut refused = None;
+    for _ in 0..15 {
+        let response = api.call("POST", "/api/v1/auth/device", "", json!({})).await;
+        if response.status() == 429 {
+            refused = Some(response.status());
+            break;
+        }
+    }
+    assert_eq!(refused, Some(reqwest::StatusCode::TOO_MANY_REQUESTS));
+    sqlx::query("DELETE FROM tally_auth_device_codes")
+        .execute(&pool)
+        .await
+        .unwrap();
+
     assert_eq!(
         api.call("POST", "/api/v1/auth/logout", &admin_cookie, json!({}))
             .await

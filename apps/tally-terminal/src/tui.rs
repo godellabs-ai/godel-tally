@@ -620,6 +620,7 @@ pub(crate) async fn run(
     refresh_seconds: u64,
     session_file: PathBuf,
     origin_name: String,
+    local_cert: Option<PathBuf>,
 ) -> Result<()> {
     ensure!(
         std::io::stdin().is_terminal() && std::io::stdout().is_terminal(),
@@ -645,6 +646,7 @@ pub(crate) async fn run(
         refresh_seconds,
         &session_file,
         &origin_name,
+        local_cert.as_deref(),
     )
     .await;
     let _ = execute!(
@@ -662,11 +664,19 @@ async fn session_loop(
     refresh_seconds: u64,
     session_file: &std::path::Path,
     origin_name: &str,
+    local_cert: Option<&std::path::Path>,
 ) -> Result<()> {
     let mut notice = None;
     loop {
-        let who = match welcome::run(terminal, &mut api, session_file, origin_name, notice.take())
-            .await?
+        let who = match welcome::run(
+            terminal,
+            &mut api,
+            session_file,
+            origin_name,
+            notice.take(),
+            local_cert,
+        )
+        .await?
         {
             welcome::Exit::Quit => return Ok(()),
             welcome::Exit::SignedIn(who) => who,

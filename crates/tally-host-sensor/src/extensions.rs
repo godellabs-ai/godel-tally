@@ -84,6 +84,14 @@ fn editor_dirs(home: &Path) -> Vec<(ExtensionHost, PathBuf)> {
         ),
         (ExtensionHost::Cursor, home.join(".cursor/extensions")),
         (ExtensionHost::Windsurf, home.join(".windsurf/extensions")),
+        // VS Code forks keep their extensions under the home directory on every OS.
+        (
+            ExtensionHost::Antigravity,
+            home.join(".antigravity/extensions"),
+        ),
+        (ExtensionHost::Kiro, home.join(".kiro/extensions")),
+        (ExtensionHost::Trae, home.join(".trae/extensions")),
+        (ExtensionHost::Vscodium, home.join(".vscode-oss/extensions")),
     ]
 }
 
@@ -231,6 +239,57 @@ mod tests {
                     version: Some("1.250.0".into()),
                     signature_id: "extension.github.copilot".into(),
                 },
+            ]
+        );
+    }
+
+    #[test]
+    fn vscode_forks_are_read_from_their_own_home_folders() {
+        let home = tempfile::tempdir().unwrap();
+        for (folder, label) in [
+            (".antigravity/extensions", "antigravity"),
+            (".kiro/extensions", "kiro"),
+            (".trae/extensions", "trae"),
+            (".vscode-oss/extensions", "vscodium"),
+        ] {
+            let dir = home
+                .path()
+                .join(folder)
+                .join(format!("{label}-copilot-1.0.0"));
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(
+                dir.join("package.json"),
+                r#"{"publisher":"GitHub","name":"copilot","version":"1.0.0"}"#,
+            )
+            .unwrap();
+        }
+        let signatures = vec![LocalHostExtensionSignature {
+            signature_id: "extension.github.copilot".into(),
+            name: "GitHub Copilot".into(),
+            hosts: vec![
+                ExtensionHost::Antigravity,
+                ExtensionHost::Kiro,
+                ExtensionHost::Trae,
+                ExtensionHost::Vscodium,
+            ],
+            extension_ids: vec!["github.copilot".into()],
+        }];
+        let (records, _) = collect(home.path(), LocalHostOs::Linux, &signatures);
+        let mut hosts = records
+            .iter()
+            .filter_map(|record| match record {
+                LocalHostRecord::Extension { host, .. } => Some(*host),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        hosts.sort();
+        assert_eq!(
+            hosts,
+            [
+                ExtensionHost::Antigravity,
+                ExtensionHost::Kiro,
+                ExtensionHost::Trae,
+                ExtensionHost::Vscodium
             ]
         );
     }

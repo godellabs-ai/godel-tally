@@ -269,6 +269,11 @@ if [ "$os" = linux ] && [ "$units_removed" = 1 ]; then systemctl --user daemon-r
 for helper in runtime-common.sh data-services.sh ensure-tally-tls.sh check-tls-host.sh download-databases.sh database-assets.tsv upgrade-tally-to-gate.sh tally-source-db.py import-tally-users-to-gate.sql import-tally-registry-to-gate.sql validate-gate-registration.py; do
     rm -f "$install_dir/scripts/$helper"
 done
+# Remove the command link only if it points at this installation.
+cli_link="${TALLY_BIN_DIR:-$HOME/.local/bin}/tallyd"
+if [ -L "$cli_link" ] && [ "$(readlink "$cli_link")" = "$install_dir/tallyd" ]; then
+    [ "$dry_run" = 1 ] || rm -f "$cli_link"
+fi
 rm -f "$install_dir/tallyd" "$install_dir/tallyd.new" "$install_dir/tally.sh" "$install_dir/postgres.sh" "$install_dir/clickhouse.sh" "$install_dir/uninstall.sh"
 rmdir "$install_dir/scripts" "$install_dir" 2>/dev/null || true
 # A clean uninstall has removed the launcher and verified that no children remain.

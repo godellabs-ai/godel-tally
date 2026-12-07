@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { usePathname, useSearchParams } from "next/navigation";
 import { List, Network, ScrollText } from "lucide-react";
-import { defaultFilters, activeFilterCount, overviewSearch, readOverviewParams, type InventoryFilters, type InventoryGraphNode, type OverviewView } from "../../lib/ai-inventory";
+import { defaultFilters, activeFilterCount, inventoryQuery, windowOptions, overviewSearch, readOverviewParams, type InventoryFilters, type InventoryItem, type InventoryPage, type InventoryGraphNode, type OverviewView } from "../../lib/ai-inventory";
 import type { EventAuthorizationStatus } from "../../lib/event-stream";
 import { useCurrentUser } from "../../lib/current-user";
 import { LocalHostScan } from "../local-host-scan";
@@ -15,6 +15,9 @@ import { InventoryList } from "../ai-inventory/inventory-list";
 import { InventoryDrawer } from "../ai-inventory/inventory-drawer";
 import { InventoryMap } from "../ai-inventory/inventory-map";
 import { useInventoryGraph, useInventoryItem, useInventoryPage } from "../ai-inventory/use-ai-inventory";
+import { ExportMenu, type ExportRange, type ExportRows } from "../export-buttons";
+import { describeFilters, MAX_EXPORT_ROWS } from "../../lib/export";
+import { tallyFetch } from "../../lib/tally";
 
 const views: Array<{ value: OverviewView; label: string; icon: typeof List }> = [
   { value: "map", label: "Map", icon: Network },
@@ -23,6 +26,37 @@ const views: Array<{ value: OverviewView; label: string; icon: typeof List }> = 
 ];
 const subscribeNothing = () => () => {};
 const subscribeWide = (notify: () => void) => { const query = window.matchMedia("(min-width: 768px)"); query.addEventListener("change", notify); return () => query.removeEventListener("change", notify); };
+const inventoryColumns = ["name", "kind", "category", "surface", "location", "state", "decision", "flagged", "sources", "evidence_count", "first_seen", "last_seen", "last_activity", "key"];
+const exportRanges: ExportRange[] = windowOptions.map(days => ({ value: String(days), label: `${days} days`, days }));
+const isoTime = (millis: number) => millis ? new Date(millis).toISOString() : "";
+const decisionLabel = (status: string) => ({ sanctioned: "Sanctioned", unsanctioned: "Unsanctioned", authorization_queue: "Needs decision", not_applicable: "Not applicable" } as Record<string, string>)[status] ?? status;
+
+/** One flat line per AI item, the fields the list shows, in plain text. */
+function inventoryRecord(item: InventoryItem) {
+  return {
+    name: item.name, kind: item.ai_kind, category: item.category.label, surface: item.surface.label, location: item.location?.full ?? item.location?.label ?? "",
+    state: item.state.label, decision: decisionLabel(item.review.status), flagged: item.review.flagged ? "yes" : "no", sources: item.sources.map(source => source.name).join(", "),
+    evidence_count: item.evidence_count, first_seen: isoTime(item.first_seen), last_seen: isoTime(item.last_seen), last_activity: isoTime(item.last_activity), key: item.key,
+  };
+}
+
+/** Every AI item the overview's filters and time window match, in pages of 200, up to the export cap. */
+async function collectInventory(filters: InventoryFilters): Promise<ExportRows> {
+  const records: Record<string, unknown>[] = [];
+  let cursor: string | undefined;
+  let total = 0;
+  do {
+    const response = await tallyFetch(`/ai-inventory?${inventoryQuery(filters, { limit: "200", cursor })}`, { cache: "no-store" });
+    if (!response.ok) throw new Error("The AI inventory could not be read for the export. Try again.");
+    const page = await response.json() as InventoryPage;
+    if (!Array.isArray(page.items)) throw new Error("The AI inventory could not be read for the export. Try again.");
+    total = page.total;
+    records.push(...page.items.map(inventoryRecord));
+    cursor = page.next_cursor ?? undefined;
+  } while (cursor && records.length < MAX_EXPORT_ROWS);
+  return { columns: inventoryColumns, records: records.slice(0, MAX_EXPORT_ROWS), total };
+}
+
 const currentHash = () => typeof window === "undefined" ? "" : window.location.hash;
 
 /** The overview: one backend-grouped AI inventory as a map (default) or list, and the raw event stream. */
@@ -38,7 +72,7 @@ export function ConnectorOverview() {
   const [events, setEvents] = useState({ query: initial.view === "events" ? initial.filters.q : "", revision: 0 });
   // `fresh` asks the server to rebuild from the estate (Refresh, new data); a decision only
   // refetches, and the server refreshes review state on its own.
-  const [{ revision, fresh }, setReload] = useState({ revision: 0, fresh: false });
+  const [{ revision, fresh, epoch }, setReload] = useState({ revision: 0, fresh: false, epoch: 0 });
   const [synced, setSynced] = useState(params.toString());
   const user = useCurrentUser();
 
@@ -66,12 +100,12 @@ export function ConnectorOverview() {
     return () => window.clearTimeout(timer);
   }, [query, filters.q]);
 
-  const page = useInventoryPage(filters, revision, fresh);
+  const page = useInventoryPage(filters, revision, fresh, epoch);
   const graph = useInventoryGraph(filters, revision, view === "map", fresh);
   const detail = useInventoryItem(itemKey, filters.window, revision);
   const facets = page.data?.facets;
-  const reload = () => setReload(old => ({ revision: old.revision + 1, fresh: true }));
-  const refetch = () => setReload(old => ({ revision: old.revision + 1, fresh: false }));
+  const reload = () => setReload(old => ({ revision: old.revision + 1, fresh: true, epoch: old.revision + 1 }));
+  const refetch = () => setReload(old => ({ ...old, revision: old.revision + 1, fresh: false }));
   const opener = useRef<{ element: HTMLElement | null; key: string } | null>(null);
   function openItem(key: string) {
     const active = document.activeElement;
@@ -94,6 +128,10 @@ export function ConnectorOverview() {
   const filtered = activeFilterCount(filters) > 0;
 
   const mapView = view === "map";
+  const exportMenu = <ExportMenu dataset="inventory" align="right" title="Export AI inventory" ranges={exportRanges} defaultRange={String(filters.window)} disabled={page.loading || Boolean(page.error) || !page.data?.total}
+    collect={range => collectInventory({ ...filters, window: Number(range ?? filters.window) })}
+    note="The time range limits recent activity; installed or configured AI is always included."
+    filters={range => describeFilters([`Last ${range ?? filters.window} days`, filters.category.length > 0 && `category ${filters.category.join(", ")}`, filters.surface.length > 0 && `surface ${filters.surface.join(", ")}`, filters.evidence.length > 0 && `evidence ${filters.evidence.join(", ")}`, filters.review && `review ${filters.review}`, filters.q && `search "${filters.q.slice(0, 80)}"`])}/>;
   // The freshness status lives in the topbar beside the theme toggle; inline if the topbar slot is missing.
   // Phones have no room beside the title, so there the status sits above the content instead.
   const wide = useSyncExternalStore(subscribeWide, () => window.matchMedia("(min-width: 768px)").matches, () => false);
@@ -112,10 +150,10 @@ export function ConnectorOverview() {
         <EventStream key={events.revision} leading={tabs} initialQuery={events.query} refreshToken={revision} status={status} onStatusChange={setStatus} onReviewed={refetch} onReload={reload}/>
       </section>
     </> : <>
-      <InventoryToolbar leading={tabs} reviewCounts={facets?.review} filters={filters} query={query} onQuery={setQuery} onChange={next => { setFilters(next); setQuery(next.q); }} categories={facets?.category ?? []} surfaces={facets?.surface ?? []} evidence={facets?.evidence ?? []}/>
+      <InventoryToolbar leading={tabs} trailing={exportMenu} reviewCounts={facets?.review} filters={filters} query={query} onQuery={setQuery} onChange={next => { setFilters(next); setQuery(next.q); }} categories={facets?.category ?? []} surfaces={facets?.surface ?? []} evidence={facets?.evidence ?? []}/>
       {mapView
         ? <div className="relative min-h-0 flex-1"><InventoryMap graph={graph.data} facets={facets} categoryFilter={filters.category} onCategoryFilter={category => setFilters(old => ({ ...old, category }))} loading={graph.loading} error={graph.error} filtered={filtered} onOpen={openItem} onShowAll={showAll} onRetry={reload}/></div>
-        : <InventoryList page={page.data} loading={page.loading} error={page.error} filtered={filtered} pageNumber={page.page} pageSize={page.pageSize} onOpen={openItem} onNext={page.next} onPrevious={page.previous} onRetry={page.retry} onClear={clear}/>}
+        : <InventoryList page={page.data} loading={page.loading} error={page.error} filtered={filtered} pageNumber={page.page} pageSize={page.pageSize} onOpen={openItem} windowDays={filters.window} onDecided={refetch} onNext={page.next} onPrevious={page.previous} onRetry={page.retry} onClear={clear}/>}
     </>}
     {slot ? createPortal(statusNode, slot) : <div className="flex justify-end">{statusNode}</div>}
     <InventoryDrawer itemKey={itemKey} detail={detail.data} preview={page.data?.items.find(row => row.key === itemKey)} loading={detail.loading} error={detail.error} onClose={() => setItemKey(null)} onOpen={setItemKey} onEvent={showEvent} onChanged={refetch} returnFocus={returnFocus}/>
