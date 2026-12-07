@@ -1,4 +1,5 @@
 //! Terminal operations use the same authenticated HTTP APIs as the console.
+mod browser_login;
 mod client;
 mod config;
 mod connect;
@@ -6,6 +7,7 @@ mod logo;
 mod model;
 mod output;
 mod scan;
+mod service;
 mod session;
 mod tui;
 mod watch;
@@ -107,6 +109,15 @@ enum Command {
         /// Do not scan this computer after signing in (also: `TALLY_NO_AUTO_SCAN=1`).
         #[arg(long)]
         no_scan: bool,
+        /// Sign in through the browser even without a terminal (the default in a terminal).
+        #[arg(long, conflicts_with_all = ["password", "email", "password_stdin"])]
+        browser: bool,
+        /// Type your email and password here instead of signing in through the browser.
+        #[arg(long)]
+        password: bool,
+        /// Show the sign-in link without opening a browser.
+        #[arg(long)]
+        no_browser: bool,
     },
     /// Sign out and remove the saved session.
     Logout,
@@ -168,6 +179,12 @@ enum Command {
         #[arg(long)]
         uninstall: bool,
     },
+    /// Start Tally in the background and wait until it is ready.
+    Start,
+    /// Stop Tally and its private databases. Your data is kept.
+    Stop,
+    /// Stop Tally and start it again.
+    Restart,
     /// Open the interactive terminal console.
     Tui {
         #[arg(long, default_value_t=15, value_parser = in_range::<u64>(5, 3600))]
@@ -682,20 +699,25 @@ fn expand_home(path: &str) -> PathBuf {
 /// is not trusted, take the CA file. Leaves `server` pointing at an address that works.
 async fn guide_to_server(out: &Out, server: &mut config::Server, url_given: bool) -> Result<()> {
     if !url_given {
-        let url = ask("Tally address", Some(&server.url))?;
+        // Most people run Tally on this computer: if it answers at the address we already know,
+        // there is nothing to ask.
+        if reach(server).await.is_ok() {
+            eprintln!("  {}", out.ok(&format!("Signing in to {}", server.url)));
+            return Ok(());
+        }
+        eprintln!(
+            "  Tally is not answering at {}.\n  Enter the web address you open Tally at in your browser, for example https://tally.example.com.\n  (Running Tally on this computer? Press Ctrl+C, run `{} start`, then try again.)\n",
+            server.url,
+            client::cli_name()
+        );
+        let url = ask_address("Tally web address", Some(&server.url), out)?;
         if url != server.url {
             // A new address: reuse a remembered CA only if it was remembered for this server.
             *server = config::resolve(Some(url), None);
         }
     }
     loop {
-        let checked = async {
-            let origin = client::origin(&server.url)?;
-            let api = Api::new(origin, server.ca_cert.as_deref())?;
-            api.get("/api/v1/tally/health/ready", &[]).await.map(|_| ())
-        }
-        .await;
-        let failure = match checked {
+        let failure = match reach(server).await {
             Ok(()) => {
                 eprintln!("  {}", out.ok(&format!("Connected to {}", server.url)));
                 return Ok(());
@@ -718,11 +740,67 @@ async fn guide_to_server(out: &Out, server: &mut config::Server, url_given: bool
             }
             server.ca_cert = Some(config::absolute(&expand_home(&path)));
         } else {
-            let url = ask("Tally address, or Enter to stop", None)?;
-            if url.is_empty() {
+            let Some(url) = ask_address_or_stop(out)? else {
                 return Err(failure);
-            }
+            };
             *server = config::resolve(Some(url), None);
+        }
+    }
+}
+
+/// Whether Tally answers at `server`'s address. Any HTTP answer proves the address and
+/// certificate are right.
+async fn reach(server: &config::Server) -> Result<()> {
+    let origin = client::origin(&server.url)?;
+    let api = Api::new(origin, server.ca_cert.as_deref())?;
+    match api.get("/api/v1/tally/health/ready", &[]).await {
+        Ok(_) => Ok(()),
+        Err(error) if error.downcast_ref::<client::ApiStatus>().is_some() => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+/// A web address typed by a person: what they mean, or a plain reason it is not one.
+fn web_address(input: &str) -> std::result::Result<String, String> {
+    let input = input.trim();
+    if input.contains('@') && !input.contains("://") {
+        return Err("That looks like an email address. This asks for the web address you open Tally at in your browser, for example https://localhost:2357. You sign in with your email next.".to_owned());
+    }
+    if input.is_empty() || input.contains(char::is_whitespace) {
+        return Err("Enter a web address such as https://localhost:2357.".to_owned());
+    }
+    let full = if input.contains("://") {
+        input.to_owned()
+    } else {
+        format!("https://{input}")
+    };
+    let trimmed = full.trim_end_matches('/').to_owned();
+    client::origin(&trimmed)
+        .map(|_| trimmed)
+        .map_err(|_| "That is not a web address Tally can use. Use the form https://host:port, for example https://localhost:2357.".to_owned())
+}
+
+/// Asks until a usable web address is given; Enter keeps `default`.
+fn ask_address(label: &str, default: Option<&str>, out: &Out) -> Result<String> {
+    loop {
+        let typed = ask(label, default)?;
+        match web_address(&typed) {
+            Ok(url) => return Ok(url),
+            Err(reason) => eprintln!("  {}", out.fail(&reason)),
+        }
+    }
+}
+
+/// Like [`ask_address`], but an empty answer means stop.
+fn ask_address_or_stop(out: &Out) -> Result<Option<String>> {
+    loop {
+        let typed = ask("Tally web address, or Enter to stop", None)?;
+        if typed.trim().is_empty() {
+            return Ok(None);
+        }
+        match web_address(&typed) {
+            Ok(url) => return Ok(Some(url)),
+            Err(reason) => eprintln!("  {}", out.fail(&reason)),
         }
     }
 }
@@ -771,6 +849,17 @@ async fn signed_in_user(
     Some((user, session.expires_at))
 }
 
+/// What `login` was asked for.
+#[allow(clippy::struct_excessive_bools)] // One flag each, as typed.
+struct LoginWay {
+    email: Option<String>,
+    password_stdin: bool,
+    no_scan: bool,
+    browser: bool,
+    password: bool,
+    no_browser: bool,
+}
+
 /// `login`: in a terminal a short guided sign-in (logo, address, certificate, email,
 /// password); otherwise the same with flags and `--password-stdin`. Remembers the server.
 #[allow(clippy::too_many_lines)]
@@ -779,10 +868,16 @@ async fn login(
     url: Option<String>,
     ca_cert: Option<PathBuf>,
     session_file: Option<PathBuf>,
-    email: Option<String>,
-    password_stdin: bool,
-    no_scan: bool,
+    way: LoginWay,
 ) -> Result<()> {
+    let LoginWay {
+        email,
+        password_stdin,
+        no_scan,
+        browser,
+        password,
+        no_browser,
+    } = way;
     let cli = client::cli_name();
     let interactive = !password_stdin && !out.json && std::io::stdin().is_terminal();
     let url_given = url.is_some();
@@ -801,14 +896,38 @@ async fn login(
     let api = Api::new(origin, server.ca_cert.as_deref())?;
     // Find an unusable session location before asking for, or sending, a password.
     session::ensure_storable(&session_file)?;
-    let email = match email {
-        Some(email) => email,
-        None if interactive => ask("Email", None)?,
-        None => prompt("Email: ")?,
-    };
-    let password = read_password(password_stdin, interactive)?;
-    let (user, headers) = api
-        .exchange(
+    // In a terminal, sign in through the browser: nothing to type, and no password in the
+    // terminal. An email, a piped password or `--password` keep the password way.
+    let mut signed_in_by_browser = None;
+    if browser_login::choose(
+        interactive,
+        email.is_some(),
+        password_stdin,
+        browser,
+        password,
+    ) == browser_login::Way::Browser
+    {
+        signed_in_by_browser = browser_login::sign_in(out, &api, &origin_name, !no_browser).await?;
+        if signed_in_by_browser.is_none() {
+            anyhow::ensure!(
+                !browser,
+                "This Tally server cannot sign in through the browser yet. Use `{cli} login` and type your email and password."
+            );
+            eprintln!(
+                "  This Tally server cannot sign in through the browser, so it will ask for your email and password.\n"
+            );
+        }
+    }
+    let (user, headers) = if let Some(done) = signed_in_by_browser {
+        done
+    } else {
+        let email = match email {
+            Some(email) => email,
+            None if interactive => ask("Email", None)?,
+            None => prompt("Email: ")?,
+        };
+        let password = read_password(password_stdin, interactive)?;
+        api.exchange(
             reqwest::Method::POST,
             "/api/v1/auth/login",
             &[],
@@ -823,7 +942,8 @@ async fn login(
                 }
                 _ => error,
             }
-        })?;
+        })?
+    };
     let session = Session::from_headers(&origin_name, &headers)?;
     if let Err(error) = session.save(&session_file) {
         // Do not leave a live session nobody holds.
@@ -981,7 +1101,7 @@ impl std::error::Error for Exit {}
 /// The "Get started" block under `--help`, naming the command as it was invoked.
 fn after_help(name: &str) -> String {
     format!(
-        "Get started:\n  {name} login --url https://tally.example.com --email you@example.com\n  {name} scan                 # find AI on this computer first\n  {name} overview\n\nOutput is readable in a terminal and JSON when piped (add --json to force JSON).\nExit codes: 0 ok · 1 error · 2 usage · 3 cannot reach the server · 4 not signed in · 5 rejected by the server"
+        "Start and stop Tally on this computer:\n  {name} start | stop | restart\n\nGet started:\n  {name} login --url https://tally.example.com --email you@example.com\n  {name} scan                 # find AI on this computer first\n  {name} overview\n\nOutput is readable in a terminal and JSON when piped (add --json to force JSON).\nExit codes: 0 ok · 1 error · 2 usage · 3 cannot reach the server · 4 not signed in · 5 rejected by the server"
     )
 }
 
@@ -1091,6 +1211,12 @@ async fn run(cli: Cli) -> Result<()> {
         Command::Connectors {
             action: Some(ConnectorAction::Template { kind }),
         } => return connector_template(&out, kind.as_deref()),
+        // Controlling the local service needs no sign-in, and the server may well be stopped.
+        Command::Start => return service::run(&out, service::Action::Start, url, ca_cert).await,
+        Command::Stop => return service::run(&out, service::Action::Stop, url, ca_cert).await,
+        Command::Restart => {
+            return service::run(&out, service::Action::Restart, url, ca_cert).await;
+        }
         _ => {}
     }
     let command = match command {
@@ -1098,15 +1224,23 @@ async fn run(cli: Cli) -> Result<()> {
             email,
             password_stdin,
             no_scan,
+            browser,
+            password,
+            no_browser,
         } => {
             return login(
                 &out,
                 url,
                 ca_cert,
                 session_file,
-                email,
-                password_stdin,
-                no_scan,
+                LoginWay {
+                    email,
+                    password_stdin,
+                    no_scan,
+                    browser,
+                    password,
+                    no_browser,
+                },
             )
             .await;
         }
@@ -1227,7 +1361,8 @@ async fn run(cli: Cli) -> Result<()> {
                 )
                 .await;
             }
-            return tui::run(api, refresh_seconds, session_file, origin_name).await;
+            let local_cert = server.local_cert.then(|| server.ca_cert.clone()).flatten();
+            return tui::run(api, refresh_seconds, session_file, origin_name, local_cert).await;
         }
         Command::Status => {
             return status(&out, &mut api, &server, &origin_name, &session_file).await;
@@ -1249,6 +1384,9 @@ async fn run(cli: Cli) -> Result<()> {
         | Command::Tui { .. }
         | Command::Status
         | Command::Completions { .. }
+        | Command::Start
+        | Command::Stop
+        | Command::Restart
         | Command::Ai(_) => unreachable!(),
         Command::Logout => {
             api.post("/api/v1/auth/logout", None).await?;
@@ -1271,7 +1409,15 @@ async fn run(cli: Cli) -> Result<()> {
             })
         }
         Command::Overview => {
-            let value = api.get("/api/v1/tally/overview", &[]).await?;
+            let mut value = api.get("/api/v1/tally/overview", &[]).await?;
+            // The web Overview counts AI items from the inventory (what `tally ai` lists), while
+            // this endpoint counts registry findings. Show the same numbers as the web, so a
+            // script and the console agree. If the inventory cannot be read, keep the summary.
+            let query = [("window_days", "30"), ("limit", "1")]
+                .map(|(key, value)| (key.to_owned(), value.to_owned()));
+            if let Ok(inventory) = api.get("/api/v1/tally/ai-inventory", &query).await {
+                output::use_inventory_review_counts(&mut value, &inventory);
+            }
             out.emit(&value, |o, v| output::overview(o, v, &origin_name))
         }
         Command::Connectors { action } => match action.unwrap_or(ConnectorAction::List) {
@@ -1281,6 +1427,15 @@ async fn run(cli: Cli) -> Result<()> {
             }
             ConnectorAction::Show { connector } => {
                 let (id, name) = resolve_connector(&api, &connector, true).await?;
+                // A well-formed ID is accepted without a lookup, so check it exists here;
+                // otherwise a script sees exit 0 and a record full of nulls.
+                let list = api.get("/api/v1/tally/connectors", &[]).await?;
+                anyhow::ensure!(
+                    find_connector(&list, id).is_some(),
+                    "No connector matches \"{}\". List them with `{} connectors`.",
+                    client::terminal_text(&connector, 80),
+                    client::cli_name()
+                );
                 // Connectors without settings stored on the server (evaluation data, for one)
                 // answer 404 here; that is "no saved settings", not "no such connector".
                 let configuration = match api
@@ -1295,7 +1450,6 @@ async fn run(cli: Cli) -> Result<()> {
                     }
                     Err(error) => return Err(error),
                 };
-                let list = api.get("/api/v1/tally/connectors", &[]).await?;
                 let value = json!({
                     "connector": find_connector(&list, id),
                     "job": list.get("jobs").and_then(Value::as_array).and_then(|jobs| jobs.iter().find(|j| j.get("connector_instance_id").and_then(Value::as_str) == Some(&id.to_string()))),
@@ -2111,6 +2265,7 @@ fn connector_template(out: &Out, kind: Option<&str>) -> Result<()> {
 }
 
 /// `status`: the server address and where it came from, the connection, and the sign-in.
+#[allow(clippy::too_many_lines)]
 async fn status(
     out: &Out,
     api: &mut Api,
@@ -2151,12 +2306,19 @@ async fn status(
             Err(error) => session_error = Some(format!("{error:#}")),
         }
     }
-    let report = json!({
+    // Only a server on this computer can be this computer's service.
+    let service = config::is_local_address(&server.url)
+        .then(|| service::report(&service::Places::detect(), &service::System))
+        .flatten();
+    let mut report = json!({
         "client_version": env!("CARGO_PKG_VERSION"),
         "server": {"url": origin_name, "source": format!("{:?}", server.source).to_lowercase(), "ca_cert": server.ca_cert},
         "connection": {"ok": reachable && connection_error.is_none(), "reachable": reachable, "error": connection_error},
         "session": {"signed_in": signed_in.is_some(), "user": signed_in, "expires_at": expires_at, "error": session_error},
     });
+    if let (Some(service), Some(object)) = (&service, report.as_object_mut()) {
+        object.insert("service".to_owned(), service.clone());
+    }
     out.emit(&report, |o, _| {
         let mut lines = vec![
             o.dim(&format!("tally {}", env!("CARGO_PKG_VERSION"))),
@@ -2187,7 +2349,29 @@ async fn status(
                 }
             ));
         }
-        if server.source == config::Source::Default && !reachable {
+        let service_state = service
+            .as_ref()
+            .and_then(|s| s.get("state"))
+            .and_then(Value::as_str);
+        if let Some(service) = &service {
+            let (kind, text) = match (service["kind"].as_str(), service_state) {
+                (Some("service"), Some("running")) => (true, "running in the background".to_owned()),
+                (Some("service"), Some(state)) => (false, format!("{state}. Start it with `{cli} start`.")),
+                (Some("manual"), _) => (true, "installed for manual startup".to_owned()),
+                _ => (true, "runs in containers".to_owned()),
+            };
+            lines.push(format!(
+                "  {:<12}{}",
+                "Service",
+                if kind { o.ok(&text) } else { o.fail(&text) }
+            ));
+        }
+        if service_state == Some("running")
+            && service.as_ref().is_some_and(|s| s["stops_at_logout"] == true) {
+            lines.push(o.hint("              It stops when you log out. To keep it running: loginctl enable-linger"));
+        }
+        // A stopped service already says how to start it on its own row above.
+        if server.source == config::Source::Default && !reachable && service_state.is_none() {
             lines.push(String::new());
             lines.push(o.hint(&format!(
                 "Point the CLI at your server: {cli} login --url https://your-tally --email you@example.com"
@@ -2318,6 +2502,33 @@ fn confirm(yes: bool, message: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_typed_web_address_is_understood_or_explained() {
+        assert_eq!(
+            web_address("https://localhost:2357/").unwrap(),
+            "https://localhost:2357"
+        );
+        assert_eq!(
+            web_address(" localhost:2357 ").unwrap(),
+            "https://localhost:2357"
+        );
+        assert_eq!(
+            web_address("tally.example.com").unwrap(),
+            "https://tally.example.com"
+        );
+        assert_eq!(
+            web_address("http://127.0.0.1:2357").unwrap(),
+            "http://127.0.0.1:2357"
+        );
+        let email = web_address("someone@example.com").unwrap_err();
+        assert!(
+            email.contains("email address") && email.contains("https://localhost:2357"),
+            "{email}"
+        );
+        assert!(web_address("").is_err() && web_address("two words").is_err());
+        assert!(web_address("https://tally.example.com/some/path").is_err());
+    }
 
     #[tokio::test]
     async fn forgetting_a_session_that_was_never_saved_is_not_an_error() {

@@ -242,8 +242,9 @@ export function deleteConnector(id: string) { return mutateTally<ConnectorDelete
 export function setRegistrySanction(kind: "provider" | "model", ids: string[], sanctioned: boolean) {
   return setRegistrySanctions(kind === "provider" ? ids : [], kind === "model" ? ids : [], sanctioned);
 }
+/** A provider's decision also covers the models it owns, so unsanctioning a lab leaves none of its models sanctioned. */
 export function setRegistrySanctions(providerIds: string[], modelIds: string[], sanctioned: boolean) {
-  return mutateTallyJson<{ affected: number }>("/registry/sanctions", { provider_ids: providerIds, model_ids: modelIds, sanctioned });
+  return mutateTallyJson<{ affected: number; models_included?: number }>("/registry/sanctions", { provider_ids: providerIds, model_ids: modelIds, sanctioned, include_models: providerIds.length > 0 });
 }
 export function deleteTallyData(request: { confirmation: string; scopes: string[]; before: string | null }) { return mutateTallyJson<DataInventory>("/data/delete", request); }
 

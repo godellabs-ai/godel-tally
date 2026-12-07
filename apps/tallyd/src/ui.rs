@@ -30,7 +30,7 @@ async fn serve_authenticated(
         return if matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) {
             (
                 [(header::CACHE_CONTROL, "no-store")],
-                axum::response::Redirect::to("/signin"),
+                axum::response::Redirect::to(&signin_location(&uri)),
             )
                 .into_response()
         } else {
@@ -43,6 +43,28 @@ async fn serve_authenticated(
         };
     }
     serve(&method, &uri)
+}
+
+/// Where a signed-out visitor goes. Approving a terminal's sign-in comes back to that page
+/// afterwards, so the person does not have to find it again; every other page starts at the
+/// console as before.
+fn signin_location(uri: &Uri) -> String {
+    use std::fmt::Write as _;
+    if uri.path() != "/connect-terminal" {
+        return "/signin".to_owned();
+    }
+    let target = uri
+        .path_and_query()
+        .map_or(uri.path(), axum::http::uri::PathAndQuery::as_str);
+    let mut encoded = String::from("/signin?next=");
+    for byte in target.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            encoded.push(char::from(byte));
+        } else {
+            let _ = write!(encoded, "%{byte:02X}");
+        }
+    }
+    encoded
 }
 
 fn asset(path: &str) -> Option<(&'static [u8], &'static str)> {
@@ -137,6 +159,35 @@ fn not_found(method: &Method) -> Response {
             Body::from(bytes)
         })
         .unwrap()
+}
+
+#[cfg(test)]
+mod location_tests {
+    use super::*;
+
+    #[test]
+    fn only_the_terminal_approval_page_returns_after_sign_in() {
+        let location = |uri: &str| signin_location(&uri.parse().unwrap());
+        assert_eq!(
+            location("/connect-terminal?code=WDJB-MJHT"),
+            "/signin?next=%2Fconnect-terminal%3Fcode%3DWDJB-MJHT"
+        );
+        assert_eq!(
+            location("/connect-terminal"),
+            "/signin?next=%2Fconnect-terminal"
+        );
+        for other in [
+            "/",
+            "/settings",
+            "/connect-terminal/extra",
+            "/connectors?x=1",
+        ] {
+            assert_eq!(location(other), "/signin", "{other}");
+        }
+        // Whatever follows is encoded, so it can never add a second parameter or another site.
+        let odd = location("/connect-terminal?code=a&next=//evil.example");
+        assert!(!odd.contains('&') && !odd.contains("//evil"), "{odd}");
+    }
 }
 
 #[cfg(all(test, feature = "embedded-ui"))]

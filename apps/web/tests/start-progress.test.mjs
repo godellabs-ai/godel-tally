@@ -27,3 +27,14 @@ test("unknown state is not reported as done", () => {
   const unknown = startSteps({ admin: true, connectors: null, inventoryTotal: null, decided: null });
   assert.ok(unknown.every((s) => s.done === false));
 });
+
+test("evaluation data does not tick review or decide (BUG-05)", () => {
+  const sample = [{ connector_type: "demo", sample: true }];
+  const evaluating = done(startSteps(facts({ connectors: sample, inventoryTotal: 258, decided: 124 })));
+  assert.deepEqual(evaluating, { connect: false, scan: false, review: false, decide: false });
+  const withScan = done(startSteps(facts({ connectors: [...sample, { connector_type: "local_host_v1" }], inventoryTotal: 258, decided: 124 })));
+  assert.equal(withScan["review"], true, "a real scan makes the totals count");
+  assert.equal(withScan["decide"], true);
+  const withSource = done(startSteps(facts({ connectors: [...sample, { connector_type: "okta_v1" }], inventoryTotal: 258, decided: 124 })));
+  assert.equal(withSource["review"], true);
+});

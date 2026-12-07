@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Database, Loader2, Rocket, ShieldCheck, Undo2 } from "lucide-react";
+import { Database, ExternalLink, Loader2, Rocket, ShieldCheck, Undo2 } from "lucide-react";
 import { Contours } from "@/components/start-page";
 import { upgradeApi, isTransientUpgradeError } from "@/lib/upgrade";
 import { formatDateTime } from "@/lib/datetime";
@@ -24,6 +24,7 @@ type UpgradePreview = {
   temporary_url: string; version: string; installer_sha256: string;
   expires_at: string | null; digest: string; effects: string[];
 };
+const GATE_WEBSITE = "https://godel-labs.ai";
 const howItWorks = [
   ["Details", "Add your registration key, the final Gate URL and an empty install directory."],
   ["Review", "See exactly what will be installed before anything starts."],
@@ -309,6 +310,7 @@ export function GateUpgrade() {
           <p className="text-xs font-semibold uppercase tracking-[0.16em] text-white/70">Upgrade</p>
           <h2 className="mt-3 text-3xl font-bold leading-[1.1] tracking-tight md:text-[40px]">Upgrade to Gödel Gate.<span className="block text-white/85">Keep everything Tally found.</span></h2>
           <p className="mt-3 max-w-md text-[15px] leading-relaxed text-white/75">Gate installs next to Tally and copies your data across. You review it first and approve the switch yourself. Docker and Docker Compose must be running on this host.</p>
+          <a href={GATE_WEBSITE} target="_blank" rel="noopener noreferrer" className="mt-4 inline-flex items-center gap-1.5 text-sm font-semibold text-white underline decoration-white/50 underline-offset-4 hover:decoration-white">Learn more about Gödel Gate<ExternalLink aria-hidden="true" className="size-3.5" /><span className="sr-only"> (opens in a new tab)</span></a>
           <ul className="mt-6 flex flex-wrap gap-2.5 text-xs font-semibold">
             {([[ShieldCheck, "Review before switching"], [Database, "Your data is copied, not moved"], [Undo2, "Tally is kept until you approve"]] as const).map(([Icon, text]) =>
               <li key={text} className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1.5 ring-1 ring-white/25"><Icon aria-hidden="true" className="size-3.5" />{text}</li>)}

@@ -113,6 +113,13 @@ install_log_file="$(mktemp "$TALLY_DATA_DIR/install.XXXXXX")"
 cp "$bundle/tallyd" "$TALLY_INSTALL_DIR/tallyd.new"
 chmod 755 "$TALLY_INSTALL_DIR/tallyd.new"
 mv "$TALLY_INSTALL_DIR/tallyd.new" "$TALLY_INSTALL_DIR/tallyd"
+# Make the command easy to run (`tallyd cli ...`, `tallyd tui`) by linking it into a user folder.
+# Shell profiles are left alone; the final message says what to add if the folder is not on PATH.
+cli_dir="${TALLY_BIN_DIR:-$HOME/.local/bin}"
+cli_link=
+if [ -L "$cli_dir/tallyd" ] || [ ! -e "$cli_dir/tallyd" ]; then
+    if mkdir -p "$cli_dir" 2>/dev/null && ln -sfn "$TALLY_INSTALL_DIR/tallyd" "$cli_dir/tallyd" 2>/dev/null; then cli_link="$cli_dir/tallyd"; fi
+fi
 cp "$bundle/uninstall.sh" "$TALLY_INSTALL_DIR/uninstall.sh"
 for helper in runtime-common.sh data-services.sh ensure-tally-tls.sh check-tls-host.sh download-databases.sh database-assets.tsv upgrade-tally-to-gate.sh tally-source-db.py import-tally-users-to-gate.sql import-tally-registry-to-gate.sql validate-gate-registration.py; do cp "$bundle/scripts/$helper" "$TALLY_INSTALL_DIR/scripts/$helper"; done
 export TALLY_SECRET_KEY="${TALLY_SECRET_KEY:-$(openssl rand -hex 32)}"
@@ -310,9 +317,27 @@ else
     printf '\n  Open this address in your browser:\n\n'
     installer_line '32;1' '    ' "$TALLY_URL"
     printf '\n  On your first visit, create your administrator account.\n'
+    notice 'Your browser will say the connection is not private. That is expected: Tally runs on your own computer and made its own certificate. Choose Advanced, then Continue to localhost.'
     notice 'Tally starts automatically when you log in.'
     if [ "$pg_mode" = native ] || [ "$ch_mode" = native ]; then notice 'Private databases start and stop with Tally.'; fi
 fi
 printf '\n  Settings: %s\n  Data:     %s\n' "$TALLY_ENV_FILE" "$TALLY_DATA_DIR"
+if [ -n "$cli_link" ]; then
+    case ":$PATH:" in
+        *":$cli_dir:"*) cli_cmd=tallyd; cli_path_hint= ;;
+        *) cli_cmd="$cli_link"; cli_path_hint="$(printf '\n  To type just tallyd, add this to your shell profile:\n    export PATH="%s:$PATH"' "$cli_dir")" ;;
+    esac
+else
+    cli_cmd="$TALLY_INSTALL_DIR/tallyd"; cli_path_hint=
+fi
+printf '\n  Ways to use Tally (each signs in on its own):\n'
+printf '    Web console       %s\n' "$TALLY_URL"
+printf '    Terminal console  %s tui\n' "$cli_cmd"
+printf '    Command line      %s cli login\n' "$cli_cmd"
+if [ "$no_service" != 1 ]; then
+    printf '\n  Start or stop Tally at any time (your data is kept):\n'
+    printf '    %s cli start    %s cli stop    %s cli restart\n' "$cli_cmd" "$cli_cmd" "$cli_cmd"
+fi
+[ -z "$cli_path_hint" ] || printf '%s\n' "$cli_path_hint"
 printf '  Setup log: %s\n' "$install_log_file"
 installer_resources

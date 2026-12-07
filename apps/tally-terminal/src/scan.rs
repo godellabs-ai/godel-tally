@@ -56,6 +56,11 @@ pub(crate) struct ScanArgs {
 struct Consent {
     agreed_at: DateTime<Utc>,
     contract_version: String,
+    /// Servers this computer agreed to send scans to. Agreement is per server: sending a scan to
+    /// a server you have not agreed to is not covered by an earlier yes. A file written before
+    /// this field existed has none, so it asks once per server.
+    #[serde(default)]
+    origins: Vec<String>,
 }
 
 const CONSENT_TEXT: &str = "Tally will look for AI on this computer for your account:
@@ -75,21 +80,24 @@ pub(crate) fn state_dir() -> Result<PathBuf> {
     Ok(base.join("godel-tally"))
 }
 
-fn ensure_consent(args: &ScanArgs, dir: &Path) -> Result<()> {
+fn ensure_consent(args: &ScanArgs, dir: &Path, origin: &str) -> Result<()> {
     let path = dir.join("local-host-consent.json");
-    if std::fs::read(&path)
+    let known = std::fs::read(&path)
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Consent>(&bytes).ok())
-        .is_some_and(|consent| consent.contract_version == tally_core::LOCAL_HOST_CONTRACT_VERSION)
+        .filter(|consent| consent.contract_version == tally_core::LOCAL_HOST_CONTRACT_VERSION);
+    if known
+        .as_ref()
+        .is_some_and(|consent| consent.origins.iter().any(|known| known == origin))
     {
         return Ok(());
     }
     if !args.yes {
         ensure!(
             std::io::stdin().is_terminal(),
-            "Scanning needs your agreement once. Run `tally scan` in a terminal, or pass --yes"
+            "Scanning needs your agreement once per server. Run `tally scan` in a terminal, or pass --yes"
         );
-        eprintln!("{CONSENT_TEXT}\n");
+        eprintln!("{CONSENT_TEXT}\n\nThe result is sent to {origin}.\n");
         let answer = crate::prompt("Scan this computer for AI? [Y/n] ")?;
         ensure!(
             answer.is_empty()
@@ -98,9 +106,12 @@ fn ensure_consent(args: &ScanArgs, dir: &Path) -> Result<()> {
             "Nothing was read. Run `tally scan` again if you change your mind"
         );
     }
+    let mut origins = known.map(|consent| consent.origins).unwrap_or_default();
+    origins.push(origin.to_owned());
     let consent = Consent {
         agreed_at: Utc::now(),
         contract_version: tally_core::LOCAL_HOST_CONTRACT_VERSION.into(),
+        origins,
     };
     crate::session::write_private(&path, &serde_json::to_vec_pretty(&consent)?)
 }
@@ -119,7 +130,7 @@ pub(crate) async fn run(
         return Ok(());
     }
     let dir = state_dir()?;
-    ensure_consent(&args, &dir)?;
+    ensure_consent(&args, &dir, origin)?;
     let mut credential = Credential::load(origin)?;
     match &credential {
         Some(credential) => api.set_credential(&credential.token)?,
@@ -416,4 +427,77 @@ fn print_summary(
         response["status"].as_str().unwrap_or("accepted"),
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod consent_tests {
+    use super::*;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("tally-consent-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // The state folder must be private, as it is for a real user.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        dir
+    }
+
+    fn yes() -> ScanArgs {
+        ScanArgs {
+            yes: true,
+            ..ScanArgs::default()
+        }
+    }
+
+    fn origins(dir: &Path) -> Vec<String> {
+        let consent: Consent =
+            serde_json::from_slice(&std::fs::read(dir.join("local-host-consent.json")).unwrap())
+                .unwrap();
+        consent.origins
+    }
+
+    #[test]
+    fn agreement_is_recorded_per_server() {
+        let dir = temp_dir("per-server");
+        ensure_consent(&yes(), &dir, "https://localhost:2357").unwrap();
+        ensure_consent(&yes(), &dir, "https://localhost:2358").unwrap();
+        assert_eq!(
+            origins(&dir),
+            ["https://localhost:2357", "https://localhost:2358"]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_agreement_for_one_server_does_not_cover_another() {
+        let dir = temp_dir("not-covered");
+        ensure_consent(&yes(), &dir, "https://localhost:2357").unwrap();
+        // Without --yes and without a terminal, a server with no agreement must refuse
+        // instead of reading the computer.
+        let refused = ensure_consent(&ScanArgs::default(), &dir, "https://localhost:2358");
+        assert!(refused.is_err());
+        // The server that was agreed to is still fine, and nothing was added for the other.
+        ensure_consent(&ScanArgs::default(), &dir, "https://localhost:2357").unwrap();
+        assert_eq!(origins(&dir), ["https://localhost:2357"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_older_consent_file_without_servers_asks_again() {
+        let dir = temp_dir("older");
+        std::fs::write(
+            dir.join("local-host-consent.json"),
+            format!(
+                r#"{{"agreed_at":"2026-11-23T00:00:00Z","contract_version":"{}"}}"#,
+                tally_core::LOCAL_HOST_CONTRACT_VERSION
+            ),
+        )
+        .unwrap();
+        assert!(ensure_consent(&ScanArgs::default(), &dir, "https://localhost:2357").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

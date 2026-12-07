@@ -34,7 +34,7 @@ import {
 } from "../lib/tally";
 import { FindingActivity } from "./finding-activity";
 import { formatDateTime } from "../lib/datetime";
-import { findingEndpointCount, findingListsTruncated, findingUserCount } from "../lib/finding-lists";
+import { findingEndpointCount, findingListsTruncated, findingUserCount, missingDecision } from "../lib/finding-lists";
 import { tallyFetch } from "../lib/tally";
 
 export type FindingsView = "unsanctioned" | "authorization" | "sanctioned";
@@ -387,6 +387,7 @@ function FindingDetails({ item, open, showNavigation, canWrite, pending, decisio
             <section className="rounded-2xl border border-primary/20 bg-card p-4 shadow-xs">
               <h3 className="text-sm font-bold text-foreground">Authorization decision</h3>
               <p className="mt-1 text-xs text-muted-foreground">Decide whether this provider and model may be used.</p>
+              {missingDecision(current) ? <p className="mt-1 text-xs font-semibold text-foreground">{missingDecision(current)}</p> : null}
               <div className="mt-3"><FindingDecisionControl item={current} pending={pending} onSanction={onSanction} /></div>
               {decisionError && <p role="alert" className="mt-3 text-xs text-destructive">{decisionError}</p>}
             </section>

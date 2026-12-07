@@ -71,8 +71,8 @@ export function ConnectorsHub({
   initialData,
   activeCategory,
   embedded = false,
-  canWrite = true,
-  canDelete = true,
+  canWrite: canWriteProp = true,
+  canDelete: canDeleteProp = true,
   onConfigOpen,
   renderConfigSetup,
   configPermissionHelp,
@@ -80,6 +80,13 @@ export function ConnectorsHub({
   organizationTemplates,
   collectorIdentityAvailable = true,
 }: ConnectorsHubProps) {
+  // The server only lets administrators create, change, pause and delete connectors. Match it
+  // here, and stay read-only until the signed-in role is known, so a Member is never offered
+  // a form they cannot save.
+  const currentUser = useCurrentUser();
+  const isAdmin = currentUser?.role === "admin";
+  const canWrite = canWriteProp && isAdmin;
+  const canDelete = canDeleteProp && isAdmin;
   const [liveItems, setLiveItems] = React.useState<ConnectorState[]>(
     initialData?.items ?? []
   );
@@ -262,22 +269,17 @@ export function ConnectorsHub({
       <div id="integration-catalog" className="space-y-4">
         {!embedded ? <div className="flex min-h-8 items-center justify-between gap-3">{activeConnectors.some(connector => connector.sample) && !embedded ? <p className="text-xs text-muted-foreground">Evaluation data is installed. Connect a source to collect live activity.</p> : <span />}{syncButton}</div> : activeConnectors.some(connector => connector.sample) ? <p className="text-xs text-muted-foreground">Evaluation data is installed. Connect a source to collect live activity.</p> : null}
         <Tabs value={activeCategory} defaultValue="ai-platforms">
-          {!embedded ? <TabsList className="grid h-auto w-full grid-cols-1 items-stretch gap-1.5 rounded-xl border border-border bg-card p-1.5 shadow-xs sm:grid-cols-2 2xl:grid-cols-5 group-data-[orientation=horizontal]/tabs:h-auto">
+          {!embedded ? <TabsList className="grid h-auto w-full grid-cols-2 items-stretch gap-1.5 rounded-xl border border-border bg-card p-1.5 shadow-xs lg:grid-cols-5 group-data-[orientation=horizontal]/tabs:h-auto">
             {CONNECTOR_CATEGORIES.map((category) => {
               const Icon = CONNECTOR_CATEGORY_ICONS[category.id];
-              const count =
-                CONNECTOR_CATALOG.filter((item) => item.category === category.id).length;
               return (
                 <TabsTrigger
                   key={category.id}
                   value={category.id}
-                  className="group h-10 w-full min-w-0 flex-none justify-start gap-1.5 rounded-lg px-2.5 text-[13px] font-semibold text-muted-foreground transition-all hover:bg-muted hover:text-foreground data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-sm dark:data-[state=active]:border-transparent dark:data-[state=active]:bg-primary dark:data-[state=active]:text-primary-foreground"
+                  className="group h-10 w-full min-w-0 flex-none justify-start gap-1.5 rounded-lg px-2.5 text-[12.5px] font-semibold text-muted-foreground transition-all hover:bg-muted hover:text-foreground data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-sm dark:data-[state=active]:border-transparent dark:data-[state=active]:bg-primary dark:data-[state=active]:text-primary-foreground"
                 >
                   <Icon className="size-4 shrink-0 transition-transform duration-200 group-hover:scale-110" />
-                  <span className="min-w-0 truncate">{category.label}</span>
-                  <span className="ml-auto rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-muted-foreground transition-colors group-data-[state=active]:bg-primary-foreground group-data-[state=active]:text-primary">
-                    {count}
-                  </span>
+                  <span className="min-w-0 truncate" title={category.label}>{category.label}</span>
                 </TabsTrigger>
               );
             })}

@@ -26,7 +26,10 @@ function unauthenticated(request: NextRequest) {
   if (request.nextUrl.pathname.startsWith("/api/")) {
     return NextResponse.json({ error: "Sign in required" }, { status: 401 });
   }
-  return NextResponse.redirect(new URL("/signin", requestOrigin(request)));
+  // Approving a terminal's sign-in comes back to that page afterwards; other pages start at the console.
+  const { pathname, search } = request.nextUrl;
+  const next = pathname === "/connect-terminal" ? `?next=${encodeURIComponent(pathname + search)}` : "";
+  return NextResponse.redirect(new URL(`/signin${next}`, requestOrigin(request)));
 }
 
 export const config = {

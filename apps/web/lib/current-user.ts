@@ -6,7 +6,8 @@ import { authFetch } from "./session";
 
 export type CurrentUser = { id: string; email: string; display_name: string; role: "admin" | "member" };
 
-const authPages = new Set(["/signin", "/forgot-password", "/reset-password"]);
+// The terminal approval page also covers the window, so the app shell stays out of its way.
+const authPages = new Set(["/signin", "/forgot-password", "/reset-password", "/connect-terminal"]);
 export const isAuthPage = (pathname: string) => authPages.has(pathname);
 
 // The shell stays mounted across sign-in, so one lookup is shared and refreshed after it.

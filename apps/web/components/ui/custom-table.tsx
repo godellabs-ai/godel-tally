@@ -36,6 +36,8 @@ interface CustomTableProps<T> {
   
   // Filters
   filters?: React.ReactNode;
+  /** Sits at the right end of the search and filter bar, for actions such as export. */
+  toolbarEnd?: React.ReactNode;
 
   // Sorting
   sortKey?: string | null;
@@ -83,6 +85,7 @@ export function CustomTable<T>({
   searchValue = "",
   onSearchChange,
   filters,
+  toolbarEnd,
   sortKey,
   sortDir = "desc",
   onSort,
@@ -148,7 +151,7 @@ export function CustomTable<T>({
       )}
 
       {/* Filter / Search Bar */}
-      {(onSearchChange || filters) && (
+      {(onSearchChange || filters || toolbarEnd) && (
         <div className="flex flex-wrap items-center gap-2 border-t border-b border-border/80 bg-muted/15 px-6 py-3.5">
           {onSearchChange && (
             <div className="relative w-full max-w-[220px]">
@@ -172,6 +175,7 @@ export function CustomTable<T>({
             </div>
           )}
           {filters}
+          {toolbarEnd ? <div className="ml-auto">{toolbarEnd}</div> : null}
         </div>
       )}
 
