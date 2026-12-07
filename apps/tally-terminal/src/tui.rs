@@ -55,6 +55,8 @@ enum Click {
     Go(Tab),
     /// A control in the connector setup dialog, by position.
     Setup(usize),
+    /// The switch on a table row (by row index): asks to flip that row's decision.
+    Toggle(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -165,6 +167,8 @@ struct App {
     model_count: Option<usize>,
     /// The connector setup dialog, when open.
     setup: Option<connect::Setup>,
+    /// A switch was clicked on an inventory row: ask to confirm it once the item has loaded.
+    toggle_after: Option<char>,
 }
 impl Default for App {
     fn default() -> Self {
@@ -204,6 +208,7 @@ impl Default for App {
             provider_counts: [0; 6],
             model_count: None,
             setup: None,
+            toggle_after: None,
         }
     }
 }
@@ -227,6 +232,7 @@ impl App {
         self.filters_open = false;
         self.history = None;
         self.detail = None;
+        self.toggle_after = None;
         self.return_to = None;
         self.filter.clear();
         self.surface = None;
@@ -241,6 +247,13 @@ impl App {
         self.snapshot = data["snapshot"].as_i64();
         self.data = data;
         self.shape_rows();
+        // An opened event shows its current decision after a change reloads the page.
+        if let Some(detail) = self.detail.as_mut()
+            && detail.data.is_none()
+            && let Some(row) = self.rows.iter().find(|r| r.key == detail.key)
+        {
+            detail.row = row.clone();
+        }
         let index = selected
             .and_then(|key| self.rows.iter().position(|r| r.key == key))
             .unwrap_or(0);
@@ -389,6 +402,37 @@ impl App {
         let id = data["item"]["ai_ids"][0].as_str()?;
         data["records"].as_array()?.iter().find(|r| r["id"] == id)
     }
+    /// The switch on the selected (or opened) row: `None` when it has none, `Some(None)` while
+    /// it awaits a decision.
+    #[allow(clippy::option_option)] // Three states: no switch, awaiting a decision, decided.
+    fn switch_state(&self) -> Option<Option<bool>> {
+        let row = self
+            .detail
+            .as_ref()
+            .map(|d| &d.row)
+            .or_else(|| self.selected())?;
+        match self.tab {
+            Tab::Providers | Tab::Models => Some(row.detail["sanctioned"].as_bool()),
+            Tab::Mcp if row.detail["host_governance"] == "gate" => {
+                match row.detail["status"]
+                    .as_str()
+                    .map(str::to_lowercase)
+                    .as_deref()
+                {
+                    Some("allowed" | "allow") => Some(Some(true)),
+                    Some("denied" | "deny") => Some(Some(false)),
+                    _ => Some(None),
+                }
+            }
+            Tab::Mcp if row.detail["tool"].is_object() => {
+                Some(row.detail["tool"]["decision"]["sanctioned"].as_bool())
+            }
+            Tab::Mcp => Some(row.detail["decision"]["sanctioned"].as_bool()),
+            Tab::Events => model::event_decision(&row.detail),
+            Tab::Inventory => pages::inventory_decision(&row.detail),
+            _ => None,
+        }
+    }
     fn item_change(&self, key: char) -> Option<Change> {
         let record = self.primary_record()?;
         let detail = self.detail.as_ref()?;
@@ -447,6 +491,27 @@ impl App {
                 }
                 _ => None,
             };
+        }
+        if self.tab == Tab::Events {
+            let row = self
+                .detail
+                .as_ref()
+                .map(|d| &d.row)
+                .or_else(|| self.selected())?;
+            let (label, path, body) = model::event_change(
+                &row.detail,
+                match key {
+                    'a' => true,
+                    'd' => false,
+                    _ => return None,
+                },
+            )?;
+            return Some(Change {
+                delete: false,
+                label,
+                path,
+                body: Some(body),
+            });
         }
         if !['a', 'd', 'c'].contains(&key) {
             return None;
@@ -831,7 +896,14 @@ async fn event_loop(
                             app.message="Change accepted by the server".into();
                             pending=Some(match &app.detail{Some(d) if d.data.is_some()=>load_detail(&api,&d.key,app.window),_=>load(&api,&app)});
                         }
-                        (Kind::Detail, Ok(data))=>{if let Some(detail)=app.detail.as_mut(){detail.data=Some(data);}app.message.clear();}
+                        (Kind::Detail, Ok(data))=>{
+                            if let Some(detail)=app.detail.as_mut(){detail.data=Some(data);}
+                            app.message.clear();
+                            if let Some(key)=app.toggle_after.take(){
+                                app.confirm=app.change(key);
+                                if app.confirm.is_none(){app.message="No sanction decision applies to this item here. Neutral inventory can be flagged with f.".into();}
+                            }
+                        }
                         (_, Ok(data))=>{cache.insert(cache_key(&app),data.clone());app.loaded(data);if app.message=="Loading…"{app.message.clear();}}
                         (_, Err(error)) if status_of(&error)==Some(reqwest::StatusCode::UNAUTHORIZED)=>{leave=Leave::Expired;break;}
                         (_, Err(error))=>{app.message=format!("{}. Showing the last successful response, if any.",error.to_string().trim_end_matches('.'));}
@@ -1001,6 +1073,10 @@ fn click_action(app: &mut App, click: Click) -> Pointer {
             Pointer::Nothing
         }
         Click::Setup(index) => Pointer::Fetch(connect::click(app, index)),
+        Click::Toggle(index) => {
+            app.selection.select(Some(index));
+            Pointer::Key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE))
+        }
         Click::Go(tab) if tab == app.tab => Pointer::Nothing,
         Click::Go(tab) => {
             app.switch(tab);
@@ -1121,6 +1197,29 @@ fn replace(api: &Api, app: &App, pending: &mut Option<Pending>, fetch: &Fetch) {
         }
         _ => load(&api, app),
     });
+}
+
+/// Flips the switch on the selected row (Space, Enter in the registry, a click on the switch):
+/// a sanctioned row becomes unsanctioned, anything else becomes sanctioned. The change is
+/// confirmed first, like every change made here.
+fn toggle(app: &mut App) -> Fetch {
+    let Some(state) = app.switch_state() else {
+        app.message = "No decision applies to this row.".into();
+        return Fetch::None;
+    };
+    let key = if state == Some(true) { 'd' } else { 'a' };
+    if app.tab == Tab::Inventory && app.detail.is_none() {
+        // The decision is made on the item's own records, so load them first.
+        let fetch = open(app);
+        app.toggle_after = Some(key);
+        return fetch;
+    }
+    app.confirm = app.change(key);
+    if app.confirm.is_none() {
+        app.message =
+            "Nothing to change: no provider or model here awaits a different decision.".into();
+    }
+    Fetch::None
 }
 
 /// Opens the selected row. Inventory and dashboard items fetch their investigation context.
@@ -1367,6 +1466,20 @@ fn handle_key(app: &mut App, key: KeyEvent, mutating: bool) -> Fetch {
                 app.selection.selected().unwrap_or(0).saturating_sub(6),
             ));
         }
+        KeyCode::Enter
+            if matches!(app.tab, Tab::Providers | Tab::Models | Tab::Mcp)
+                && app.switch_state().is_some() =>
+        {
+            return toggle(app);
+        }
+        KeyCode::Char(' ')
+            if matches!(
+                app.tab,
+                Tab::Providers | Tab::Models | Tab::Mcp | Tab::Events | Tab::Inventory
+            ) =>
+        {
+            return toggle(app);
+        }
         KeyCode::Enter | KeyCode::Right | KeyCode::Char('l') => return open(app),
         KeyCode::Esc | KeyCode::Backspace => {
             if let Some(row) = app.return_to.take() {
@@ -1507,7 +1620,15 @@ fn safe(value: &str) -> String {
     terminal_text(value, 1024)
 }
 
-fn detail_text(detail: &Detail, width: u16) -> Text<'static> {
+fn detail_text(detail: &Detail, sources: &Value, width: u16) -> Text<'static> {
+    // An opened event reads like the web console's event drawer; `x` shows the raw record.
+    if !detail.raw && detail.data.is_none() && detail.row.detail.get("observation").is_some() {
+        return Text::from(pages::event_drawer(
+            &detail.row.detail,
+            sources,
+            usize::from(width),
+        ));
+    }
     if detail.raw || detail.data.is_none() {
         let value = detail.data.as_ref().unwrap_or(&detail.row.detail);
         let mut lines = vec![
@@ -1849,6 +1970,14 @@ fn actions(app: &App) -> Vec<(&'static str, &'static str, KeyCode)> {
             }
             chips.push(("r", "Reload", c('r')));
         }
+        if detail.data.is_none() && app.tab == Tab::Events {
+            for (key, label) in [("a", "Sanction"), ("d", "Unsanction")] {
+                let ch = key.chars().next().unwrap_or('a');
+                if app.change(ch).is_some() {
+                    chips.push((key, label, c(ch)));
+                }
+            }
+        }
         chips.push(("x", "Raw JSON", c('x')));
         chips.push(("e", "Export", c('e')));
     } else {
@@ -1856,12 +1985,14 @@ fn actions(app: &App) -> Vec<(&'static str, &'static str, KeyCode)> {
             Tab::Dashboard => chips.push(("2", "Overview", c('2'))),
             Tab::Inventory => chips.extend([
                 ("Enter", "Open", KeyCode::Enter),
+                ("Space", "Decide", c(' ')),
                 ("/", "Search", c('/')),
                 ("F", "Filters", c('F')),
                 ("V", "Events", c('V')),
             ]),
             Tab::Events => chips.extend([
                 ("Enter", "Open", KeyCode::Enter),
+                ("Space", "Decide", c(' ')),
                 ("/", "Search", c('/')),
                 ("V", "List", c('V')),
             ]),
@@ -1883,6 +2014,7 @@ fn actions(app: &App) -> Vec<(&'static str, &'static str, KeyCode)> {
             Tab::Providers | Tab::Models | Tab::Mcp => {
                 chips.extend([
                     ("[ ]", "Next tab", c(']')),
+                    ("Space", "Toggle", c(' ')),
                     ("a", "Sanction", c('a')),
                     ("d", "Unsanction", c('d')),
                 ]);
@@ -2046,13 +2178,132 @@ fn render_plain_table(frame: &mut Frame, app: &mut App, body: Rect) {
 }
 
 /// An opened item slides in from the right, over the list, like the web console's drawer.
-fn render_drawer(frame: &mut Frame, app: &mut App, body: Rect) {
-    let Some(detail) = &app.detail else {
-        return;
+/// What the opened drawer's decision bar offers.
+#[derive(Clone, Copy)]
+struct Decision {
+    /// The decision in effect (`None`: undecided).
+    state: Option<bool>,
+    /// Sanctioned / Unsanctioned can be chosen.
+    decidable: bool,
+    /// The item can be flagged: `Some(already flagged)`.
+    flag: Option<bool>,
+}
+
+/// The decision the opened item or event can be switched to, as the web drawer offers it.
+fn drawer_decision(app: &App) -> Option<Decision> {
+    let detail = app.detail.as_ref()?;
+    if detail.raw {
+        return None;
+    }
+    if let Some(data) = &detail.data {
+        let record = app.primary_record()?;
+        let decidable = model::review_change(record, "sanction").is_some();
+        let flag = model::review_change(record, "flag").map(|_| record["flagged"] == true);
+        if !decidable && flag.is_none() {
+            return None;
+        }
+        let state = match data["item"]["review"]["status"].as_str() {
+            Some("sanctioned") if decidable => Some(true),
+            Some("unsanctioned") if decidable => Some(false),
+            _ => None,
+        };
+        return Some(Decision {
+            state,
+            decidable,
+            flag,
+        });
+    }
+    app.switch_state().map(|state| Decision {
+        state,
+        decidable: true,
+        flag: None,
+    })
+}
+
+/// The drawer's decision bar: Undecided, Sanctioned, Unsanctioned (the one in effect filled) and
+/// a flag button, each a click target that acts like its key.
+fn render_decision_bar(frame: &mut Frame, app: &mut App, row: Rect, decision: Decision) {
+    let mut x = row.x;
+    frame.render_widget(
+        Paragraph::new("Decision").style(Style::new().fg(Color::Rgb(130, 130, 150))),
+        Rect::new(x, row.y, 8.min(row.width), 1),
+    );
+    x += 10;
+    let button = |text: &str, x: u16| {
+        let w = u16::try_from(text.chars().count()).unwrap_or(0);
+        Rect::new(x, row.y, w, 1)
     };
+    if decision.decidable {
+        for (label, key, value, color) in [
+            ("Undecided", None, None, Color::Rgb(250, 204, 90)),
+            (
+                "Sanctioned",
+                Some('a'),
+                Some(true),
+                Color::Rgb(110, 231, 160),
+            ),
+            (
+                "Unsanctioned",
+                Some('d'),
+                Some(false),
+                Color::Rgb(252, 140, 140),
+            ),
+        ] {
+            let text = format!(" ● {label} ");
+            let rect = button(&text, x);
+            if rect.right() > row.right() {
+                break;
+            }
+            let active = decision.state == value;
+            let style = if active {
+                Style::new().fg(Color::Black).bg(color).bold()
+            } else if key.is_some() && hovered(rect, app.mouse) {
+                Style::new().bg(PURPLE_HI).fg(Color::White)
+            } else {
+                Style::new().bg(Color::Rgb(32, 32, 46)).fg(Color::Gray)
+            };
+            frame.render_widget(Paragraph::new(text).style(style), rect);
+            if let (Some(key), false) = (key, active) {
+                app.hits.add(rect, Click::Key(KeyCode::Char(key)));
+            }
+            x = rect.right() + 1;
+        }
+    }
+    if let Some(flagged) = decision.flag {
+        let text = if flagged {
+            " ⚑ Flagged · remove "
+        } else {
+            " ⚑ Flag for review "
+        };
+        let rect = button(text, x + 1);
+        if rect.right() <= row.right() {
+            let style = if flagged {
+                Style::new()
+                    .fg(Color::Black)
+                    .bg(Color::Rgb(250, 204, 90))
+                    .bold()
+            } else if hovered(rect, app.mouse) {
+                Style::new().bg(PURPLE_HI).fg(Color::White)
+            } else {
+                Style::new().bg(Color::Rgb(32, 32, 46)).fg(Color::Gray)
+            };
+            frame.render_widget(Paragraph::new(text).style(style), rect);
+            app.hits.add(rect, Click::Key(KeyCode::Char('f')));
+        }
+    }
+}
+
+fn render_drawer(frame: &mut Frame, app: &mut App, body: Rect) {
+    if app.detail.is_none() {
+        return;
+    }
+    let decision = drawer_decision(app);
     // Only the drawer (and the footer drawn after it) is clickable while it is open.
     app.hits.clear();
     app.table = None;
+    let Some(detail) = &app.detail else {
+        return;
+    };
     let width = (body.width * 3 / 5).max(64.min(body.width));
     let area = Rect::new(
         body.right().saturating_sub(width),
@@ -2065,22 +2316,40 @@ fn render_drawer(frame: &mut Frame, app: &mut App, body: Rect) {
         title = format!("{} › {title}", back.title);
     }
     frame.render_widget(Clear, area);
-    frame.render_widget(
-        Paragraph::new(detail_text(detail, area.width.saturating_sub(6)))
-            .wrap(Wrap { trim: false })
-            .scroll((detail.scroll, 0))
-            .block(
-                Block::bordered()
-                    .border_type(ratatui::widgets::BorderType::Rounded)
-                    .border_style(Style::new().fg(PURPLE))
-                    .title(Line::styled(
-                        format!(" {} ", safe(&title)),
-                        Style::new().bold(),
-                    ))
-                    .padding(ratatui::widgets::Padding::new(2, 2, 1, 1)),
-            ),
-        area,
+    let block = Block::bordered()
+        .border_type(ratatui::widgets::BorderType::Rounded)
+        .border_style(Style::new().fg(PURPLE))
+        .title(Line::styled(
+            format!(" {} ", safe(&title)),
+            Style::new().bold(),
+        ));
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    // The decision bar takes the bottom of the drawer: a rule, then the buttons.
+    let bar = if decision.is_some() && inner.height > 8 {
+        3
+    } else {
+        0
+    };
+    let text_area = Rect::new(
+        inner.x + 2,
+        inner.y + 1,
+        inner.width.saturating_sub(4),
+        inner.height.saturating_sub(2 + bar),
     );
+    frame.render_widget(
+        Paragraph::new(detail_text(detail, &app.data["sources"], text_area.width))
+            .wrap(Wrap { trim: false })
+            .scroll((detail.scroll, 0)),
+        text_area,
+    );
+    let (scrolled, shown) = (usize::from(detail.scroll), usize::from(text_area.height));
+    let inside = usize::from(text_area.width).max(1);
+    let total: usize = detail_text(detail, &app.data["sources"], text_area.width)
+        .lines
+        .iter()
+        .map(|l| l.width().div_ceil(inside).max(1))
+        .sum();
     let close = Rect::new(area.right().saturating_sub(12), area.y, 10, 1);
     frame.render_widget(
         Paragraph::new(" ✕ Close ").style(if hovered(close, app.mouse) {
@@ -2091,15 +2360,23 @@ fn render_drawer(frame: &mut Frame, app: &mut App, body: Rect) {
         close,
     );
     app.hits.add(close, Click::Key(KeyCode::Esc));
+    if bar > 0
+        && let Some(decision) = decision
+    {
+        let top = inner.bottom().saturating_sub(bar + 1);
+        frame.render_widget(
+            Paragraph::new("─".repeat(usize::from(inner.width.saturating_sub(4))))
+                .style(Style::new().fg(PANEL_EDGE)),
+            Rect::new(inner.x + 2, top, inner.width.saturating_sub(4), 1),
+        );
+        render_decision_bar(
+            frame,
+            app,
+            Rect::new(inner.x + 2, top + 1, inner.width.saturating_sub(4), 1),
+            decision,
+        );
+    }
     // How much of the item is off screen (wrapped lines counted).
-    let inside = usize::from(area.width.saturating_sub(6)).max(1);
-    let total: usize = detail_text(detail, area.width.saturating_sub(6))
-        .lines
-        .iter()
-        .map(|l| l.width().div_ceil(inside).max(1))
-        .sum();
-    let visible = usize::from(area.height.saturating_sub(4));
-    let scrolled = usize::from(detail.scroll);
     pages::scroll_hint(
         frame,
         app,
@@ -2110,7 +2387,7 @@ fn render_drawer(frame: &mut Frame, app: &mut App, body: Rect) {
             1,
         ),
         scrolled,
-        total.saturating_sub(scrolled + visible),
+        total.saturating_sub(scrolled + shown),
     );
 }
 
@@ -3376,6 +3653,175 @@ mod tests {
         ] {
             assert!(text.contains(part), "{part:?} must stay on screen: {text}");
         }
+    }
+
+    fn events_page(provider: &Value, model: &Value) -> Value {
+        json!({"total":1,"total_pages":1,"snapshot":5,
+            "sources":[{"connector_id":"c-1","label":"Corporate proxy"}],
+            "items":[{"observation_id":"o-1","observed_at":"2026-11-18T09:15:00Z","received_at":"2026-11-18T09:15:02Z","kind":"http_metadata",
+                "actor":{"identity":{"email":"ada@example.com"},"hostname":"mbp-ada","source_ip":"10.0.0.7"},
+                "destination":{"host":"api.openai.com","port":443},
+                "outcome":{"action":"allowed","result":"success"},
+                "connector":{"instance_id":"c-1","connector_type":"generic_proxy_v1"}}],
+            "findings":[{"observation_id":"o-1","finding_id":"f-1","evidence_kind":"ai_usage","status":"unsanctioned","provider":provider,"model":model}]})
+    }
+
+    #[test]
+    fn registry_rows_have_a_switch_that_flips_the_decision() {
+        let mut app = App {
+            tab: Tab::Providers,
+            ..App::default()
+        };
+        app.loaded(json!([
+            {"provider_id":"a","name":"OpenAI","category":"direct_provider","sanctioned":true},
+            {"provider_id":"b","name":"Anthropic","category":"direct_provider","sanctioned":null}
+        ]));
+        let text = screen(&mut app);
+        assert!(text.contains("━━●"), "a sanctioned switch is on\n{text}");
+        assert!(text.contains("●━━"), "an undecided switch is off\n{text}");
+        // A click on a row's switch asks, like Space and Enter, and never changes anything itself.
+        assert_eq!(click(&mut app, Click::Toggle(0)), key(KeyCode::Char(' ')));
+        assert_eq!(press(&mut app, KeyCode::Char(' ')), Fetch::None);
+        let change = app.confirm.take().expect("a confirmation first");
+        assert_eq!(change.path, "/api/v1/tally/registry/sanctions");
+        assert_eq!(
+            change.body.unwrap(),
+            json!({"provider_ids":["a"],"model_ids":[],"sanctioned":false}),
+            "a sanctioned provider is switched off"
+        );
+        assert_eq!(click(&mut app, Click::Toggle(1)), key(KeyCode::Char(' ')));
+        assert_eq!(app.selected().unwrap().key, "b");
+        assert_eq!(
+            press(&mut app, KeyCode::Enter),
+            Fetch::None,
+            "Enter flips too"
+        );
+        assert!(app.detail.is_none(), "no raw JSON drawer");
+        assert_eq!(
+            app.confirm.take().unwrap().body.unwrap(),
+            json!({"provider_ids":["b"],"model_ids":[],"sanctioned":true}),
+            "an undecided provider is switched on"
+        );
+    }
+
+    #[test]
+    fn an_event_row_switches_its_provider_and_model_and_opens_a_readable_drawer() {
+        let mut app = App {
+            tab: Tab::Events,
+            ..App::default()
+        };
+        app.loaded(events_page(
+            &json!({"id":"p-1","name":"OpenAI","key":"openai","sanctioned":false}),
+            &json!({"id":"m-1","name":"gpt-5","key":"gpt-5","sanctioned":null}),
+        ));
+        let text = screen(&mut app);
+        assert!(text.contains("Space to change"), "{text}");
+        click(&mut app, Click::Toggle(0));
+        assert_eq!(press(&mut app, KeyCode::Char(' ')), Fetch::None);
+        let change = app.confirm.take().expect("a confirmation first");
+        assert_eq!(change.label, "Sanction provider OpenAI and model gpt-5?");
+        assert_eq!(
+            change.body.unwrap(),
+            json!({"provider_ids":["p-1"],"model_ids":["m-1"],"sanctioned":true})
+        );
+        // The drawer reads like the web's: sections, not JSON.
+        press(&mut app, KeyCode::Enter);
+        let text = screen(&mut app);
+        for expected in [
+            "OpenAI · gpt-5",
+            "Summary",
+            "Authorization",
+            "OpenAI is marked unsanctioned in AI Registry.",
+            "Person & endpoint",
+            "ada@example.com",
+            "AI service & destination",
+            "api.openai.com",
+            "Decision",
+            "Undecided",
+            "Sanctioned",
+            "Unsanctioned",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+        assert!(
+            !text.contains("\"observation\""),
+            "no JSON by default\n{text}"
+        );
+        app.detail.as_mut().unwrap().scroll = 24;
+        let text = screen(&mut app);
+        for expected in [
+            "Activity & evidence",
+            "Source action",
+            "Allowed",
+            "Source references",
+            "Event ID",
+            "o-1",
+        ] {
+            assert!(
+                text.contains(expected),
+                "missing {expected:?} when scrolled\n{text}"
+            );
+        }
+        app.detail.as_mut().unwrap().scroll = 0;
+        screen(&mut app);
+        // The drawer's buttons act like the keys.
+        assert_eq!(
+            click(&mut app, Click::Key(KeyCode::Char('a'))),
+            key(KeyCode::Char('a'))
+        );
+        press(&mut app, KeyCode::Char('a'));
+        assert!(app.confirm.take().is_some());
+        // Only the choice that would change something is offered: already unsanctioned provider
+        // and awaiting model → unsanction still changes the model, so both keys apply.
+        assert!(app.change('d').is_some());
+        press(&mut app, KeyCode::Char('x'));
+        assert!(
+            screen(&mut app).contains("\"observation\""),
+            "x shows the raw record"
+        );
+    }
+
+    #[test]
+    fn events_without_a_registry_decision_have_no_switch() {
+        let mut app = App {
+            tab: Tab::Events,
+            ..App::default()
+        };
+        app.loaded(json!({"total":1,"total_pages":1,"sources":[],
+            "items":[{"observation_id":"o-2","observed_at":"2026-11-18T09:15:00Z","kind":"software_inventory",
+                "software":{"name":"Cursor","version":"1.2","publisher":"Anysphere"},"connector":{"instance_id":"c-1","connector_type":"jamf_v1"}}],
+            "findings":[]}));
+        let text = screen(&mut app);
+        assert!(!text.contains("Space to change"), "{text}");
+        assert_eq!(press(&mut app, KeyCode::Char(' ')), Fetch::None);
+        assert!(app.confirm.is_none());
+        press(&mut app, KeyCode::Enter);
+        let text = screen(&mut app);
+        assert!(
+            text.contains("Installed software") && text.contains("Anysphere"),
+            "{text}"
+        );
+        assert!(
+            !text.contains("Undecided"),
+            "no decision bar for neutral evidence\n{text}"
+        );
+    }
+
+    #[test]
+    fn an_inventory_switch_loads_the_item_then_asks() {
+        let mut app = overview();
+        app.loaded(page());
+        let text = screen(&mut app);
+        assert!(
+            text.contains("DECISION") && text.contains("Awaiting decision"),
+            "{text}"
+        );
+        click(&mut app, Click::Toggle(0));
+        assert_eq!(
+            press(&mut app, KeyCode::Char(' ')),
+            Fetch::Detail("claude".into())
+        );
+        assert_eq!(app.toggle_after, Some('a'));
     }
 
     #[test]
