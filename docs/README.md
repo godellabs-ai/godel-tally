@@ -2,6 +2,8 @@
 
 Hosted documentation: [godel-labs.ai/docs/tally](https://godel-labs.ai/docs/tally). The pages below
 live in this repository and ship with the source.
+To find your way around the source, start with [apps](../apps/README.md) and
+[crates](../crates/README.md).
 
 <details>
 <summary>Table of contents</summary>
