@@ -43,21 +43,29 @@ Tally runs in a container, because a container is not the person's computer.
 
 | Collector | Reads | Never reads |
 | --- | --- | --- |
-| Browser history | Chromium `History` (Chrome, Chromium, Edge, Brave, Arc, Vivaldi, Opera), Firefox `places.sqlite`, Safari `History.db`; URL and visit time columns only | Cookies, saved passwords (`Login Data`), autofill (`Web Data`), sessions, local storage, cache, bookmarks, page titles |
-| Installed apps | macOS: `Info.plist` of apps in `/Applications` and `~/Applications`. Linux: desktop entries and file names in standard application and `bin` folders | App data or documents; the `PATH` variable is not used |
-| Extensions | `package.json` identity and version for VS Code, Cursor and Windsurf extensions; Chromium extension folder names | Extension storage or settings |
+| Browser history | Chromium `History` (Chrome, Chromium, Edge, Brave, Arc, Vivaldi, Opera and Opera GX, Comet, Dia), Firefox `places.sqlite`, Safari `History.db`; URL and visit time columns only | Cookies, saved passwords (`Login Data`), autofill (`Web Data`), sessions, local storage, cache, bookmarks, page titles |
+| Installed apps and command-line tools | macOS: `Info.plist` of apps in `/Applications`, `/Applications/Setapp` and `~/Applications`. Linux: desktop entries. Both: file names in standard `bin` folders (`/usr/local/bin`, `/opt/homebrew/bin`, `~/.local/bin`, npm, nvm, Volta, Bun and Cargo), matched case-sensitively (`claude`, `codex`, `gemini`, `copilot`, `ollama`, ...) | App data or documents; the files are not opened or run; the `PATH` variable is not used |
+| Extensions | `package.json` identity and version for extensions of VS Code (and Insiders, Remote), Cursor, Windsurf and Devin, Antigravity and Antigravity IDE, Kiro, Trae and VSCodium; Chrome, Edge and Brave extension folder names | Extension storage or settings |
 | Processes | Executable and process names of the scanning account's own processes | Command lines, arguments, environment, process IDs, other accounts' processes |
 | Model servers | `GET http://127.0.0.1:<port>` model lists on Ollama (11434), LM Studio (1234), vLLM (8000) and llama.cpp (8080) ports, and Ollama's loaded models (`/api/ps`), proxies bypassed | Prompts or responses; no request leaves the computer |
-| Model files | Folder names under Ollama, Hugging Face cache and LM Studio model folders | Model weights or other file contents |
-| MCP configuration | Claude Desktop, Claude Code, Cursor, VS Code and Windsurf MCP files: server name, transport, package or command name, remote host | Arguments, environment variables, headers, tokens, URL paths and queries, Claude Code project paths |
+| Model files | Folder names under Ollama, Hugging Face cache and LM Studio model folders (the defaults, the folder named in `~/.lmstudio-home-pointer` and LM Studio's `downloadsFolder` setting, the only setting read); `.gguf` file names in llama.cpp and GPT4All folders | Model weights or other file contents; other LM Studio settings |
+| MCP configuration | MCP files of Claude Desktop, Claude Code (including installed plugins' `.mcp.json`), Cursor, VS Code and Insiders, Windsurf, Codex (`config.toml`), Gemini CLI, Antigravity, Kiro, GitHub Copilot CLI and Cline: server name, transport, package or command name, remote host | Arguments, environment variables, headers, tokens, URL paths and queries, Claude Code project paths, Codex `env` tables |
 
 Browser history is read in memory. Browsers lock their history file, so the scanner copies the
 database and its write-ahead log into a memory buffer (zeroed when dropped), applies committed
 log frames, and opens the image read-only in SQLite; nothing is written to disk. Each URL is
 reduced to its host, matched against the registry and dropped. Titles are never selected.
 
-Reading Safari history on macOS requires Full Disk Access. Without it, Safari is reported as
-a coverage gap (`access_denied`); the scanner does not ask for broader access.
+macOS protects browser history: Safari always, and on recent macOS releases Chromium browsers
+too. A program reads it only when it has Full Disk Access. When the system refuses, the
+browser is reported as a coverage gap (`access_denied`) rather than skipped, and the scanner
+does not ask for broader access. The console shows what each computer's latest scan could not
+read, on the Overview and under **Scanned computers**, with the steps to allow it; `tally
+scan` prints the same. **Scan this computer** runs inside the Tally service, so it needs the
+permission for `~/.godel-tally/app/tallyd`; a scan from Terminal uses Terminal's permission.
+
+The server keeps each computer's latest coverage (collector, browser or client, status and
+how many items were examined) in `local_host_coverage`, replaced by every scan.
 
 ## What is sent
 

@@ -165,7 +165,10 @@ export interface ConnectorJob {
 }
 
 export interface SoftwareCoverage { connector_instance_id: string; devices: number; complete: number; access_denied: number; incomplete: number; not_collected: number; unsupported: number; stale: number; last_device_snapshot: string }
-export interface ConnectorStatesResponse { items: ConnectorState[]; jobs: ConnectorJob[]; software_coverage?: SoftwareCoverage[]; saas_inventory_coverage?: OAuthCoverage[]; saas_inventory_runs?: OAuthRun[]; oauth_coverage?: OAuthCoverage[]; oauth_runs?: OAuthRun[] }
+export interface LocalHostCollector { kind: string; scope: string | null; status: "complete" | "incomplete" | "access_denied" | "not_collected" | "unsupported" | string; examined: number }
+/** What a scanned computer's latest scan could read. */
+export interface LocalHostCoverage { connector_instance_id: string; os: string; collected_at: string; collectors: LocalHostCollector[] }
+export interface ConnectorStatesResponse { items: ConnectorState[]; jobs: ConnectorJob[]; local_host_coverage?: LocalHostCoverage[]; software_coverage?: SoftwareCoverage[]; saas_inventory_coverage?: OAuthCoverage[]; saas_inventory_runs?: OAuthRun[]; oauth_coverage?: OAuthCoverage[]; oauth_runs?: OAuthRun[] }
 export interface ConnectorConfigurationResponse { fields: Record<string, string>; credential_reentry_required: boolean }
 export interface ConnectorSyncResponse { requested_at: string; job: ConnectorJob; content_retained: false }
 export interface ConnectorSyncSweepResponse { requested_at: string; triggered: number; skipped_leased: number; skipped_paused: number; jobs: ConnectorJob[]; content_retained: false }
@@ -324,8 +327,8 @@ export interface SampleDataStatus {
   present: boolean; state: "absent" | "adding" | "ready" | "partial" | "removing";
   created_at: string | null; counts: DataInventory; connector_types: string[]; categories: string[]; observation_kinds: string[];
 }
-export interface LocalHostSelfScanStatus { available: boolean; reason?: string }
-export interface LocalHostScanResult { source_id: string; run_id: string; status: string; accepted: number; browser_products: number; records: number }
+export interface LocalHostSelfScanStatus { available: boolean; reason?: string; os?: string }
+export interface LocalHostScanResult { source_id: string; run_id: string; status: string; accepted: number; browser_products: number; records: number; gaps?: LocalHostCollector[] }
 export function getLocalHostSelfScan() { return getTallyJson<LocalHostSelfScanStatus>("/local-host/self-scan"); }
 export function runLocalHostSelfScan() { return mutateTallyJson<LocalHostScanResult>("/local-host/self-scan", {}); }
 /** A computer whose `tally scan` is watching with its own credential. */

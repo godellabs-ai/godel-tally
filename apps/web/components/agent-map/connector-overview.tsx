@@ -7,6 +7,7 @@ import { defaultFilters, activeFilterCount, inventoryQuery, windowOptions, overv
 import type { EventAuthorizationStatus } from "../../lib/event-stream";
 import { useCurrentUser } from "../../lib/current-user";
 import { LocalHostScan } from "../local-host-scan";
+import { ScanGapsNotice } from "../local-host-gaps";
 import { EventStream } from "../event-stream";
 import { SampleData } from "../sample-data";
 import { OverviewDataStatus } from "./overview-data-status";
@@ -144,6 +145,7 @@ export function ConnectorOverview() {
   return <div className={mapView ? "flex h-[calc(100dvh-5rem)] min-h-[480px] min-w-0 flex-col gap-1.5" : "min-w-0 space-y-3"}>
     {user && !filtered && page.data?.total === 0 ? <LocalHostScan empty isAdmin={user.role === "admin"} onScanned={reload}/> : null}
     {user?.role === "admin" && !filtered && page.data?.total === 0 ? <SampleData onChanged={reload}/> : null}
+    {user?.role === "admin" && !filtered ? <ScanGapsNotice revision={revision}/> : null}
     {page.data?.scan_limited ? <p role="status" className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs">The estate exceeds the overview&apos;s read limit. Totals and search cover the records read so far, not the whole estate. Narrow the view with filters.</p> : null}
     {view === "events" ? <>
       <section id="findings" tabIndex={-1} aria-label="Overview findings" className="min-w-0 scroll-mt-20">

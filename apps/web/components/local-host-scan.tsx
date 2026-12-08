@@ -4,7 +4,8 @@ import { Laptop, LoaderCircle, ScanSearch } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { relativeTime } from "../lib/ai-inventory";
-import { getLocalHostCredentials, getLocalHostSelfScan, getTallyConnectors, LOCAL_HOST_CONNECTOR_TYPE, LOCAL_HOST_LIVE_MS, runLocalHostSelfScan, startLocalHostWatching, stopLocalHostScanning, type ConnectorState, type LocalHostCredential, type LocalHostSelfScanStatus } from "../lib/tally";
+import { ScanGaps, scanGaps } from "./local-host-gaps";
+import { getLocalHostCredentials, getLocalHostSelfScan, getTallyConnectors, LOCAL_HOST_CONNECTOR_TYPE, LOCAL_HOST_LIVE_MS, runLocalHostSelfScan, startLocalHostWatching, stopLocalHostScanning, type ConnectorState, type LocalHostCollector, type LocalHostCoverage, type LocalHostCredential, type LocalHostSelfScanStatus } from "../lib/tally";
 
 const PRIVACY_URL = "https://github.com/godellabs-ai/godel-tally/blob/main/docs/local-host-privacy.md";
 
@@ -13,6 +14,8 @@ const PRIVACY_URL = "https://github.com/godellabs-ai/godel-tally/blob/main/docs/
 export function LocalHostScan({ empty = false, isAdmin, onScanned }: { empty?: boolean; isAdmin: boolean; onScanned?: () => void }) {
   const [status, setStatus] = useState<LocalHostSelfScanStatus | null>(null);
   const [computers, setComputers] = useState<ConnectorState[]>([]);
+  const [coverage, setCoverage] = useState<LocalHostCoverage[]>([]);
+  const [gaps, setGaps] = useState<LocalHostCollector[]>([]);
   const [watching, setWatching] = useState<LocalHostCredential[]>([]);
   const [confirming, setConfirming] = useState<string | null>(null);
   const [loadedAt, setLoadedAt] = useState(0);
@@ -23,14 +26,15 @@ export function LocalHostScan({ empty = false, isAdmin, onScanned }: { empty?: b
   useEffect(() => {
     let cancelled = false;
     void getLocalHostSelfScan().then(data => { if (!cancelled) setStatus(data); });
-    void getTallyConnectors().then(data => { if (!cancelled) setComputers((data?.items ?? []).filter(item => item.connector_type === LOCAL_HOST_CONNECTOR_TYPE)); });
+    void getTallyConnectors().then(data => { if (!cancelled) { setComputers((data?.items ?? []).filter(item => item.connector_type === LOCAL_HOST_CONNECTOR_TYPE)); setCoverage(data?.local_host_coverage ?? []); } });
     void getLocalHostCredentials().then(data => { if (!cancelled) { setWatching(data); setLoadedAt(Date.now()); } });
     return () => { cancelled = true; };
   }, [revision]);
   async function scan() {
-    setPending(true); setError(null); setMessage("");
+    setPending(true); setError(null); setMessage(""); setGaps([]);
     const result = await runLocalHostSelfScan(); setPending(false);
     if (!result.ok) { setError(result.error); return; }
+    setGaps(scanGaps(result.data.gaps));
     const watching = await startLocalHostWatching(result.data.source_id);
     setMessage(`${result.data.records ? `Found ${result.data.records} AI item${result.data.records === 1 ? "" : "s"} on this computer, including ${result.data.browser_products} used in the browser.` : "No AI found on this computer for this account. Connect a source in Connectors to see the AI your people use elsewhere."}${watching ? " Tally keeps watching it for changes every minute." : ""}`);
     setRevision(value => value + 1); onScanned?.();
@@ -69,20 +73,22 @@ export function LocalHostScan({ empty = false, isAdmin, onScanned }: { empty?: b
     {computers.length ? <div className="mt-4 space-y-1.5" aria-label="Scanned computers">
       <p className="text-xs font-medium">Scanned computers</p>
       <ul className="divide-y divide-border rounded-lg border border-border bg-card text-xs">
-        {computers.map(computer => <ComputerRow key={computer.connector_instance_id} computer={computer} now={loadedAt} watching={watching.some(w => w.source_id === computer.connector_instance_id)}
+        {computers.map(computer => <ComputerRow key={computer.connector_instance_id} computer={computer} coverage={coverage.find(row => row.connector_instance_id === computer.connector_instance_id)} now={loadedAt} watching={watching.some(w => w.source_id === computer.connector_instance_id)}
           confirming={confirming === computer.connector_instance_id} onConfirm={() => setConfirming(computer.connector_instance_id)} onCancel={() => setConfirming(null)} onStop={() => void stop(computer.connector_instance_id)}/>)}
       </ul>
     </div> : null}
     {error ? <p role="alert" className="mt-3 text-sm text-destructive">{error}</p> : null}
     {message ? <p role="status" className="mt-3 text-sm text-emerald-700 dark:text-emerald-300">{message}</p> : null}
+    {gaps.length ? <ScanGaps className="mt-3" gaps={gaps} os={status?.os}/> : null}
     </div>
   </Card>;
 }
 
 /** Live while the computer's watcher checks in; otherwise when it was last heard from. */
-function ComputerRow({ computer, now, watching, confirming, onConfirm, onCancel, onStop }: {
-  computer: ConnectorState; now: number; watching: boolean; confirming: boolean; onConfirm: () => void; onCancel: () => void; onStop: () => void;
+function ComputerRow({ computer, coverage, now, watching, confirming, onConfirm, onCancel, onStop }: {
+  computer: ConnectorState; coverage?: LocalHostCoverage; now: number; watching: boolean; confirming: boolean; onConfirm: () => void; onCancel: () => void; onStop: () => void;
 }) {
+  const gaps = scanGaps(coverage?.collectors);
   const seen = computer.last_poll_at ? Date.parse(computer.last_poll_at) : null;
   const live = watching && seen !== null && now - seen < LOCAL_HOST_LIVE_MS;
   return <li className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
@@ -93,5 +99,6 @@ function ComputerRow({ computer, now, watching, confirming, onConfirm, onCancel,
       {watching && !confirming ? <Button size="xs" variant="outline" onClick={onConfirm}>Stop scanning</Button> : null}
       {confirming ? <span className="inline-flex items-center gap-1.5"><span className="text-foreground">Stop scanning this computer?</span><Button size="xs" variant="destructive" onClick={onStop}>Stop</Button><Button size="xs" variant="ghost" onClick={onCancel}>Cancel</Button></span> : null}
     </span>
+    {gaps.length ? <ScanGaps className="basis-full" gaps={gaps} os={coverage?.os}/> : null}
   </li>;
 }

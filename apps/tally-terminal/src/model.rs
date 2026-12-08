@@ -164,6 +164,7 @@ pub(crate) fn rows(tab: Tab, value: &Value, history: bool) -> Vec<Row> {
                 let mut detail = v.clone();
                 detail["job"] = json!(job);
                 for field in [
+                    "local_host_coverage",
                     "software_coverage",
                     "oauth_coverage",
                     "oauth_runs",
@@ -419,6 +420,34 @@ pub(crate) fn coverage_summary(detail: &Value, limitations: bool) -> Option<Stri
             }
         }
     }
+    // A scanned computer lists what its latest scan could not read, e.g. "chrome history denied".
+    for coverage in list(detail, "local_host_coverage") {
+        let issues: Vec<String> = list(&coverage, "collectors")
+            .iter()
+            .filter(|c| c["status"] != "complete")
+            .filter(|c| limitations || c["status"] != "unsupported")
+            .map(|c| {
+                let kind = text(c, "/kind");
+                let what = match (kind.as_str(), c["scope"].as_str()) {
+                    ("browser_history", Some(scope)) => format!("{scope} history"),
+                    ("mcp_configs", Some(scope)) => {
+                        format!("{} MCP settings", scope.replace('_', " "))
+                    }
+                    _ => kind.replace('_', " "),
+                };
+                let status = match c["status"].as_str() {
+                    Some("access_denied") => "denied",
+                    Some("not_collected") => "not collected",
+                    Some(other) => other,
+                    None => "incomplete",
+                };
+                format!("{what} {status}")
+            })
+            .collect();
+        if !issues.is_empty() {
+            problems.push(format!("could not read: {}", issues.join(", ")));
+        }
+    }
     problems.dedup();
     (!problems.is_empty()).then(|| problems.join(" · "))
 }
@@ -607,6 +636,21 @@ pub(crate) fn review_change(record: &Value, action: &str) -> Option<(String, Val
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_scanned_computer_lists_what_its_scan_could_not_read() {
+        let detail = json!({"local_host_coverage":[{"connector_instance_id":"c","os":"macos","collected_at":"2026-12-08T13:00:00Z","collectors":[
+            {"kind":"browser_history","scope":"chrome","status":"access_denied","examined":0},
+            {"kind":"browser_history","scope":"firefox","status":"complete","examined":1},
+            {"kind":"mcp_configs","scope":"claude_code","status":"incomplete","examined":0}
+        ]}]});
+        assert_eq!(
+            coverage_summary(&detail, false).as_deref(),
+            Some("could not read: chrome history denied, claude code MCP settings incomplete")
+        );
+        let complete = json!({"local_host_coverage":[{"collectors":[{"kind":"processes","scope":null,"status":"complete","examined":9}]}]});
+        assert_eq!(coverage_summary(&complete, false), None);
+    }
+
     #[test]
     fn saas_inventory_keeps_assignment_and_coverage_context() {
         let data = json!({"items":[{"observation_id":"seat","kind":"saas_inventory","saas_inventory":{"evidence":{"type":"record","value":{"type":"seat_assignment","application":{"name":"GitHub Copilot"}}}}}],"saas_inventory_states":{"seat":{"state":"reported_present","collection_status":"access_denied"}}});

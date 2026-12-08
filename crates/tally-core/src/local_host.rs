@@ -131,6 +131,9 @@ pub enum BrowserFamily {
     Chromium,
     Firefox,
     Safari,
+    // Added after the original browsers so existing ordering holds.
+    Comet,
+    Dia,
 }
 
 #[derive(
@@ -208,6 +211,13 @@ pub enum McpClient {
     Cursor,
     Vscode,
     Windsurf,
+    // Added after the original clients so existing ordering holds.
+    Codex,
+    GeminiCli,
+    Antigravity,
+    Kiro,
+    CopilotCli,
+    Cline,
 }
 
 #[derive(

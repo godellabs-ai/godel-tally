@@ -5,6 +5,7 @@ mod connector_operations;
 pub mod directory;
 mod event_authorization;
 pub mod identity;
+pub mod local_host;
 pub mod mcp_policy;
 pub mod oauth;
 mod resource_identity;
@@ -192,7 +193,7 @@ const FINDING_LIST_ITEMS: i64 = 25;
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations/postgres");
 
 /// Latest `PostgreSQL` schema version understood by this Tally binary.
-pub const POSTGRES_MIGRATION_HEAD: i64 = 27;
+pub const POSTGRES_MIGRATION_HEAD: i64 = 28;
 
 const RELATIONSHIP_JSON_SELECT: &str = r"
     SELECT jsonb_build_object(

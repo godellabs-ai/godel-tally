@@ -42,10 +42,14 @@ pub(crate) fn collect(
     }
     records.sort_by_key(|record| format!("{record:?}"));
     records.dedup_by(|a, b| same_application(a, b));
+    let status = [PathBuf::from("/Applications"), home.join("Applications")]
+        .iter()
+        .find_map(|dir| crate::blocked(dir))
+        .unwrap_or(SnapshotCollectionStatus::Complete);
     let collector = LocalHostCollector {
         kind: LocalHostCollectorKind::InstalledApplications,
         scope: None,
-        status: SnapshotCollectionStatus::Complete,
+        status,
         examined: u32::try_from(candidates.len()).unwrap_or(u32::MAX),
     };
     (records, collector)
@@ -122,15 +126,46 @@ fn linux(home: &Path) -> Vec<Candidate> {
             }
         }
     }
-    for dir in [
+    let mut dirs = vec![
         PathBuf::from("/usr/bin"),
-        PathBuf::from("/usr/local/bin"),
         PathBuf::from("/opt"),
-        home.join(".local/bin"),
         home.join("bin"),
         home.join("Applications"),
-    ] {
-        if let Ok(entries) = fs::read_dir(&dir) {
+    ];
+    dirs.extend(tool_dirs(home));
+    found.extend(binaries(&dirs));
+    found
+}
+
+/// Where command-line AI tools are installed for this account: the system and Homebrew bin
+/// folders and the per-user folders of pipx/uv, npm, nvm, Volta, Bun and Cargo. The PATH
+/// variable is not used, so a project directory never widens the scan.
+fn tool_dirs(home: &Path) -> Vec<PathBuf> {
+    let mut dirs = vec![
+        PathBuf::from("/usr/local/bin"),
+        PathBuf::from("/opt/homebrew/bin"),
+        home.join(".local/bin"),
+        home.join(".npm-global/bin"),
+        home.join(".volta/bin"),
+        home.join(".bun/bin"),
+        home.join(".cargo/bin"),
+    ];
+    if let Ok(versions) = fs::read_dir(home.join(".nvm/versions/node")) {
+        let mut versions = versions
+            .flatten()
+            .map(|entry| entry.path().join("bin"))
+            .collect::<Vec<_>>();
+        versions.sort();
+        dirs.extend(versions.into_iter().take(32));
+    }
+    dirs
+}
+
+/// Executable names in `dirs`, matched case-sensitively: `claude` is not `Claude`.
+fn binaries(dirs: &[PathBuf]) -> Vec<Candidate> {
+    let mut found = Vec::new();
+    for dir in dirs {
+        if let Ok(entries) = fs::read_dir(dir) {
             for entry in entries.flatten() {
                 if let Some(name) = entry.file_name().to_str() {
                     let name = name.strip_suffix(".AppImage").unwrap_or(name);
@@ -177,7 +212,11 @@ fn desktop_name(path: &Path) -> Option<String> {
 #[cfg(target_os = "macos")]
 fn macos(home: &Path) -> Vec<Candidate> {
     let mut found = Vec::new();
-    for dir in [PathBuf::from("/Applications"), home.join("Applications")] {
+    for dir in [
+        PathBuf::from("/Applications"),
+        PathBuf::from("/Applications/Setapp"),
+        home.join("Applications"),
+    ] {
         for bundle in files(&dir, "app") {
             let info = bundle.join("Contents/Info.plist");
             let Ok(plist::Value::Dictionary(info)) = plist::Value::from_file(&info) else {
@@ -203,6 +242,7 @@ fn macos(home: &Path) -> Vec<Candidate> {
             }
         }
     }
+    found.extend(binaries(&tool_dirs(home)));
     found
 }
 
@@ -279,5 +319,53 @@ mod tests {
         }));
         assert!(!format!("{records:?}").contains("GIMP"));
         assert!(collector.examined >= 2);
+    }
+
+    #[test]
+    fn command_line_tools_in_user_bin_folders_match_exactly() {
+        let home = tempfile::tempdir().unwrap();
+        let nvm = home.path().join(".nvm/versions/node/v24.13.0/bin");
+        fs::create_dir_all(&nvm).unwrap();
+        fs::write(nvm.join("codex"), "").unwrap();
+        fs::write(nvm.join("npm"), "").unwrap();
+        let local = home.path().join(".local/bin");
+        fs::create_dir_all(&local).unwrap();
+        fs::write(local.join("claude"), "").unwrap();
+        let signatures = vec![
+            LocalHostApplicationSignature {
+                signature_id: "codex".into(),
+                name: "Codex".into(),
+                names: vec!["Codex.app".into(), "codex".into()],
+                bundle_ids: vec![],
+            },
+            LocalHostApplicationSignature {
+                signature_id: "claude".into(),
+                name: "Claude".into(),
+                names: vec!["Claude.app".into(), "Claude".into()],
+                bundle_ids: vec![],
+            },
+            LocalHostApplicationSignature {
+                signature_id: "claude-code".into(),
+                name: "Claude Code".into(),
+                names: vec!["claude".into()],
+                bundle_ids: vec![],
+            },
+        ];
+        let (records, _) = collect(home.path(), LocalHostOs::Linux, &signatures);
+        let ids = records
+            .iter()
+            .filter_map(|record| match record {
+                LocalHostRecord::InstalledApplication { signature_id, .. } => {
+                    Some(signature_id.as_str())
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert!(ids.contains(&"codex"), "{ids:?}");
+        assert!(ids.contains(&"claude-code"), "{ids:?}");
+        assert!(
+            !ids.contains(&"claude"),
+            "the CLI is not the desktop app: {ids:?}"
+        );
     }
 }

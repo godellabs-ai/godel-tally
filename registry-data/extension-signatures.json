@@ -1,5 +1,5 @@
 {
-  "version": "2026-12-04.1",
+  "version": "2026-12-08.1",
   "rules": [
     {"id": "extension.github.copilot", "name": "GitHub Copilot", "hosts": ["vscode", "cursor", "windsurf", "antigravity", "kiro", "trae", "vscodium"], "extension_ids": ["github.copilot"]},
     {"id": "extension.github.copilot-chat", "name": "GitHub Copilot Chat", "hosts": ["vscode", "cursor", "windsurf", "antigravity", "kiro", "trae", "vscodium"], "extension_ids": ["github.copilot-chat"]},
@@ -18,6 +18,25 @@
     {"id": "extension.llama-coder", "name": "Llama Coder (local models)", "hosts": ["vscode", "cursor", "windsurf", "antigravity", "kiro", "trae", "vscodium"], "extension_ids": ["ex3ndr.llama-coder"]},
     {"id": "extension.twinny", "name": "Twinny (local models)", "hosts": ["vscode", "cursor", "windsurf", "antigravity", "kiro", "trae", "vscodium"], "extension_ids": ["rjmacarthy.twinny"]},
     {"id": "extension.gemini-cli-companion", "name": "Gemini CLI companion", "hosts": ["vscode", "cursor", "windsurf", "antigravity", "kiro", "trae", "vscodium"], "extension_ids": ["google.gemini-cli-vscode-ide-companion"]},
-    {"id": "extension.grammarly", "name": "Grammarly", "hosts": ["chrome", "edge", "brave"], "extension_ids": ["kbfnbcaeplbcioakkpcpgfkobkghlhen"]}
+    {"id": "extension.grammarly", "name": "Grammarly", "hosts": ["chrome", "edge", "brave"], "extension_ids": ["kbfnbcaeplbcioakkpcpgfkobkghlhen"]},
+    {"id": "extension.augment.vscode-augment", "name": "Augment Code", "hosts": ["vscode", "cursor", "windsurf", "antigravity", "kiro", "trae", "vscodium"], "extension_ids": ["augment.vscode-augment"]},
+    {"id": "extension.qodo.gen", "name": "Qodo Gen", "hosts": ["vscode", "cursor", "windsurf", "antigravity", "kiro", "trae", "vscodium"], "extension_ids": ["codium.codium"]},
+    {"id": "extension.sourcegraph.amp", "name": "Amp", "hosts": ["vscode", "cursor", "windsurf", "antigravity", "kiro", "trae", "vscodium"], "extension_ids": ["sourcegraph.amp"]},
+    {"id": "extension.blackbox.blackbox", "name": "Blackbox AI", "hosts": ["vscode", "cursor", "windsurf", "antigravity", "kiro", "trae", "vscodium"], "extension_ids": ["blackboxapp.blackbox"]},
+    {"id": "extension.codegpt.codegpt", "name": "CodeGPT", "hosts": ["vscode", "cursor", "windsurf", "antigravity", "kiro", "trae", "vscodium"], "extension_ids": ["danielsanmedium.dscodegpt"]},
+    {"id": "extension.bito.bito", "name": "Bito AI", "hosts": ["vscode", "cursor", "windsurf", "antigravity", "kiro", "trae", "vscodium"], "extension_ids": ["bito.bito"]},
+    {"id": "extension.fitten.fitten-code", "name": "Fitten Code", "hosts": ["vscode", "cursor", "windsurf", "antigravity", "kiro", "trae", "vscodium"], "extension_ids": ["fittentech.fitten-code"]},
+    {"id": "extension.microsoft.ai-toolkit", "name": "AI Toolkit for VS Code", "hosts": ["vscode", "cursor", "windsurf", "antigravity", "kiro", "trae", "vscodium"], "extension_ids": ["ms-windows-ai-studio.windows-ai-studio"]},
+    {"id": "extension.huggingface.llm-vscode", "name": "Hugging Face llm-vscode", "hosts": ["vscode", "cursor", "windsurf", "antigravity", "kiro", "trae", "vscodium"], "extension_ids": ["huggingface.huggingface-vscode"]},
+    {"id": "extension.anthropic.claude-chrome", "name": "Claude in Chrome", "hosts": ["chrome", "edge", "brave"], "extension_ids": ["fcoeoabgfenejglbffodgkkbkcdhcgfn"]},
+    {"id": "extension.openai.chatgpt-search", "name": "ChatGPT search", "hosts": ["chrome", "edge", "brave"], "extension_ids": ["ejcfepkfckglbgocfkanmcdngdijcgld"]},
+    {"id": "extension.perplexity.companion", "name": "Perplexity", "hosts": ["chrome", "edge", "brave"], "extension_ids": ["hlgbcneanomplepojfcnclggenpcoldo"]},
+    {"id": "extension.monica.monica", "name": "Monica", "hosts": ["chrome", "edge", "brave"], "extension_ids": ["ofpnmcalabcbjgholdjcjblkibolbppb"]},
+    {"id": "extension.sider.sider", "name": "Sider", "hosts": ["chrome", "edge", "brave"], "extension_ids": ["difoiogjjojoaoomphldepapgpbgkhkb"]},
+    {"id": "extension.maxai.maxai", "name": "MaxAI", "hosts": ["chrome", "edge", "brave"], "extension_ids": ["mhnlakgilnojmhinhkckjpncpbhabphi"]},
+    {"id": "extension.merlin.merlin", "name": "Merlin", "hosts": ["chrome", "edge", "brave"], "extension_ids": ["camppjleccjaphfdbohjdohecfnoikec"]},
+    {"id": "extension.harpa.harpa", "name": "HARPA AI", "hosts": ["chrome", "edge", "brave"], "extension_ids": ["eanggfilgoajaocelnaflolkadkeghjp"]},
+    {"id": "extension.quillbot.quillbot", "name": "QuillBot", "hosts": ["chrome", "edge", "brave"], "extension_ids": ["iidnbdjijdkbmajdffnidomddglmieko"]},
+    {"id": "extension.compose.compose-ai", "name": "Compose AI", "hosts": ["chrome", "edge", "brave"], "extension_ids": ["ddlbpiadoechcolndfeaonajmngmhblj"]}
   ]
 }
