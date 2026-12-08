@@ -34,6 +34,8 @@ Ubuntu 24.04), on amd64 or arm64. It uses no Homebrew, apt/yum, Python, or sudo.
 needs a working systemd user session for automatic startup; `--no-service` supports
 manual startup. See the [installation guide](https://godel-labs.ai/docs/tally/installation).
 
+**Windows** is not supported by the installer, which stops with "Tally supports Linux and macOS." Use a Linux or macOS computer, or run it in containers (see below). Running the Linux installer inside WSL 2 with systemd turned on has not been tested.
+
 Fresh installations live under `~/.godel-tally`: `app/` holds Tally, `runtime/` holds
 versioned database binaries, `config/` holds settings and credentials, and `data/`
 holds persistent database data, logs, and certificates. Set `TALLY_HOME` before installing

@@ -162,7 +162,7 @@ Also inside:
 
 ## Try Tally
 
-Install the latest release on **Linux or macOS, amd64 or arm64**:
+Install the latest release on **Linux or macOS, amd64 or arm64**: (Windows is not supported by this installer; use [containers](docs/installation.md#run-in-containers).)
 
 ```bash
 curl -fsSL \
