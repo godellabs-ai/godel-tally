@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.1.6] - 2026-12-08
+
 - The installer explains why setup stopped instead of only saying the console did not become ready. When this computer already holds data from a newer Tally than the one being installed, it says so in plain words, changes nothing, and offers to move the old data to a dated backup folder and start fresh (or use `--fresh-start`); settings and the HTTPS certificate are kept. A port already in use gets its own explanation. In the server, data from a newer Tally now records why and ends cleanly, so the service stays stopped instead of restarting every few seconds, and it clears itself once a newer Tally is installed.
 - Flagging an item puts it in Awaiting decision, even when it already has a decision (a provider sanctioned by default, say). Before, only items with no decision queued, so a flagged item could vanish from the queue. Changing the decision or removing the flag takes it out again. The Overview list, the drawer and the terminal console show it, and the status counts and the Sanctioned and Unsanctioned filters follow the same rule.
 - The terminal console can make decisions where the web console can. Overview, Events and the AI Registry rows have a switch (`●━━` off, `━━●` on) that you click or flip with Space (Enter in the AI Registry), and it asks you to confirm before it changes anything. An opened event reads as sections, like the web drawer, instead of JSON (`x` still shows the raw record), and its drawer has Undecided, Sanctioned and Unsanctioned buttons.
@@ -92,8 +94,6 @@
 - An import whose connector is deleted while it commits now answers 409 `import_target_deleted` (retryable) instead of 503 `dependency_unavailable`.
 - Imports clamp observation times more than 10 minutes in the future to the import time, so a log line dated years ahead can no longer pin "last used" or outlive retention, and reject observation times before 2000 with `import_time_out_of_range`.
 - Update Next.js and eslint-config-next to 16.4.6, which fixes a published information-disclosure advisory (GHSA-mfr8-8qww) that made `npm audit` fail again and that the Next.js build reported.
-
-## [0.1.6] - 2026-10-27
 
 - Continue Tally-to-Gate upgrades across newer, older, equal, and unknown database schema versions. Initialize Gate's own schema, transfer compatible data, and report skipped records and incomplete account or registry transfers without blocking cutover. Retain source data and the full backup; registration, credentials, TLS, and service health checks remain required.
 - Use clear data-transfer notices and progress messages throughout the upgrade UI and logs.
