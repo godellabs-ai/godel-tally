@@ -54,7 +54,12 @@ function Review({ record, onChanged }: { record: EstateRecord; onChanged: () => 
   const flagTone = (on: boolean) => on ? "border-amber-500/60 bg-amber-500/15 text-amber-700 hover:bg-amber-500/25 dark:text-amber-300" : "border-amber-500/40 text-amber-700 hover:bg-amber-500/10 dark:text-amber-300";
   async function run(action: EstateReviewAction) {
     setSaving(action); setError("");
-    try { await reviewEstateRecord(record, action); onChanged(); }
+    try {
+      await reviewEstateRecord(record, action);
+      // A flagged item waits in the queue; deciding it is the review, so the flag is done with.
+      if (record.flagged && (action === "sanction" || action === "unsanction")) await reviewEstateRecord(record, "clear_flag");
+      onChanged();
+    }
     catch (cause) { setError(cause instanceof Error ? cause.message : "Could not save the review decision."); }
     finally { setSaving(null); }
   }
@@ -67,6 +72,7 @@ function Review({ record, onChanged }: { record: EstateRecord; onChanged: () => 
         <span className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold ${record.sanctioned === true ? "bg-pass/15 text-pass" : record.sanctioned === false ? "bg-destructive/15 text-destructive" : "bg-muted text-muted-foreground"}`}><span aria-hidden="true" className={`size-[7px] rounded-full ${record.sanctioned === true ? "bg-pass" : record.sanctioned === false ? "bg-destructive" : "bg-muted-foreground"}`}/>{record.sanctioned === true ? "Sanctioned" : record.sanctioned === false ? "Unsanctioned" : "Undecided"}</span>
       </div>
     </> : null}
+    {record.flagged && options.sanction ? <p className="text-xs text-amber-700 dark:text-amber-300">Flagged for review: it waits in Awaiting decision until you change the decision or remove the flag.</p> : null}
     <Button type="button" size="xs" variant="outline" disabled={saving !== null} aria-pressed={Boolean(record.flagged)} onClick={() => void run(record.flagged ? "clear_flag" : "flag")} className={flagTone(Boolean(record.flagged))}>{flagIcon}{record.flagged ? "Flagged for review · remove" : "Flag for review"}</Button>
     {error ? <p role="alert" className="text-xs text-destructive">{error}</p> : null}
   </div>;

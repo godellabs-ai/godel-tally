@@ -64,7 +64,7 @@ struct Review {
 enum ReviewStatus {
     Sanctioned,
     Unsanctioned,
-    /// Decidable, with no decision yet.
+    /// Decidable, and either without a decision yet or flagged for review.
     AuthorizationQueue,
     /// Neutral inventory: no sanction decision applies.
     #[default]
@@ -117,11 +117,16 @@ impl Review {
                     | "workload"
             ) || !value["registry_id"].is_null());
         let sanctioned = value["sanctioned"].as_bool();
+        let flagged = value["flagged"].as_bool().unwrap_or(false);
         Self {
             sanctioned,
-            flagged: value["flagged"].as_bool().unwrap_or(false),
+            flagged,
             decidable,
             status: match sanctioned {
+                // Flagging asks for a second look, so a flagged item waits in the queue whatever
+                // it was decided as (including a provider's built-in default) until the flag is
+                // cleared or the decision is changed. `sanctioned` still says what it is today.
+                _ if flagged && decidable => ReviewStatus::AuthorizationQueue,
                 Some(true) => ReviewStatus::Sanctioned,
                 Some(false) => ReviewStatus::Unsanctioned,
                 None if decidable => ReviewStatus::AuthorizationQueue,
@@ -553,8 +558,8 @@ impl Filter {
                     .any(|e| self.states.contains(&e.state)))
             && (skip == Some("review")
                 || match self.review.as_deref() {
-                    Some("sanctioned") => review.sanctioned == Some(true),
-                    Some("unsanctioned") => review.sanctioned == Some(false),
+                    Some("sanctioned") => review.status == ReviewStatus::Sanctioned,
+                    Some("unsanctioned") => review.status == ReviewStatus::Unsanctioned,
                     Some("authorization_queue") => {
                         review.status == ReviewStatus::AuthorizationQueue
                     }

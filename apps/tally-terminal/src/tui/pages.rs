@@ -163,6 +163,15 @@ pub(super) fn item_drawer(detail: &Value, width: usize) -> Vec<Line<'static>> {
     // Summary: aligned label and value rows; long values hang under the value column.
     out.extend(section("Summary", width));
     let review = match item["review"]["status"].as_str() {
+        Some("authorization_queue")
+            if item["review"]["flagged"] == true && item["review"]["sanctioned"].is_boolean() =>
+        {
+            if item["review"]["sanctioned"] == true {
+                "Awaiting decision: flagged for review, currently Sanctioned"
+            } else {
+                "Awaiting decision: flagged for review, currently Unsanctioned"
+            }
+        }
         Some("sanctioned") => "Sanctioned",
         Some("unsanctioned") => "Unsanctioned",
         Some("authorization_queue") => "Awaiting decision (authorization queue)",
@@ -1435,11 +1444,21 @@ fn inventory_cells(item: &Value, seen: &str) -> Vec<Text<'static>> {
             ),
         ]),
         Text::from(vec![
-            inventory_decision(item).map_or_else(
-                || Line::styled("No decision applies", Style::new().fg(MUTED)),
-                switch,
-            ),
-            if item["review"]["flagged"] == true {
+            match (inventory_decision(item), item["review"]["flagged"] == true) {
+                (None, _) => Line::styled("No decision applies", Style::new().fg(MUTED)),
+                (Some(state), false) => switch(state),
+                // Flagged: the switch still shows today's decision, the label says it waits.
+                (Some(state), true) => Line::from(vec![
+                    knob(state).0,
+                    Span::styled(
+                        " Awaiting decision",
+                        Style::new().fg(Color::Rgb(250, 204, 90)),
+                    ),
+                ]),
+            },
+            if item["review"]["flagged"] == true && inventory_decision(item).is_some() {
+                Line::from(badge("⚑ Flagged · decide or unflag", Tone::Warn))
+            } else if item["review"]["flagged"] == true {
                 Line::from(badge("⚑ Flagged", Tone::Bad))
             } else {
                 Line::raw("")
@@ -1456,10 +1475,11 @@ pub(super) fn inventory_decision(item: &Value) -> Option<Option<bool>> {
     if item["review"]["decidable"] == false {
         return None;
     }
+    // The decision it has today: a flagged item waits in the queue whatever that is.
     match item["review"]["status"].as_str() {
-        Some("sanctioned") => Some(Some(true)),
-        Some("unsanctioned") => Some(Some(false)),
-        Some("authorization_queue") => Some(None),
+        Some("sanctioned" | "unsanctioned" | "authorization_queue") => {
+            Some(item["review"]["sanctioned"].as_bool())
+        }
         _ => None,
     }
 }
