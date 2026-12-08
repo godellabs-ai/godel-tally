@@ -17,13 +17,16 @@ pub(crate) fn collect(
 ) -> (Vec<LocalHostRecord>, LocalHostCollector) {
     let mut examined = 0_u32;
     let mut records = Vec::new();
+    let mut status = SnapshotCollectionStatus::Complete;
     for (host, dir) in editor_dirs(home) {
+        status = crate::blocked(&dir).unwrap_or(status);
         for (id, version) in editor_extensions(&dir) {
             examined += 1;
             push(&mut records, signatures, host, &id, version);
         }
     }
     for (host, root) in browser_roots(home, os) {
+        status = crate::blocked(&root).unwrap_or(status);
         for (id, version) in browser_extensions(&root) {
             examined += 1;
             push(&mut records, signatures, host, &id, version);
@@ -34,7 +37,7 @@ pub(crate) fn collect(
     let collector = LocalHostCollector {
         kind: LocalHostCollectorKind::Extensions,
         scope: None,
-        status: SnapshotCollectionStatus::Complete,
+        status,
         examined,
     };
     (records, collector)
@@ -89,6 +92,13 @@ fn editor_dirs(home: &Path) -> Vec<(ExtensionHost, PathBuf)> {
             ExtensionHost::Antigravity,
             home.join(".antigravity/extensions"),
         ),
+        // Antigravity IDE, the renamed app, keeps a folder of its own.
+        (
+            ExtensionHost::Antigravity,
+            home.join(".antigravity-ide/extensions"),
+        ),
+        // Windsurf's successor app from the same company.
+        (ExtensionHost::Windsurf, home.join(".devin/extensions")),
         (ExtensionHost::Kiro, home.join(".kiro/extensions")),
         (ExtensionHost::Trae, home.join(".trae/extensions")),
         (ExtensionHost::Vscodium, home.join(".vscode-oss/extensions")),
@@ -292,5 +302,37 @@ mod tests {
                 ExtensionHost::Vscodium
             ]
         );
+    }
+
+    #[test]
+    fn antigravity_ide_and_devin_folders_are_read() {
+        let home = tempfile::tempdir().unwrap();
+        for folder in [".antigravity-ide/extensions", ".devin/extensions"] {
+            let dir = home
+                .path()
+                .join(folder)
+                .join("anthropic.claude-code-2.1.339");
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(
+                dir.join("package.json"),
+                r#"{"publisher":"Anthropic","name":"claude-code","version":"2.1.339"}"#,
+            )
+            .unwrap();
+        }
+        let signatures = vec![LocalHostExtensionSignature {
+            signature_id: "extension.anthropic.claude-code".into(),
+            name: "Claude Code".into(),
+            hosts: vec![ExtensionHost::Antigravity, ExtensionHost::Windsurf],
+            extension_ids: vec!["anthropic.claude-code".into()],
+        }];
+        let (records, _) = collect(home.path(), LocalHostOs::Macos, &signatures);
+        let hosts = records
+            .iter()
+            .filter_map(|record| match record {
+                LocalHostRecord::Extension { host, .. } => Some(*host),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(hosts, [ExtensionHost::Antigravity, ExtensionHost::Windsurf]);
     }
 }

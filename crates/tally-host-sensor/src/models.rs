@@ -152,10 +152,9 @@ pub(crate) fn artifacts(home: &Path) -> (Vec<LocalHostRecord>, LocalHostCollecto
             found.insert((ModelStore::HuggingFace, repo.replacen("--", "/", 1)));
         }
     }
-    for root in [
-        home.join(".lmstudio/models"),
-        home.join(".cache/lm-studio/models"),
-    ] {
+    let mut status = SnapshotCollectionStatus::Complete;
+    for root in lm_studio_roots(home) {
+        status = crate::blocked(&root).unwrap_or(status);
         for publisher in names(&root) {
             for model in names(&root.join(&publisher)) {
                 found.insert((ModelStore::LmStudio, format!("{publisher}/{model}")));
@@ -178,10 +177,43 @@ pub(crate) fn artifacts(home: &Path) -> (Vec<LocalHostRecord>, LocalHostCollecto
     let collector = LocalHostCollector {
         kind: LocalHostCollectorKind::ModelArtifacts,
         scope: None,
-        status: SnapshotCollectionStatus::Complete,
+        status,
         examined,
     };
     (records, collector)
+}
+
+/// LM Studio's model folders: the defaults, the home folder named by `~/.lmstudio-home-pointer`
+/// and the folder chosen in its settings (`downloadsFolder`). Only that one setting is read.
+fn lm_studio_roots(home: &Path) -> Vec<PathBuf> {
+    let mut homes = vec![home.join(".lmstudio"), home.join(".cache/lm-studio")];
+    if let Some(pointed) = small_text(&home.join(".lmstudio-home-pointer"))
+        .map(|text| PathBuf::from(text.trim()))
+        .filter(|path| path.is_absolute())
+    {
+        homes.push(pointed);
+    }
+    let mut roots = homes
+        .iter()
+        .map(|dir| dir.join("models"))
+        .collect::<Vec<_>>();
+    for dir in &homes {
+        let chosen = small_text(&dir.join("settings.json"))
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+            .and_then(|value| value.get("downloadsFolder")?.as_str().map(PathBuf::from))
+            .filter(|path| path.is_absolute());
+        roots.extend(chosen);
+    }
+    let mut seen = BTreeSet::new();
+    roots.retain(|root| seen.insert(root.clone()));
+    roots
+}
+
+/// A small text file's contents; larger files are not settings and are not read.
+fn small_text(path: &Path) -> Option<String> {
+    (fs::metadata(path).ok()?.len() <= 1024 * 1024)
+        .then(|| fs::read_to_string(path).ok())
+        .flatten()
 }
 
 /// Where `llama.cpp` (`-hf` downloads) and `GPT4All` keep downloaded `.gguf` files on each OS.
@@ -330,6 +362,44 @@ mod tests {
                 "lmstudio-community/Qwen2.5-7B-GGUF"
             ]
         );
+    }
+
+    #[test]
+    fn lm_studio_models_are_found_where_lm_studio_says_they_are() {
+        let home = tempfile::tempdir().unwrap();
+        let moved_home = home.path().join("lmstudio-elsewhere");
+        let chosen = home.path().join("big-disk/models");
+        fs::create_dir_all(moved_home.join("models/qwen/Qwen3-8B-GGUF")).unwrap();
+        fs::create_dir_all(chosen.join("lmstudio-community/gemma-3-4b-it-GGUF")).unwrap();
+        fs::write(
+            home.path().join(".lmstudio-home-pointer"),
+            format!("{}\n", moved_home.display()),
+        )
+        .unwrap();
+        fs::write(
+            moved_home.join("settings.json"),
+            json!({"downloadsFolder": chosen, "apiKey": "never-read"}).to_string(),
+        )
+        .unwrap();
+        let (records, collector) = artifacts(home.path());
+        let models = records
+            .iter()
+            .filter_map(|record| match record {
+                LocalHostRecord::ModelArtifact {
+                    store: ModelStore::LmStudio,
+                    model,
+                } => Some(model.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            models,
+            [
+                "lmstudio-community/gemma-3-4b-it-GGUF",
+                "qwen/Qwen3-8B-GGUF"
+            ]
+        );
+        assert_eq!(collector.status, SnapshotCollectionStatus::Complete);
     }
 
     #[tokio::test]

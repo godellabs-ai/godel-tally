@@ -390,6 +390,23 @@ fn gaps(snapshot: &LocalHostSnapshot) -> Vec<String> {
         .collect()
 }
 
+/// How to let the scan read what the OS refused, when it refused something.
+fn permission_hint(snapshot: &LocalHostSnapshot) -> Option<&'static str> {
+    let denied = snapshot
+        .collectors
+        .iter()
+        .any(|c| c.status == SnapshotCollectionStatus::AccessDenied);
+    match (denied, snapshot.device.os) {
+        (true, tally_core::LocalHostOs::Macos) => Some(
+            "macOS did not allow some reads. Give the app you run this from (for example Terminal) \
+             Full Disk Access in System Settings > Privacy & Security > Full Disk Access, then \
+             run `tallyd cli scan` again.",
+        ),
+        (true, _) => Some("Some files could not be read by this account."),
+        _ => None,
+    }
+}
+
 fn print_summary(
     snapshot: &LocalHostSnapshot,
     signatures: &LocalHostSignatures,
@@ -419,6 +436,9 @@ fn print_summary(
     let gaps = gaps(snapshot);
     if !gaps.is_empty() {
         writeln!(out, "Not fully covered: {}\n", gaps.join("; "))?;
+        if let Some(hint) = permission_hint(snapshot) {
+            writeln!(out, "{hint}\n")?;
+        }
     }
     writeln!(
         out,

@@ -1,5 +1,5 @@
 {
-  "version": "2026-12-04.1",
+  "version": "2026-12-08.1",
   "source": "https://github.com/AmanSK5/shadow-ai-guard",
   "source_revision": "451bc29ea9d058625a0e184e24461e8b23b72eee",
   "source_path": "charts/ai-guard/files/registry.json",
@@ -33,7 +33,9 @@
       "name": "Codex",
       "names": [
         "Codex.app",
-        "Codex"
+        "Codex",
+        "codex",
+        "codex.exe"
       ],
       "bundle_ids": []
     },
@@ -45,7 +47,8 @@
         "Grok Build",
         "Cursor.app",
         "Cursor",
-        "Cursor.exe"
+        "Cursor.exe",
+        "cursor"
       ],
       "bundle_ids": [
         "com.todesktop.230313mzl4w4u92"
@@ -57,7 +60,10 @@
       "names": [
         "Windsurf.app",
         "Windsurf",
-        "Windsurf.exe"
+        "Windsurf.exe",
+        "Devin.app",
+        "Devin",
+        "windsurf"
       ],
       "bundle_ids": [
         "com.codeium.windsurf"
@@ -136,9 +142,12 @@
       "name": "LM Studio",
       "names": [
         "LM Studio.app",
-        "LM Studio"
+        "LM Studio",
+        "lms"
       ],
-      "bundle_ids": []
+      "bundle_ids": [
+        "ai.elementlabs.lmstudio"
+      ]
     },
     {
       "id": "microsoft-copilot",
@@ -174,9 +183,15 @@
       "names": [
         "Antigravity.app",
         "Antigravity",
-        "Antigravity.exe"
+        "Antigravity.exe",
+        "Antigravity IDE.app",
+        "Antigravity IDE",
+        "antigravity",
+        "antigravity-ide"
       ],
-      "bundle_ids": []
+      "bundle_ids": [
+        "com.google.antigravity-ide"
+      ]
     },
     {
       "id": "kiro",
@@ -184,7 +199,9 @@
       "names": [
         "Kiro.app",
         "Kiro",
-        "Kiro.exe"
+        "Kiro.exe",
+        "kiro",
+        "kiro-cli"
       ],
       "bundle_ids": []
     },
@@ -204,7 +221,8 @@
       "names": [
         "Zed.app",
         "Zed",
-        "Zed.exe"
+        "Zed.exe",
+        "zed"
       ],
       "bundle_ids": []
     },
@@ -220,9 +238,13 @@
       "id": "opencode",
       "name": "opencode",
       "names": [
-        "opencode"
+        "opencode",
+        "OpenCode.app",
+        "OpenCode"
       ],
-      "bundle_ids": []
+      "bundle_ids": [
+        "ai.opencode.desktop"
+      ]
     },
     {
       "id": "cursor-agent",
@@ -231,11 +253,181 @@
         "cursor-agent"
       ],
       "bundle_ids": []
+    },
+    {
+      "id": "claude-code",
+      "name": "Claude Code",
+      "names": [
+        "claude",
+        "Claude Code URL Handler.app"
+      ],
+      "bundle_ids": [
+        "com.anthropic.claude-code-url-handler"
+      ]
+    },
+    {
+      "id": "gemini-cli",
+      "name": "Gemini CLI",
+      "names": [
+        "gemini"
+      ],
+      "bundle_ids": []
+    },
+    {
+      "id": "github-copilot-cli",
+      "name": "GitHub Copilot CLI",
+      "names": [
+        "copilot"
+      ],
+      "bundle_ids": []
+    },
+    {
+      "id": "chatgpt-atlas",
+      "name": "ChatGPT Atlas",
+      "names": [
+        "ChatGPT Atlas.app",
+        "ChatGPT Atlas"
+      ],
+      "bundle_ids": [
+        "com.openai.atlas"
+      ]
+    },
+    {
+      "id": "comet",
+      "name": "Perplexity Comet",
+      "names": [
+        "Comet.app",
+        "Comet"
+      ],
+      "bundle_ids": [
+        "ai.perplexity.comet"
+      ]
+    },
+    {
+      "id": "goose",
+      "name": "Goose",
+      "names": [
+        "Goose.app",
+        "Goose",
+        "goose"
+      ],
+      "bundle_ids": []
+    },
+    {
+      "id": "qwen-code",
+      "name": "Qwen Code",
+      "names": [
+        "qwen"
+      ],
+      "bundle_ids": []
+    },
+    {
+      "id": "crush",
+      "name": "Crush",
+      "names": [
+        "crush"
+      ],
+      "bundle_ids": []
+    },
+    {
+      "id": "jan",
+      "name": "Jan",
+      "names": [
+        "Jan.app",
+        "Jan",
+        "jan"
+      ],
+      "bundle_ids": []
+    },
+    {
+      "id": "msty",
+      "name": "Msty",
+      "names": [
+        "Msty.app",
+        "Msty",
+        "Msty Studio.app",
+        "Msty Studio"
+      ],
+      "bundle_ids": []
+    },
+    {
+      "id": "gpt4all",
+      "name": "GPT4All",
+      "names": [
+        "GPT4All.app",
+        "GPT4All",
+        "gpt4all"
+      ],
+      "bundle_ids": []
+    },
+    {
+      "id": "anythingllm",
+      "name": "AnythingLLM",
+      "names": [
+        "AnythingLLM.app",
+        "AnythingLLM"
+      ],
+      "bundle_ids": []
+    },
+    {
+      "id": "llama-cpp",
+      "name": "llama.cpp",
+      "names": [
+        "llama-server",
+        "llama-cli"
+      ],
+      "bundle_ids": []
+    },
+    {
+      "id": "granola",
+      "name": "Granola",
+      "names": [
+        "Granola.app",
+        "Granola"
+      ],
+      "bundle_ids": []
+    },
+    {
+      "id": "superwhisper",
+      "name": "superwhisper",
+      "names": [
+        "superwhisper.app",
+        "superwhisper"
+      ],
+      "bundle_ids": []
+    },
+    {
+      "id": "macwhisper",
+      "name": "MacWhisper",
+      "names": [
+        "MacWhisper.app",
+        "MacWhisper"
+      ],
+      "bundle_ids": []
+    },
+    {
+      "id": "poe",
+      "name": "Poe",
+      "names": [
+        "Poe.app",
+        "Poe"
+      ],
+      "bundle_ids": []
+    },
+    {
+      "id": "deepseek",
+      "name": "DeepSeek",
+      "names": [
+        "DeepSeek.app",
+        "DeepSeek"
+      ],
+      "bundle_ids": []
     }
   ],
   "local_adjustments": [
     "Notion is labelled as an application; its installation does not prove that optional AI features are enabled.",
     "Codex is matched by name only: on some Macs ChatGPT.app and Codex.app both report the bundle identifier com.openai.codex.",
-    "Antigravity, Kiro, Trae, Zed and the aider, opencode and cursor-agent commands are matched by name only until their bundle identifiers are confirmed on a real install."
+    "Bundle identifiers confirmed on a real install (macOS 27, 2026-12-08): Antigravity IDE (com.google.antigravity-ide), LM Studio (ai.elementlabs.lmstudio), Claude Code URL Handler (com.anthropic.claude-code-url-handler), ChatGPT Atlas (com.openai.atlas) and the opencode desktop app (ai.opencode.desktop). Kiro, Trae, Zed, Comet and the local-model and dictation apps are matched by name, or by a bundle identifier published by their vendor, until confirmed.",
+    "Lower-case names such as claude, codex, gemini, copilot, goose, qwen and crush are command-line tools: they match only an executable with exactly that name in a standard bin folder, never a folder or an app with a similar name."
   ]
 }

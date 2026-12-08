@@ -48,38 +48,112 @@ const CONTAINER_VALUE_FLAGS: [&str; 16] = [
     "--label",
 ];
 
-fn configs(home: &Path, os: LocalHostOs) -> Vec<(McpClient, PathBuf, &'static str)> {
+/// Where one client keeps MCP servers.
+enum Source {
+    /// A JSON file with the servers under `key`.
+    Json(PathBuf, &'static str),
+    /// `.mcp.json` files of installed Claude Code plugins under this folder.
+    Plugins(PathBuf),
+    /// Codex's `config.toml`, `[mcp_servers.<name>]` tables.
+    CodexToml(PathBuf),
+}
+
+/// VS Code and the editors built on it, by their folder under the OS settings directory.
+const VSCODE_FAMILY: [&str; 9] = [
+    "Code",
+    "Code - Insiders",
+    "Cursor",
+    "Windsurf",
+    "Antigravity",
+    "Antigravity IDE",
+    "Kiro",
+    "Trae",
+    "VSCodium",
+];
+const CLINE_SETTINGS: &str =
+    "globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json";
+const MAX_PLUGIN_FILES: usize = 256;
+
+fn configs(home: &Path, os: LocalHostOs) -> Vec<(McpClient, Source)> {
     let support = match os {
         LocalHostOs::Macos => home.join("Library/Application Support"),
         _ => home.join(".config"),
     };
-    vec![
+    let json = |path: PathBuf, key| Source::Json(path, key);
+    let mut configs = vec![
         (
             McpClient::ClaudeDesktop,
-            support.join("Claude/claude_desktop_config.json"),
-            "mcpServers",
+            json(
+                support.join("Claude/claude_desktop_config.json"),
+                "mcpServers",
+            ),
         ),
         (
             McpClient::ClaudeCode,
-            home.join(".claude.json"),
-            "mcpServers",
+            json(home.join(".claude.json"), "mcpServers"),
+        ),
+        (
+            McpClient::ClaudeCode,
+            Source::Plugins(home.join(".claude/plugins")),
         ),
         (
             McpClient::Cursor,
-            home.join(".cursor/mcp.json"),
-            "mcpServers",
+            json(home.join(".cursor/mcp.json"), "mcpServers"),
         ),
         (
             McpClient::Vscode,
-            support.join("Code/User/mcp.json"),
-            "servers",
+            json(support.join("Code/User/mcp.json"), "servers"),
+        ),
+        (
+            McpClient::Vscode,
+            json(support.join("Code - Insiders/User/mcp.json"), "servers"),
         ),
         (
             McpClient::Windsurf,
-            home.join(".codeium/windsurf/mcp_config.json"),
-            "mcpServers",
+            json(home.join(".codeium/windsurf/mcp_config.json"), "mcpServers"),
         ),
-    ]
+        (
+            McpClient::Codex,
+            Source::CodexToml(home.join(".codex/config.toml")),
+        ),
+        (
+            McpClient::GeminiCli,
+            json(home.join(".gemini/settings.json"), "mcpServers"),
+        ),
+        (
+            McpClient::Antigravity,
+            json(
+                home.join(".gemini/antigravity/mcp_config.json"),
+                "mcpServers",
+            ),
+        ),
+        (
+            McpClient::Antigravity,
+            json(support.join("Antigravity/User/mcp.json"), "servers"),
+        ),
+        (
+            McpClient::Antigravity,
+            json(support.join("Antigravity IDE/User/mcp.json"), "servers"),
+        ),
+        (
+            McpClient::Kiro,
+            json(home.join(".kiro/settings/mcp.json"), "mcpServers"),
+        ),
+        (
+            McpClient::CopilotCli,
+            json(home.join(".copilot/mcp-config.json"), "mcpServers"),
+        ),
+    ];
+    for editor in VSCODE_FAMILY {
+        configs.push((
+            McpClient::Cline,
+            json(
+                support.join(editor).join("User").join(CLINE_SETTINGS),
+                "mcpServers",
+            ),
+        ));
+    }
+    configs
 }
 
 pub(crate) fn collect(
@@ -87,35 +161,39 @@ pub(crate) fn collect(
     os: LocalHostOs,
 ) -> (Vec<LocalHostRecord>, Vec<LocalHostCollector>) {
     let mut records = Vec::new();
-    let mut collectors = Vec::new();
-    for (client, path, key) in configs(home, os) {
-        let value = match read(&path) {
-            Ok(Some(value)) => value,
+    // One collector per client, however many files it keeps servers in.
+    let mut clients: Vec<(McpClient, SnapshotCollectionStatus, u32, BTreeSet<String>)> = Vec::new();
+    for (client, source) in configs(home, os) {
+        let maps = match load(&source) {
             Ok(None) => continue,
-            Err(status) => {
-                collectors.push(collector(client, status, 0));
+            Ok(Some(maps)) => Ok(maps),
+            Err(status) => Err(status),
+        };
+        let at = clients
+            .iter()
+            .position(|(c, ..)| *c == client)
+            .unwrap_or_else(|| {
+                clients.push((
+                    client,
+                    SnapshotCollectionStatus::Complete,
+                    0,
+                    BTreeSet::new(),
+                ));
+                clients.len() - 1
+            });
+        let (_, status, examined, seen) = &mut clients[at];
+        let maps = match maps {
+            Ok(maps) => maps,
+            Err(next) => {
+                if *status == SnapshotCollectionStatus::Complete {
+                    *status = next;
+                }
                 continue;
             }
         };
-        let mut servers = Vec::new();
-        if let Some(map) = value.get(key).and_then(Value::as_object) {
-            servers.push(map);
-        }
-        // Claude Code also keeps servers per project directory; the directory is not reported.
-        if client == McpClient::ClaudeCode
-            && let Some(projects) = value.get("projects").and_then(Value::as_object)
-        {
-            servers.extend(
-                projects
-                    .values()
-                    .filter_map(|project| project.get("mcpServers")?.as_object()),
-            );
-        }
-        let mut seen = BTreeSet::new();
-        let mut examined = 0_u32;
-        for map in servers {
+        for map in &maps {
             for (name, server) in map {
-                examined += 1;
+                *examined += 1;
                 if seen.insert(name.clone())
                     && let Some(record) = server_record(client, name, server)
                 {
@@ -123,13 +201,157 @@ pub(crate) fn collect(
                 }
             }
         }
-        collectors.push(collector(
-            client,
-            SnapshotCollectionStatus::Complete,
-            examined,
-        ));
     }
+    let collectors = clients
+        .into_iter()
+        .map(|(client, status, examined, _)| collector(client, status, examined))
+        .collect();
     (records, collectors)
+}
+
+/// The server maps a source holds: `None` when it does not exist on this computer.
+fn load(source: &Source) -> Result<Option<Vec<Map<String, Value>>>, SnapshotCollectionStatus> {
+    match source {
+        Source::Json(path, key) => {
+            let Some(value) = read(path)? else {
+                return Ok(None);
+            };
+            let mut maps = Vec::new();
+            if let Some(map) = value.get(*key).and_then(Value::as_object) {
+                maps.push(map.clone());
+            }
+            // Claude Code also keeps servers per project directory; the directory is not reported.
+            if let Some(projects) = value.get("projects").and_then(Value::as_object)
+                && *key == "mcpServers"
+                && path.file_name().is_some_and(|name| name == ".claude.json")
+            {
+                maps.extend(
+                    projects
+                        .values()
+                        .filter_map(|project| project.get("mcpServers")?.as_object().cloned()),
+                );
+            }
+            Ok(Some(maps))
+        }
+        Source::Plugins(root) => {
+            if let Some(status) = crate::blocked(root) {
+                return Err(status);
+            }
+            if !root.is_dir() {
+                return Ok(None);
+            }
+            let mut files = Vec::new();
+            plugin_files(root, 0, &mut files);
+            let mut maps = Vec::new();
+            for file in files {
+                // One broken plugin does not hide the others.
+                if let Ok(Some(value)) = read(&file) {
+                    maps.extend(plugin_servers(&value));
+                }
+            }
+            Ok(Some(maps))
+        }
+        Source::CodexToml(path) => {
+            let Some(text) = read_text(path)? else {
+                return Ok(None);
+            };
+            Ok(Some(vec![codex_servers(&text)]))
+        }
+    }
+}
+
+/// `.mcp.json` files of installed plugins, a few levels deep. Deleted plugins are skipped.
+fn plugin_files(dir: &Path, depth: usize, found: &mut Vec<PathBuf>) {
+    if depth > 6 || found.len() >= MAX_PLUGIN_FILES {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut entries = entries.flatten().map(|e| e.path()).collect::<Vec<_>>();
+    entries.sort();
+    for path in entries {
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default();
+        if path.is_dir() {
+            if name != ".trash" && name != "node_modules" && name != ".git" {
+                plugin_files(&path, depth + 1, found);
+            }
+        } else if name == ".mcp.json" && found.len() < MAX_PLUGIN_FILES {
+            found.push(path);
+        }
+    }
+}
+
+/// A plugin's `.mcp.json` holds servers under `mcpServers`, or as its top-level entries.
+fn plugin_servers(value: &Value) -> Option<Map<String, Value>> {
+    if let Some(map) = value.get("mcpServers").and_then(Value::as_object) {
+        return Some(map.clone());
+    }
+    let servers = value
+        .as_object()?
+        .iter()
+        .filter(|(_, server)| {
+            server
+                .as_object()
+                .is_some_and(|s| s.contains_key("command") || s.contains_key("url"))
+        })
+        .map(|(name, server)| (name.clone(), server.clone()))
+        .collect::<Map<_, _>>();
+    (!servers.is_empty()).then_some(servers)
+}
+
+/// `[mcp_servers.<name>]` tables of Codex's TOML settings. Only `command`, `args`, `url` and
+/// `type` are kept; nested tables such as `[mcp_servers.<name>.env]` are skipped unread.
+fn codex_servers(text: &str) -> Map<String, Value> {
+    let mut servers = Map::new();
+    let mut current: Option<String> = None;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with('#') || line.is_empty() {
+            continue;
+        }
+        if line.starts_with('[') {
+            current = line
+                .strip_prefix('[')
+                .and_then(|l| l.strip_suffix(']'))
+                .and_then(|table| table.trim().strip_prefix("mcp_servers."))
+                .and_then(toml_key);
+            if let Some(name) = &current {
+                servers
+                    .entry(name.clone())
+                    .or_insert_with(|| Value::Object(Map::new()));
+            }
+            continue;
+        }
+        let Some(name) = &current else { continue };
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let key = key.trim();
+        if !["command", "args", "url", "type"].contains(&key) {
+            continue;
+        }
+        // TOML basic strings and one-line arrays of them are also JSON.
+        if let Ok(value) = serde_json::from_str::<Value>(value.trim())
+            && let Some(Value::Object(server)) = servers.get_mut(name)
+        {
+            server.insert(key.to_owned(), value);
+        }
+    }
+    servers
+}
+
+/// One TOML key: bare (`github`) or quoted (`"my.server"`). A dotted key is a nested table.
+fn toml_key(key: &str) -> Option<String> {
+    let key = key.trim();
+    if let Some(quoted) = key.strip_prefix('"') {
+        let (name, rest) = quoted.split_once('"')?;
+        return rest.trim().is_empty().then(|| name.to_owned());
+    }
+    (!key.is_empty() && !key.contains('.') && !key.contains('"')).then(|| key.to_owned())
 }
 
 fn collector(
@@ -161,9 +383,31 @@ fn read(path: &Path) -> Result<Option<Value>, SnapshotCollectionStatus> {
             SnapshotCollectionStatus::Incomplete
         }
     })?;
+    // Some clients create an empty file before any server is added.
+    if bytes.iter().all(u8::is_ascii_whitespace) {
+        return Ok(Some(Value::Object(Map::new())));
+    }
     serde_json::from_slice(&bytes)
         .map(Some)
         .map_err(|_| SnapshotCollectionStatus::Incomplete)
+}
+
+fn read_text(path: &Path) -> Result<Option<String>, SnapshotCollectionStatus> {
+    let metadata = match fs::metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(SnapshotCollectionStatus::AccessDenied),
+    };
+    if metadata.len() > MAX_CONFIG_BYTES {
+        return Err(SnapshotCollectionStatus::Incomplete);
+    }
+    fs::read_to_string(path).map(Some).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::PermissionDenied {
+            SnapshotCollectionStatus::AccessDenied
+        } else {
+            SnapshotCollectionStatus::Incomplete
+        }
+    })
 }
 
 fn server_record(client: McpClient, name: &str, server: &Value) -> Option<LocalHostRecord> {
@@ -255,6 +499,12 @@ pub(crate) fn client_slug(client: McpClient) -> &'static str {
         McpClient::Cursor => "cursor",
         McpClient::Vscode => "vscode",
         McpClient::Windsurf => "windsurf",
+        McpClient::Codex => "codex",
+        McpClient::GeminiCli => "gemini_cli",
+        McpClient::Antigravity => "antigravity",
+        McpClient::Kiro => "kiro",
+        McpClient::CopilotCli => "copilot_cli",
+        McpClient::Cline => "cline",
     }
 }
 
@@ -364,6 +614,117 @@ mod tests {
             remote_host: None,
         }));
         assert_eq!(collectors.len(), 2);
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn more_clients_plugins_and_codex_settings_are_read() {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let write = |rel: &str, text: &str| {
+            let path = h.join(rel);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        };
+        write(
+            ".codex/config.toml",
+            "model = \"x\"\n[mcp_servers.node_repl]\ncommand = \"node\"\nargs = [\"/home/jdoe/repl.js\"]\n\n[mcp_servers.node_repl.env]\nAPI_KEY = \"sk-secret\"\n\n[mcp_servers.\"docs.search\"]\nurl = \"https://mcp.example.com/sse?token=secret\"\n",
+        );
+        write(
+            ".gemini/settings.json",
+            r#"{"security":{},"mcpServers":{"github":{"command":"npx","args":["-y","@modelcontextprotocol/server-github"]}}}"#,
+        );
+        // Antigravity creates an empty file before any server is added.
+        write(".gemini/antigravity/mcp_config.json", "");
+        write(
+            ".claude/plugins/synced/a/b/.mcp.json",
+            r#"{"linear":{"url":"https://mcp.linear.app/mcp"}}"#,
+        );
+        write(
+            ".claude/plugins/.trash/old/.mcp.json",
+            r#"{"mcpServers":{"gone":{"command":"gone"}}}"#,
+        );
+        write(".claude/plugins/synced/c/.mcp.json", "{ broken");
+        write(
+            ".config/Cursor/User/globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json",
+            r#"{"mcpServers":{"fetch":{"command":"uvx","args":["mcp-server-fetch"]}}}"#,
+        );
+        let (records, collectors) = collect(h, LocalHostOs::Linux);
+        let wire = serde_json::to_string(&records).unwrap();
+        for secret in ["sk-secret", "token", "jdoe", "gone"] {
+            assert!(!wire.contains(secret), "{secret} leaked: {wire}");
+        }
+        let found = records
+            .iter()
+            .filter_map(|r| match r {
+                LocalHostRecord::McpServer {
+                    client,
+                    server_name,
+                    package,
+                    remote_host,
+                    ..
+                } => Some((
+                    *client,
+                    server_name.as_str(),
+                    package
+                        .clone()
+                        .or(remote_host.as_ref().map(|h| h.as_str().to_owned())),
+                )),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert!(
+            found.contains(&(McpClient::Codex, "node_repl", Some("node".into()))),
+            "{found:?}"
+        );
+        assert!(
+            found.contains(&(
+                McpClient::Codex,
+                "docs.search",
+                Some("mcp.example.com".into())
+            )),
+            "{found:?}"
+        );
+        assert!(
+            found.contains(&(
+                McpClient::GeminiCli,
+                "github",
+                Some("@modelcontextprotocol/server-github".into())
+            )),
+            "{found:?}"
+        );
+        assert!(
+            found.contains(&(
+                McpClient::ClaudeCode,
+                "linear",
+                Some("mcp.linear.app".into())
+            )),
+            "{found:?}"
+        );
+        assert!(
+            found.contains(&(McpClient::Cline, "fetch", Some("mcp-server-fetch".into()))),
+            "{found:?}"
+        );
+        assert_eq!(found.len(), 5, "{found:?}");
+        let status = |client: &str| {
+            collectors
+                .iter()
+                .find(|c| c.scope.as_deref() == Some(client))
+                .map(|c| c.status)
+        };
+        assert_eq!(
+            status("antigravity"),
+            Some(SnapshotCollectionStatus::Complete)
+        );
+        assert_eq!(
+            status("claude_code"),
+            Some(SnapshotCollectionStatus::Complete)
+        );
+        let unique = collectors
+            .iter()
+            .map(|c| c.scope.clone())
+            .collect::<BTreeSet<_>>();
+        assert_eq!(unique.len(), collectors.len(), "one collector per client");
     }
 
     #[test]

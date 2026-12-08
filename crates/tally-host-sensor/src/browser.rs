@@ -91,6 +91,12 @@ fn installs(home: &Path, os: LocalHostOs) -> Vec<Install> {
                     BrowserFamily::Opera,
                     support.join("com.operasoftware.Opera"),
                 ),
+                chromium(
+                    BrowserFamily::Opera,
+                    support.join("com.operasoftware.OperaGX"),
+                ),
+                chromium(BrowserFamily::Comet, support.join("Comet")),
+                chromium(BrowserFamily::Dia, support.join("Dia/User Data")),
                 firefox(support.join("Firefox/Profiles")),
                 Install {
                     family: BrowserFamily::Safari,
@@ -107,7 +113,9 @@ fn installs(home: &Path, os: LocalHostOs) -> Vec<Install> {
 /// Firefox profile, or Safari's single database.
 fn databases(install: &Install) -> std::io::Result<Vec<PathBuf>> {
     match install.format {
-        Format::Safari => Ok(vec![install.root.join(HISTORY_FILES[2])]),
+        Format::Safari => Ok(candidate(install.root.join(HISTORY_FILES[2]))
+            .into_iter()
+            .collect()),
         Format::Chromium | Format::Firefox => {
             let file = if install.format == Format::Chromium {
                 HISTORY_FILES[0]
@@ -115,15 +123,29 @@ fn databases(install: &Install) -> std::io::Result<Vec<PathBuf>> {
                 HISTORY_FILES[1]
             };
             let mut found = Vec::new();
+            // Opera keeps its profile in the root folder itself; others use subfolders.
+            if let Some(path) = candidate(install.root.join(file)) {
+                found.push(path);
+            }
             for entry in fs::read_dir(&install.root)? {
-                let path = entry?.path().join(file);
-                if path.is_file() {
+                if let Some(path) = candidate(entry?.path().join(file)) {
                     found.push(path);
                 }
             }
             found.sort();
             Ok(found)
         }
+    }
+}
+
+/// A history file to open: present, or present but blocked. Only a missing file is skipped,
+/// so a file the OS refuses to show is opened, fails, and is reported as access denied.
+fn candidate(path: PathBuf) -> Option<PathBuf> {
+    match fs::metadata(&path) {
+        Ok(metadata) => metadata.is_file().then_some(path),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) if error.kind() == std::io::ErrorKind::NotADirectory => None,
+        Err(_) => Some(path),
     }
 }
 
@@ -165,8 +187,18 @@ pub(crate) fn collect(
     let mut per_family: BTreeMap<BrowserFamily, (SnapshotCollectionStatus, u32)> = BTreeMap::new();
     let mut days = BTreeMap::<(String, BrowserFamily), BTreeSet<NaiveDate>>::new();
     for install in installs(home, os) {
-        if !install.root.exists() {
-            continue;
+        // A folder the OS will not let this process see is a gap, not an absent browser:
+        // `Path::exists` answers false for both, which hid blocked browsers entirely.
+        match fs::metadata(&install.root) {
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                let entry = per_family
+                    .entry(install.family)
+                    .or_insert((SnapshotCollectionStatus::Complete, 0));
+                entry.0 = worse(entry.0, status_for_io(&error));
+                continue;
+            }
         }
         let entry = per_family
             .entry(install.family)
@@ -328,6 +360,8 @@ pub(crate) fn family_slug(family: BrowserFamily) -> &'static str {
         BrowserFamily::Vivaldi => "vivaldi",
         BrowserFamily::Chromium => "chromium",
         BrowserFamily::Firefox => "firefox",
+        BrowserFamily::Comet => "comet",
+        BrowserFamily::Dia => "dia",
         BrowserFamily::Safari => "safari",
     }
 }
@@ -473,6 +507,58 @@ mod tests {
         assert_eq!(records, [] as [LocalHostRecord; 0]);
         assert_eq!(collectors[0].status, SnapshotCollectionStatus::Incomplete);
         assert_eq!(collectors[0].examined, 0);
+    }
+
+    /// macOS answers "not permitted" for browser data the process may not read. A blocked
+    /// profile or browser folder must show as access denied, never as an absent browser.
+    #[cfg(unix)]
+    #[test]
+    fn blocked_profiles_and_browsers_are_access_denied_not_missing() {
+        use std::os::unix::fs::PermissionsExt;
+        if nix::unistd::geteuid().is_root() {
+            return;
+        }
+        let home = tempfile::tempdir().unwrap();
+        chromium_profile(
+            home.path(),
+            ".config/google-chrome/Default",
+            &[("https://claude.ai/new", "2026-10-20T09:00:00Z")],
+        );
+        let profile = home.path().join(".config/google-chrome/Default");
+        fs::set_permissions(&profile, fs::Permissions::from_mode(0o000)).unwrap();
+        fs::create_dir_all(home.path().join(".config/blocked")).unwrap();
+        let (records, collectors) = collect(home.path(), LocalHostOs::Linux, &products(), now());
+        fs::set_permissions(&profile, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(records, [] as [LocalHostRecord; 0]);
+        let chrome = collectors
+            .iter()
+            .find(|c| c.scope.as_deref() == Some("chrome"))
+            .expect("a blocked Chrome profile is reported");
+        assert_eq!(chrome.status, SnapshotCollectionStatus::AccessDenied);
+
+        let config = home.path().join(".config");
+        fs::set_permissions(&config, fs::Permissions::from_mode(0o000)).unwrap();
+        let (_, collectors) = collect(home.path(), LocalHostOs::Linux, &products(), now());
+        fs::set_permissions(&config, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(
+            collectors
+                .iter()
+                .any(|c| c.scope.as_deref() == Some("chrome")
+                    && c.status == SnapshotCollectionStatus::AccessDenied),
+            "a browser folder that cannot be seen is a gap: {collectors:?}"
+        );
+    }
+
+    #[test]
+    fn a_profile_in_the_browser_folder_itself_is_read() {
+        let home = tempfile::tempdir().unwrap();
+        chromium_profile(
+            home.path(),
+            ".config/opera",
+            &[("https://chatgpt.com/", "2026-10-20T09:00:00Z")],
+        );
+        let (records, _) = collect(home.path(), LocalHostOs::Linux, &products(), now());
+        assert_eq!(records.len(), 1, "{records:?}");
     }
 
     #[test]

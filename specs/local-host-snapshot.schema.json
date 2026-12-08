@@ -64,7 +64,9 @@
         "vivaldi",
         "chromium",
         "firefox",
-        "safari"
+        "safari",
+        "comet",
+        "dia"
       ]
     },
     "ExtensionHost": {
@@ -457,7 +459,13 @@
         "claude_code",
         "cursor",
         "vscode",
-        "windsurf"
+        "windsurf",
+        "codex",
+        "gemini_cli",
+        "antigravity",
+        "kiro",
+        "copilot_cli",
+        "cline"
       ]
     },
     "McpTransport": {

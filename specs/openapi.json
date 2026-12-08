@@ -12033,7 +12033,9 @@
           "vivaldi",
           "chromium",
           "firefox",
-          "safari"
+          "safari",
+          "comet",
+          "dia"
         ]
       },
       "CloudLifecycleState": {
@@ -13495,6 +13497,7 @@
         "required": [
           "items",
           "jobs",
+          "local_host_coverage",
           "software_coverage",
           "oauth_coverage",
           "oauth_runs",
@@ -13513,6 +13516,13 @@
             "items": {
               "$ref": "#/components/schemas/ConnectorJobResponse"
             }
+          },
+          "local_host_coverage": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LocalHostCoverage"
+            },
+            "description": "What each scanned computer's latest scan could read."
           },
           "oauth_coverage": {
             "type": "array",
@@ -15297,6 +15307,36 @@
           "mcp_configs"
         ]
       },
+      "LocalHostCoverage": {
+        "type": "object",
+        "required": [
+          "connector_instance_id",
+          "os",
+          "collected_at",
+          "collectors"
+        ],
+        "properties": {
+          "collected_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "collectors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LocalHostCollector"
+            },
+            "description": "Every collector of the latest scan, complete ones included."
+          },
+          "connector_instance_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "os": {
+            "type": "string",
+            "description": "`linux`, `macos` or `windows`."
+          }
+        }
+      },
       "LocalHostDevice": {
         "type": "object",
         "required": [
@@ -15715,6 +15755,13 @@
             "type": "boolean",
             "description": "Whether this server can scan the computer it runs on."
           },
+          "os": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`linux` or `macos`: the system whose permission settings apply to a scan."
+          },
           "reason": {
             "type": [
               "string",
@@ -15903,6 +15950,13 @@
           "canonical_digest": {
             "type": "string"
           },
+          "gaps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LocalHostCollector"
+            },
+            "description": "What the scan could not read, for example browser history the OS did not allow. Empty\nwhen everything was read."
+          },
           "records": {
             "type": "integer",
             "format": "int64",
@@ -16012,7 +16066,13 @@
           "claude_code",
           "cursor",
           "vscode",
-          "windsurf"
+          "windsurf",
+          "codex",
+          "gemini_cli",
+          "antigravity",
+          "kiro",
+          "copilot_cli",
+          "cline"
         ]
       },
       "McpDecision": {

@@ -234,6 +234,17 @@ fn account() -> Result<LocalHostAccount, ScanError> {
     Err(ScanError::Account)
 }
 
+/// `Some(AccessDenied)` when `path` exists but this process is not allowed to see it, as
+/// macOS answers for protected folders. A missing path is not a gap.
+pub(crate) fn blocked(path: &std::path::Path) -> Option<tally_core::SnapshotCollectionStatus> {
+    match std::fs::read_dir(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+            Some(tally_core::SnapshotCollectionStatus::AccessDenied)
+        }
+        _ => None,
+    }
+}
+
 fn valid_record(record: &LocalHostRecord) -> bool {
     record.validate(Utc::now().date_naive()).is_ok()
 }

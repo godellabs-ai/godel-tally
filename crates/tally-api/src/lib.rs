@@ -3048,9 +3048,15 @@ async fn connectors(
         .saas_inventory_runs(installation.installation_id)
         .await
         .map_err(ApiError::dependency)?;
+    let local_host_coverage = state
+        .postgres
+        .local_host_coverage(installation.installation_id)
+        .await
+        .map_err(ApiError::dependency)?;
     Ok(Json(ConnectorStatesResponse {
         items,
         jobs,
+        local_host_coverage,
         software_coverage,
         oauth_coverage,
         oauth_runs,
@@ -9755,6 +9761,8 @@ pub struct ResolveResponse {
 pub struct ConnectorStatesResponse {
     pub items: Vec<ConnectorStateResponse>,
     pub jobs: Vec<ConnectorJobResponse>,
+    /// What each scanned computer's latest scan could read.
+    pub local_host_coverage: Vec<tally_store_postgres::local_host::LocalHostCoverage>,
     pub software_coverage: Vec<tally_store_postgres::software::SoftwareCoverage>,
     pub oauth_coverage: Vec<tally_store_postgres::oauth::OAuthCoverage>,
     pub oauth_runs: Vec<tally_store_postgres::oauth::OAuthRunView>,

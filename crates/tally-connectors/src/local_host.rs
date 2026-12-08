@@ -96,7 +96,7 @@ pub fn extension_signatures() -> Vec<LocalHostExtensionSignature> {
         .collect()
 }
 
-pub const PROCESS_SIGNATURE_VERSION: &str = "tally-local-process-signatures-2026.12.04";
+pub const PROCESS_SIGNATURE_VERSION: &str = "tally-local-process-signatures-2026.12.08";
 
 /// Exact executable names. macOS app executables keep their capitalization, which
 /// distinguishes Claude Desktop (`Claude`) from Claude Code (`claude`).
@@ -125,10 +125,42 @@ pub fn process_signatures() -> Vec<LocalHostProcessSignature> {
         ("copilot", "agent", "GitHub Copilot CLI"),
         ("ChatGPT", "agent", "ChatGPT desktop"),
         ("goose", "agent", "Goose"),
+        // Confirmed on macOS 27: the renamed app runs as `Electron` with named helpers.
+        ("Antigravity IDE", "agent", "Google Antigravity"),
+        ("Antigravity IDE Helper", "agent", "Google Antigravity"),
+        (
+            "Antigravity IDE Helper (Renderer)",
+            "agent",
+            "Google Antigravity",
+        ),
+        ("antigravity-ide", "agent", "Google Antigravity"),
+        ("Codex", "agent", "Codex"),
+        ("ChatGPT Atlas", "agent", "ChatGPT Atlas"),
+        ("Comet", "agent", "Perplexity Comet"),
+        ("Perplexity", "agent", "Perplexity"),
+        ("Goose", "agent", "Goose"),
+        ("kiro-cli", "agent", "Kiro"),
+        ("qwen", "agent", "Qwen Code"),
+        ("crush", "agent", "Crush"),
+        ("plandex", "agent", "Plandex"),
+        ("openhands", "agent", "OpenHands"),
         ("ollama", "model_runtime", "Ollama"),
+        ("Ollama", "model_runtime", "Ollama"),
         ("llama-server", "model_runtime", "llama.cpp server"),
+        ("llama-cli", "model_runtime", "llama.cpp server"),
         ("lm-studio", "model_runtime", "LM Studio"),
         ("LM Studio", "model_runtime", "LM Studio"),
+        ("lms", "model_runtime", "LM Studio"),
+        ("Jan", "model_runtime", "Jan"),
+        ("jan", "model_runtime", "Jan"),
+        ("Msty", "model_runtime", "Msty"),
+        ("GPT4All", "model_runtime", "GPT4All"),
+        ("gpt4all", "model_runtime", "GPT4All"),
+        ("AnythingLLM", "model_runtime", "AnythingLLM"),
+        ("koboldcpp", "model_runtime", "KoboldCpp"),
+        ("local-ai", "model_runtime", "LocalAI"),
+        ("vllm", "model_runtime", "vLLM"),
+        ("mlx_lm.server", "model_runtime", "MLX LM server"),
     ]
     .into_iter()
     .map(|(executable, kind, name)| LocalHostProcessSignature {
@@ -635,6 +667,8 @@ pub fn browser_label(browser: BrowserFamily) -> &'static str {
         BrowserFamily::Chromium => "Chromium",
         BrowserFamily::Firefox => "Firefox",
         BrowserFamily::Safari => "Safari",
+        BrowserFamily::Comet => "Comet",
+        BrowserFamily::Dia => "Dia",
     }
 }
 

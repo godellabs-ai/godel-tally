@@ -12,9 +12,9 @@ use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use tally_connectors::{Cursor, PseudonymizationKey, VendorImportConfig, local_host};
 use tally_core::{
-    LOCAL_HOST_CONTRACT_VERSION, LocalHostBrowserProduct, LocalHostHostMatcher, LocalHostRecord,
-    LocalHostScanMode, LocalHostSignatureVersions, LocalHostSignatures, LocalHostSnapshot,
-    local_host_source_id,
+    LOCAL_HOST_CONTRACT_VERSION, LocalHostBrowserProduct, LocalHostCollector, LocalHostHostMatcher,
+    LocalHostRecord, LocalHostScanMode, LocalHostSignatureVersions, LocalHostSignatures,
+    LocalHostSnapshot, SnapshotCollectionStatus, local_host_source_id,
 };
 use tally_registry_lib::{MatcherRule, RegistryBundle};
 use utoipa::ToSchema;
@@ -168,6 +168,10 @@ pub struct LocalHostUploadResponse {
     /// Records in the snapshot.
     pub records: u64,
     pub canonical_digest: String,
+    /// What the scan could not read, for example browser history the OS did not allow. Empty
+    /// when everything was read.
+    #[serde(default)]
+    pub gaps: Vec<LocalHostCollector>,
 }
 
 #[utoipa::path(
@@ -310,6 +314,8 @@ async fn admit(
         .write_inventory(&records)
         .await
         .map_err(ApiError::dependency)?;
+    record_coverage(state, identity.installation_id, source_id, &snapshot).await;
+    let gaps = gaps(&snapshot);
     Ok(LocalHostUploadResponse {
         source_id,
         run_id: committed.run_id,
@@ -318,7 +324,45 @@ async fn admit(
         browser_products: browser,
         records: snapshot.records.len() as u64,
         canonical_digest: committed.canonical_digest,
+        gaps,
     })
+}
+
+fn gaps(snapshot: &LocalHostSnapshot) -> Vec<LocalHostCollector> {
+    snapshot
+        .collectors
+        .iter()
+        .filter(|c| c.status != SnapshotCollectionStatus::Complete)
+        .cloned()
+        .collect()
+}
+
+/// Saves what the scan could read. Coverage is advisory: a failure here never fails the upload.
+async fn record_coverage(
+    state: &AppState,
+    installation_id: Uuid,
+    source_id: Uuid,
+    snapshot: &LocalHostSnapshot,
+) {
+    let coverage = tally_store_postgres::local_host::LocalHostCoverage {
+        connector_instance_id: source_id,
+        os: serde_json::to_value(snapshot.device.os)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .unwrap_or_default(),
+        collected_at: snapshot.collected_at,
+        collectors: snapshot.collectors.clone(),
+    };
+    if let Err(error) = state
+        .postgres
+        .record_local_host_coverage(installation_id, &coverage)
+        .await
+    {
+        tracing::warn!(
+            ?error,
+            "could not save what this computer's scan could read"
+        );
+    }
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -327,6 +371,9 @@ pub struct LocalHostSelfScanStatus {
     pub available: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<&'static str>,
+    /// `linux` or `macos`: the system whose permission settings apply to a scan.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub os: Option<&'static str>,
 }
 
 /// A container's filesystem is not the person's computer, so self-scan is offered only to
@@ -356,6 +403,11 @@ pub(crate) async fn self_scan_status() -> Json<LocalHostSelfScanStatus> {
     Json(LocalHostSelfScanStatus {
         available: reason.is_none(),
         reason,
+        os: tally_host_sensor::current_os().map(|os| match os {
+            tally_core::LocalHostOs::Macos => "macos",
+            tally_core::LocalHostOs::Windows => "windows",
+            tally_core::LocalHostOs::Linux => "linux",
+        }),
     })
 }
 
@@ -426,6 +478,7 @@ async fn watch_round(state: &AppState, last: &mut Option<String>) -> Result<(), 
             .touch_local_host_source(installation_id, output.source_id, Utc::now())
             .await
             .map_err(ApiError::dependency)?;
+        record_coverage(state, installation_id, output.source_id, &output.snapshot).await;
     } else {
         admit(state, output.source_id, output.snapshot).await?;
         *last = Some(key);
@@ -468,4 +521,184 @@ fn unknown_signature(
         }
     }
     None
+}
+
+#[cfg(test)]
+mod db_tests {
+    use std::sync::Arc;
+
+    use chrono::SubsecRound;
+    use tally_core::{
+        LocalHostAccount, LocalHostAccountKind, LocalHostCollectorKind, LocalHostDevice,
+        LocalHostOs,
+    };
+    use tally_store_postgres::PostgresStore;
+
+    use super::*;
+
+    fn collector(
+        kind: LocalHostCollectorKind,
+        scope: Option<&str>,
+        status: SnapshotCollectionStatus,
+    ) -> LocalHostCollector {
+        LocalHostCollector {
+            kind,
+            scope: scope.map(str::to_owned),
+            status,
+            examined: 3,
+        }
+    }
+
+    /// A scan the OS partly blocked is admitted, says what it missed, and the console's
+    /// connector list keeps that coverage for the computer until the next scan replaces it.
+    #[tokio::test]
+    #[ignore = "requires disposable PostgreSQL via TALLY_DISPOSABLE_POSTGRES_URL"]
+    #[allow(clippy::too_many_lines)]
+    async fn blocked_collectors_are_returned_and_kept_per_computer() {
+        let store = Arc::new(
+            PostgresStore::connect(&std::env::var("TALLY_DISPOSABLE_POSTGRES_URL").unwrap())
+                .await
+                .unwrap(),
+        );
+        store.migrate().await.unwrap();
+        let installation = store
+            .get_or_create_installation_identity()
+            .await
+            .unwrap()
+            .installation_id;
+        let state = crate::state_from_store(
+            store.clone(),
+            tally_config::SecretCipher::from_hex(&"11".repeat(32)).unwrap(),
+        )
+        .await
+        .unwrap();
+        let device_key = format!("lh1_{}", hex::encode(Uuid::new_v4().as_bytes()).repeat(2));
+        let source = local_host_source_id(source_namespace(installation), &device_key, "jdoe");
+        let scan =
+            |at: chrono::DateTime<Utc>, chrome: SnapshotCollectionStatus| LocalHostSnapshot {
+                contract_version: LOCAL_HOST_CONTRACT_VERSION.into(),
+                run_id: Uuid::now_v7(),
+                collected_at: at,
+                mode: LocalHostScanMode::Initial,
+                device: LocalHostDevice {
+                    device_key: device_key.clone(),
+                    label: "Test Mac".into(),
+                    os: LocalHostOs::Macos,
+                    os_version: Some("27.2.1".into()),
+                },
+                account: LocalHostAccount {
+                    name: "jdoe".into(),
+                    kind: LocalHostAccountKind::Person,
+                },
+                signature_versions: LocalHostSignatureVersions {
+                    registry: "2026.11.2".into(),
+                    software: tally_connectors::software_signature_version().into(),
+                    process: local_host::PROCESS_SIGNATURE_VERSION.into(),
+                },
+                collectors: vec![
+                    collector(
+                        LocalHostCollectorKind::BrowserHistory,
+                        Some("chrome"),
+                        chrome,
+                    ),
+                    collector(
+                        LocalHostCollectorKind::BrowserHistory,
+                        Some("safari"),
+                        SnapshotCollectionStatus::AccessDenied,
+                    ),
+                    collector(
+                        LocalHostCollectorKind::InstalledApplications,
+                        None,
+                        SnapshotCollectionStatus::Complete,
+                    ),
+                ],
+                records: vec![LocalHostRecord::InstalledApplication {
+                    signature_id: "antigravity".into(),
+                    name: "Google Antigravity".into(),
+                    version: Some("2.9.0".into()),
+                    publisher: None,
+                    bundle_id: Some("com.google.antigravity-ide".into()),
+                }],
+            };
+
+        let first = (Utc::now() - chrono::Duration::minutes(10)).trunc_subsecs(6);
+        let response = admit(
+            &state,
+            source,
+            scan(first, SnapshotCollectionStatus::AccessDenied),
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.records, 1);
+        let scopes = |gaps: &[LocalHostCollector]| {
+            gaps.iter()
+                .map(|g| g.scope.clone().unwrap_or_default())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(scopes(&response.gaps), ["chrome", "safari"]);
+        let kept = store.local_host_coverage(installation).await.unwrap();
+        let row = kept
+            .iter()
+            .find(|row| row.connector_instance_id == source)
+            .expect("coverage is kept for the scanned computer");
+        assert_eq!(row.os, "macos");
+        assert_eq!(row.collectors.len(), 3);
+
+        // Allowing access fixes Chrome on the next scan; the kept coverage follows.
+        let second = (Utc::now() - chrono::Duration::minutes(5)).trunc_subsecs(6);
+        let response = admit(
+            &state,
+            source,
+            scan(second, SnapshotCollectionStatus::Complete),
+        )
+        .await
+        .unwrap();
+        assert_eq!(scopes(&response.gaps), ["safari"]);
+        let kept = store.local_host_coverage(installation).await.unwrap();
+        let row = kept
+            .iter()
+            .find(|r| r.connector_instance_id == source)
+            .unwrap();
+        assert_eq!(row.collected_at, second);
+        assert_eq!(
+            row.collectors
+                .iter()
+                .filter(|c| c.status != SnapshotCollectionStatus::Complete)
+                .count(),
+            1
+        );
+
+        // An older scan arriving late does not overwrite newer coverage.
+        record_coverage(
+            &state,
+            installation,
+            source,
+            &scan(first, SnapshotCollectionStatus::AccessDenied),
+        )
+        .await;
+        let kept = store.local_host_coverage(installation).await.unwrap();
+        let row = kept
+            .iter()
+            .find(|r| r.connector_instance_id == source)
+            .unwrap();
+        assert_eq!(row.collected_at, second);
+
+        // A computer that was never admitted gets no coverage row.
+        let stranger = Uuid::new_v4();
+        record_coverage(
+            &state,
+            installation,
+            stranger,
+            &scan(second, SnapshotCollectionStatus::Complete),
+        )
+        .await;
+        assert!(
+            store
+                .local_host_coverage(installation)
+                .await
+                .unwrap()
+                .iter()
+                .all(|r| r.connector_instance_id != stranger)
+        );
+    }
 }

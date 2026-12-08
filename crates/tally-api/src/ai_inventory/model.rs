@@ -342,7 +342,37 @@ impl Row {
 
 /// Reviewed process-signature names that unambiguously identify a cataloged desktop application.
 /// `claude.exe` is deliberately absent: it can be Claude Desktop or Claude Code.
-const PROCESS_PRODUCTS: &[(&str, &str)] = &[("Cursor", "cursor"), ("Claude Desktop", "claude")];
+/// Each running process shows under the installed app it belongs to, not as a second item.
+const PROCESS_PRODUCTS: &[(&str, &str)] = &[
+    ("Cursor", "cursor"),
+    ("Claude Desktop", "claude"),
+    ("Claude Code", "claude-code"),
+    ("Codex", "codex"),
+    ("ChatGPT desktop", "chatgpt"),
+    ("ChatGPT Atlas", "chatgpt-atlas"),
+    ("Google Antigravity", "antigravity"),
+    ("Windsurf", "codeium"),
+    ("Kiro", "kiro"),
+    ("Trae", "trae"),
+    ("Zed", "zed"),
+    ("Aider", "aider"),
+    ("opencode", "opencode"),
+    ("Cursor Agent CLI", "cursor-agent"),
+    ("Gemini CLI", "gemini-cli"),
+    ("GitHub Copilot CLI", "github-copilot-cli"),
+    ("Goose", "goose"),
+    ("Perplexity", "perplexity"),
+    ("Perplexity Comet", "comet"),
+    ("Qwen Code", "qwen-code"),
+    ("Crush", "crush"),
+    ("Ollama", "ollama"),
+    ("LM Studio", "lm-studio"),
+    ("llama.cpp server", "llama-cpp"),
+    ("Jan", "jan"),
+    ("Msty", "msty"),
+    ("GPT4All", "gpt4all"),
+    ("AnythingLLM", "anythingllm"),
+];
 
 /// `model_server`, `local_model`, `model_files` and `model_runtime` come from the local-host
 /// scanner: a loopback model server, a model it lists, model folders, and a runtime process.
@@ -367,7 +397,7 @@ pub fn product(record: &EstateRecord) -> Option<String> {
     if let Some(software) = &record.detail.software {
         return Some(format!("software:{}", software.signature_id));
     }
-    (record.detail.kind == "agent")
+    matches!(record.detail.kind.as_str(), "agent" | "model_runtime")
         .then(|| {
             PROCESS_PRODUCTS
                 .iter()
