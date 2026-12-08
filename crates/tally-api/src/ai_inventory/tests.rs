@@ -541,6 +541,27 @@ fn authorization_queue_holds_only_undecided_decidable_items() {
         status(json!({"detail": {"kind": "agent"}, "sanctioned": null})),
         ReviewStatus::AuthorizationQueue
     );
+    // A flag asks for a second look: a flagged item waits in the queue whatever it was decided as
+    // (a provider sanctioned by default, say), and leaves it when the flag is cleared.
+    for decision in [json!(true), json!(false), json!(null)] {
+        let flagged = |flag: bool| {
+            Review::of(
+                &json!({"detail": {"kind": "provider"}, "registry_id": Uuid::from_u128(1),
+                "sanctioned": decision, "flagged": flag}),
+            )
+        };
+        assert_eq!(flagged(true).status, ReviewStatus::AuthorizationQueue);
+        assert_eq!(
+            flagged(true).sanctioned,
+            decision.as_bool(),
+            "the decision itself is kept"
+        );
+        assert!(flagged(true).flagged);
+        assert_eq!(
+            flagged(false).status == ReviewStatus::AuthorizationQueue,
+            decision.is_null()
+        );
+    }
     // Neutral inventory never queues: installed software, OAuth and SaaS inventory take no decision.
     for neutral in [
         json!({"detail": {"kind": "software"}, "sanctioned": null}),
@@ -549,6 +570,7 @@ fn authorization_queue_holds_only_undecided_decidable_items() {
         json!({"detail": {"kind": "managed_agent_inventory"}, "sanctioned": null}),
         json!({"detail": {"kind": "provider"}, "sanctioned": null}),
         json!({"detail": {"kind": "agent"}, "decision_managed": true, "sanctioned": null}),
+        json!({"detail": {"kind": "software"}, "sanctioned": null, "flagged": true}),
     ] {
         assert_eq!(status(neutral), ReviewStatus::NotApplicable);
     }

@@ -32,7 +32,10 @@ Each row's `review.status` is one of:
 
 - `sanctioned` / `unsanctioned`: the owning authority has a decision.
 - `authorization_queue`: the item takes a decision (registry provider or model,
-  MCP server or tool, agent, workflow, workload or endpoint) and has none yet.
+  MCP server or tool, agent, workflow, workload or endpoint) and either has none
+  yet or is **flagged for review**. A flagged item waits here whatever it was
+  decided as (a provider sanctioned by default, say); `review.sanctioned` still
+  holds that decision. Deciding the item, or removing the flag, takes it out.
 - `not_applicable`: neutral inventory. It is never shown as unsanctioned or queued.
 
 ## Grouping rules

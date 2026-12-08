@@ -101,6 +101,8 @@ enum Input {
 }
 #[derive(Debug)]
 struct Change {
+    /// Sent once the change is accepted: clearing the review flag of an item that was decided.
+    after: Option<(String, Value)>,
     /// Sent as DELETE instead of POST.
     delete: bool,
     label: String,
@@ -444,7 +446,12 @@ impl App {
             _ => return None,
         };
         let (path, body) = model::review_change(record, action)?;
+        // Deciding a flagged item is its review: the flag is done with, as on the web.
+        let after = (record["flagged"] == true && matches!(action, "sanction" | "unsanction"))
+            .then(|| model::review_change(record, "clear_flag"))
+            .flatten();
         Some(Change {
+            after,
             delete: false,
             label: format!(
                 "{} {}?",
@@ -460,6 +467,7 @@ impl App {
             body: Some(body),
         })
     }
+    #[allow(clippy::too_many_lines)] // One routing table from a key to the change it asks for.
     fn change(&self, key: char) -> Option<Change> {
         if self.detail.as_ref().is_some_and(|d| d.data.is_some()) {
             return self.item_change(key);
@@ -471,6 +479,7 @@ impl App {
             }
             return match key {
                 's' => Some(Change {
+                    after: None,
                     delete: false,
                     label: format!("Queue sync for {}?", row.title),
                     path: format!("/api/v1/tally/connectors/{}/sync", row.key),
@@ -479,6 +488,7 @@ impl App {
                 'p' => {
                     let paused = row.detail["job"]["status"] != "paused";
                     Some(Change {
+                        after: None,
                         delete: false,
                         label: format!(
                             "{} {}? An active lease must finish first.",
@@ -507,6 +517,7 @@ impl App {
                 },
             )?;
             return Some(Change {
+                after: None,
                 delete: false,
                 label,
                 path,
@@ -532,6 +543,7 @@ impl App {
         );
         if self.tab == Tab::Mcp && row.detail["host_governance"] == "gate" {
             return sanctioned.map(|allowed| Change {
+ after: None,
  delete: false,
                 label,
                 path: "/api/v1/tally/registry/mcp".into(),
@@ -540,6 +552,7 @@ impl App {
         }
         match self.tab {
             Tab::Providers | Tab::Models if sanctioned.is_some() => Some(Change {
+                after: None,
                 delete: false,
                 label,
                 path: "/api/v1/tally/registry/sanctions".into(),
@@ -548,6 +561,7 @@ impl App {
                 ),
             }),
             Tab::Mcp => Some(Change {
+                after: None,
                 delete: false,
                 label,
                 path: "/api/v1/tally/registry/mcp/sanctions".into(),
@@ -858,7 +872,7 @@ async fn event_loop(
                 }
                 if let Some(change)=app.confirm.take(){
                     if key.code==KeyCode::Char('y') && pending.is_none(){
-                        let api=api.clone();pending=Some(Pending{kind:Kind::Mutation,task:tokio::spawn(async move{if change.delete{api.request(reqwest::Method::DELETE,&change.path,&[],None).await}else{api.post(&change.path,change.body.as_ref()).await}})});app.message="Submitting change…".into();
+                        let api=api.clone();pending=Some(Pending{kind:Kind::Mutation,task:tokio::spawn(async move{if change.delete{api.request(reqwest::Method::DELETE,&change.path,&[],None).await}else{let done=api.post(&change.path,change.body.as_ref()).await?;if let Some((path,body))=&change.after{api.post(path,Some(body)).await?;}Ok(done)}})});app.message="Submitting change…".into();
                     }else{app.message="No change submitted".into();}
                     continue;
                 }
@@ -1305,6 +1319,7 @@ fn handle_key(app: &mut App, key: KeyEvent, mutating: bool) -> Fetch {
             }
             KeyCode::Char('S') if app.tab == Tab::Connectors => {
                 app.confirm = Some(Change {
+ after: None,
  delete: false,
                     label: "Queue a sync of every connector now? Paused and running connectors are skipped.".into(),
                     path: "/api/v1/tally/connectors/sync".into(),
@@ -1344,6 +1359,7 @@ fn handle_key(app: &mut App, key: KeyEvent, mutating: bool) -> Fetch {
             {
                 if let Some(row) = app.selected() {
                     app.confirm = Some(Change {
+                        after: None,
                         delete: true,
                         label: format!(
                             "Delete {} and its sync receipts? Existing findings remain, but are no longer linked to it.",
@@ -2202,11 +2218,11 @@ fn drawer_decision(app: &App) -> Option<Decision> {
         if !decidable && flag.is_none() {
             return None;
         }
-        let state = match data["item"]["review"]["status"].as_str() {
-            Some("sanctioned") if decidable => Some(true),
-            Some("unsanctioned") if decidable => Some(false),
-            _ => None,
-        };
+        // A flagged item waits for a decision whatever it was decided as; the buttons show the
+        // decision it has today.
+        let state = data["item"]["review"]["sanctioned"]
+            .as_bool()
+            .filter(|_| decidable);
         return Some(Decision {
             state,
             decidable,
@@ -3087,6 +3103,7 @@ mod tests {
     fn a_confirmation_dialog_is_clickable_and_blocks_what_is_beneath() {
         let mut app = App {
             confirm: Some(Change {
+                after: None,
                 delete: false,
                 label: "Allow OpenAI".into(),
                 path: "/x".into(),
@@ -3568,6 +3585,7 @@ mod tests {
                         screen_sized(&mut app, width, height);
                         app.help = false;
                         app.confirm = Some(Change {
+                            after: None,
                             delete: false,
                             label: "Allow it?".into(),
                             path: "/x".into(),
@@ -3805,6 +3823,44 @@ mod tests {
             !text.contains("Undecided"),
             "no decision bar for neutral evidence\n{text}"
         );
+    }
+
+    #[test]
+    fn a_flagged_item_waits_for_a_decision_and_deciding_it_clears_the_flag() {
+        let mut flagged = item("gemini", "Gemini", "apps", "installed", "Installed");
+        flagged["review"] = json!({"sanctioned":true,"flagged":true,"status":"authorization_queue","decidable":true});
+        let mut app = overview();
+        app.loaded(json!({"total":1,"items":[flagged.clone()],"facets":{}}));
+        let text = screen(&mut app);
+        assert!(text.contains("Awaiting decision"), "{text}");
+        assert!(text.contains("⚑ Flagged"), "{text}");
+        assert!(
+            text.contains("━━●"),
+            "the switch still shows today's decision\n{text}"
+        );
+        // The drawer: sanctioned today, so the choice offered is to unsanction; it also clears the flag.
+        assert_eq!(
+            press(&mut app, KeyCode::Enter),
+            Fetch::Detail("gemini".into())
+        );
+        let record = json!({"id":"record-1","detail":{"kind":"provider","name":"Google"},"registry_id":"provider-google","flagged":true});
+        app.detail.as_mut().unwrap().data = Some(json!({
+            "item": flagged, "evidence":[], "records":[record], "related_items":[],
+            "creator":{"reported":false,"label":"Not reported"}, "timeline":{"notes":[]}
+        }));
+        let text = screen(&mut app);
+        assert!(
+            text.contains("Awaiting decision: flagged for review, currently Sanctioned"),
+            "{text}"
+        );
+        press(&mut app, KeyCode::Char('d'));
+        let change = app.confirm.take().expect("a confirmation");
+        assert_eq!(change.body.unwrap()["sanctioned"], false);
+        let (path, body) = change
+            .after
+            .expect("the flag is cleared once it is decided");
+        assert_eq!(path, "/api/v1/tally/registry/estate-reviews");
+        assert_eq!(body["action"], "clear_flag");
     }
 
     #[test]

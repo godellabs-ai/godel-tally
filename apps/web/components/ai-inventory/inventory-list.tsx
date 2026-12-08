@@ -72,7 +72,10 @@ function Decision({ item, windowDays, onDecided }: { item: InventoryItem; window
       const records = action === "flag" || action === "clear_flag" ? own : own.filter(record => estateReviewOptions(record).sanction);
       if (!records.length) throw new Error("Open the item to decide.");
       for (const record of records) await reviewEstateRecord(record, action);
-      setSaved(old => ({ ...(old?.base === base ? old : {}), base, ...(action === "flag" || action === "clear_flag" ? { flagged: action === "flag" } : { sanctioned: action === "sanction" }) }));
+      // A flagged item waits in the queue; deciding it is the review, so the flag is done with.
+      const decided = action === "sanction" || action === "unsanction";
+      if (decided && flagged) for (const record of records) await reviewEstateRecord(record, "clear_flag");
+      setSaved(old => ({ ...(old?.base === base ? old : {}), base, ...(action === "flag" || action === "clear_flag" ? { flagged: action === "flag" } : { sanctioned: action === "sanction", ...(flagged ? { flagged: false } : {}) }) }));
       onDecided();
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not save the decision."); }
     finally { setSaving(null); }
@@ -83,9 +86,10 @@ function Decision({ item, windowDays, onDecided }: { item: InventoryItem; window
       <span className="flex w-9 shrink-0 justify-center">{item.review.decidable
         ? <Switch checked={sanctioned === true} disabled={saving !== null} onCheckedChange={value => void apply(value ? "sanction" : "unsanction")} aria-label={`${sanctioned === true ? "Unsanction" : "Sanction"} ${item.name}`}/>
         : null}</span>
-      <span className={`inline-flex w-[8.5rem] shrink-0 items-center gap-1.5 text-xs font-semibold ${!item.review.decidable ? "font-normal text-muted-foreground" : sanctioned === true ? "text-pass" : sanctioned === false ? "text-destructive" : "text-amber-700 dark:text-amber-300"}`}>
-        {saving === "sanction" || saving === "unsanction" ? <Loader2 aria-hidden="true" className="size-3 animate-spin"/> : item.review.decidable ? <span aria-hidden="true" className={`size-1.5 rounded-full ${sanctioned === true ? "bg-pass" : sanctioned === false ? "bg-destructive" : "bg-amber-500"}`}/> : null}
-        {!item.review.decidable ? "No decision applies" : sanctioned === true ? "Sanctioned" : sanctioned === false ? "Unsanctioned" : "Awaiting decision"}
+      <span className={`inline-flex w-[8.5rem] shrink-0 items-center gap-1.5 text-xs font-semibold ${!item.review.decidable ? "font-normal text-muted-foreground" : flagged ? "text-amber-700 dark:text-amber-300" : sanctioned === true ? "text-pass" : sanctioned === false ? "text-destructive" : "text-amber-700 dark:text-amber-300"}`}
+        title={item.review.decidable && flagged ? `Flagged for review, so it waits in Awaiting decision${sanctioned === null ? "" : ` (currently ${sanctioned ? "sanctioned" : "unsanctioned"})`}. Change the decision or remove the flag to clear it.` : undefined}>
+        {saving === "sanction" || saving === "unsanction" ? <Loader2 aria-hidden="true" className="size-3 animate-spin"/> : item.review.decidable ? <span aria-hidden="true" className={`size-1.5 rounded-full ${flagged ? "bg-amber-500" : sanctioned === true ? "bg-pass" : sanctioned === false ? "bg-destructive" : "bg-amber-500"}`}/> : null}
+        {!item.review.decidable ? "No decision applies" : flagged ? "Awaiting decision" : sanctioned === true ? "Sanctioned" : sanctioned === false ? "Unsanctioned" : "Awaiting decision"}
       </span>
       <button type="button" disabled={saving !== null} aria-pressed={flagged} onClick={() => void apply(flagged ? "clear_flag" : "flag")} title={flagged ? "Flagged for review. Click to remove the flag." : "Flag for review"} aria-label={flagged ? `Remove review flag from ${item.name}` : `Flag ${item.name} for review`}
         className={`grid size-7 shrink-0 place-items-center rounded-md border transition-colors disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-primary ${flagged ? "border-amber-500/60 bg-amber-500/15 text-amber-700 dark:text-amber-300" : "border-border text-muted-foreground hover:border-amber-500/50 hover:text-amber-700 dark:hover:text-amber-300"}`}>
