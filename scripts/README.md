@@ -12,5 +12,6 @@ The four release archives can also be built on GitHub without a Mac: Actions, **
 | Upgrade to Gödel Gate | `upgrade-tally-to-gate.sh`, `docker-upgrade.sh`, `upgrade-container-executor.sh`, the `import-*-to-gate.sql` files |
 | Checks | `scrub-check.sh` (no internal notes or personal data in the public tree), `test-integration.sh` (database-backed tests in disposable containers), and the `test-*.py` deployment, startup, TLS and upgrade checks |
 | Data | `update-mcp-catalog.py` |
+| Diagnose a scan | `scan-report.py`: run on a scanned computer; lists what the scan caught, the item each became and its group, and flags anything not shown or in the wrong group (dry run, nothing sent) |
 
 `make check` runs the standard set.
