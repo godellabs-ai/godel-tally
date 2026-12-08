@@ -6,10 +6,11 @@ The scan is a dry run: nothing is sent. Raw files are kept in ~/tally-report/.
 
 Each line is one thing the scan caught, the item it became on the page, its group, and a flag:
   NOT SHOWN    caught, but no item on the page
+  TOO OLD      browser use older than the page's 30 days, so not shown (expected)
   WRONG GROUP  shown under a group it does not belong to
 Then the page items that no record of this scan explains (other sources, or stale results).
 """
-import json, os, shutil, subprocess, sys
+import datetime, json, os, shutil, subprocess, sys
 
 TALLYD = shutil.which("tallyd") or os.path.expanduser("~/.godel-tally/app/tallyd")
 OUT = os.path.expanduser("~/tally-report")
@@ -20,6 +21,7 @@ CODING_APPS = {"codex", "cursor", "codeium", "antigravity", "kiro", "trae", "zed
 MODEL_APPS = {"ollama", "lm-studio", "jan", "msty", "gpt4all", "anythingllm", "llama-cpp"}
 BROWSER_APPS = {"chatgpt-atlas", "comet"}
 EDITOR_HOSTS = {"vscode", "cursor", "windsurf", "antigravity", "kiro", "trae", "vscodium"}
+HOST_LABEL = {"vscode": "VS Code", "vscodium": "VSCodium", "jetbrains": "JetBrains"}
 
 
 def tallyd(*args):
@@ -73,24 +75,29 @@ def main():
     json.dump(snap, open(f"{OUT}/scan.json", "w"), indent=1)
     json.dump(items, open(f"{OUT}/inventory.json", "w"), indent=1)
 
-    used, rows, counts = set(), [], {"ok": 0, "NOT SHOWN": 0, "WRONG GROUP": 0}
+    used, rows, counts = set(), [], {"ok": 0, "NOT SHOWN": 0, "WRONG GROUP": 0, "TOO OLD": 0}
     for r in snap["records"]:
         what, want, names = describe(r)
         names = {n.lower() for n in names if n}
-        match = next((i for i in items if keys(i) & names), None)
-        if match is None:
+        found = [i for i in items if keys(i) & names]
+        if r["type"] == "extension":  # one item per editor: "Claude Code (VS Code extension)"
+            host = HOST_LABEL.get(r["host"], r["host"].title()).lower()
+            found = [i for i in found if host in i["name"].lower()] or found
+        match = found[0] if found else None
+        old = r["type"] == "browser_ai_use" and (datetime.date.today() - datetime.date.fromisoformat(str(r["last_active_day"]))).days > 30
+        if match is None and old:
+            flag, shown, group = "TOO OLD", "-", "-"
+        elif match is None:
             flag, shown, group = "NOT SHOWN", "-", "-"
         else:
             used.add(match["key"])
             shown, group = match["name"], match["category"]["value"]
-            if match["surface"]["value"] == "mcp":
-                group = "coding"  # MCP servers are filed under Coding agents today
             flag = "ok" if group == want else "WRONG GROUP"
         counts[flag] += 1
         note = "" if flag == "ok" else f"{flag}: should be {GROUP.get(want, want)}" if flag == "WRONG GROUP" else flag
-        rows.append((flag != "ok", what, shown, GROUP.get(group, group), note))
+        rows.append((flag not in ("ok", "TOO OLD"), what, shown, GROUP.get(group, group), note))
 
-    print(f'\nCaught on this computer: {len(snap["records"])}   ok {counts["ok"]}   NOT SHOWN {counts["NOT SHOWN"]}   WRONG GROUP {counts["WRONG GROUP"]}\n')
+    print(f'\nCaught on this computer: {len(snap["records"])}   ok {counts["ok"]}   NOT SHOWN {counts["NOT SHOWN"]}   WRONG GROUP {counts["WRONG GROUP"]}   TOO OLD {counts["TOO OLD"]}\n')
     print(f'{"CAUGHT":<46} {"SHOWN AS":<26} {"GROUP":<16} PROBLEM')
     for _, what, shown, group, note in sorted(rows, key=lambda row: (not row[0], row[1].lower())):
         print(f"{what[:45]:<46} {shown[:25]:<26} {group:<16} {note}")

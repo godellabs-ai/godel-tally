@@ -28,8 +28,8 @@ const ICON = {
   window: "M3 5h18v14H3zM3 9h18M6.5 7h.01M9.5 7h.01",
 } as const;
 export const SURFACE_ICON: Record<string, string> = { device_app: ICON.laptop, agent: ICON.agent, network: ICON.internet, saas_app: ICON.saas, oauth_app: ICON.api, managed_agent: ICON.agent, cloud_resource: ICON.cloud, mcp: ICON.mcp, local_model: ICON.model };
-/** Coding agents, Models, Browsers, Framework agents and AI apps: the surfaces AI is grouped under. */
-export const CATEGORY_ICON: Record<string, string> = { coding: ICON.agent, models: ICON.model, browser: ICON.window, framework: ICON.cloud, apps: ICON.saas };
+/** Coding agents, MCP servers, Models, Browsers, Framework agents and AI apps: the surfaces AI is grouped under. */
+export const CATEGORY_ICON: Record<string, string> = { coding: ICON.agent, mcp: ICON.mcp, models: ICON.model, browser: ICON.window, framework: ICON.cloud, apps: ICON.saas };
 const TINT = { estate: "#6366f1", category: "#10b981", device: "#64748b", workload: "#1687c8", location: "#0c9b8e", item: "#0c9b8e" };
 const DECISION = { unsanctioned: "#d93b4c", authorization_queue: "#c87513", sanctioned: "#10b981" } as const;
 const HEAD_LABEL: Record<string, string> = { estate: "AI estate", category: "Surface", location: "Location", item: "AI" };

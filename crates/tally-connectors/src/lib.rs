@@ -7,8 +7,8 @@ pub use mdm::{
     DeviceSnapshot, InventoryUser, MdmProvider, MdmSnapshot, import_mdm_json, valid_mdm_origin,
 };
 pub use software::{
-    MdmApplication, MdmSoftwareInventory, Rule as SoftwareRule, identify_software, software_rules,
-    software_signature_version,
+    MdmApplication, MdmSoftwareInventory, Rule as SoftwareRule, SoftwareCategory,
+    identify_software, software_rules, software_signature_version,
 };
 mod cato;
 mod managed_agents;

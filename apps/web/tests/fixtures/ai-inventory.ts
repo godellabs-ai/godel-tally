@@ -7,10 +7,11 @@ const activity = new Set(["request_observed", "network_contact", "dns_lookup", "
 const states: Record<string, string> = { request_observed: "Request observed", network_contact: "Network contact", dns_lookup: "DNS lookup", process_start: "Process start reported", configured: "Configured", installed: "Installed", seat_assigned: "Seat assigned", access_granted: "Access granted" };
 const surfaces: Record<string, string> = { device_app: "Device apps", agent: "Local agents", network: "Network / browser", saas_app: "SaaS apps", oauth_app: "OAuth apps", managed_agent: "Managed agents", cloud_resource: "Cloud AI", mcp: "MCP" };
 
-const categories: Record<string, string> = { coding: "Coding agents", models: "Models", browser: "Browsers", framework: "Framework agents", apps: "AI apps" };
+const categories: Record<string, string> = { coding: "Coding agents", mcp: "MCP servers", models: "Models", browser: "Browsers", framework: "Framework agents", apps: "AI apps" };
 /** Mirrors the server: the surface an item is shown under, from its kind of record. */
 function categoryOf(surface: string, aiKind: string) {
-  if (surface === "agent" || surface === "mcp") return "coding";
+  if (surface === "mcp") return "mcp";
+  if (surface === "agent") return "coding";
   if (surface === "local_model") return "models";
   if (surface === "network") return ["endpoint", "model"].includes(aiKind) ? "models" : "browser";
   return ["managed_agent", "cloud_resource"].includes(surface) ? "framework" : "apps";

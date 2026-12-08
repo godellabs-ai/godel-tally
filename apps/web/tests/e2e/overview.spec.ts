@@ -185,7 +185,7 @@ test("the map keeps surfaces in its map overview drawer instead of a chip row, a
   await map.getByRole("button", { name: "Show map overview" }).focus();
   const surfaces = map.getByRole("group", { name: "Surfaces" });
   await expect(surfaces.getByRole("button", { name: /^All surfaces/ })).toHaveAttribute("aria-pressed", "true");
-  await expect(surfaces.getByRole("button")).toHaveText([/^All surfaces/, /^Coding agents/, /^Browsers/, /^Framework agents/, /^AI apps/]);
+  await expect(surfaces.getByRole("button")).toHaveText([/^All surfaces/, /^Coding agents/, /^MCP servers/, /^Browsers/, /^Framework agents/, /^AI apps/]);
   await surfaces.getByRole("button", { name: /^Browsers/ }).click();
   await expect.poll(() => requests.at(-1)?.get("category")).toBe("browser");
   await map.getByRole("button", { name: "Show map overview" }).focus();
