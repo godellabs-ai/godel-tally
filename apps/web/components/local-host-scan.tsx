@@ -36,7 +36,8 @@ export function LocalHostScan({ empty = false, isAdmin, onScanned }: { empty?: b
     if (!result.ok) { setError(result.error); return; }
     setGaps(scanGaps(result.data.gaps));
     const watching = await startLocalHostWatching(result.data.source_id);
-    setMessage(`${result.data.records ? `Found ${result.data.records} AI item${result.data.records === 1 ? "" : "s"} on this computer, including ${result.data.browser_products} used in the browser.` : "No AI found on this computer for this account. Connect a source in Connectors to see the AI your people use elsewhere."}${watching ? " Tally keeps watching it for changes every minute." : ""}`);
+    const missed = scanGaps(result.data.gaps).length > 0;
+    setMessage(`${result.data.records ? `Found ${result.data.records} AI item${result.data.records === 1 ? "" : "s"} on this computer.` : "No AI found on this computer for this account. Connect a source in Connectors to see the AI your people use elsewhere."}${missed ? " Some things could not be read; see the notice for this computer." : ""}${watching ? " Tally keeps watching it for changes every minute." : ""}`);
     setRevision(value => value + 1); onScanned?.();
   }
   async function stop(sourceId: string) {
@@ -79,7 +80,7 @@ export function LocalHostScan({ empty = false, isAdmin, onScanned }: { empty?: b
     </div> : null}
     {error ? <p role="alert" className="mt-3 text-sm text-destructive">{error}</p> : null}
     {message ? <p role="status" className="mt-3 text-sm text-emerald-700 dark:text-emerald-300">{message}</p> : null}
-    {gaps.length ? <ScanGaps className="mt-3" gaps={gaps} os={status?.os}/> : null}
+    {gaps.length && computers.length === 0 ? <ScanGaps className="mt-3" gaps={gaps} os={status?.os}/> : null}
     </div>
   </Card>;
 }
