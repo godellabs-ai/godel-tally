@@ -240,10 +240,8 @@ fn load(source: &Source) -> Result<Option<Vec<Map<String, Value>>>, SnapshotColl
             if !root.is_dir() {
                 return Ok(None);
             }
-            let mut files = Vec::new();
-            plugin_files(root, 0, &mut files);
             let mut maps = Vec::new();
-            for file in files {
+            for file in installed_plugin_files(root) {
                 // One broken plugin does not hide the others.
                 if let Ok(Some(value)) = read(&file) {
                     maps.extend(plugin_servers(&value));
@@ -260,7 +258,49 @@ fn load(source: &Source) -> Result<Option<Vec<Map<String, Value>>>, SnapshotColl
     }
 }
 
-/// `.mcp.json` files of installed plugins, a few levels deep. Deleted plugins are skipped.
+/// MCP files of plugins that are installed, never of plugins a marketplace merely offers:
+/// `plugins/marketplaces` holds whole catalogs. Installed plugins are the folders listed in
+/// `installed_plugins.json` (inside `plugins/`), plus plugins synced from the account.
+fn installed_plugin_files(root: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let listed = read(&root.join("installed_plugins.json"))
+        .ok()
+        .flatten()
+        .and_then(|value| value.get("plugins").cloned());
+    let mut install_paths = Vec::new();
+    if let Some(Value::Object(plugins)) = listed {
+        for entry in plugins.values() {
+            // Version 2 lists installs per scope; version 1 has one object per plugin.
+            let installs = match entry {
+                Value::Array(installs) => installs.iter().collect::<Vec<_>>(),
+                other => vec![other],
+            };
+            install_paths.extend(
+                installs
+                    .into_iter()
+                    .filter_map(|install| install.get("installPath")?.as_str())
+                    .map(PathBuf::from),
+            );
+        }
+    }
+    install_paths.sort();
+    install_paths.dedup();
+    for path in install_paths {
+        let inside = path.is_absolute()
+            && path.starts_with(root)
+            && !path
+                .components()
+                .any(|c| matches!(c, std::path::Component::ParentDir));
+        if inside && found.len() < MAX_PLUGIN_FILES {
+            found.push(path.join(".mcp.json"));
+            found.push(path.join(".claude-plugin/plugin.json"));
+        }
+    }
+    plugin_files(&root.join("synced"), 0, &mut found);
+    found
+}
+
+/// `.mcp.json` files a few levels deep. Deleted plugins are skipped.
 fn plugin_files(dir: &Path, depth: usize, found: &mut Vec<PathBuf>) {
     if depth > 6 || found.len() >= MAX_PLUGIN_FILES {
         return;
@@ -285,10 +325,15 @@ fn plugin_files(dir: &Path, depth: usize, found: &mut Vec<PathBuf>) {
     }
 }
 
-/// A plugin's `.mcp.json` holds servers under `mcpServers`, or as its top-level entries.
+/// A plugin's `.mcp.json` holds servers under `mcpServers`, or as its top-level entries; its
+/// `plugin.json` may hold them under `mcpServers`.
 fn plugin_servers(value: &Value) -> Option<Map<String, Value>> {
-    if let Some(map) = value.get("mcpServers").and_then(Value::as_object) {
-        return Some(map.clone());
+    if let Some(servers) = value.get("mcpServers") {
+        return servers.as_object().cloned();
+    }
+    // A plugin manifest without servers is not a server list.
+    if value.get("name").is_some_and(Value::is_string) {
+        return None;
     }
     let servers = value
         .as_object()?
@@ -640,6 +685,27 @@ mod tests {
             ".claude/plugins/synced/a/b/.mcp.json",
             r#"{"linear":{"url":"https://mcp.linear.app/mcp"}}"#,
         );
+        // A marketplace catalog offers plugins; none of these is installed.
+        write(
+            ".claude/plugins/marketplaces/official/plugins/notion/.mcp.json",
+            r#"{"notion":{"url":"https://mcp.notion.com/mcp"}}"#,
+        );
+        write(
+            ".claude/plugins/cache/official/sentry/1.0.0/.mcp.json",
+            r#"{"mcpServers":{"sentry":{"url":"https://mcp.sentry.dev/mcp"}}}"#,
+        );
+        write(
+            ".claude/plugins/cache/official/unused/1.0.0/.mcp.json",
+            r#"{"unused":{"command":"unused"}}"#,
+        );
+        write(
+            ".claude/plugins/installed_plugins.json",
+            &json!({"version":2,"plugins":{
+                "sentry@official":[{"scope":"user","installPath":h.join(".claude/plugins/cache/official/sentry/1.0.0")}],
+                "outside@x":[{"scope":"user","installPath":"/etc"}]
+            }})
+            .to_string(),
+        );
         write(
             ".claude/plugins/.trash/old/.mcp.json",
             r#"{"mcpServers":{"gone":{"command":"gone"}}}"#,
@@ -651,7 +717,7 @@ mod tests {
         );
         let (records, collectors) = collect(h, LocalHostOs::Linux);
         let wire = serde_json::to_string(&records).unwrap();
-        for secret in ["sk-secret", "token", "jdoe", "gone"] {
+        for secret in ["sk-secret", "token", "jdoe", "gone", "notion", "unused"] {
             assert!(!wire.contains(secret), "{secret} leaked: {wire}");
         }
         let found = records
@@ -705,7 +771,15 @@ mod tests {
             found.contains(&(McpClient::Cline, "fetch", Some("mcp-server-fetch".into()))),
             "{found:?}"
         );
-        assert_eq!(found.len(), 5, "{found:?}");
+        assert!(
+            found.contains(&(
+                McpClient::ClaudeCode,
+                "sentry",
+                Some("mcp.sentry.dev".into())
+            )),
+            "{found:?}"
+        );
+        assert_eq!(found.len(), 6, "only installed plugins count: {found:?}");
         let status = |client: &str| {
             collectors
                 .iter()

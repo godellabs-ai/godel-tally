@@ -130,9 +130,9 @@ pub async fn scan(
     let (found, gap) = apps::collect(&options.home, options.os, &signatures.applications);
     records.extend(found);
     collectors.push(gap);
-    let (found, gap) = extensions::collect(&options.home, options.os, &signatures.extensions);
+    let (found, mut gaps) = extensions::collect(&options.home, options.os, &signatures.extensions);
     records.extend(found);
-    collectors.push(gap);
+    collectors.append(&mut gaps);
     let (found, gap) = processes::collect(&signatures.processes);
     records.extend(found);
     collectors.push(gap);

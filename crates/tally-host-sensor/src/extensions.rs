@@ -10,37 +10,42 @@ use tally_core::{
     LocalHostOs, LocalHostRecord, SnapshotCollectionStatus,
 };
 
+/// Editor and browser extensions, reported as two collectors (`editor`, `browser`) so a browser
+/// folder the OS blocks does not make editor extensions look unread.
 pub(crate) fn collect(
     home: &Path,
     os: LocalHostOs,
     signatures: &[LocalHostExtensionSignature],
-) -> (Vec<LocalHostRecord>, LocalHostCollector) {
-    let mut examined = 0_u32;
+) -> (Vec<LocalHostRecord>, Vec<LocalHostCollector>) {
     let mut records = Vec::new();
-    let mut status = SnapshotCollectionStatus::Complete;
+    let mut editor = (SnapshotCollectionStatus::Complete, 0_u32);
     for (host, dir) in editor_dirs(home) {
-        status = crate::blocked(&dir).unwrap_or(status);
+        editor.0 = crate::blocked(&dir).unwrap_or(editor.0);
         for (id, version) in editor_extensions(&dir) {
-            examined += 1;
+            editor.1 += 1;
             push(&mut records, signatures, host, &id, version);
         }
     }
+    let mut browser = (SnapshotCollectionStatus::Complete, 0_u32);
     for (host, root) in browser_roots(home, os) {
-        status = crate::blocked(&root).unwrap_or(status);
+        browser.0 = crate::blocked(&root).unwrap_or(browser.0);
         for (id, version) in browser_extensions(&root) {
-            examined += 1;
+            browser.1 += 1;
             push(&mut records, signatures, host, &id, version);
         }
     }
     records.sort_by_key(|record| format!("{record:?}"));
     records.dedup_by(|a, b| key(a) == key(b));
-    let collector = LocalHostCollector {
-        kind: LocalHostCollectorKind::Extensions,
-        scope: None,
-        status,
-        examined,
-    };
-    (records, collector)
+    let collectors = [("editor", editor), ("browser", browser)]
+        .into_iter()
+        .map(|(scope, (status, examined))| LocalHostCollector {
+            kind: LocalHostCollectorKind::Extensions,
+            scope: Some(scope.into()),
+            status,
+            examined,
+        })
+        .collect();
+    (records, collectors)
 }
 
 fn key(record: &LocalHostRecord) -> Option<(ExtensionHost, &str)> {
@@ -232,8 +237,12 @@ mod tests {
                 extension_ids: vec!["kbfnbcaeplbcioakkpcpgfkobkghlhen".into()],
             },
         ];
-        let (records, collector) = collect(home.path(), LocalHostOs::Linux, &signatures);
-        assert_eq!(collector.examined, 3);
+        let (records, collectors) = collect(home.path(), LocalHostOs::Linux, &signatures);
+        assert_eq!(
+            collectors.iter().map(|c| c.examined).collect::<Vec<_>>(),
+            [2, 1],
+            "editor, then browser"
+        );
         assert_eq!(
             records,
             vec![
