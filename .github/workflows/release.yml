@@ -1,0 +1,124 @@
+name: Release archives
+
+# Builds the four release archives for an existing GitHub release and attaches them, with
+# SHA256SUMS. It runs only when someone starts it (Actions > Release archives > Run workflow).
+# It never makes a release "Latest": after the files are attached and checked, do that yourself
+# with `gh release edit <tag> --prerelease=false --latest`.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag to attach the files to (for example v0.1.6)
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ inputs.tag }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  build:
+    name: Build ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { platform: linux-amd64, runner: ubuntu-24.04, target: x86_64-unknown-linux-musl, cargo: zigbuild }
+          - { platform: linux-arm64, runner: ubuntu-24.04, target: aarch64-unknown-linux-musl, cargo: zigbuild }
+          - { platform: darwin-arm64, runner: macos-14, target: aarch64-apple-darwin, cargo: build }
+          - { platform: darwin-amd64, runner: macos-14, target: x86_64-apple-darwin, cargo: build }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          fetch-depth: 0
+
+      - name: Check the tag is a release of the code on main
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          case "$TAG" in v[0-9]*.[0-9]*.[0-9]*) ;; *) echo "Tag must look like v0.1.6" >&2; exit 1 ;; esac
+          git merge-base --is-ancestor HEAD origin/main || { echo "$TAG is not on main" >&2; exit 1; }
+          version="$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "tallyd"))')"
+          [ "v$version" = "$TAG" ] || { echo "Tag $TAG does not match the workspace version $version" >&2; exit 1; }
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+
+      - name: Install the Rust target
+        run: rustup target add ${{ matrix.target }}
+
+      - uses: actions/setup-python@v5
+        if: matrix.cargo == 'zigbuild'
+        with:
+          python-version: '3.12'
+
+      - name: Install cargo-zigbuild (Linux archives are cross-built with Zig)
+        if: matrix.cargo == 'zigbuild'
+        run: python3 -m pip install cargo-zigbuild
+
+      - name: Build the web console and registry
+        run: make web-install web-build registry-build
+
+      - name: Build tallyd
+        run: cargo ${{ matrix.cargo }} --locked --profile container -p tallyd --features embedded-ui --target ${{ matrix.target }}
+
+      - name: Package the archive
+        env:
+          TALLY_RELEASE_PLATFORM: ${{ matrix.platform }}
+          TALLY_RELEASE_BINARY: ${{ github.workspace }}/target/${{ matrix.target }}/container/tallyd
+          TALLY_RELEASE_OUTPUT_DIR: ${{ github.workspace }}/dist
+        run: bash scripts/package-release.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: archive-${{ matrix.platform }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Attach to the release
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: archive-*
+          merge-multiple: true
+          path: dist
+
+      - name: Check the four archives and write SHA256SUMS
+        working-directory: dist
+        run: |
+          set -euo pipefail
+          for platform in linux-amd64 linux-arm64 darwin-amd64 darwin-arm64; do
+            [ -s "tallyd-$platform.tar.gz" ] || { echo "Missing tallyd-$platform.tar.gz" >&2; exit 1; }
+          done
+          cat tallyd-{linux,darwin}-{amd64,arm64}.tar.gz.sha256 > SHA256SUMS
+          sha256sum --check SHA256SUMS
+          [ "$(wc -l < SHA256SUMS)" = 4 ]
+          ls -l
+
+      - name: Attach the files to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null
+          gh release upload "$TAG" dist/tallyd-*.tar.gz dist/SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name'
