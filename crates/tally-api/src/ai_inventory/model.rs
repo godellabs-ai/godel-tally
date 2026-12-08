@@ -155,13 +155,15 @@ impl Surface {
     }
 }
 
-/// The surface an AI item belongs to, the top level of the estate map: coding agents, models,
-/// browsers, framework agents or AI apps. It groups the finer [`Surface`] (the kind of record)
+/// The surface an AI item belongs to, the top level of the estate map: coding agents, MCP
+/// servers, models, browsers, framework agents or AI apps. It groups the finer [`Surface`] (the kind of record)
 /// the way people think about AI, whatever connector reported it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Category {
     Coding,
+    /// MCP servers: tools that agents use, counted apart from the agents.
+    Mcp,
     Models,
     Browser,
     Framework,
@@ -169,8 +171,9 @@ pub enum Category {
 }
 
 impl Category {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Coding,
+        Self::Mcp,
         Self::Models,
         Self::Browser,
         Self::Framework,
@@ -180,6 +183,7 @@ impl Category {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Coding => "coding",
+            Self::Mcp => "mcp",
             Self::Models => "models",
             Self::Browser => "browser",
             Self::Framework => "framework",
@@ -190,6 +194,7 @@ impl Category {
     pub fn label(self) -> &'static str {
         match self {
             Self::Coding => "Coding agents",
+            Self::Mcp => "MCP servers",
             Self::Models => "Models",
             Self::Browser => "Browsers",
             Self::Framework => "Framework agents",
@@ -263,15 +268,32 @@ pub struct Row {
 }
 
 impl Row {
-    /// The surface it is shown under; see [`Category`].
+    /// The surface it is shown under; see [`Category`]. An identified product is shown where
+    /// its signature says it belongs (Cursor is a coding agent whether it was found installed or
+    /// running); anything else by the kind of record.
     #[must_use]
     pub fn category(&self) -> Category {
         match self.surface {
             // An agent running on a cloud workload is a framework agent, not a coding agent.
             Surface::Agent if self.location.as_ref().is_some_and(|l| l.kind == "workload") => {
-                Category::Framework
+                return Category::Framework;
             }
-            // Agents on a computer, and the MCP servers they use wherever they were seen.
+            Surface::Mcp => return Category::Mcp,
+            _ => {}
+        }
+        if let Some(category) = self
+            .product
+            .as_deref()
+            .and_then(tally_connectors::local_host::product_category)
+        {
+            return match category {
+                tally_connectors::SoftwareCategory::Coding => Category::Coding,
+                tally_connectors::SoftwareCategory::Models => Category::Models,
+                tally_connectors::SoftwareCategory::Browser => Category::Browser,
+                tally_connectors::SoftwareCategory::Apps => Category::Apps,
+            };
+        }
+        match self.surface {
             Surface::Agent | Surface::Mcp => Category::Coding,
             Surface::LocalModel => Category::Models,
             // AI reached over the network: a hosted model endpoint is a model; a site or
@@ -767,6 +789,27 @@ pub fn mark_stopped(rows: &mut [Row], latest: &std::collections::HashMap<Uuid, i
     }
 }
 
+/// MCP servers a computer's latest snapshot no longer lists were removed from its settings:
+/// configuration evidence older than that snapshot is dropped, and a row left with no evidence
+/// is removed. Only for sources whose latest scan read every MCP settings file (`complete`), so
+/// a server is never dropped because its file could not be read.
+pub fn drop_removed_mcp(
+    rows: &mut Vec<Row>,
+    latest: &std::collections::HashMap<Uuid, i64>,
+    complete: &std::collections::HashSet<Uuid>,
+) {
+    for row in rows.iter_mut().filter(|row| row.surface == Surface::Mcp) {
+        row.evidence.retain(|evidence| {
+            !(evidence.state == EvidenceState::Configured
+                && complete.contains(&evidence.connector_id)
+                && latest
+                    .get(&evidence.connector_id)
+                    .is_some_and(|at| evidence.last_seen + 1_000 < *at))
+        });
+    }
+    rows.retain(|row| row.surface != Surface::Mcp || !row.evidence.is_empty());
+}
+
 /// Builds every inventory row from a complete estate read. Pure and deterministic.
 #[must_use]
 #[allow(clippy::too_many_lines)] // One pass per relationship family keeps the grouping rules together.
@@ -1144,6 +1187,38 @@ pub fn group(records: &[EstateRecord]) -> Vec<Row> {
         row.search_terms = terms;
     }
     rows
+}
+
+/// Pairs of rows for one product on one device record, such as an installed app and its running
+/// process. They need no resolver: the device record is the same. Two installed rows stay apart
+/// (an extension in two editors).
+#[must_use]
+pub fn same_device_pairs(rows: &[Row]) -> Vec<(usize, usize)> {
+    let mut by_product = BTreeMap::<(&str, Uuid), Vec<usize>>::new();
+    for (index, row) in rows.iter().enumerate() {
+        if let (
+            Some(product),
+            Some(Location {
+                kind: "device",
+                id: Some(id),
+                ..
+            }),
+        ) = (&row.product, &row.location)
+        {
+            by_product.entry((product, *id)).or_default().push(index);
+        }
+    }
+    let mut pairs = Vec::new();
+    for indexes in by_product.values() {
+        for (n, &a) in indexes.iter().enumerate() {
+            for &b in &indexes[n + 1..] {
+                if !(rows[a].ai_kind == "software" && rows[b].ai_kind == "software") {
+                    pairs.push((a, b));
+                }
+            }
+        }
+    }
+    pairs
 }
 
 /// Pairs of rows that may describe one product on one device: same product, different device

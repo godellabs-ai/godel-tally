@@ -83,7 +83,8 @@ The Overview **Map** reads left to right: the AI estate, then its **surface**, t
 
 | Surface | What it holds |
 | --- | --- |
-| **Coding agents** | Local coding agents such as Claude Code, Codex and Cursor, and the MCP servers they use |
+| **Coding agents** | Coding agents, AI editors and AI command-line tools such as Claude Code, Codex, Cursor and Gemini CLI, and their editor extensions |
+| **MCP servers** | The MCP servers your agents and AI apps are set up to use, counted apart from the agents |
 | **Models** | Local models and hosted model endpoints |
 | **Browsers** | Browser AI and AI sites seen in browser history, proxy or DNS records |
 | **Framework agents** | Managed and framework-built agents, agents on cloud workloads, and cloud AI such as Bedrock, Vertex and Azure AI |

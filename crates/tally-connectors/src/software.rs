@@ -27,10 +27,37 @@ struct Catalog {
     version: String,
     rules: Vec<Rule>,
 }
+/// The surface an identified product is shown under: what it is for, not how it was found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SoftwareCategory {
+    /// Coding agents, AI editors and AI command-line tools.
+    Coding,
+    /// Local model runtimes and model apps.
+    Models,
+    /// AI browsers and AI browser extensions.
+    Browser,
+    /// Every other AI application.
+    Apps,
+}
+
+impl SoftwareCategory {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Coding => "coding",
+            Self::Models => "models",
+            Self::Browser => "browser",
+            Self::Apps => "apps",
+        }
+    }
+}
+
 #[derive(Debug, Deserialize)]
 pub struct Rule {
     pub id: String,
     pub name: String,
+    pub category: SoftwareCategory,
     pub names: Vec<String>,
     pub bundle_ids: Vec<String>,
 }

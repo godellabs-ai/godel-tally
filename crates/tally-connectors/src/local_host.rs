@@ -77,6 +77,34 @@ fn extension_catalog() -> &'static ExtensionCatalog {
     })
 }
 
+/// The surface a product is shown under, from its signature: `software:<id>` names an
+/// application or extension rule. An extension only for browsers is browser AI; one for editors
+/// is a coding assistant. `None` for anything else.
+#[must_use]
+pub fn product_category(product: &str) -> Option<crate::SoftwareCategory> {
+    let id = product.strip_prefix("software:")?;
+    if let Some(rule) = extension_catalog().rules.iter().find(|rule| rule.id == id) {
+        let browser = rule.hosts.iter().all(|host| {
+            matches!(
+                host,
+                ExtensionHost::Chrome
+                    | ExtensionHost::Edge
+                    | ExtensionHost::Brave
+                    | ExtensionHost::Firefox
+            )
+        });
+        return Some(if browser {
+            crate::SoftwareCategory::Browser
+        } else {
+            crate::SoftwareCategory::Coding
+        });
+    }
+    crate::software_rules()
+        .iter()
+        .find(|rule| rule.id == id)
+        .map(|rule| rule.category)
+}
+
 #[must_use]
 pub fn extension_signature_version() -> &'static str {
     &extension_catalog().version
@@ -375,16 +403,8 @@ pub fn import_local_host_json(
                         },
                         |entry| entry.id.clone(),
                     ),
-                    server_name: entry.map_or_else(
-                        || {
-                            if valid_mcp_identifier(server_name) {
-                                server_name.clone()
-                            } else {
-                                "Uncatalogued MCP server".into()
-                            }
-                        },
-                        |entry| entry.name.clone(),
-                    ),
+                    server_name: entry
+                        .map_or_else(|| mcp_display_name(server_name), |entry| entry.name.clone()),
                     catalog_id: entry.map(|entry| entry.id.clone()),
                     evidence: McpEvidence::Configuration,
                     method: None,
@@ -611,6 +631,28 @@ fn software(
 }
 
 /// Observation IDs are content addressed per scan, so retrying an upload is idempotent.
+/// A configured MCP server's name as an identifier: "google calendar" becomes
+/// "google-calendar". Only a name with nothing usable left gets the generic label.
+fn mcp_display_name(name: &str) -> String {
+    if valid_mcp_identifier(name) {
+        return name.to_owned();
+    }
+    let mut slug = String::new();
+    for c in name.trim().chars() {
+        if c.is_ascii_alphanumeric() || "_.".contains(c) {
+            slug.push(c);
+        } else if !slug.is_empty() && !slug.ends_with('-') {
+            slug.push('-');
+        }
+    }
+    let slug = slug.trim_end_matches('-');
+    if valid_mcp_identifier(slug) {
+        slug.to_owned()
+    } else {
+        "Uncatalogued MCP server".into()
+    }
+}
+
 fn with_id(
     base: &Observation,
     kind: ObservationKind,
@@ -819,6 +861,34 @@ mod tests {
                     .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)),
                 "{version}"
             );
+        }
+    }
+
+    #[test]
+    fn mcp_names_with_spaces_become_identifiers() {
+        assert_eq!(mcp_display_name("github"), "github");
+        assert_eq!(mcp_display_name("google calendar"), "google-calendar");
+        assert_eq!(mcp_display_name("  My  Server! "), "My-Server");
+        assert_eq!(mcp_display_name("日本"), "Uncatalogued MCP server");
+    }
+
+    #[test]
+    fn products_are_grouped_by_what_they_are_for() {
+        use crate::SoftwareCategory::{Apps, Browser, Coding, Models};
+        let cases = [
+            ("software:claude", Some(Apps)),
+            ("software:claude-code", Some(Coding)),
+            ("software:codex", Some(Coding)),
+            ("software:ollama", Some(Models)),
+            ("software:lm-studio", Some(Models)),
+            ("software:comet", Some(Browser)),
+            ("software:extension.anthropic.claude-code", Some(Coding)),
+            ("software:extension.anthropic.claude-chrome", Some(Browser)),
+            ("software:unknown", None),
+            ("claude", None),
+        ];
+        for (product, want) in cases {
+            assert_eq!(product_category(product), want, "{product}");
         }
     }
 }

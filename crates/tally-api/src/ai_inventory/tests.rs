@@ -471,8 +471,8 @@ fn mcp_calls_and_configuration_keep_their_distinct_states() {
     assert_eq!(server.state(0), Some(EvidenceState::RequestObserved));
     assert_eq!(
         server.category(),
-        Category::Coding,
-        "MCP servers sit with the coding agents that use them"
+        Category::Mcp,
+        "MCP servers are counted apart from the agents that use them"
     );
     assert!(
         server.reported_identities.is_empty(),
@@ -485,11 +485,7 @@ fn mcp_calls_and_configuration_keep_their_distinct_states() {
     let rows = model::group(&estate(vec![mcp("configuration")]));
     let config = rows.iter().find(|r| r.surface == Surface::Mcp).unwrap();
     assert_eq!(config.state(0), Some(EvidenceState::Configured));
-    assert_eq!(
-        config.category(),
-        Category::Coding,
-        "found in configuration"
-    );
+    assert_eq!(config.category(), Category::Mcp, "found in configuration");
     let rows = model::group(&estate(vec![mcp("tool_denied")]));
     let denied = rows.iter().find(|r| r.surface == Surface::Mcp).unwrap();
     assert!(
@@ -650,7 +646,11 @@ fn a_local_host_scan_is_one_computer_and_only_what_ran_is_running() {
         Category::Browser,
         "a recorded browser visit"
     );
-    assert_eq!(by_name("Cursor").category(), Category::Apps);
+    assert_eq!(
+        by_name("Cursor").category(),
+        Category::Coding,
+        "an AI editor is a coding agent, even found installed"
+    );
     assert_eq!(by_name("Claude Code").category(), Category::Coding);
     assert_eq!(by_name("Ollama server").category(), Category::Models);
     assert_eq!(
@@ -995,4 +995,78 @@ fn managed_cloud_resources_say_what_they_are_and_stay_listed() {
         "{rows:#?}"
     );
     assert!(rows.iter().all(|r| !r.name.contains("p1_")));
+}
+
+#[test]
+fn one_product_on_one_computer_is_one_item_in_the_group_it_belongs_to() {
+    let rows = local_host_rows(&json!([
+        {"type": "installed_application", "signature_id": "claude", "name": "Claude", "version": "1", "publisher": null, "bundle_id": "com.anthropic.claudefordesktop"},
+        {"type": "running_process", "kind": "agent", "name": "Claude Desktop"},
+        {"type": "installed_application", "signature_id": "claude-code", "name": "Claude Code", "version": null, "publisher": null, "bundle_id": null},
+        {"type": "running_process", "kind": "agent", "name": "Claude Code"},
+        {"type": "installed_application", "signature_id": "ollama", "name": "Ollama", "version": null, "publisher": null, "bundle_id": null},
+        {"type": "extension", "host": "vscode", "extension_id": "anthropic.claude-code", "version": "2", "signature_id": "extension.anthropic.claude-code"},
+        {"type": "extension", "host": "antigravity", "extension_id": "anthropic.claude-code", "version": "2", "signature_id": "extension.anthropic.claude-code"}
+    ]));
+    let pairs = model::same_device_pairs(&rows);
+    let rows = model::fold(rows, &pairs);
+    let named = |name: &str| rows.iter().filter(|r| r.name == name).collect::<Vec<_>>();
+    let claude = named("Claude");
+    assert_eq!(
+        claude.len(),
+        1,
+        "the app and its process are one item: {rows:#?}"
+    );
+    assert_eq!(
+        claude[0].category(),
+        Category::Apps,
+        "Claude Desktop is an AI app"
+    );
+    assert_eq!(claude[0].state(0), Some(EvidenceState::Running));
+    assert!(named("Claude Desktop").is_empty());
+    let code = named("Claude Code");
+    assert_eq!(code.len(), 1);
+    assert_eq!(code[0].category(), Category::Coding);
+    assert_eq!(named("Ollama")[0].category(), Category::Models);
+    let extensions: Vec<_> = rows
+        .iter()
+        .filter(|r| r.name.contains("extension"))
+        .collect();
+    assert_eq!(
+        extensions.len(),
+        2,
+        "one extension in two editors stays two items: {extensions:#?}"
+    );
+    assert!(extensions.iter().all(|r| r.category() == Category::Coding));
+}
+
+#[test]
+fn mcp_servers_removed_from_settings_leave_once_the_scan_read_everything() {
+    let rows = local_host_rows(&json!([
+        {"type": "mcp_server", "client": "cursor", "server_name": "files", "transport": "stdio", "package": "@modelcontextprotocol/server-filesystem", "remote_host": null}
+    ]));
+    let source = rows[0].evidence[0].connector_id;
+    let seen = rows[0].evidence[0].last_seen;
+    let latest = std::collections::HashMap::from([(source, seen + 60_000)]);
+    let mut kept = rows.clone();
+    model::drop_removed_mcp(&mut kept, &latest, &std::collections::HashSet::new());
+    assert_eq!(
+        kept.len(),
+        rows.len(),
+        "kept while the MCP settings could not all be read"
+    );
+    let complete = std::collections::HashSet::from([source]);
+    let mut current = rows.clone();
+    model::drop_removed_mcp(
+        &mut current,
+        &std::collections::HashMap::from([(source, seen)]),
+        &complete,
+    );
+    assert_eq!(current.len(), rows.len(), "still in the latest scan");
+    let mut removed = rows;
+    model::drop_removed_mcp(&mut removed, &latest, &complete);
+    assert!(
+        removed.iter().all(|r| r.surface != Surface::Mcp),
+        "gone from the latest complete scan"
+    );
 }

@@ -288,6 +288,27 @@ async fn snapshot(state: &AppState, fresh: bool) -> Result<Arc<Snapshot>, ApiErr
     Ok(built)
 }
 
+/// Scanned computers whose latest scan read every MCP settings file.
+async fn mcp_complete(
+    state: &AppState,
+    installation: Uuid,
+) -> Result<std::collections::HashSet<Uuid>, ApiError> {
+    Ok(state
+        .postgres
+        .local_host_coverage(installation)
+        .await
+        .map_err(ApiError::dependency)?
+        .into_iter()
+        .filter(|coverage| {
+            coverage.collectors.iter().all(|c| {
+                c.kind != tally_core::LocalHostCollectorKind::McpConfigs
+                    || c.status == tally_core::SnapshotCollectionStatus::Complete
+            })
+        })
+        .map(|coverage| coverage.connector_instance_id)
+        .collect())
+}
+
 async fn build(state: &AppState, review_generation: u64) -> Result<Snapshot, ApiError> {
     // Read before grouping: a change during the build leaves this snapshot stale on purpose.
     let estate_generation = ESTATE_GENERATION.load(Ordering::SeqCst);
@@ -317,7 +338,11 @@ async fn build(state: &AppState, review_generation: u64) -> Result<Snapshot, Api
         .filter_map(|(source, latest, _)| Some((source, latest?.timestamp_millis())))
         .collect();
     model::mark_stopped(&mut rows, &latest_scans);
+    let mcp_complete = mcp_complete(state, installation).await?;
+    model::drop_removed_mcp(&mut rows, &latest_scans, &mcp_complete);
     let records: HashMap<Uuid, EstateRecord> = records.into_iter().map(|r| (r.id, r)).collect();
+    let pairs = model::same_device_pairs(&rows);
+    let rows = model::fold(rows, &pairs);
     let mut rows = fold_confirmed(state, installation, rows).await?;
     let primaries: Vec<EstateRecord> = rows
         .iter()

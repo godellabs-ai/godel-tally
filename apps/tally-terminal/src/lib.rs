@@ -127,7 +127,7 @@ enum Command {
     Overview,
     /// List the AI found across your estate by surface, or show one item's evidence.
     #[command(
-        after_help = "Examples:\n  tally ai\n  tally ai --surface coding,models\n  tally ai --query cursor --review unsanctioned\n  tally ai 3f9c1a7e2b4d    (a KEY from the list: its evidence and timeline)\n\nSurfaces: coding, models, browser, framework, apps."
+        after_help = "Examples:\n  tally ai\n  tally ai --surface coding,models\n  tally ai --query cursor --review unsanctioned\n  tally ai 3f9c1a7e2b4d    (a KEY from the list: its evidence and timeline)\n\nSurfaces: coding, mcp, models, browser, framework, apps."
     )]
     Ai(AiArgs),
     /// Search the activity events Tally has kept.
@@ -430,7 +430,7 @@ struct EventArgs {
 }
 
 /// The surfaces AI is grouped under, as the Overview names them.
-const SURFACES: [&str; 5] = ["coding", "models", "browser", "framework", "apps"];
+const SURFACES: [&str; 6] = ["coding", "mcp", "models", "browser", "framework", "apps"];
 
 fn surfaces(text: &str) -> std::result::Result<String, String> {
     for part in text.split(',') {
@@ -451,7 +451,7 @@ struct AiArgs {
     /// Search AI, location, provider, source name or reported identity.
     #[arg(long)]
     query: Option<String>,
-    /// Comma-separated surfaces: coding, models, browser, framework, apps.
+    /// Comma-separated surfaces: coding, mcp, models, browser, framework, apps.
     #[arg(long, value_parser = surfaces)]
     surface: Option<String>,
     /// Comma-separated evidence states, e.g. `installed,request_observed`.

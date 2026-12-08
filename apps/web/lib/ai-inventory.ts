@@ -44,7 +44,7 @@ export interface InventoryDetail {
 }
 export interface InventoryGraphNode {
   id: string; kind: "estate" | "category" | "location" | "item"; label: string; count?: number; more?: number;
-  /** Surface: coding, models, browser, framework or apps. Items also carry their finer `surface`. */
+  /** Surface: coding, mcp, models, browser, framework or apps. Items also carry their finer `surface`. */
   category?: string; surface?: string; location_kind?: string;
   /** Location nodes: the longer name behind `label`, the raw text to search for, and a caution about what it identifies. */
   full?: string | null; search?: string | null; note?: string | null; key?: string; ai_kind?: string; state?: Labelled; sanctioned?: boolean | null;
