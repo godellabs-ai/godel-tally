@@ -140,6 +140,27 @@ Wait for **Tally is ready!**, then open the browser address shown. With `--no-st
 browser console is ready. Private databases are prepared but stay stopped. Docker and
 Apple-container provisioning may still start containers.
 
+### If setup stops before Tally is ready
+
+The installer reads Tally's startup log and explains the common causes in plain words.
+
+- **"Data from a newer version."** An earlier, newer Tally on this computer wrote data that
+  this version cannot read. Tally never changes data to an older version, so it refuses to
+  start and changes nothing. Install a newer release to keep the data, or answer **y** when the
+  installer offers to start fresh. To do it without the question, add `--fresh-start`:
+
+  ```bash
+  bash install-tally.sh --port 2357 --fresh-start
+  ```
+
+  Your previous data is moved, not deleted, to `~/.godel-tally/data.backup-<date>`. Your
+  saved settings and the HTTPS certificate are kept.
+- **"Another program is using a port."** Stop that program (the message shows the command that
+  finds it), or choose another browser port with `--port`.
+
+After a "newer data" stop, Tally records why and stays stopped instead of restarting every few
+seconds. It tries again by itself once a newer Tally is installed.
+
 If setup stops, read **Where**, **What happened**, and **What to do next** at the end of the
 output. Correct the reported problem and rerun the same command. Keep the saved settings file
 and data directory; reinstalling reuses them.

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Deployment contracts without package installs, containers, or real user services."""
+import sys
 import os
 from pathlib import Path
 import plistlib
@@ -465,6 +466,42 @@ class Deployment(unittest.TestCase):
         self.assertIn('Setup log:',result.stderr)
         self.assertNotIn('Happy Talloween',result.stdout)
         self.assertNotIn('Tally is installed',result.stdout)
+    def installer_log_check(self,function,log_text,old_text=''):
+        data=self.root/'newer-data'
+        data.mkdir(exist_ok=True)
+        (data/'server.log').write_text(old_text)
+        env={**self.env,'TALLY_DATA_DIR':str(data),'TALLY_HOME':str(self.root)}
+        command=f'source "$1"; installer_log_mark; printf %s "$2" >> "$TALLY_DATA_DIR/server.log"; {function}'
+        return subprocess.run(['bash','-c',command,'test',str(ROOT/'install.sh'),log_text],
+                              env=env,text=True,capture_output=True)
+    @unittest.skipUnless(sys.platform=='darwin','the log file is read on macOS; Linux reads the journal')
+    def test_installer_recognises_data_from_a_newer_tally_in_this_runs_log_only(self):
+        newer='migration 15 was previously applied but is missing in the resolved migrations\n'
+        self.assertEqual(self.installer_log_check('installer_has_newer_data',newer).returncode,0)
+        self.assertNotEqual(self.installer_log_check('installer_has_newer_data','started\n',newer).returncode,0)
+    def test_installer_explains_newer_data_without_blaming_the_user(self):
+        result=subprocess.run(['bash','-c','source "$1"; installer_explain_newer_data v0.1.5','test',str(ROOT/'install.sh')],
+                              env=self.env,text=True,capture_output=True)
+        self.assertIn('NEWER version than v0.1.5',result.stderr)
+        self.assertIn('Nothing was changed or deleted',result.stderr)
+        self.assertIn('moved to a backup folder, not deleted',result.stderr)
+    def test_fresh_start_moves_data_aside_but_keeps_the_certificate(self):
+        data=self.root/'fresh'/'data'
+        (data/'tls').mkdir(parents=True)
+        (data/'tls'/'tally.crt').write_text('cert')
+        (data/'postgres').mkdir()
+        (data/'postgres'/'PG_VERSION').write_text('18')
+        (data/'.hidden').write_text('x')
+        env={**self.env,'TALLY_DATA_DIR':str(data),'TALLY_SERVICE_SUFFIX':'-test-nothing-running'}
+        result=subprocess.run(['bash','-c','source "$1"; installer_init; installer_move_data_aside','test',str(ROOT/'install.sh')],
+                              env=env,text=True,capture_output=True)
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual((data/'tls'/'tally.crt').read_text(),'cert')
+        self.assertFalse((data/'postgres').exists())
+        backups=list(data.parent.glob('data.backup-*'))
+        self.assertEqual(len(backups),1)
+        self.assertEqual((backups[0]/'postgres'/'PG_VERSION').read_text(),'18')
+        self.assertTrue((backups[0]/'.hidden').exists())
     def test_logged_function_failure_keeps_the_error_summary_on_the_terminal(self):
         log=self.root/'setup.log'
         command='source "$1"; installer_init; install_log_file="$2"; failing_step() { fail "fixture command failed"; }; installer_run "Start fixture service" failing_step'
