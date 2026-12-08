@@ -433,6 +433,7 @@ pub(crate) fn coverage_summary(detail: &Value, limitations: bool) -> Option<Stri
                     ("mcp_configs", Some(scope)) => {
                         format!("{} MCP settings", scope.replace('_', " "))
                     }
+                    ("extensions", Some(scope)) => format!("{scope} extensions"),
                     _ => kind.replace('_', " "),
                 };
                 let status = match c["status"].as_str() {

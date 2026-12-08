@@ -17,6 +17,7 @@ export function scanGaps(collectors: LocalHostCollector[] | undefined): LocalHos
 export function gapLabel(gap: LocalHostCollector): string {
   if (gap.kind === "browser_history") return `${BROWSERS[gap.scope ?? ""] ?? gap.scope ?? "browser"} history`;
   if (gap.kind === "mcp_configs") return `MCP settings in ${CLIENTS[gap.scope ?? ""] ?? gap.scope ?? "an AI app"}`;
+  if (gap.kind === "extensions" && (gap.scope === "editor" || gap.scope === "browser")) return `${gap.scope} extensions`;
   return KINDS[gap.kind] ?? gap.kind.replaceAll("_", " ");
 }
 
