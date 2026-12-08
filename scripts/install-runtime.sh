@@ -298,6 +298,10 @@ if [ "$no_service" = 0 ]; then
         ready=0
         for attempt in $(seq 1 120); do
             if curl --fail --silent --max-time 3 --cacert "$TALLY_TLS_CERT_FILE" --connect-to "::127.0.0.1:${TALLY_HTTP_BIND##*:}" "$TALLY_URL/api/v1/tally/health/ready" >/dev/null 2>&1; then ready=1; break; fi
+            if [ -s "$TALLY_MAINTENANCE_DIR/newer-data" ]; then
+                install_hint='Install a newer Tally release to keep this data, or rerun this installer with --fresh-start to move it to a backup folder and start empty.'
+                fail 'This computer already has Tally data from a newer version than this one. Tally never changes data to an older version, so nothing was changed.'
+            fi
             [ "$((attempt % 10))" != 0 ] || progress "Still waiting for Tally to be ready... (check $attempt of 120)"
             sleep 1
         done

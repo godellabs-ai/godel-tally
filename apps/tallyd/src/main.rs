@@ -96,6 +96,9 @@ async fn async_main(args: Vec<String>) -> Result<()> {
     if runtime_control::marker("retired").is_file() {
         return Ok(());
     }
+    if args.first().is_none_or(|arg| arg == "supervise") && held_for_newer_data() {
+        return Ok(());
+    }
     if args.first().is_some_and(|arg| arg == "supervise") {
         anyhow::ensure!(args.len() == 1, "supervise takes no arguments");
         return supervisor::run().await;
@@ -110,7 +113,10 @@ async fn async_main(args: Vec<String>) -> Result<()> {
     let config = TallyConfig::from_env().context("load Tally configuration")?;
     init_tracing(&config)?;
 
-    run(config).await
+    match run(config).await {
+        Err(error) if is_newer_data(&error) => hold_for_newer_data(&error),
+        other => other,
+    }
 }
 
 async fn run(config: TallyConfig) -> Result<()> {
@@ -372,23 +378,58 @@ async fn run_services(
     Ok(())
 }
 
-/// A database written by a newer Tally has migrations this binary does not know. Say so, instead
-/// of leaving the bare sqlx error ("migration N was previously applied but is missing").
-fn with_upgrade_hint(error: anyhow::Error) -> anyhow::Error {
-    let newer = error.chain().any(|cause| {
+const NEWER_DATA_ADVICE: &str = "this database was last used by a newer version of Tally; install that version or a newer one \
+     (Tally never downgrades data); nothing was changed";
+
+/// A database written by a newer Tally has migrations this binary does not know.
+fn is_newer_data(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
         matches!(
             cause.downcast_ref::<sqlx::migrate::MigrateError>(),
             Some(sqlx::migrate::MigrateError::VersionMissing(_))
         )
-    });
-    if newer {
-        error.context(
-            "this database was last used by a newer version of Tally; install that version or a newer one \
-             (Tally never downgrades data); nothing was changed",
-        )
+    })
+}
+
+/// Say so, instead of leaving the bare sqlx error ("migration N was previously applied but is missing").
+fn with_upgrade_hint(error: anyhow::Error) -> anyhow::Error {
+    if is_newer_data(&error) {
+        error.context(NEWER_DATA_ADVICE)
     } else {
         error
     }
+}
+
+/// Retrying cannot fix newer data, and a service manager would restart a failing Tally every few
+/// seconds forever. Record why, then end cleanly (exit 0) so the service stays stopped. The note is
+/// ignored once this binary is newer than it, so installing a newer Tally just works.
+fn hold_for_newer_data(error: &anyhow::Error) -> Result<()> {
+    let note = format!("{error:#}");
+    eprintln!("Error: {note}");
+    let marker = runtime_control::marker("newer-data");
+    if let Some(parent) = marker.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    std::fs::write(&marker, &note).context("record why Tally is not starting")?;
+    Ok(())
+}
+
+/// True while a note from `hold_for_newer_data` applies to this binary; it prints that note.
+fn held_for_newer_data() -> bool {
+    let marker = runtime_control::marker("newer-data");
+    let Ok(modified) = std::fs::metadata(&marker).and_then(|meta| meta.modified()) else {
+        return false;
+    };
+    let current = std::env::current_exe()
+        .and_then(std::fs::metadata)
+        .and_then(|meta| meta.modified());
+    if current.is_ok_and(|binary| binary > modified) {
+        let _ = std::fs::remove_file(&marker);
+        return false;
+    }
+    let note = std::fs::read_to_string(&marker).unwrap_or_default();
+    eprintln!("Tally is not starting: {}", note.trim());
+    true
 }
 
 #[cfg(test)]

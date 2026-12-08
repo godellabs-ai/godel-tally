@@ -152,6 +152,90 @@ installer_service_hint() {
         printf -v install_hint 'Check the startup details with this command, or ask your administrator to help:\n    journalctl --user -u tally-%s -n 50 --no-pager\n  Correct the reported problem, then rerun the installer.' "$name"
     fi
 }
+installer_data_dir() { printf '%s' "${TALLY_DATA_DIR:-${TALLY_HOME:-$HOME/.godel-tally}/data}"; }
+# What Tally wrote since this installer started: the log file on macOS, the journal on Linux.
+installer_log_mark() {
+    install_log_offset=0
+    if [ -f "$(installer_data_dir)/server.log" ]; then
+        install_log_offset="$(wc -c < "$(installer_data_dir)/server.log" | tr -d ' ')"
+    fi
+    install_log_since="$(date '+%Y-%m-%d %H:%M:%S')"
+}
+installer_new_server_log() {
+    if [ "$(uname -s)" = Darwin ]; then
+        tail -c "+$((install_log_offset + 1))" "$(installer_data_dir)/server.log" 2>/dev/null || true
+    else
+        journalctl --user -u "tally-server${TALLY_SERVICE_SUFFIX:-}" --since "$install_log_since" --no-pager 2>/dev/null || true
+    fi
+}
+installer_has_newer_data() {
+    installer_new_server_log | grep -Eq 'previously applied but is missing|last used by a newer version of Tally'
+}
+installer_port_in_use() {
+    installer_new_server_log | grep -Eo 'port [0-9]+ is already in use|[Aa]ddress in use' | head -1
+}
+installer_explain_port_in_use() {
+    local port
+    port="$(installer_new_server_log | grep -Eo 'port [0-9]+ is already in use' | head -1 | grep -Eo '[0-9]+' || true)"
+    {
+        printf '\n'
+        installer_line '33;1' 'WHY IT STOPPED' ''
+        if [ -n "$port" ]; then printf '  Another program on this computer is already using port %s, which Tally needs.\n' "$port"
+        else printf '  Another program on this computer is already using a port Tally needs.\n'; fi
+        printf '  Nothing was changed or deleted.\n\n'
+        printf '  You can:\n'
+        if [ -n "$port" ]; then printf '    1. Find the program with:  lsof -nP -iTCP:%s -sTCP:LISTEN\n       and stop it, then run the same install command again, or\n' "$port"
+        else printf '    1. Stop the other program, then run the same install command again, or\n'; fi
+        printf '    2. If it is the browser port, choose another one with:  --port 9443\n\n'
+    } >&2
+}
+installer_stop_service() {
+    local name="server${TALLY_SERVICE_SUFFIX:-}" attempt
+    if [ "$(uname -s)" = Darwin ]; then
+        launchctl bootout "gui/$(id -u)/ai.godel.tally.$name" >/dev/null 2>&1 || true
+        for attempt in $(seq 1 120); do
+            launchctl print "gui/$(id -u)/ai.godel.tally.$name" >/dev/null 2>&1 || return 0
+            sleep 1
+        done
+        fail 'Tally did not stop within two minutes. Run: launchctl bootout gui/$(id -u)/ai.godel.tally.'"$name"
+    else
+        systemctl --user stop "tally-$name.service" >/dev/null 2>&1 || true
+    fi
+}
+# Keep a copy of everything except the HTTPS certificate: the saved settings point at it.
+installer_move_data_aside() {
+    local data backup entry
+    data="$(installer_data_dir)"
+    [ -d "$data" ] || return 0
+    installer_stop_service
+    backup="$data.backup-$(date +%Y%m%d-%H%M%S)"
+    mkdir -p "$backup"
+    for entry in "$data"/* "$data"/.[!.]*; do
+        [ -e "$entry" ] || continue
+        [ "$(basename "$entry")" != tls ] || continue
+        mv "$entry" "$backup/"
+    done
+    success "Your previous data is kept in: $backup"
+}
+installer_confirm() {
+    local answer=
+    { : < /dev/tty > /dev/tty; } 2>/dev/null || return 1
+    printf '  %s [y/N] ' "$1" > /dev/tty
+    read -r answer < /dev/tty || return 1
+    case "$answer" in y|Y|yes|YES|Yes) return 0 ;; *) return 1 ;; esac
+}
+installer_explain_newer_data() {
+    {
+        printf '\n'
+        installer_line '33;1' 'WHY IT STOPPED' ''
+        printf '  This computer already has Tally data from a NEWER version than %s.\n' "$1"
+        printf '  Tally never changes data to an older version, so it refused to start.\n'
+        printf '  Nothing was changed or deleted.\n\n'
+        printf '  You can:\n'
+        printf '    1. Install a newer Tally release (keeps your data), or\n'
+        printf '    2. Start fresh: your old data is moved to a backup folder, not deleted.\n\n'
+    } >&2
+}
 installer_help() {
     cat <<'HELP'
 Gödel Tally setup
@@ -171,6 +255,8 @@ Options:
   --no-start            Set up automatic startup but do not start Tally now
   --no-service          Install Tally for manual startup
                         Private databases stay stopped. Container databases may still start.
+  --fresh-start         Move the existing Tally data to a dated backup folder first and start
+                        with empty storage (settings and the HTTPS certificate are kept)
   --dry-run             Preview only; no downloads or installation
   --help                Show this help
 
@@ -191,7 +277,7 @@ installer_main() {
     case "$(uname -m)" in x86_64|amd64) arch=amd64 ;; arm64|aarch64) arch=arm64 ;; *) fail 'Tally supports Intel/AMD 64-bit and Apple silicon/ARM 64-bit computers.' ;; esac
     case "$version" in *[!A-Za-z0-9._-]*|'') fail 'Invalid TALLY_VERSION' ;; esac
     case "$repo" in *[!A-Za-z0-9._/-]*|'') fail 'Invalid TALLY_GITHUB_REPO' ;; esac
-    local args=("$@") dry_run=0 selected_port='2357 (or saved port)' mode='native (or saved choice)' pg_mode= ch_mode= startup='Start automatically when you log in'
+    local args=("$@") dry_run=0 fresh_start=0 selected_port='2357 (or saved port)' mode='native (or saved choice)' pg_mode= ch_mode= startup='Start automatically when you log in'
     install_hint='Run bash install.sh --help to see available options.'
     while [ "$#" -gt 0 ]; do
         case "$1" in
@@ -207,6 +293,7 @@ installer_main() {
             --dry-run) dry_run=1; shift ;;
             --no-start) [ "$startup" = 'Manual startup' ] || startup='Set up automatic startup; do not start Tally now'; shift ;;
             --no-service) startup='Manual startup'; shift ;;
+            --fresh-start) fresh_start=1; shift ;;
             *) fail "Unknown option: $1" ;;
         esac
     done
@@ -258,9 +345,30 @@ installer_main() {
     success 'Download verified and unpacked.'
     install_step='Preparing the application and databases'
     install_hint='See the setup error above, then rerun the installer after correcting it.'
+    local runtime_args=() arg
+    for arg in "${args[@]+"${args[@]}"}"; do [ "$arg" = --fresh-start ] || runtime_args+=("$arg"); done
+    if [ "$fresh_start" = 1 ]; then
+        progress 'Moving the existing Tally data to a backup folder...'
+        installer_move_data_aside
+    fi
+    installer_log_mark
     status=0
-    if [ "${#args[@]}" -gt 0 ]; then bash "$install_stage_dir/scripts/install-runtime.sh" "$install_stage_dir" "${args[@]}" || status=$?
-    else bash "$install_stage_dir/scripts/install-runtime.sh" "$install_stage_dir" || status=$?; fi
+    bash "$install_stage_dir/scripts/install-runtime.sh" "$install_stage_dir" "${runtime_args[@]+"${runtime_args[@]}"}" || status=$?
+    if [ "$status" != 0 ] && [ -n "$(installer_port_in_use)" ] && ! installer_has_newer_data; then
+        installer_explain_port_in_use
+    fi
+    if [ "$status" != 0 ] && installer_has_newer_data; then
+        installer_explain_newer_data "$version"
+        if installer_confirm 'Back up the old data and start fresh now?'; then
+            installer_move_data_aside
+            installer_log_mark
+            status=0
+            bash "$install_stage_dir/scripts/install-runtime.sh" "$install_stage_dir" "${runtime_args[@]+"${runtime_args[@]}"}" || status=$?
+        else
+            printf '  To start fresh later, run the same command again with --fresh-start
+' >&2
+        fi
+    fi
     # New bundles report their own failure. Older releases still get a bootstrap summary.
     if [ -f "$install_stage_dir/install.sh" ]; then install_child_failed=1; fi
     exit "$status"
