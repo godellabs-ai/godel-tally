@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- The member Start page is fuller: a **What you can do** row of three cards (Overview, AI Registry, Connectors), a short guide to reading the map, the ✕ / flag / ✓ decision and getting a source scanned, and a titled **Help and community** panel for the documentation, blog and community links.
+- The member Start page is plain and fits one screen: the welcome banner, three links (Overview, AI Registry, Connectors), a short "good to know" strip about evidence, the ✕ / flag / ✓ decision and getting a source scanned, and a one-line row of help links.
 
 - Members no longer see the Upgrade to Gödel Gate panel on Start, because the Upgrade page is for administrators and is not in their sidebar. Their Start banner is a medium size again, with the help links in a row below it.
 
