@@ -57,6 +57,9 @@ struct Review {
     /// agent, workflow, workload or endpoint. Installed software, `OAuth` and `SaaS` inventory do not.
     decidable: bool,
     status: ReviewStatus,
+    /// `default` while the decision is still Tally's built-in one, `you` once a person made or
+    /// changed it. Absent when there is no decision.
+    source: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
@@ -122,6 +125,11 @@ impl Review {
             sanctioned,
             flagged,
             decidable,
+            source: match value["sanction_source"].as_str() {
+                Some("default") => Some("default"),
+                Some("you") => Some("you"),
+                _ => None,
+            },
             status: match sanctioned {
                 // Flagging asks for a second look, so a flagged item waits in the queue whatever
                 // it was decided as (including a provider's built-in default) until the flag is

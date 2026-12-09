@@ -1,7 +1,9 @@
 "use client";
 
 import { Fragment, useEffect, useState } from "react";
+import { Plug } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { EmptyState } from "@/components/ui/empty-state";
 import { connectorErrorReason } from "../lib/connector-errors";
 import { formatDateTime } from "../lib/datetime";
 import {
@@ -85,7 +87,7 @@ function SourceRow({ source, job, canWrite, reload }: {
 export function ConfiguredSources({ data, canWrite, reload }: {
   data: ConnectorStatesResponse; canWrite: boolean; reload: () => void;
 }) {
-  if (!data.items.length) return <p className="rounded-lg border p-5 text-sm text-muted-foreground">No configured sources yet. Choose a connector from the catalog to add one.</p>;
+  if (!data.items.length) return <EmptyState variant="card" icon={Plug} title="No configured sources yet" description="Choose a connector from the catalog to add one." />;
   const jobs = new Map(data.jobs.map(job => [job.connector_instance_id, job]));
   return <div className="overflow-x-auto rounded-lg border bg-card">
     <table aria-label="Configured sources" className="w-full text-sm">

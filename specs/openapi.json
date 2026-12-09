@@ -17567,6 +17567,10 @@
               "type": "string"
             }
           },
+          "sanction_default": {
+            "type": "boolean",
+            "description": "The decision is still Tally's built-in one; false once someone changed it."
+          },
           "sanctioned": {
             "type": [
               "boolean",
@@ -17625,6 +17629,10 @@
           "provider_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "sanction_default": {
+            "type": "boolean",
+            "description": "The decision is still Tally's built-in one; false once someone changed it."
           },
           "sanctioned": {
             "type": [

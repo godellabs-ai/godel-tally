@@ -496,15 +496,16 @@ pub(crate) async fn enrich_records(
                         .map(|id| id.trim_start_matches("provider."))
                 })
                 .map(str::to_owned);
-            let mut sanctioned = if record.detail.kind == "model" {
-                enrich_model(&mut record, &models)
+            // Who made the decision: Tally's built-in default for a provider or model, or a person.
+            let (mut sanctioned, mut sanction_default) = if record.detail.kind == "model" {
+                enrich_model(&mut record, &models).unwrap_or((None, false))
             } else if matches!(record.detail.kind.as_str(), "provider" | "endpoint") {
                 providers
                     .iter()
                     .find(|p| Some(p.key.as_str()) == provider_key.as_deref())
-                    .and_then(|p| p.sanctioned)
+                    .map_or((None, false), |p| (p.sanctioned, p.sanction_default))
             } else {
-                None
+                (None, false)
             };
             let model = models
                 .iter()
@@ -527,6 +528,7 @@ pub(crate) async fn enrich_records(
             let review = review_rows.get(&record.id);
             if let Some(decision) = review.and_then(|r| r.0) {
                 sanctioned = Some(decision);
+                sanction_default = false;
             }
             let mcp_decision = record.detail.mcp_server_key.as_ref().map(|key| {
                 mcp_rules.decision(
@@ -543,6 +545,7 @@ pub(crate) async fn enrich_records(
                 && let Some(decision) = &mcp_decision
             {
                 sanctioned = decision.sanctioned;
+                sanction_default = false;
             }
             let software_context = software_contexts.get(&record.id);
             if let Some(context) = software_context {
@@ -563,6 +566,11 @@ pub(crate) async fn enrich_records(
             value["oauth_context"] = serde_json::json!(oauth_context);
             value["software_context"] = serde_json::json!(software_context);
             value["sanctioned"] = serde_json::json!(sanctioned);
+            value["sanction_source"] = serde_json::json!(sanctioned.map(|_| if sanction_default {
+                "default"
+            } else {
+                "you"
+            }));
             value["flagged"] = serde_json::json!(review.is_some_and(|r| r.1));
             value["review_sanctioned"] = serde_json::json!(review.and_then(|r| r.0));
             value["registry_id"] = serde_json::json!(registry_id);
@@ -661,6 +669,7 @@ struct CatalogModel {
     owner_name: Option<String>,
     provider_names: Vec<String>,
     sanctioned: Option<bool>,
+    sanction_default: bool,
 }
 
 async fn catalog_models(
@@ -684,6 +693,7 @@ async fn catalog_models(
         SELECT jsonb_build_object(
             'model_id',m.model_id,'key',m.key,'name',m.name,'aliases',m.aliases,'family',m.family,'country_code',m.country_code,
             'modalities',m.modalities,'capabilities',m.capabilities,'sanctioned',m.sanctioned,
+            'sanction_default',m.sanctioned IS NOT DISTINCT FROM (m.catalog AND tally_default_provider_sanction(owner.key)),
             'owner_name',owner.name,
             'provider_names',COALESCE((SELECT jsonb_agg(DISTINCT p.name)
                 FROM ai_provider_models pm JOIN ai_providers p USING(provider_id)
@@ -704,7 +714,7 @@ async fn catalog_models(
 fn enrich_model(
     record: &mut tally_observation_buffer::estate::EstateRecord,
     models: &[CatalogModel],
-) -> Option<bool> {
+) -> Option<(Option<bool>, bool)> {
     let keys = model_reference_keys(
         record
             .detail
@@ -730,7 +740,7 @@ fn enrich_model(
     record.detail.capabilities = Some(model.capabilities.clone());
     record.detail.model_providers = Some(model.provider_names.clone());
     record.detail.model_owner.clone_from(&model.owner_name);
-    model.sanctioned
+    Some((model.sanctioned, model.sanction_default))
 }
 
 fn model_reference_keys(reference: &str) -> Vec<&str> {
@@ -1020,6 +1030,7 @@ mod tests {
             modalities: vec!["text".into(), "image".into()],
             capabilities: vec!["tool_use".into()],
             sanctioned: Some(false),
+            sanction_default: false,
             provider_names: vec!["OpenAI".into()],
             owner_name: Some("OpenAI".into()),
         };
@@ -1036,7 +1047,7 @@ mod tests {
         };
         assert_eq!(
             enrich_model(&mut record, std::slice::from_ref(&model)),
-            Some(false)
+            Some((Some(false), false))
         );
         assert_eq!(record.detail.model.as_deref(), Some("gpt-5"));
         assert_eq!(record.detail.model_family.as_deref(), Some("GPT"));
@@ -1077,6 +1088,7 @@ mod tests {
                 owner_name: Some("Anthropic".into()),
                 provider_names: vec!["Amazon Bedrock".into()],
                 sanctioned: None,
+                sanction_default: false,
             };
             let mut record = EstateRecord {
                 id: uuid::Uuid::now_v7(),

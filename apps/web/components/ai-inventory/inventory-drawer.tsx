@@ -9,6 +9,7 @@ import { mcpEvidenceLabel } from "../../lib/mcp";
 import { eventLabel } from "../../lib/event-stream";
 import { entityKind, estateReviewOptions, type EstateRecord, type EstateReviewAction } from "../../lib/estate";
 import { reviewEstateRecord } from "../../lib/estate-review";
+import { DecisionSource } from "@/components/ui/decision-source";
 import { reviewLabel, type InventoryDetail, type InventoryItem } from "../../lib/ai-inventory";
 import { IdentityList } from "./identity-list";
 import { OAuthDetails } from "../oauth-details";
@@ -106,7 +107,7 @@ export function InventoryDrawer({ itemKey, detail, preview, loading, error, onCl
           <div className="flex min-w-0 items-start gap-3"><AiMark name={item.name} surface={item.surface.value} className="size-10"/>
             <div className="min-w-0"><DrawerTitle>{item.name}</DrawerTitle><DrawerDescription>{item.category.label} · {item.location?.display ?? "Location not reported"}</DrawerDescription></div>
           </div>
-          <div className="flex flex-wrap gap-1.5"><StateBadge state={item.state.label} value={item.state.value} activity={item.state.activity}/><LifecycleBadge lifecycle={item.lifecycle}/><span className="inline-flex items-center rounded-full border border-border px-2 py-0.5 text-[11px] font-semibold text-muted-foreground">{reviewLabel(item.review)}{item.review.flagged ? " · Flagged" : ""}</span></div>
+          <div className="flex flex-wrap gap-1.5"><StateBadge state={item.state.label} value={item.state.value} activity={item.state.activity}/><LifecycleBadge lifecycle={item.lifecycle}/><span className="inline-flex items-center rounded-full border border-border px-2 py-0.5 text-[11px] font-semibold text-muted-foreground">{reviewLabel(item.review)}{item.review.flagged ? " · Flagged" : ""}</span>{item.review.decidable && item.review.sanctioned !== null ? <DecisionSource source={item.review.source}/> : null}</div>
           <dl className="grid gap-2 rounded-lg border border-border bg-muted/30 p-3 text-sm sm:grid-cols-[110px_1fr]">
             <dt className="text-muted-foreground">Evidence</dt><dd>{item.state.summary}</dd>
             <dt className="text-muted-foreground">Where</dt><dd>{item.location?.display ?? "Location not reported"}{item.location?.full ? <span className="block break-all text-xs text-muted-foreground">{item.location.full}</span> : null}{item.location?.note ? <span className="block text-xs text-muted-foreground">{item.location.note}</span> : null}{item.location?.hostname_keyed ? <span className="block text-xs text-muted-foreground">Device matched by the hostname the source reported.</span> : null}</dd>

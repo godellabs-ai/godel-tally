@@ -22,6 +22,8 @@ export interface RegistryProvider {
   country_code: string | null;
   catalog: boolean;
   sanctioned: boolean | null;
+  /** Still Tally's built-in decision; false once someone changed it. */
+  sanction_default?: boolean;
   model_count: number;
   finding_count: number;
   last_used_at: string | null;
@@ -37,6 +39,7 @@ export interface RegistryModel {
   capabilities: string[];
   catalog: boolean;
   sanctioned: boolean | null;
+  sanction_default?: boolean;
   provider_ids: string[];
   provider_names: string[];
   finding_count: number;

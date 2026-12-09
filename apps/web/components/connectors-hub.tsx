@@ -6,10 +6,14 @@ import {
   ArrowRight,
   CheckCircle2,
   RefreshCw,
+  Search,
+  SearchX,
   Zap,
 } from "lucide-react";
+import { createPortal } from "react-dom";
 
 import { Button } from "@/components/ui/button";
+import { EmptyState } from "@/components/ui/empty-state";
 import {
   Dialog,
   DialogContent,
@@ -226,80 +230,29 @@ export function ConnectorsHub({
               size="sm"
               onClick={() => void handleSyncAll()}
               disabled={syncingAll}
-              aria-label={syncingAll ? "Syncing All Feeds..." : "Sync All Feeds"}
+              aria-label={syncingAll ? "Syncing all feeds" : "Sync all feeds"}
               title="Sync all feeds"
-              className="h-8 shrink-0 gap-2 rounded-lg bg-card px-3 shadow-xs"
+              className="h-8 shrink-0 gap-1.5 rounded-lg bg-card px-2.5 shadow-xs"
             >
-              <RefreshCw className={`size-4 ${syncingAll ? "animate-spin" : ""}`} />
-              <span className="text-xs font-semibold">{syncingAll ? "Syncing…" : "Sync all"}</span>
+              <RefreshCw className={`size-3.5 ${syncingAll ? "animate-spin" : ""}`} />
+              <span className="hidden text-xs font-semibold sm:inline">{syncingAll ? "Syncing…" : "Sync all"}</span>
             </Button> : null;
 
-  return (
-    <div className="space-y-6">
-      {notice && (
-        <div
-          className={cn(
-            "flex items-start gap-2 rounded-xl border p-3 text-xs",
-            notice.kind === "error"
-              ? "border-destructive/40 bg-destructive/5 text-destructive"
-              : "border-primary/30 bg-primary/5 text-foreground"
-          )}
-        >
-          {notice.kind === "error" ? (
-            <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
-          ) : (
-            <CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-primary" />
-          )}
-          <p className="flex-1 leading-relaxed">{notice.message}</p>
-          <button
-            type="button"
-            onClick={() => setNotice(null)}
-            className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground hover:text-foreground"
-          >
-            Dismiss
-          </button>
-        </div>
-      )}
+  const [query, setQuery] = React.useState("");
+  const searching = query.trim().length > 0;
+  const results = React.useMemo(() => {
+    const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    if (!words.length) return [];
+    return CONNECTOR_CATALOG.flatMap((item) => {
+      const label = CONNECTOR_CATEGORIES.find((category) => category.id === item.category)?.label ?? "";
+      const text = `${item.title} ${item.description} ${item.vendorIdentifier} ${label}`.toLowerCase();
+      return words.every((word) => text.includes(word)) ? [{ item, label }] : [];
+    });
+  }, [query]);
+  // Sync all sits in the page header beside the theme toggle; inline only if the header has no slot.
+  const slot = React.useSyncExternalStore(() => () => {}, () => document.getElementById("topbar-slot"), () => null);
 
-      {/* Reserve the scan card's height (administrators see its action) until the account and the
-          card's own data have loaded, so the catalog below does not jump. */}
-      {!embedded && <StandaloneScan onScanned={() => void refreshNow()} />}
-
-      {/* Available integrations */}
-      <div id="integration-catalog" className="space-y-4">
-        {!embedded ? <div className="flex min-h-8 items-center justify-between gap-3">{activeConnectors.some(connector => connector.sample) && !embedded ? <p className="text-xs text-muted-foreground">Evaluation data is installed. Connect a source to collect live activity.</p> : <span />}{syncButton}</div> : activeConnectors.some(connector => connector.sample) ? <p className="text-xs text-muted-foreground">Evaluation data is installed. Connect a source to collect live activity.</p> : null}
-        <Tabs value={activeCategory} defaultValue="ai-platforms">
-          {!embedded ? <TabsList className="grid h-auto w-full grid-cols-2 items-stretch gap-1.5 rounded-xl border border-border bg-card p-1.5 shadow-xs lg:grid-cols-5 group-data-[orientation=horizontal]/tabs:h-auto">
-            {CONNECTOR_CATEGORIES.map((category) => {
-              const Icon = CONNECTOR_CATEGORY_ICONS[category.id];
-              return (
-                <TabsTrigger
-                  key={category.id}
-                  value={category.id}
-                  className="group h-10 w-full min-w-0 flex-none justify-start gap-1.5 rounded-lg px-2.5 text-[12.5px] font-semibold text-muted-foreground transition-all hover:bg-muted hover:text-foreground data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-sm dark:data-[state=active]:border-transparent dark:data-[state=active]:bg-primary dark:data-[state=active]:text-primary-foreground"
-                >
-                  <Icon className="size-4 shrink-0 transition-transform duration-200 group-hover:scale-110" />
-                  <span className="min-w-0 truncate" title={category.label}>{category.label}</span>
-                </TabsTrigger>
-              );
-            })}
-          </TabsList> : null}
-
-          {CONNECTOR_CATEGORIES.map((category) => {
-            const items = CONNECTOR_CATALOG.filter((item) => item.category === category.id);
-            return (
-              <TabsContent
-                key={category.id}
-                value={category.id}
-                className={cn("space-y-5", embedded ? "mt-0" : "mt-5")}
-              >
-                {!embedded ? <div>
-                  <h2 className="text-sm font-bold text-foreground">{category.label}</h2>
-                  <p className="mt-0.5 text-xs text-muted-foreground">{category.description}</p>
-                </div> : null}
-
-                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                  {items.map((item) => {
+  const renderCard = (item: (typeof CONNECTOR_CATALOG)[number], categoryLabel: string) => {
                     const vendor = getVendorFromIdentifier(item.vendorIdentifier);
                     const matching = activeConnectors.filter(connector => item.connectorTypes.includes(connector.connector_type));
                     const configured = matching.filter(connector => !connector.sample);
@@ -363,7 +316,7 @@ export function ConnectorsHub({
 
                       <div className="mt-auto flex items-center justify-between border-t border-border/60 pt-4">
                         <span className="rounded-md border border-border bg-muted/60 px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
-                          {category.label}
+                          {categoryLabel}
                         </span>
                         {configured.length > 0 ? (
                           <button type="button"
@@ -399,13 +352,100 @@ export function ConnectorsHub({
                       </div>
                     </GlareCard>
                     );
-                  })}
+  };
+
+  return (
+    <div className="space-y-6">
+      {notice && (
+        <div
+          className={cn(
+            "flex items-start gap-2 rounded-xl border p-3 text-xs",
+            notice.kind === "error"
+              ? "border-destructive/40 bg-destructive/5 text-destructive"
+              : "border-primary/30 bg-primary/5 text-foreground"
+          )}
+        >
+          {notice.kind === "error" ? (
+            <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
+          ) : (
+            <CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-primary" />
+          )}
+          <p className="flex-1 leading-relaxed">{notice.message}</p>
+          <button
+            type="button"
+            onClick={() => setNotice(null)}
+            className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground hover:text-foreground"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {syncButton ? slot ? createPortal(syncButton, slot) : <div className="flex justify-end">{syncButton}</div> : null}
+
+      {/* Reserve the scan card's height (administrators see its action) until the account and the
+          card's own data have loaded, so the catalog below does not jump. */}
+      {!embedded && <StandaloneScan onScanned={() => void refreshNow()} />}
+
+      {/* Available integrations */}
+      <div id="integration-catalog" className="space-y-4">
+        {activeConnectors.some(connector => connector.sample) ? <p className="text-xs text-muted-foreground">Evaluation data is installed. Connect a source to collect live activity.</p> : null}
+        <Tabs value={activeCategory} defaultValue="ai-platforms">
+          {!embedded ? <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+            <TabsList aria-label="Connector categories" className="h-auto min-w-0 flex-1 flex-wrap justify-start gap-1 rounded-none bg-transparent p-0">
+              {CONNECTOR_CATEGORIES.map((category) => {
+                const Icon = CONNECTOR_CATEGORY_ICONS[category.id];
+                return (
+                  <TabsTrigger
+                    key={category.id}
+                    value={category.id}
+                    className="h-8 flex-none gap-1.5 rounded-lg border border-border bg-card px-2.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground data-[state=active]:border-primary data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-none"
+                  >
+                    <Icon className="size-3.5 shrink-0" />
+                    <span className="truncate" title={category.description}>{category.label}</span>
+                  </TabsTrigger>
+                );
+              })}
+            </TabsList>
+            <label className="relative block w-full sm:w-60">
+              <Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+              <input
+                type="search"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Search connectors"
+                aria-label="Search connectors"
+                className="h-8 w-full rounded-lg border border-border bg-card pl-8 pr-2.5 text-xs placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
+              />
+            </label>
+          </div> : null}
+
+          {!embedded && searching ? <div className="mt-4 space-y-3">
+            <p className="text-xs text-muted-foreground" role="status">{results.length === 0 ? `No connector matches “${query.trim()}”.` : `${results.length} connector${results.length === 1 ? "" : "s"} match “${query.trim()}”.`}</p>
+            {results.length === 0 ? <EmptyState variant="card" icon={SearchX} title="No connectors found" description="Try a vendor name or a different word." action={<Button size="sm" variant="outline" onClick={() => setQuery("")}>Clear search</Button>} /> : <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{results.map(({ item, label }) => renderCard(item, label))}</div>}
+          </div> : null}
+
+          {(embedded || !searching) ? CONNECTOR_CATEGORIES.map((category) => {
+            const items = CONNECTOR_CATALOG.filter((item) => item.category === category.id);
+            return (
+              <TabsContent
+                key={category.id}
+                value={category.id}
+                className={cn("space-y-5", embedded ? "mt-0" : "mt-5")}
+              >
+                {!embedded ? <div>
+                  <h2 className="text-sm font-bold text-foreground">{category.label}</h2>
+                  <p className="mt-0.5 text-xs text-muted-foreground">{category.description}</p>
+                </div> : null}
+
+                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                  {items.map((item) => renderCard(item, category.label))}
 
                 </div>
 
               </TabsContent>
             );
-          })}
+          }) : null}
         </Tabs>
       </div>
 

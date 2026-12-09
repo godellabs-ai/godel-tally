@@ -7,7 +7,6 @@ import {
   Network,
   Server,
   Shield,
-  Sparkles,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -287,11 +286,11 @@ export function VendorIcon({
       return (
         <div
           className={cn(
-            "grid size-4 place-items-center rounded bg-[#D97706]/15 text-[#D97706]",
+            "grid size-4 place-items-center rounded bg-[#D97706]/15 text-[10px] font-bold leading-none text-[#D97706]",
             className
           )}
         >
-          <Sparkles className="size-3" strokeWidth={2.5} />
+          A
         </div>
       );
     case "meta":
@@ -359,7 +358,7 @@ export function VendorIcon({
             className
           )}
         >
-          <Sparkles className="size-3" strokeWidth={2.5} />
+          <Boxes className="size-3" strokeWidth={2.5} />
         </div>
       );
     default:
