@@ -6,6 +6,7 @@ import {
   Cloud,
   Cpu,
   ImageIcon,
+  Info,
   Network,
   Server,
   SlidersHorizontal,
@@ -60,6 +61,20 @@ const CAPABILITY_OPTIONS = [
   { value: "embeddings", label: "Embeddings" },
   { value: "reasoning", label: "Reasoning" },
 ];
+
+/** The page's explanation, one click away, so it does not push the table down. */
+function RegistryNote({ children }: { children: ReactNode }) {
+  return <TooltipProvider delayDuration={100}>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button type="button" aria-label="About registry decisions" className="grid size-9 shrink-0 place-items-center rounded-lg border border-border/80 bg-card text-muted-foreground shadow-2xs transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary">
+          <Info aria-hidden="true" className="size-4" />
+        </button>
+      </TooltipTrigger>
+      <TooltipContent side="bottom" align="end" className="max-w-sm whitespace-normal text-left leading-relaxed">{children}</TooltipContent>
+    </Tooltip>
+  </TooltipProvider>;
+}
 
 export function RegistryWorkspace({
   initialProviders,
@@ -394,7 +409,8 @@ export function RegistryWorkspace({
   return (
     <div className="space-y-6">
       <Tabs value={tab} onValueChange={changeTab}>
-        <div className="w-full overflow-x-auto scrollbar-hide">
+        <div className="flex items-center gap-2">
+        <div className="min-w-0 flex-1 overflow-x-auto scrollbar-hide">
           <TabsList className="flex h-auto w-full min-w-max flex-nowrap items-center justify-start gap-1 rounded-lg border border-border/80 bg-card p-1 shadow-2xs group-data-[orientation=horizontal]/tabs:h-auto">
             {PROVIDER_TABS.filter((item) => providers.some((provider) => provider.category === item.value)).map((item) => {
               const Icon = item.icon;
@@ -431,11 +447,14 @@ export function RegistryWorkspace({
             ))}
           </TabsList>
         </div>
+        {!extensionValues.has(tab) ? <RegistryNote>
+          <p>Providers and models start unsanctioned, except for the enterprise provider defaults. Change a decision in the table.</p>
+          {tab !== "models" && providerDomains ? <p className="mt-1.5">{enforcementAvailable
+            ? "A provider decision classifies matching Tally findings; an active runtime policy can block identified requests. Domain blocking needs an enabled enforcement connector and covers the mapped domains shown. Some regional or app-embedded endpoints may need additional mappings."
+            : "A provider decision classifies matching Tally findings as sanctioned or unsanctioned. Tally records the decision; it does not block traffic. Some regional or app-embedded endpoints may need additional mappings."}</p> : null}
+        </RegistryNote> : null}
+        </div>
 
-        {!extensionValues.has(tab) ? <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
-          Providers and models start unsanctioned, except for the enterprise provider defaults.
-          Sanction decisions can be changed below.
-        </p> : null}
 
         {/* Action notice: floats, so the table never moves when it appears. */}
         {notice ? (
@@ -452,21 +471,6 @@ export function RegistryWorkspace({
         ))}
         {tab !== "models" && !extensionValues.has(tab) ? (
           <TabsContent value={tab} className="mt-4">
-            {providerDomains ? (
-              <p role="note" className="mb-3 rounded-lg border border-border bg-muted/25 px-4 py-3 text-xs leading-relaxed text-muted-foreground">
-                {enforcementAvailable ? <>
-                  These providers have reviewed AI service domains. A provider decision classifies
-                  matching Tally findings; an active runtime policy can block identified requests.
-                  Domain blocking requires an enabled enforcement connector and covers the mapped
-                  domains shown below. Some regional or app-embedded endpoints may need additional mappings.
-                </> : <>
-                  These providers have reviewed AI service domains. A provider decision classifies
-                  matching Tally findings as sanctioned or unsanctioned. Tally records the decision;
-                  it does not block traffic. Some regional or app-embedded endpoints may need
-                  additional mappings.
-                </>}
-              </p>
-            ) : null}
             <CustomTable
               data={paginatedProviders}
               columns={providerColumns}
