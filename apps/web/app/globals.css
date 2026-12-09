@@ -361,4 +361,5 @@
 @keyframes tri-stretch-b { 0% { scale: 1; } 35% { scale: 1.45 .82; } 100% { scale: 1; } }
 @keyframes tri-stretch-c { 0% { scale: 1; } 35% { scale: 1.45 .82; } 100% { scale: 1; } }
 @media (prefers-reduced-motion: reduce) {
-  .tri *, .tri, }
+  .tri *, .tri { animation: none !important; transition-duration: .01s !important; }
+}
