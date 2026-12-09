@@ -193,7 +193,7 @@ const FINDING_LIST_ITEMS: i64 = 25;
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations/postgres");
 
 /// Latest `PostgreSQL` schema version understood by this Tally binary.
-pub const POSTGRES_MIGRATION_HEAD: i64 = 28;
+pub const POSTGRES_MIGRATION_HEAD: i64 = 29;
 
 const RELATIONSHIP_JSON_SELECT: &str = r"
     SELECT jsonb_build_object(
@@ -6494,7 +6494,7 @@ impl PostgresStore {
                 'country_code', p.country_code,
                 'catalog', p.catalog,
                 'sanctioned', p.sanctioned,
-                'sanction_default', p.sanctioned IS NOT DISTINCT FROM (p.catalog AND tally_default_provider_sanction(p.key)),
+                'sanction_default', NOT p.sanction_by_user,
                 'model_count', count(DISTINCT pm.model_id),
                 'finding_count', count(DISTINCT f.finding_id),
                 'last_used_at', max(f.last_used_at)
@@ -6556,7 +6556,7 @@ impl PostgresStore {
                 'capabilities', m.capabilities,
                 'catalog', m.catalog,
                 'sanctioned', m.sanctioned,
-                'sanction_default', m.sanctioned IS NOT DISTINCT FROM (m.catalog AND tally_default_provider_sanction((SELECT o.key FROM ai_providers o WHERE o.provider_id = m.owner_provider_id))),
+                'sanction_default', NOT m.sanction_by_user,
                 'provider_ids', COALESCE(
                     jsonb_agg(DISTINCT p.provider_id) FILTER (WHERE p.provider_id IS NOT NULL), '[]'
                 ),
@@ -6599,7 +6599,7 @@ impl PostgresStore {
     ) -> Result<(u64, u64), PostgresStoreError> {
         let mut transaction = self.pool.begin().await?;
         let provider_count = sqlx::query(
-            "UPDATE ai_providers p SET sanctioned = $2, updated_at = now() WHERE p.provider_id = ANY($1) AND EXISTS (SELECT 1 FROM ai_provider_domains d WHERE d.provider_key = p.key)",
+            "UPDATE ai_providers p SET sanctioned = $2, sanction_by_user = TRUE, updated_at = now() WHERE p.provider_id = ANY($1) AND EXISTS (SELECT 1 FROM ai_provider_domains d WHERE d.provider_key = p.key)",
         )
         .bind(provider_ids)
         .bind(sanctioned)
@@ -6610,7 +6610,7 @@ impl PostgresStore {
             return Err(PostgresStoreError::InvalidRegistrySanction);
         }
         let model_count = sqlx::query(
-            "UPDATE ai_models SET sanctioned = $2, updated_at = now() WHERE model_id = ANY($1)",
+            "UPDATE ai_models SET sanctioned = $2, sanction_by_user = TRUE, updated_at = now() WHERE model_id = ANY($1)",
         )
         .bind(model_ids)
         .bind(sanctioned)
@@ -6621,7 +6621,7 @@ impl PostgresStore {
         // another lab's model does not decide that model.
         let included = if include_models && !provider_ids.is_empty() {
             sqlx::query(
-                "UPDATE ai_models SET sanctioned = $2, updated_at = now() WHERE owner_provider_id = ANY($1) AND model_id <> ALL($3) AND sanctioned IS DISTINCT FROM $2",
+                "UPDATE ai_models SET sanctioned = $2, sanction_by_user = TRUE, updated_at = now() WHERE owner_provider_id = ANY($1) AND model_id <> ALL($3) AND (sanctioned IS DISTINCT FROM $2 OR NOT sanction_by_user)",
             )
             .bind(provider_ids)
             .bind(sanctioned)
@@ -6937,9 +6937,9 @@ impl PostgresStore {
                 .bind(installation)
                 .execute(&mut *transaction)
                 .await?;
-            sqlx::query("UPDATE ai_providers SET sanctioned = (catalog AND tally_default_provider_sanction(key)), updated_at = now()")
+            sqlx::query("UPDATE ai_providers SET sanctioned = (catalog AND tally_default_provider_sanction(key)), sanction_by_user = FALSE, updated_at = now()")
                 .execute(&mut *transaction).await?;
-            sqlx::query("UPDATE ai_models SET sanctioned = (catalog AND tally_default_provider_sanction((SELECT key FROM ai_providers WHERE provider_id = ai_models.owner_provider_id))), updated_at = now()")
+            sqlx::query("UPDATE ai_models SET sanctioned = (catalog AND tally_default_provider_sanction((SELECT key FROM ai_providers WHERE provider_id = ai_models.owner_provider_id))), sanction_by_user = FALSE, updated_at = now()")
                 .execute(&mut *transaction).await?;
         }
         sqlx::query("UPDATE tally_sample_workspace SET state='partial' WHERE installation_id=$1")

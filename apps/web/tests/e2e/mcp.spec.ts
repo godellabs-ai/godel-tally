@@ -92,7 +92,7 @@ test("MCP bulk decisions and shared filters keep server and tool inheritance con
   await expect(registry.getByRole("radiogroup")).toHaveCount(0);
   await registry.getByRole("button", { name: "Reset", exact: true }).click();
   await registry.getByRole("radio", { name: "Return Context7 to the authorization queue", exact: true }).click();
-  await expect(registry.getByRole("row").filter({ has: page.getByRole("radio", { name: "Sanction Context7", exact: true }) }).getByText("Authorization Queue", { exact: true })).toBeVisible();
+  await expect(registry.getByRole("row").filter({ has: page.getByRole("radio", { name: "Sanction Context7", exact: true }) }).getByText("Awaiting decision", { exact: true })).toBeVisible();
   await registry.getByRole("checkbox", { name: "Discovered only", exact: true }).check();
   await expect(registry.getByRole("radiogroup")).toHaveCount(1);
   await registry.getByRole("button", { name: "MCP servers", exact: true }).click();

@@ -298,3 +298,75 @@
 ::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
 ::view-transition-old(root) { z-index: 1; }
 ::view-transition-new(root) { z-index: 2; }
+
+/* ---- Decision switch: ✕ unsanctioned · flag awaiting a decision · ✓ sanctioned ---- */
+.tri {
+  --cell: 26px;
+  --c: #dc2626; --cb: #fdeeee; --cbd: #f5c2c2; --idle: #8a869c;
+  position: relative; display: inline-block; flex: none;
+  width: calc(var(--cell) * 3); height: var(--cell); border-radius: 99px;
+  background: var(--cb); box-shadow: inset 0 0 0 1px var(--cbd);
+  transition: background .35s ease, box-shadow .35s ease, opacity .2s ease;
+}
+.dark .tri { --c: #f87171; --cb: #2e1517; --cbd: #5a2427; --idle: #8b88a3; }
+.tri[data-state="awaiting"] { --c: #d9980d; --cb: #fdf3dc; --cbd: #f2dba0; }
+.dark .tri[data-state="awaiting"] { --c: #fbbf24; --cb: #2c2410; --cbd: #574615; }
+.tri[data-state="sanctioned"] { --c: #16a34a; --cb: #e8f7ee; --cbd: #b9e6c9; }
+.dark .tri[data-state="sanctioned"] { --c: #4ade80; --cb: #10281a; --cbd: #1d4a2e; }
+.tri[data-busy="true"] { opacity: .7; pointer-events: none; }
+
+.tri button {
+  position: absolute; top: 0; width: var(--cell); height: var(--cell); padding: 0; border: 0; background: none;
+  border-radius: 50%; cursor: pointer; z-index: 2; display: grid; place-items: center; color: var(--idle);
+  transition: transform .2s ease, color .2s ease, opacity .2s ease;
+}
+.tri button:nth-of-type(1) { left: 0; }
+.tri button:nth-of-type(2) { left: var(--cell); }
+.tri button:nth-of-type(3) { left: calc(var(--cell) * 2); }
+.tri button:hover:not(:disabled) { color: var(--c); transform: scale(1.18); }
+.tri button:active:not(:disabled) { transform: scale(.9); }
+.tri button:focus-visible { outline: 2px solid var(--c); outline-offset: 2px; }
+.tri button:disabled { cursor: default; opacity: .35; }
+.tri button[aria-checked="true"] { pointer-events: none; opacity: 1; }
+.tri button svg { width: 12px; height: 12px; transition: opacity .15s; }
+.tri button[aria-checked="true"] svg { opacity: 0; }
+
+.tri .thumb {
+  position: absolute; top: 3px; left: 3px; width: calc(var(--cell) - 6px); height: calc(var(--cell) - 6px); border-radius: 50%;
+  background: var(--c); z-index: 1; color: #fff; translate: 0 0;
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--c) 45%, transparent);
+  transition: translate .45s cubic-bezier(.34, 1.56, .64, 1), background .35s ease, box-shadow .35s ease;
+}
+.tri[data-state="awaiting"] .thumb { translate: var(--cell) 0; }
+.tri[data-state="sanctioned"] .thumb { translate: calc(var(--cell) * 2) 0; }
+.tri .thumb svg {
+  position: absolute; inset: 4px; width: calc(var(--cell) - 14px); height: calc(var(--cell) - 14px); opacity: 0; scale: .3; rotate: -90deg;
+  transition: opacity .2s ease, scale .35s cubic-bezier(.34, 1.56, .64, 1), rotate .4s cubic-bezier(.34, 1.56, .64, 1);
+}
+.tri[data-state="unsanctioned"] .i-x,
+.tri[data-state="awaiting"] .i-flag,
+.tri[data-state="sanctioned"] .i-check { opacity: 1; scale: 1; rotate: 0deg; transition-delay: .08s; }
+
+/* Animations start only after the first paint, so nothing plays when a page loads. */
+.tri.ready[data-state="unsanctioned"] .i-x { animation: tri-spin .5s cubic-bezier(.34,1.56,.64,1) .05s both; }
+.tri.ready[data-state="awaiting"] .i-flag { animation: tri-wave .75s ease-out .1s both; transform-origin: 20% 90%; }
+.tri.ready[data-state="sanctioned"] .i-check path { stroke-dasharray: 24; animation: tri-draw .45s ease-out .12s both; }
+.tri.ready[data-state="unsanctioned"] .thumb { animation: tri-stretch-a .45s ease-out; }
+.tri.ready[data-state="awaiting"] .thumb { animation: tri-stretch-b .45s ease-out; }
+.tri.ready[data-state="sanctioned"] .thumb { animation: tri-stretch-c .45s ease-out; }
+.tri::after { content: ""; position: absolute; inset: 0; border-radius: 99px; pointer-events: none; }
+.tri.ready[data-state="unsanctioned"]::after { animation: tri-ring-a .6s ease-out; }
+.tri.ready[data-state="awaiting"]::after { animation: tri-ring-b .6s ease-out; }
+.tri.ready[data-state="sanctioned"]::after { animation: tri-ring-c .6s ease-out; }
+@keyframes tri-spin { from { rotate: -180deg; scale: .2; } to { rotate: 0deg; scale: 1; } }
+@keyframes tri-wave { 0% { rotate: -30deg; } 30% { rotate: 16deg; } 55% { rotate: -9deg; } 80% { rotate: 4deg; } 100% { rotate: 0deg; } }
+@keyframes tri-draw { from { stroke-dashoffset: 24; } to { stroke-dashoffset: 0; } }
+@keyframes tri-stretch-a { 0% { scale: 1; } 35% { scale: 1.45 .82; } 100% { scale: 1; } }
+@keyframes tri-stretch-b { 0% { scale: 1; } 35% { scale: 1.45 .82; } 100% { scale: 1; } }
+@keyframes tri-stretch-c { 0% { scale: 1; } 35% { scale: 1.45 .82; } 100% { scale: 1; } }
+@keyframes tri-ring-a { from { box-shadow: 0 0 0 0 color-mix(in srgb, #dc2626 55%, transparent); } to { box-shadow: 0 0 0 10px transparent; } }
+@keyframes tri-ring-b { from { box-shadow: 0 0 0 0 color-mix(in srgb, #d9980d 55%, transparent); } to { box-shadow: 0 0 0 10px transparent; } }
+@keyframes tri-ring-c { from { box-shadow: 0 0 0 0 color-mix(in srgb, #16a34a 55%, transparent); } to { box-shadow: 0 0 0 10px transparent; } }
+@media (prefers-reduced-motion: reduce) {
+  .tri *, .tri, .tri::after { animation: none !important; transition-duration: .01s !important; }
+}

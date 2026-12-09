@@ -2,10 +2,10 @@
 
 import { Check, X } from "lucide-react";
 
-import { Badge } from "./ui/badge";
 import { DecisionSource } from "./ui/decision-source";
 import { Button } from "./ui/button";
-import { DecisionSwitch, decisionState } from "./ui/decision-switch";
+import { cn } from "@/lib/utils";
+import { DecisionSwitch, decisionState, type DecisionState } from "./ui/decision-switch";
 
 export const SANCTION_OPTIONS = [
   { value: "all", label: "All sanction statuses" },
@@ -13,6 +13,14 @@ export const SANCTION_OPTIONS = [
   { value: "unsanctioned", label: "Unsanctioned" },
   { value: "undecided", label: "Authorization Queue" },
 ];
+
+/** The status as a compact, fixed-width pill, so a row never changes size when its decision does. */
+export function StatusPill({ state, className }: { state: DecisionState; className?: string }) {
+  const tone = state === "sanctioned" ? "border-pass/30 bg-pass/10 text-pass" : state === "unsanctioned" ? "border-destructive/30 bg-destructive/10 text-destructive" : "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300";
+  return <span className={cn("inline-flex h-6 w-[6.75rem] shrink-0 items-center justify-center rounded-full border px-2 text-[11px] font-semibold leading-none whitespace-nowrap transition-colors duration-300", tone, className)}>
+    {state === "sanctioned" ? "Sanctioned" : state === "unsanctioned" ? "Unsanctioned" : "Awaiting decision"}
+  </span>;
+}
 
 export function SanctionSwitch({
   sanctioned,
@@ -31,32 +39,25 @@ export function SanctionSwitch({
   onAwaiting?: () => void;
   /** What the decision is about, for the buttons' accessible names. */
   name?: string;
-  /** Tally's built-in decision or one a person made; nothing when there is no decision. */
+  /** Tally's built-in decision or one a person made; the "?" shows only for the built-in one. */
   source?: "default" | "you" | null;
 }) {
   const value = decisionState(sanctioned);
   const subject = name ? ` ${name}` : "";
   return (
-    <div className="flex min-w-[160px] flex-col items-end gap-1">
-      <div className="flex items-center justify-end gap-2">
-        {!readOnly ? (
-          <DecisionSwitch
-            value={value}
-            pending={pending}
-            name={name}
-            labels={{ unsanctioned: `Unsanction${subject}`, awaiting: `Return${subject} to the authorization queue`, sanctioned: `Sanction${subject}` }}
-            locked={onAwaiting ? undefined : { awaiting: "Not decided yet. Choose ✕ or ✓." }}
-            onChange={next => { if (next === "awaiting") onAwaiting?.(); else onChange(next === "sanctioned"); }}
-          />
-        ) : null}
-        <Badge
-          variant={sanctioned === true ? "success" : sanctioned === false ? "destructive" : "warning"}
-          className="min-w-[92px] justify-center whitespace-nowrap"
-        >
-          {sanctioned === true ? "Sanctioned" : sanctioned === false ? "Unsanctioned" : "Authorization Queue"}
-        </Badge>
-      </div>
-      {sanctioned !== null && !pending ? <DecisionSource source={source} /> : null}
+    <div className="flex items-center justify-end gap-2.5">
+      {!readOnly ? (
+        <DecisionSwitch
+          value={value}
+          pending={pending}
+          name={name}
+          labels={{ unsanctioned: `Unsanction${subject}`, awaiting: `Return${subject} to the authorization queue`, sanctioned: `Sanction${subject}` }}
+          locked={onAwaiting ? undefined : { awaiting: "Not decided yet. Choose ✕ or ✓." }}
+          onChange={next => { if (next === "awaiting") onAwaiting?.(); else onChange(next === "sanctioned"); }}
+        />
+      ) : null}
+      <StatusPill state={value} />
+      <DecisionSource source={sanctioned === null ? null : source} />
     </div>
   );
 }
