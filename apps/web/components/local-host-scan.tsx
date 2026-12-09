@@ -94,8 +94,9 @@ export function LocalHostScan({ variant = "row", isAdmin, onScanned }: { variant
         <h2 className="text-sm font-semibold">Find AI on a computer</h2>
         <p className="text-xs leading-relaxed text-muted-foreground">Finds AI used in the browser (90 days), apps and extensions, running agents, local models and MCP servers. No connector or credentials needed. {privacy}</p>
       </div>
-      <div className="flex shrink-0 items-center gap-2">{scanButton}</div>
+      {selfScan ? <div className="flex shrink-0 items-center gap-2">{scanButton}</div> : null}
     </div>
+    {selfScan ? null : <div className="flex flex-wrap items-center gap-2 border-t border-border bg-muted/30 px-4 py-2.5 text-xs text-muted-foreground">Run this in a terminal on the computer to scan: <code className="rounded-md border border-border bg-card px-2 py-0.5 font-mono text-foreground">tally scan</code></div>}
     <div className="space-y-2 border-t border-border px-4 py-3 empty:hidden">{details}</div>
   </Card>;
 }

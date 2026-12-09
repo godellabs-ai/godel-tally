@@ -84,13 +84,16 @@ function TabScroller({ children }: { children: React.ReactNode }) {
     return () => { cancelAnimationFrame(frame); element.removeEventListener("scroll", measure); observer.disconnect(); };
   }, []);
   const by = (direction: 1 | -1) => scroller.current?.scrollBy({ left: direction * Math.max(160, scroller.current.clientWidth * 0.6), behavior: "smooth" });
-  const arrow = "absolute top-0 z-10 flex h-9 items-center from-card via-card to-card/60 text-muted-foreground transition-opacity hover:text-foreground";
+  const fade = "pointer-events-none absolute top-0 z-10 h-full w-16 transition-opacity";
+  const arrow = "absolute top-1/2 z-20 grid size-7 -translate-y-1/2 place-items-center rounded-full border border-border bg-card text-foreground shadow-md transition-opacity hover:bg-accent";
   return <div className="relative min-w-0">
     <div ref={scroller} className="overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">{children}</div>
+    <span aria-hidden="true" className={cn(fade, "left-0 rounded-l-lg bg-gradient-to-r from-card via-card/80 to-transparent", edge.before ? "opacity-100" : "opacity-0")}/>
+    <span aria-hidden="true" className={cn(fade, "right-0 rounded-r-lg bg-gradient-to-l from-card via-card/80 to-transparent", edge.after ? "opacity-100" : "opacity-0")}/>
     <button type="button" aria-label="Show earlier categories" tabIndex={-1} onClick={() => by(-1)}
-      className={cn(arrow, "left-0 w-9 justify-start rounded-l-lg bg-gradient-to-r pl-1.5 shadow-[8px_0_12px_-6px_rgb(0_0_0/0.28)] dark:shadow-[8px_0_12px_-6px_rgb(255_255_255/0.16)]", edge.before ? "opacity-100" : "pointer-events-none opacity-0")}><ChevronLeft aria-hidden="true" className="size-4" /></button>
+      className={cn(arrow, "left-1", edge.before ? "opacity-100" : "pointer-events-none opacity-0")}><ChevronLeft aria-hidden="true" className="size-4" /></button>
     <button type="button" aria-label="Show more categories" tabIndex={-1} onClick={() => by(1)}
-      className={cn(arrow, "right-0 w-9 justify-end rounded-r-lg bg-gradient-to-l pr-1.5 shadow-[-8px_0_12px_-6px_rgb(0_0_0/0.28)] dark:shadow-[-8px_0_12px_-6px_rgb(255_255_255/0.16)]", edge.after ? "opacity-100" : "pointer-events-none opacity-0")}><ChevronRight aria-hidden="true" className="size-4" /></button>
+      className={cn(arrow, "right-1", edge.after ? "opacity-100" : "pointer-events-none opacity-0")}><ChevronRight aria-hidden="true" className="size-4" /></button>
   </div>;
 }
 
