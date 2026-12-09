@@ -658,6 +658,8 @@ impl App {
 enum Kind {
     Read,
     Detail,
+    /// An AI item's records, loaded quietly to decide it from the list.
+    Records,
     Mutation,
     Config,
     Preview,
@@ -861,6 +863,8 @@ enum Fetch {
     None,
     List,
     Detail(String),
+    /// An item's records for a decision made from the list, without opening the item.
+    Records(String),
     /// A connector's stored, non-secret configuration.
     Config(String),
     /// A file import preview.
@@ -876,6 +880,7 @@ impl std::fmt::Debug for Fetch {
             Self::None => f.write_str("None"),
             Self::List => f.write_str("List"),
             Self::Detail(key) => f.debug_tuple("Detail").field(key).finish(),
+            Self::Records(key) => f.debug_tuple("Records").field(key).finish(),
             Self::Config(id) => f.debug_tuple("Config").field(id).finish(),
             Self::Preview(_) => f.write_str("Preview(..)"),
             Self::Save(path, _) => f.debug_tuple("Save").field(path).finish_non_exhaustive(),
@@ -1002,6 +1007,13 @@ async fn event_loop(
                             app.message="Change accepted by the server".into();
                             pending=Some(match &app.detail{Some(d) if d.data.is_some()=>load_detail(&api,&d.key,app.window),_=>load(&api,&app)});
                         }
+                        (Kind::Records, Ok(data))=>{
+                            if let (Some(key),Some(row))=(app.toggle_after.take(),app.selected().cloned()){
+                                app.detail=Some(Detail{key:row.key.clone(),row,data:Some(data),raw:false,scroll:0,last:u16::MAX});
+                                app.confirm=app.change(key);app.detail=None;app.instant=app.confirm.is_some();
+                                if app.confirm.is_none(){app.message="Nothing to change: no record of this item takes that decision.".into();}
+                            }
+                        }
                         (Kind::Detail, Ok(data))=>{
                             if let Some(detail)=app.detail.as_mut(){detail.data=Some(data);}
                             app.message.clear();
@@ -1012,7 +1024,7 @@ async fn event_loop(
                         }
                         (_, Ok(data))=>{cache.insert(cache_key(&app),data.clone());app.loaded(data);if app.message=="Loading…"{app.message.clear();}}
                         (_, Err(error)) if status_of(&error)==Some(reqwest::StatusCode::UNAUTHORIZED)=>{leave=Leave::Expired;break;}
-                        (_, Err(error))=>{app.message=format!("{}. Showing the last successful response, if any.",error.to_string().trim_end_matches('.'));}
+                        (_, Err(error))=>{app.toggle_after=None;app.message=format!("{}. Showing the last successful response, if any.",error.to_string().trim_end_matches('.'));}
                     }
                     next_refresh=tokio::time::Instant::now()+Duration::from_secs(refresh_seconds);
                 }
@@ -1303,6 +1315,10 @@ fn replace(api: &Api, app: &App, pending: &mut Option<Pending>, fetch: &Fetch) {
     let api = api.clone();
     *pending = Some(match fetch {
         Fetch::Detail(key) => load_detail(&api, key, app.window),
+        Fetch::Records(key) => Pending {
+            kind: Kind::Records,
+            ..load_detail(&api, key, app.window)
+        },
         Fetch::Config(id) => {
             let path = format!("/api/v1/tally/connectors/{}/configuration", url_segment(id));
             Pending {
@@ -1373,10 +1389,17 @@ fn decide(app: &mut App, key: char) -> Fetch {
         return Fetch::None;
     }
     if app.tab == Tab::Inventory && app.detail.is_none() {
-        // The decision is made on the item's own records, so load them first.
-        let fetch = open(app);
+        // The decision is made on the item's own records: load them quietly, then save, like
+        // the web list; the item does not open.
+        let Some((title, item)) = app
+            .selected()
+            .map(|row| (row.title.clone(), row.key.clone()))
+        else {
+            return Fetch::None;
+        };
+        app.message = format!("Saving {title}…");
         app.toggle_after = Some(key);
-        return fetch;
+        return Fetch::Records(item);
     }
     app.confirm = app.change(key);
     app.instant = app.confirm.is_some();
@@ -2387,32 +2410,37 @@ fn drawer_decision(app: &App) -> Option<Decision> {
     })
 }
 
-/// The drawer's decision bar: the same `✕ ⚑ ✓` switch as the lists (each segment a click
-/// target that acts like its key), the decision in words, and a note while it is flagged.
+/// The drawer's decision bar: the web's three-way switch with each choice named, the one in
+/// effect filled. Each is a button that acts like its key; a note follows while it is flagged.
 fn render_decision_bar(frame: &mut Frame, app: &mut App, row: Rect, decision: Decision) {
     frame.render_widget(
         Paragraph::new("Decision").style(Style::new().fg(Color::Rgb(130, 130, 150))),
         Rect::new(row.x, row.y, 8.min(row.width), 1),
     );
-    let x = row.x + 10;
-    if x + pages::SWITCH_WIDTH > row.right() {
-        return;
+    let mut x = row.x + 10;
+    for (text, key, value) in [
+        (" ✕ Unsanctioned ", 'd', Some(false)),
+        (" ⚑ Awaiting decision ", 'f', None),
+        (" ✓ Sanctioned ", 'a', Some(true)),
+    ] {
+        let rect = Rect::new(x, row.y, pages::width(text), 1);
+        if rect.right() > row.right() {
+            return;
+        }
+        let style = pages::segment_style(value, decision.state == value, hovered(rect, app.mouse));
+        frame.render_widget(Paragraph::new(text).style(style), rect);
+        app.hits.add(rect, Click::Key(KeyCode::Char(key)));
+        x = rect.right();
     }
-    let mut line = pages::switch(decision.state);
-    if decision.flagged {
-        line.spans.push(Span::styled(
-            "  Flagged for review: it waits until you choose ✕ or ✓.",
-            Style::new().fg(Color::Rgb(250, 204, 90)),
-        ));
-    }
-    frame.render_widget(
-        Paragraph::new(line),
-        Rect::new(x, row.y, row.right() - x, 1),
-    );
-    for (offset, key) in [(0, 'd'), (3, 'f'), (6, 'a')] {
-        app.hits.add(
-            Rect::new(x + offset, row.y, 3, 1),
-            Click::Key(KeyCode::Char(key)),
+    let note = if decision.flagged {
+        "  Flagged: choose ✕ or ✓ to decide."
+    } else {
+        ""
+    };
+    if x < row.right() {
+        frame.render_widget(
+            Paragraph::new(note).style(Style::new().fg(Color::Rgb(250, 204, 90))),
+            Rect::new(x, row.y, row.right() - x, 1),
         );
     }
 }
@@ -3888,6 +3916,28 @@ mod tests {
     }
 
     #[test]
+    fn a_switch_segment_lights_up_under_the_pointer() {
+        let mut app = App {
+            tab: Tab::Providers,
+            ..App::default()
+        };
+        app.loaded(json!([
+            {"provider_id":"a","name":"OpenAI","category":"direct_provider","sanctioned":true}
+        ]));
+        let bg = |app: &mut App, at: (u16, u16)| {
+            let mut terminal =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(220, 48)).unwrap();
+            terminal.draw(|frame| render(frame, app, false)).unwrap();
+            terminal.backend().buffer()[at].bg
+        };
+        screen(&mut app);
+        let flag = target(&app, Click::Decide(0, 'f'));
+        let plain = bg(&mut app, flag);
+        app.mouse = Some(flag);
+        assert_ne!(bg(&mut app, flag), plain, "the ⚑ under the pointer is lit");
+    }
+
+    #[test]
     fn the_selected_rows_switch_keeps_its_colours_under_the_highlight() {
         let mut app = App {
             tab: Tab::Providers,
@@ -4150,7 +4200,7 @@ mod tests {
         );
         // The drawer has the same switch and the web's note, not a separate flag button.
         assert!(
-            text.contains("Flagged for review: it waits until you choose ✕ or ✓."),
+            text.contains("⚑ Awaiting decision  ✓ Sanctioned   Flagged: choose ✕ or ✓ to decide."),
             "{text}"
         );
         assert!(!text.contains("Flagged · remove"), "{text}");
@@ -4176,7 +4226,7 @@ mod tests {
     }
 
     #[test]
-    fn an_inventory_switch_loads_the_item_then_asks() {
+    fn an_inventory_switch_decides_without_opening_the_item() {
         let mut app = overview();
         app.loaded(page());
         let text = screen(&mut app);
@@ -4185,11 +4235,13 @@ mod tests {
             "{text}"
         );
         click(&mut app, Click::Toggle(0));
+        // The item's records load quietly and the decision is saved: the item does not open.
         assert_eq!(
             press(&mut app, KeyCode::Char(' ')),
-            Fetch::Detail("claude".into())
+            Fetch::Records("claude".into())
         );
         assert_eq!(app.toggle_after, Some('a'));
+        assert!(app.detail.is_none(), "the list stays in view");
     }
 
     #[test]

@@ -479,7 +479,7 @@ fn humanize(value: &str) -> String {
     out
 }
 
-fn width(text: &str) -> u16 {
+pub(super) fn width(text: &str) -> u16 {
     u16::try_from(text.chars().count()).unwrap_or(u16::MAX)
 }
 
@@ -571,32 +571,36 @@ pub(super) const SWITCH_WIDTH: u16 = 9;
 /// The web console's switch: `✕ ⚑ ✓`. The segment for the current decision is filled (red,
 /// amber or green); the others are dim. `None` is Awaiting decision, the middle segment.
 pub(super) fn segments(state: Option<bool>) -> Vec<Span<'static>> {
-    let active = match state {
-        Some(false) => 0,
-        None => 1,
-        Some(true) => 2,
-    };
-    let colors = [
-        Color::Rgb(252, 140, 140),
-        Color::Rgb(250, 204, 90),
-        Color::Rgb(110, 231, 160),
-    ];
-    ["✕", "⚑", "✓"]
-        .iter()
-        .enumerate()
-        .map(|(index, glyph)| {
-            let style = if index == active {
-                Style::new()
-                    .fg(Color::Rgb(20, 20, 30))
-                    .bg(colors[index])
-                    .bold()
-            } else {
-                Style::new().fg(MUTED).bg(Color::Rgb(32, 32, 46))
-            };
-            Span::styled(format!(" {glyph} "), style)
+    [("✕", Some(false)), ("⚑", None), ("✓", Some(true))]
+        .into_iter()
+        .map(|(glyph, value)| {
+            Span::styled(
+                format!(" {glyph} "),
+                segment_style(value, state == value, false),
+            )
         })
         .collect()
 }
+
+/// One segment of the switch: filled red, amber or green when it is the decision in effect,
+/// lit when the pointer is over it (it can be clicked), dim otherwise.
+pub(super) fn segment_style(value: Option<bool>, active: bool, hot: bool) -> Style {
+    let color = match value {
+        Some(false) => Color::Rgb(252, 140, 140),
+        None => Color::Rgb(250, 204, 90),
+        Some(true) => Color::Rgb(110, 231, 160),
+    };
+    if active {
+        Style::new().fg(Color::Rgb(20, 20, 30)).bg(color).bold()
+    } else if hot {
+        Style::new().fg(color).bg(Color::Rgb(58, 52, 96)).bold()
+    } else {
+        Style::new().fg(MUTED).bg(DIM_SEGMENT)
+    }
+}
+
+/// The background of a switch segment that is neither on nor under the pointer.
+const DIM_SEGMENT: Color = Color::Rgb(32, 32, 46);
 
 fn word(state: Option<bool>) -> (&'static str, Color) {
     match state {
@@ -702,11 +706,19 @@ fn table_with(
                 let y = area.y + 2 + u16::try_from(index - offset).unwrap_or(0) * (row_height + 1);
                 if decidable.get(index) == Some(&true) && y < area.bottom() {
                     // Each segment decides that way; the words beside the switch step to the next.
-                    for (offset, key) in [(0, 'd'), (3, 'f'), (6, 'a')] {
-                        app.hits.add(
-                            Rect::new(column.x + offset, y, 3.min(column.width), 1),
-                            Click::Decide(index, key),
-                        );
+                    for (offset, key, value) in
+                        [(0, 'd', Some(false)), (3, 'f', None), (6, 'a', Some(true))]
+                    {
+                        let rect = Rect::new(column.x + offset, y, 3.min(column.width), 1);
+                        app.hits.add(rect, Click::Decide(index, key));
+                        // The segment under the pointer lights up in its colour, unless it is on.
+                        let buffer = frame.buffer_mut();
+                        if hovered(rect, app.mouse)
+                            && rect.right() <= buffer.area.right()
+                            && buffer[(rect.x, rect.y)].bg == DIM_SEGMENT
+                        {
+                            buffer.set_style(rect, segment_style(value, false, true));
+                        }
                     }
                     if column.width > SWITCH_WIDTH {
                         app.hits.add(
