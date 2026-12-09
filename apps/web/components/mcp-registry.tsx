@@ -147,7 +147,7 @@ export function McpRegistryWorkspace({ canWrite = true }: { canWrite?: boolean }
     },
     {
       header: "Registry decision",
-      className: "w-[260px] min-w-[260px] text-right",
+      className: "w-[260px] min-w-[260px]",
       cell: row => {
         const decision = (row.tool ?? row.server).decision;
         const explicit = row.tool ? decision.tool_override : decision.server_sanctioned;

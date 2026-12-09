@@ -250,8 +250,8 @@ export function RegistryWorkspace({
               <TooltipProvider delayDuration={150}>
                 <Tooltip>
                   <TooltipTrigger asChild>
-                    <button type="button" className="block w-64 max-w-full truncate text-left text-[10px] text-muted-foreground">
-                      {domains.join(", ")}
+                    <button type="button" className="block max-w-[15rem] truncate text-left text-[10px] text-muted-foreground">
+                      {domains[0]}{domains.length > 1 ? ` +${domains.length - 1} more` : ""}
                     </button>
                   </TooltipTrigger>
                   <TooltipContent side="bottom" className="max-w-sm whitespace-normal">
@@ -312,9 +312,9 @@ export function RegistryWorkspace({
     },
     {
       header: "Registry decision",
-      className: "w-[260px] min-w-[260px] text-right",
+      className: "w-[260px] min-w-[260px]",
       cell: (p) => (
-        <div className="flex justify-end">
+        <div className="flex justify-start">
           <SanctionSwitch
             sanctioned={p.sanctioned}
             source={p.sanctioned === null ? null : p.sanction_default ? "default" : "you"}
@@ -373,9 +373,9 @@ export function RegistryWorkspace({
     },
     {
       header: "Sanction Status",
-      className: "w-[260px] min-w-[260px] text-right",
+      className: "w-[260px] min-w-[260px]",
       cell: (m) => (
-        <div className="flex justify-end">
+        <div className="flex justify-start">
           <SanctionSwitch
             sanctioned={m.sanctioned}
             source={m.sanctioned === null ? null : m.sanction_default ? "default" : "you"}
@@ -394,7 +394,7 @@ export function RegistryWorkspace({
 
   return (
     <div className="space-y-4">
-      {!extensionValues.has(tab) && tab !== "models" && providerDomains ? <p className="flex max-w-3xl items-start gap-2.5 rounded-lg border border-primary/15 bg-primary/[0.05] px-3 py-2 text-xs leading-relaxed text-muted-foreground"><span aria-hidden="true" className="mt-px grid size-5 shrink-0 place-items-center rounded-md bg-primary/10 text-primary"><Info className="size-3.5"/></span><span>{enforcementAvailable
+      {!extensionValues.has(tab) && tab !== "models" && providerDomains ? <p className="flex w-full items-start gap-2.5 rounded-lg border border-primary/15 bg-primary/[0.05] px-3 py-2 text-xs leading-relaxed text-muted-foreground"><span aria-hidden="true" className="mt-px grid size-5 shrink-0 place-items-center rounded-md bg-primary/10 text-primary"><Info className="size-3.5"/></span><span>{enforcementAvailable
         ? "A provider decision classifies matching Tally findings; an active runtime policy can block identified requests. Domain blocking needs an enabled enforcement connector and covers the mapped domains shown. Some regional or app-embedded endpoints may need additional mappings."
         : "A provider decision classifies matching Tally findings as sanctioned or unsanctioned. Tally records the decision; it does not block traffic. Some regional or app-embedded endpoints may need additional mappings."}</span></p> : null}
       <Tabs value={tab} onValueChange={changeTab}>

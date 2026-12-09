@@ -84,13 +84,13 @@ function TabScroller({ children }: { children: React.ReactNode }) {
     return () => { cancelAnimationFrame(frame); element.removeEventListener("scroll", measure); observer.disconnect(); };
   }, []);
   const by = (direction: 1 | -1) => scroller.current?.scrollBy({ left: direction * Math.max(160, scroller.current.clientWidth * 0.6), behavior: "smooth" });
-  const arrow = "absolute top-0 z-10 flex h-9 w-14 items-center from-card via-card/90 to-transparent text-muted-foreground transition-opacity hover:text-foreground";
+  const arrow = "absolute top-0 z-10 flex h-9 items-center from-card via-card to-card/60 text-muted-foreground transition-opacity hover:text-foreground";
   return <div className="relative min-w-0">
     <div ref={scroller} className="overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">{children}</div>
     <button type="button" aria-label="Show earlier categories" tabIndex={-1} onClick={() => by(-1)}
-      className={cn(arrow, "left-0 justify-start rounded-l-lg bg-gradient-to-r pl-1.5", edge.before ? "opacity-100" : "pointer-events-none opacity-0")}><ChevronLeft aria-hidden="true" className="size-4" /></button>
+      className={cn(arrow, "left-0 w-9 justify-start rounded-l-lg bg-gradient-to-r pl-1.5 shadow-[8px_0_12px_-6px_rgb(0_0_0/0.28)] dark:shadow-[8px_0_12px_-6px_rgb(255_255_255/0.16)]", edge.before ? "opacity-100" : "pointer-events-none opacity-0")}><ChevronLeft aria-hidden="true" className="size-4" /></button>
     <button type="button" aria-label="Show more categories" tabIndex={-1} onClick={() => by(1)}
-      className={cn(arrow, "right-0 justify-end rounded-r-lg bg-gradient-to-l pr-1.5", edge.after ? "opacity-100" : "pointer-events-none opacity-0")}><ChevronRight aria-hidden="true" className="size-4" /></button>
+      className={cn(arrow, "right-0 w-9 justify-end rounded-r-lg bg-gradient-to-l pr-1.5 shadow-[-8px_0_12px_-6px_rgb(0_0_0/0.28)] dark:shadow-[-8px_0_12px_-6px_rgb(255_255_255/0.16)]", edge.after ? "opacity-100" : "pointer-events-none opacity-0")}><ChevronRight aria-hidden="true" className="size-4" /></button>
   </div>;
 }
 
