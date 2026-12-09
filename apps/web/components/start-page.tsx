@@ -85,16 +85,16 @@ export function StartPage() {
   const next = visible.find(step => !step.done);
   const name = user?.display_name?.split(" ")[0] || "";
 
-  return <div className="mx-auto w-full max-w-[1120px] min-w-0 space-y-3.5 pb-0">
-    <section aria-label="Welcome" className="relative overflow-hidden rounded-3xl bg-[#5339d6] text-white shadow-lg shadow-primary/20">
+  return <div className={cn("mx-auto w-full max-w-[1120px] min-w-0 space-y-3.5 pb-0", !admin && "flex min-h-[calc(100dvh-6.5rem)] flex-col space-y-0 gap-4")}>
+    <section aria-label="Welcome" className={cn("relative overflow-hidden rounded-3xl bg-[#5339d6] text-white shadow-lg shadow-primary/20", !admin && "flex flex-1 items-center")}>
       <Contours/>
-      <div className="relative p-7 md:p-10">
+      <div className={cn("relative p-7 md:p-10", !admin && "w-full p-8 md:p-14")}>
         <div>
           {admin ? <div className="flex items-center gap-4">
             <Ring value={percent} label={`${finished} of ${visible.length} setup steps complete`}/>
             <div><p className="text-xs font-semibold uppercase tracking-[0.16em] text-white/70">Setup</p><p className="text-sm font-semibold">{finished} of {visible.length} steps complete</p></div>
           </div> : null}
-          <h2 className={cn("text-3xl font-bold leading-[1.1] tracking-tight md:text-[40px]", admin && "mt-5")}>{name ? `Welcome, ${name}.` : "Welcome."}<span className="block text-white/85">See the AI your people use.</span></h2>
+          <h2 className={cn("text-3xl font-bold leading-[1.1] tracking-tight md:text-[40px]", admin ? "mt-5" : "md:text-[52px]")}>{name ? `Welcome, ${name}.` : "Welcome."}<span className="block text-white/85">See the AI your people use.</span></h2>
           <p className="mt-3 max-w-md text-[15px] leading-relaxed text-white/75">{admin ? "Connect a source and Tally maps your AI estate, shows who is using what, and lets you decide what is sanctioned." : "Tally maps your organization's AI estate and shows who is using what. Open the Overview to see what has been found."}</p>
           <div className="mt-6 flex flex-wrap items-center gap-3">
             <Link href={admin ? next?.href ?? "/" : "/"} className="inline-flex h-11 items-center gap-2 rounded-xl bg-white px-5 text-sm font-bold text-[#4a31c4] shadow-md transition hover:bg-white/90">{admin && next ? `Next: ${next.title}` : "Open Overview"}<ArrowRight aria-hidden="true" className="size-4"/></Link>
@@ -134,8 +134,8 @@ export function StartPage() {
       </ol>
     </section> : null}
 
-    <div className="grid gap-5 lg:grid-cols-[1.6fr_1fr]">
-      <section aria-label="Upgrade to Gödel Gate" className="relative overflow-hidden rounded-2xl border border-primary/25 bg-gradient-to-br from-primary/[0.09] via-card to-card p-3.5">
+    <div className={cn("grid gap-5 lg:grid-cols-[1.6fr_1fr]", !admin && "gap-4")}>
+      <section aria-label="Upgrade to Gödel Gate" className={cn("relative overflow-hidden rounded-2xl border border-primary/25 bg-gradient-to-br from-primary/[0.09] via-card to-card", admin ? "p-3.5" : "flex items-center p-6")}>
         <div className="flex items-start gap-4">
           <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-primary text-primary-foreground shadow-sm shadow-primary/30"><ShieldCheck aria-hidden="true" className="size-5"/></span>
           <div className="min-w-0 flex-1">
@@ -146,10 +146,10 @@ export function StartPage() {
           </div>
         </div>
       </section>
-      <section aria-label="Resources" className="rounded-2xl border border-border bg-card p-1.5">
-        <ul>
+      <section aria-label="Resources" className={cn("rounded-2xl border border-border bg-card p-1.5", !admin && "flex items-center p-3")}>
+        <ul className="w-full">
           {resources.map(({ label, text, href, icon: Icon }) => <li key={href}>
-            <a href={href} target="_blank" rel="noopener noreferrer" className="group flex items-center gap-3 rounded-xl px-3 py-1.5 transition hover:bg-accent/60">
+            <a href={href} target="_blank" rel="noopener noreferrer" className={cn("group flex items-center gap-3 rounded-xl px-3 py-1.5 transition hover:bg-accent/60", !admin && "py-2.5")}>
               <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary"><Icon aria-hidden="true" className="size-4"/></span>
               <span className="min-w-0 flex-1"><span className="block text-sm font-semibold">{label}</span><span className="block text-xs text-muted-foreground">{text}</span></span>
               <ExternalLink aria-hidden="true" className="size-4 shrink-0 text-muted-foreground transition group-hover:text-primary"/><span className="sr-only">(opens in a new tab)</span>
