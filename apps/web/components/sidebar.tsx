@@ -21,7 +21,7 @@ import { isAuthPage, useCurrentUser } from "@/lib/current-user";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
-const primaryItems = [
+export const primaryItems = [
   ["Start", "/start", Rocket],
   ["Overview", "/", LayoutDashboard],
   ["Connectors", "/connectors", Cable],
@@ -29,7 +29,7 @@ const primaryItems = [
   ["Upgrade", "/upgrade", Zap],
 ] as const;
 
-const adminItems = [
+export const adminItems = [
   ["Users", "/users", Users],
   ["Audit logs", "/audit", ScrollText],
   ["Settings", "/settings", Settings],
