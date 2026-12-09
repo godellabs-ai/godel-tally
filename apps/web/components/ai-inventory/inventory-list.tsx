@@ -87,7 +87,7 @@ function Decision({ item, windowDays, onDecided }: { item: InventoryItem; window
   const state = decisionState(sanctioned, flagged);
   return <div onClick={event => event.stopPropagation()}>
     <div className="flex items-center gap-2.5">
-      <span className="flex w-[4.875rem] shrink-0 justify-center">{item.review.decidable
+      <span className={item.review.decidable ? "flex w-[4.875rem] shrink-0 justify-start" : "hidden"}>{item.review.decidable
         ? <DecisionSwitch value={state} pending={saving !== null} name={item.name}
             labels={{ unsanctioned: `Unsanction ${item.name}`, awaiting: `Flag ${item.name} for review`, sanctioned: `Sanction ${item.name}` }}
             onChange={next => void apply(next === "sanctioned" ? "sanction" : next === "unsanctioned" ? "unsanction" : "flag")}/>
@@ -125,14 +125,14 @@ function Row({ item, onOpen, windowDays, onDecided }: { item: InventoryItem; onO
     <td className={cell}>
       <p className={`truncate text-sm ${identityUnknown ? "text-muted-foreground" : "font-medium"}`} title={item.identity.summary.label}>{item.identity.summary.label}</p>
     </td>
-    <td className={`${cell} whitespace-nowrap text-right text-xs text-muted-foreground`}>
+    <td className={`${cell} whitespace-nowrap text-xs text-muted-foreground`}>
       <time dateTime={new Date(item.last_activity).toISOString()} title={formatDateTime(item.last_activity)}>{relativeTime(item.last_activity)}</time>
     </td>
     <td className={cell}><Decision item={item} windowDays={windowDays} onDecided={onDecided}/></td>
   </tr>;
 }
 
-const heads = [["AI and where", "w-[28%]"], ["Status", "w-[20%]"], ["Associated identity", "w-[15%]"], ["Last evidence", "w-[10%] text-right"], ["Decision", "w-[27%]"]] as const;
+const heads = [["AI and where", "w-[28%]"], ["Status", "w-[20%]"], ["Associated identity", "w-[15%]"], ["Last evidence", "w-[10%]"], ["Decision", "w-[27%]"]] as const;
 
 export function InventoryList({ page, loading, error, filtered, pageNumber, pageSize, onOpen, onNext, onPrevious, onRetry, onClear, emptyAction, windowDays = 30, onDecided = () => {} }: {
   page?: InventoryPage; loading: boolean; error?: string; filtered: boolean; pageNumber: number; pageSize: number;

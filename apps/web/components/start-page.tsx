@@ -49,15 +49,6 @@ export function Contours() {
   </>;
 }
 
-/** Progress ring for the setup steps. */
-function Ring({ value, label }: { value: number; label: string }) {
-  const r = 26, c = 2 * Math.PI * r;
-  return <div className="relative grid size-[72px] shrink-0 place-items-center" role="img" aria-label={label}>
-    <svg viewBox="0 0 64 64" className="absolute inset-0 -rotate-90"><circle cx="32" cy="32" r={r} fill="none" stroke="#fff" strokeOpacity="0.25" strokeWidth="6"/><circle cx="32" cy="32" r={r} fill="none" stroke="#fff" strokeWidth="6" strokeLinecap="round" strokeDasharray={c} strokeDashoffset={c * (1 - value / 100)} className="transition-[stroke-dashoffset] duration-700"/></svg>
-    <span className="text-sm font-bold tabular-nums text-white">{value}%</span>
-  </div>;
-}
-
 /** A guided starting point: a hero with the next action, clickable setup steps, and a short orientation. */
 export function StartPage() {
   const user = useCurrentUser();
@@ -81,33 +72,28 @@ export function StartPage() {
   const connected = facts.connectors?.filter(item => !item.sample).length ?? 0;
   const isDone = (step: { done: boolean }) => step.done;
   const finished = visible.filter(isDone).length;
-  const percent = Math.round(finished / visible.length * 100);
   const next = visible.find(step => !step.done);
   const name = user?.display_name?.split(" ")[0] || "";
 
-  return <div className="mx-auto w-full max-w-[1120px] min-w-0 space-y-3.5 pb-0">
+  return <div className="mx-auto w-full max-w-[1120px] min-w-0 space-y-3 pb-0">
     <section aria-label="Welcome" className="relative overflow-hidden rounded-3xl bg-[#5339d6] text-white shadow-lg shadow-primary/20">
       <Contours/>
-      <div className="relative p-7 md:p-10">
+      <div className="relative p-5 md:p-7">
         <div>
-          <div className="flex items-center gap-4">
-            <Ring value={percent} label={`${finished} of ${visible.length} setup steps complete`}/>
-            <div><p className="text-xs font-semibold uppercase tracking-[0.16em] text-white/70">Setup</p><p className="text-sm font-semibold">{finished} of {visible.length} steps complete</p></div>
-          </div>
-          <h2 className="mt-5 text-3xl font-bold leading-[1.1] tracking-tight md:text-[40px]">{name ? `Welcome, ${name}.` : "Welcome."}<span className="block text-white/85">See the AI your people use.</span></h2>
-          <p className="mt-3 max-w-md text-[15px] leading-relaxed text-white/75">Connect a source and Tally maps your AI estate, shows who is using what, and lets you decide what is sanctioned.</p>
-          <div className="mt-6 flex flex-wrap items-center gap-3">
-            <Link href={next?.href ?? "/"} className="inline-flex h-11 items-center gap-2 rounded-xl bg-white px-5 text-sm font-bold text-[#4a31c4] shadow-md transition hover:bg-white/90">{next ? `Next: ${next.title}` : "Open Overview"}<ArrowRight aria-hidden="true" className="size-4"/></Link>
-            <Link href="/" className="inline-flex h-11 items-center rounded-xl border border-white/30 px-5 text-sm font-semibold text-white transition hover:bg-white/10">Skip to Overview</Link>
+          <h2 className="text-2xl font-bold leading-[1.1] tracking-tight md:text-[32px]">{name ? `Welcome, ${name}.` : "Welcome."}<span className="block text-white/85">See the AI your people use.</span></h2>
+          <p className="mt-2 max-w-md text-sm leading-relaxed text-white/75">Connect a source and Tally maps your AI estate, shows who is using what, and lets you decide what is sanctioned.</p>
+          <div className="mt-4 flex flex-wrap items-center gap-3">
+            <Link href={next?.href ?? "/"} className="inline-flex h-9 items-center gap-2 rounded-lg bg-white px-4 text-sm font-bold text-[#4a31c4] shadow-md transition hover:bg-white/90">{next ? `Next: ${next.title}` : "Open Overview"}<ArrowRight aria-hidden="true" className="size-4"/></Link>
+            <Link href="/" className="inline-flex h-9 items-center rounded-lg border border-white/30 px-4 text-sm font-semibold text-white transition hover:bg-white/10">Skip to Overview</Link>
           </div>
         </div>
       </div>
     </section>
 
-    {admin ? <section aria-label="Scan this computer" className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-primary/25 bg-gradient-to-r from-primary/[0.08] via-card to-card px-5 py-4">
+    {admin ? <section aria-label="Scan this computer" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/25 bg-gradient-to-r from-primary/[0.08] via-card to-card px-4 py-3">
       <div>
-        <h3 className="text-base font-bold tracking-tight">Scan this computer</h3>
-        <p className="text-[13px] text-muted-foreground">Find the AI on this computer whenever you like. Nothing is scanned until you press the button.</p>
+        <h3 className="text-sm font-bold tracking-tight">Scan this computer</h3>
+        <p className="text-xs text-muted-foreground">Find the AI on this computer whenever you like. Nothing is scanned until you press the button.</p>
       </div>
       <LocalHostScan variant="step" isAdmin onScanned={() => setRevision(value => value + 1)}/>
     </section> : null}
@@ -115,7 +101,6 @@ export function StartPage() {
     <section aria-label="Getting started">
       <div className="mb-2 flex items-center justify-between gap-4 px-1">
         <h3 className="text-base font-bold tracking-tight">Getting started <span className="ml-1.5 text-[13px] font-medium text-muted-foreground">{finished} of {visible.length} done</span></h3>
-        <div className="flex w-40 items-center gap-2.5"><div className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted" role="progressbar" aria-label="Setup progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}><div className="h-full rounded-full bg-primary transition-[width] duration-500" style={{ width: `${percent}%` }}/></div><span className="w-8 text-right text-xs font-bold tabular-nums text-primary">{percent}%</span></div>
       </div>
       <ol className={cn("grid gap-3 sm:grid-cols-2", visible.length >= 4 ? "lg:grid-cols-4" : visible.length === 3 ? "lg:grid-cols-3" : "lg:grid-cols-2")}>
         {visible.map((step, index) => {
@@ -123,36 +108,36 @@ export function StartPage() {
           const look = looks[step.id];
           const current = next?.id === step.id;
           return <li key={step.id} className={cn("group relative flex flex-col rounded-2xl border bg-card p-3 transition hover:-translate-y-0.5 hover:shadow-md", current ? "border-primary/50 shadow-sm shadow-primary/10" : "border-border")}>
-            <div className="flex items-start justify-between">
-              <span className={cn("grid size-10 place-items-center rounded-xl bg-gradient-to-br text-white shadow-sm", look.tint)}><look.icon aria-hidden="true" className="size-5"/></span>
-              <span aria-hidden="true" className={cn("grid size-6 place-items-center rounded-full border transition", complete ? "border-primary bg-primary text-primary-foreground" : "border-border text-transparent")}><Check className="size-3.5"/></span>
+            <div className="flex items-center justify-between">
+              <span className={cn("grid size-8 place-items-center rounded-lg bg-gradient-to-br text-white shadow-sm", look.tint)}><look.icon aria-hidden="true" className="size-4"/></span>
+              <span aria-hidden="true" className={cn("grid size-5 place-items-center rounded-full border transition", complete ? "border-primary bg-primary text-primary-foreground" : "border-border text-transparent")}><Check className="size-3"/></span>
             </div>
-            <p className="mt-3 text-[11px] font-bold uppercase tracking-[0.14em] text-muted-foreground">Step {index + 1}{complete ? " · Done" : ""}</p>
-            <h4 className="mt-1 text-[15px] font-bold leading-snug"><Link href={step.href} className="outline-none after:absolute after:inset-0 after:rounded-2xl focus-visible:after:ring-2 focus-visible:after:ring-primary">{step.title}</Link></h4>
-            <p className="mt-1.5 text-[13px] leading-relaxed text-muted-foreground">{step.id === "connect" && complete ? `${connected} connected. ` : ""}{step.text}</p>
+            <p className="mt-2 text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">Step {index + 1}{complete ? " · Done" : ""}</p>
+            <h4 className="mt-0.5 text-sm font-bold leading-snug"><Link href={step.href} className="outline-none after:absolute after:inset-0 after:rounded-2xl focus-visible:after:ring-2 focus-visible:after:ring-primary">{step.title}</Link></h4>
+            <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{step.id === "connect" && complete ? `${connected} connected. ` : ""}{step.text}</p>
           </li>;
         })}
       </ol>
     </section>
 
     <div className="grid gap-5 lg:grid-cols-[1.6fr_1fr]">
-      <section aria-label="Upgrade to Gödel Gate" className="relative overflow-hidden rounded-2xl border border-primary/25 bg-gradient-to-br from-primary/[0.09] via-card to-card p-3.5">
+      <section aria-label="Upgrade to Gödel Gate" className="relative overflow-hidden rounded-xl border border-primary/25 bg-gradient-to-br from-primary/[0.09] via-card to-card p-3">
         <div className="flex items-start gap-4">
-          <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-primary text-primary-foreground shadow-sm shadow-primary/30"><ShieldCheck aria-hidden="true" className="size-5"/></span>
+          <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary text-primary-foreground shadow-sm shadow-primary/30"><ShieldCheck aria-hidden="true" className="size-4"/></span>
           <div className="min-w-0 flex-1">
             <p className="text-xs font-semibold text-primary">Ready for more control?</p>
-            <h3 className="mt-0.5 text-lg font-bold tracking-tight">Upgrade to Gödel Gate</h3>
-            <p className="mt-1 max-w-lg text-[13px] leading-relaxed text-muted-foreground">Go from visibility to control. Discover, monitor and control AI agents, MCP servers and coding assistants across your fleet.</p>
-            <Link href="/upgrade" className="mt-2.5 inline-flex h-9 items-center gap-2 rounded-lg bg-primary px-3.5 text-sm font-semibold text-primary-foreground transition hover:brightness-110">Upgrade to Gödel Gate<ArrowRight aria-hidden="true" className="size-4"/></Link>
+            <h3 className="text-base font-bold tracking-tight">Upgrade to Gödel Gate</h3>
+            <p className="mt-0.5 max-w-lg text-xs leading-relaxed text-muted-foreground">Go from visibility to control. Discover, monitor and control AI agents, MCP servers and coding assistants across your fleet.</p>
+            <Link href="/upgrade" className="mt-2 inline-flex h-8 items-center gap-2 rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground transition hover:brightness-110">Upgrade to Gödel Gate<ArrowRight aria-hidden="true" className="size-4"/></Link>
           </div>
         </div>
       </section>
       <section aria-label="Resources" className="rounded-2xl border border-border bg-card p-1.5">
         <ul>
           {resources.map(({ label, text, href, icon: Icon }) => <li key={href}>
-            <a href={href} target="_blank" rel="noopener noreferrer" className="group flex items-center gap-3 rounded-xl px-3 py-1.5 transition hover:bg-accent/60">
-              <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary"><Icon aria-hidden="true" className="size-4"/></span>
-              <span className="min-w-0 flex-1"><span className="block text-sm font-semibold">{label}</span><span className="block text-xs text-muted-foreground">{text}</span></span>
+            <a href={href} target="_blank" rel="noopener noreferrer" className="group flex items-center gap-2.5 rounded-lg px-2.5 py-1 transition hover:bg-accent/60">
+              <span className="grid size-7 shrink-0 place-items-center rounded-md bg-primary/10 text-primary"><Icon aria-hidden="true" className="size-3.5"/></span>
+              <span className="min-w-0 flex-1"><span className="block text-[13px] font-semibold leading-tight">{label}</span><span className="block text-[11px] leading-tight text-muted-foreground">{text}</span></span>
               <ExternalLink aria-hidden="true" className="size-4 shrink-0 text-muted-foreground transition group-hover:text-primary"/><span className="sr-only">(opens in a new tab)</span>
             </a>
           </li>)}
