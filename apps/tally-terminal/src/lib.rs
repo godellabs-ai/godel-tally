@@ -139,7 +139,7 @@ enum Command {
     },
     /// Sanction or unsanction a provider or model, or allow or deny an MCP server.
     #[command(
-        after_help = "Examples:\n  tally decide provider openai allow\n  tally decide model gpt-4o deny\n  tally decide mcp github deny\n  tally decide mcp github allow --tool create_issue\n  tally decide mcp github clear\n\nList the names to use: tally registry providers | models | mcp."
+        after_help = "Examples:\n  tally decide provider openai allow\n  tally decide model gpt-4o deny\n  tally decide mcp github deny\n  tally decide mcp github allow --tool create_issue\n  tally decide provider openai clear\n  tally decide mcp github clear\n\nList the names to use: tally registry providers | models | mcp."
     )]
     Decide {
         #[arg(value_enum)]
@@ -385,7 +385,7 @@ enum DecisionKind {
 enum Decision {
     Allow,
     Deny,
-    /// MCP only: remove the decision.
+    /// Remove the decision: an MCP server loses its override, a provider or model returns to Awaiting decision.
     Clear,
 }
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -1545,14 +1545,15 @@ async fn run(cli: Cli) -> Result<()> {
             tool,
         } => {
             ensure!(
-                !matches!(decision, Decision::Clear),
-                "Only an MCP server's decision can be cleared: tally decide mcp <server> clear"
-            );
-            ensure!(
                 tool.is_none(),
                 "--tool applies to MCP servers: tally decide mcp <server> allow --tool <tool>"
             );
-            let allowed = matches!(decision, Decision::Allow);
+            // Clear sends `null`: the provider or model goes back to Awaiting decision.
+            let allowed = match decision {
+                Decision::Allow => Some(true),
+                Decision::Deny => Some(false),
+                Decision::Clear => None,
+            };
             let (id, label) = resolve_registry_id(&api, kind, &id).await?;
             let noun = match kind {
                 DecisionKind::Provider => "provider",
@@ -1563,7 +1564,11 @@ async fn run(cli: Cli) -> Result<()> {
                 yes,
                 &format!(
                     "{} {noun} {label}?",
-                    if allowed { "Sanction" } else { "Unsanction" }
+                    match allowed {
+                        Some(true) => "Sanction",
+                        Some(false) => "Unsanction",
+                        None => "Return to Awaiting decision:",
+                    }
                 ),
             )?;
             let name = label
@@ -1574,10 +1579,10 @@ async fn run(cli: Cli) -> Result<()> {
             out.emit(&value, |o, _| {
                 o.ok(&format!(
                     "{name} is now {}.",
-                    if allowed {
-                        "sanctioned"
-                    } else {
-                        "unsanctioned"
+                    match allowed {
+                        Some(true) => "sanctioned",
+                        Some(false) => "unsanctioned",
+                        None => "awaiting a decision",
                     }
                 ))
             })

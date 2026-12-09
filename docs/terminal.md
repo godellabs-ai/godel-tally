@@ -97,7 +97,7 @@ is grouped in the terminal. The Map view is web-only.
 | n / b | Next/previous page |
 | o (in an AI item) | Follow its newest evidence into Events; Esc returns to the item |
 | Space, or click the switch (Overview, Events, AI Registry) | Flip the row's decision, like the web switch: `●━━` is off, `━━●` is on. Tally asks you to confirm first. Enter does the same in the AI Registry. An Overview row loads its item first, and an event changes the provider and model it was linked to |
-| a / d (in an AI item or an event) | Sanction/unsanction where a decision applies (provider/model registry, MCP, reviewable resources). The drawer has the same choice as buttons: Undecided, Sanctioned, Unsanctioned |
+| a / d (in an AI item or an event) | Sanction/unsanction where a decision applies (provider/model registry, MCP, reviewable resources). The drawer has the same choice as buttons: Undecided, Sanctioned, Unsanctioned. In AI Registry, `f` or `c` return a provider or model to Awaiting decision. A `?` beside a decision (in the TUI) or "· Tally default" (in the CLI tables) means it is still Tally's built-in decision; it goes once someone decides. Items with nothing to sanction read "Not applicable" |
 | f (in an AI item) | Flag or unflag for review; installed software, OAuth and SaaS inventory stay neutral |
 | x (in a detail) | Show or hide the raw JSON record. An event opens as sections (summary, authorization, person and endpoint, AI service and destination, evidence, source references), like the web drawer |
 | Enter, [ ] (Connectors) | Connect a card (or list its connections); switch category |
@@ -202,7 +202,7 @@ tally connectors sync --all               # run every connector
 tally connectors history 361e89bb         # recent runs with their errors
 tally connectors pause proxy -y && tally connectors resume proxy -y
 tally connectors delete 361e89bb          # evidence already collected is kept
-tally decide provider anthropic allow     # also: decide model <name> deny
+tally decide provider anthropic allow     # also: decide model <name> deny | clear (back to Awaiting decision)
 tally decide mcp mcp.github deny --tool create_issue   # allow | deny | clear
 ```
 
