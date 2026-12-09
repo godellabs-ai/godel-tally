@@ -164,28 +164,12 @@ function ComputerRow({ computer, coverage, now, watching, confirming, onConfirm,
   </li>;
 }
 
-/** The areas a scan covers, lit one after another while it works. It is only a sign of activity: the scan reports no progress. */
-const AREAS = ["Browser use", "Apps and extensions", "Agents and models", "MCP servers"];
 function Scanning() {
-  const [index, setIndex] = useState(0);
-  useEffect(() => { const timer = window.setInterval(() => setIndex(value => (value + 1) % AREAS.length), 900); return () => window.clearInterval(timer); }, []);
   return <div className="flex min-w-0 items-center gap-4">
-    <span aria-hidden="true" className="relative grid size-12 shrink-0 place-items-center">
-      <span className="scan-pulse absolute inset-0 rounded-full border-2 border-primary/50"/>
-      <span className="scan-pulse late absolute inset-0 rounded-full border-2 border-primary/40"/>
-      <span className="relative grid size-12 place-items-center overflow-hidden rounded-full bg-primary/10">
-        <span className="scan-sweep absolute inset-0 rounded-full" style={{ background: "conic-gradient(from 0deg, transparent 0 65%, color-mix(in srgb, var(--primary) 60%, transparent))" }}/>
-        <Laptop className="relative size-5 text-primary"/>
-      </span>
-    </span>
+    <span aria-hidden="true" className="grid size-11 shrink-0 place-items-center rounded-full bg-primary/10 text-primary"><LoaderCircle className="size-5 animate-spin"/></span>
     <div className="min-w-0">
       <h3 role="status" className="text-base font-bold tracking-tight">Scanning this computer…</h3>
-      <p className="text-[13px] text-muted-foreground">This takes a few seconds. Looking at:</p>
-      <ul aria-hidden="true" className="mt-1.5 flex flex-wrap gap-1.5">
-        {AREAS.map((area, position) => <li key={area} className={cn("inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors duration-300", position === index ? "border-primary/40 bg-primary/10 text-primary" : "border-border text-muted-foreground")}>
-          <span className="grid size-2 place-items-center">{position === index ? <span className="size-1.5 animate-pulse rounded-full bg-primary"/> : <span className="size-1 rounded-full bg-border"/>}</span>{area}
-        </li>)}
-      </ul>
+      <p className="text-[13px] text-muted-foreground">This takes a few seconds.</p>
     </div>
   </div>;
 }
