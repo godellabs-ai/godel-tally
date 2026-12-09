@@ -13,6 +13,8 @@ import { reviewEstateRecord } from "../../lib/estate-review";
 import { tallyFetch } from "../../lib/tally";
 import type { InventoryDetail } from "../../lib/ai-inventory";
 import { useState } from "react";
+import { CircleHelp } from "lucide-react";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { StatusPill } from "../registry-controls";
 import { DecisionSwitch, decisionState } from "../ui/decision-switch";
 
@@ -92,7 +94,13 @@ function Decision({ item, windowDays, onDecided }: { item: InventoryItem; window
         : null}</span>
       {item.review.decidable
         ? <span title={flagged ? `Flagged for review, so it waits in Awaiting decision${sanctioned === null ? "" : ` (currently ${sanctioned ? "sanctioned" : "unsanctioned"})`}. Choose ✕ or ✓ to decide.` : undefined}><StatusPill state={state}/></span>
-        : <span title="Installed or running software is not a provider, model or MCP server, so there is nothing to sanction. Open it to flag it for review." className="inline-flex h-6 w-[6.75rem] shrink-0 items-center justify-center rounded-full border border-dashed border-border px-2 text-[11px] font-medium text-muted-foreground">Not applicable</span>}
+        : <span className="inline-flex items-center gap-1.5">
+            <span className="inline-flex h-6 w-[6.75rem] shrink-0 items-center justify-center rounded-full border border-dashed border-border px-2 text-[11px] font-medium text-muted-foreground">Not applicable</span>
+            <TooltipProvider delayDuration={100}><Tooltip>
+              <TooltipTrigger asChild><span tabIndex={0} role="img" aria-label="Why no decision applies" className="grid size-4 cursor-help place-items-center rounded-full text-muted-foreground/70 hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"><CircleHelp aria-hidden="true" className="size-3.5"/></span></TooltipTrigger>
+              <TooltipContent side="top" className="max-w-60 text-center leading-snug">Installed software has nothing to sanction. Open it to decide related records, such as a running agent.</TooltipContent>
+            </Tooltip></TooltipProvider>
+          </span>}
       <DecisionSource source={item.review.decidable && state !== "awaiting" && !(live && "sanctioned" in live) ? item.review.source : null}/>
     </div>
     {error ? <p role="alert" className="mt-1 text-right text-[11px] text-destructive">{error}</p> : null}

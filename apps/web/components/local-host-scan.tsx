@@ -66,11 +66,11 @@ export function LocalHostScan({ variant = "row", isAdmin, onScanned }: { variant
     {gaps.length && computers.length === 0 ? <ScanGaps gaps={gaps} os={status?.os}/> : null}
   </>;
 
-  // Inside a Start page step: just the action and what it produced; the step supplies the title.
+  // On the Start page: just the button, and a line only if the scan failed.
   if (variant === "step") {
-    return <div className="space-y-2.5">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">{scanButton}{privacy}</div>
-      {details}
+    return <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+      {scanButton}{privacy}
+      {error ? <p role="alert" className="w-full text-sm text-destructive">{error}</p> : null}
     </div>;
   }
   if (variant === "card") {

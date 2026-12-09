@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- On Start, scanning is a slim bar with just the **Scan this computer** button above the steps, not one of them (the steps are connect, review and decide). "Not applicable" in the Overview list has a "?" that explains why, the item drawer says its decision covers one record only, and the AI Registry's explanation is a small note with an info icon above the tabs.
+
 - Overview decisions use the same compact status pills as the AI Registry, in the list and in the item drawer (the drawer's switch and pill sit in one tidy row). The AI Registry shows its explanation as plain text above the tabs instead of behind an info icon. On Start, the scan step is a wider, tinted card in the same row as the other steps and no longer mentions scanning other computers.
 
 - The AI Registry's two explanatory paragraphs moved into an **i** button beside the tabs, so the table starts right after the tabs.
