@@ -155,9 +155,6 @@ pub(super) fn item_drawer(detail: &Value, width: usize) -> Vec<Line<'static>> {
     } {
         chips.extend([Span::raw("  "), review]);
     }
-    if item["review"]["flagged"] == true {
-        chips.extend([Span::raw("  "), badge("⚑ Flagged", Tone::Bad)]);
-    }
     out.push(Line::from(chips));
 
     // Summary: aligned label and value rows; long values hang under the value column.
@@ -650,6 +647,12 @@ fn table_with(
         Rect::new(area.x, area.bottom().saturating_sub(1), area.width, 1),
     );
     let total = rows.len();
+    // The selected row's highlight is painted over its cells, which would hide the switch's
+    // colours; this copy of the cell is drawn again on top of the highlight below.
+    let selected_switch = toggle.as_ref().and_then(|(column, _)| {
+        let index = app.selection.selected()?;
+        Some((index, rows.get(index)?.get(*column)?.clone()))
+    });
     let constraints: Vec<Constraint> = headers.iter().map(|(_, c)| *c).collect();
     let header = TableRow::new(headers.iter().map(|(h, _)| {
         Cell::from(h.to_uppercase()).style(Style::new().fg(MUTED).add_modifier(Modifier::BOLD))
@@ -685,6 +688,16 @@ fn table_with(
             .flex(Flex::Start)
             .split(inside);
         if let Some(column) = columns.get(column) {
+            if let Some((index, cell)) = selected_switch
+                && (offset..total.min(offset + visible)).contains(&index)
+            {
+                let y = area.y + 2 + u16::try_from(index - offset).unwrap_or(0) * (row_height + 1);
+                let height = row_height.min(area.bottom().saturating_sub(y));
+                frame.render_widget(
+                    Paragraph::new(cell).style(Style::new().bg(SELECTED)),
+                    Rect::new(column.x, y, column.width, height),
+                );
+            }
             for index in offset..total.min(offset + visible) {
                 let y = area.y + 2 + u16::try_from(index - offset).unwrap_or(0) * (row_height + 1);
                 if decidable.get(index) == Some(&true) && y < area.bottom() {
@@ -1501,13 +1514,6 @@ fn inventory_cells(item: &Value, seen: &str) -> Vec<Text<'static>> {
                 (Some(state), false) => switch_marked(state, item["review"]["source"] == "default"),
                 // Flagged: the middle segment is on, as on the web; it waits for ✕ or ✓.
                 (Some(_), true) => switch(None),
-            },
-            if item["review"]["flagged"] == true && inventory_decision(item).is_some() {
-                Line::from(badge("⚑ Flagged · decide or unflag", Tone::Warn))
-            } else if item["review"]["flagged"] == true {
-                Line::from(badge("⚑ Flagged", Tone::Bad))
-            } else {
-                Line::raw("")
             },
         ]),
         Text::from(Line::styled(seen.to_owned(), Style::new().fg(MUTED)))
