@@ -17,6 +17,7 @@ import { SaasInventoryDetails } from "../saas-inventory-details";
 import { SoftwareDetails } from "../estate-record-table";
 import { AiMark, LifecycleBadge, StateBadge } from "./inventory-list";
 import { DecisionSwitch, decisionState } from "../ui/decision-switch";
+import { StatusPill } from "../registry-controls";
 
 function Section({ id, title, children, open = true }: { id: string; title: string; children: ReactNode; open?: boolean }) {
   return <details data-sec={id} open={open} className="group border-t border-border px-5 py-4">
@@ -67,12 +68,11 @@ function Review({ record, onChanged }: { record: EstateRecord; onChanged: () => 
   return <div className="space-y-3">
     <p className="text-xs text-muted-foreground">{authority(record)}</p>
     {options.sanction ? <>
-      <div className="flex flex-wrap items-center gap-3">
+      <div className="flex items-center justify-between gap-3 rounded-xl border border-border bg-muted/30 px-3 py-2.5">
         <DecisionSwitch value={state} pending={saving !== null} name={name}
           labels={{ unsanctioned: `Unsanction ${name}`, awaiting: `Flag ${name} for review`, sanctioned: `Sanction ${name}` }}
           onChange={next => void run(next === "sanctioned" ? "sanction" : next === "unsanctioned" ? "unsanction" : "flag")}/>
-        <span className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold ${state === "sanctioned" ? "bg-pass/15 text-pass" : state === "unsanctioned" ? "bg-destructive/15 text-destructive" : "bg-amber-500/15 text-amber-700 dark:text-amber-300"}`}>
-          {state === "sanctioned" ? "Sanctioned" : state === "unsanctioned" ? "Unsanctioned" : "Awaiting decision"}</span>
+        <StatusPill state={state}/>
       </div>
       {options.clear ? <Button type="button" size="xs" variant="ghost" disabled={saving !== null} onClick={() => void run("clear_sanction")} className="text-muted-foreground">Use the source policy instead</Button> : null}
     </> : null}

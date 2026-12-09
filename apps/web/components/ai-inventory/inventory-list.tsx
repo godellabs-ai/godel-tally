@@ -13,6 +13,7 @@ import { reviewEstateRecord } from "../../lib/estate-review";
 import { tallyFetch } from "../../lib/tally";
 import type { InventoryDetail } from "../../lib/ai-inventory";
 import { useState } from "react";
+import { StatusPill } from "../registry-controls";
 import { DecisionSwitch, decisionState } from "../ui/decision-switch";
 
 const surfaceIcons: Record<string, typeof Bot> = { device_app: Laptop, agent: TerminalSquare, network: Network, saas_app: Boxes, oauth_app: KeyRound, managed_agent: Bot, cloud_resource: Cloud, mcp: Plug, local_model: Cpu };
@@ -82,7 +83,6 @@ function Decision({ item, windowDays, onDecided }: { item: InventoryItem; window
     finally { setSaving(null); }
   }
   const state = decisionState(sanctioned, flagged);
-  const tone = !item.review.decidable ? "font-normal text-muted-foreground" : state === "sanctioned" ? "text-pass" : state === "unsanctioned" ? "text-destructive" : "text-amber-700 dark:text-amber-300";
   return <div onClick={event => event.stopPropagation()}>
     <div className="flex items-center gap-2.5">
       <span className="flex w-[4.875rem] shrink-0 justify-center">{item.review.decidable
@@ -90,10 +90,9 @@ function Decision({ item, windowDays, onDecided }: { item: InventoryItem; window
             labels={{ unsanctioned: `Unsanction ${item.name}`, awaiting: `Flag ${item.name} for review`, sanctioned: `Sanction ${item.name}` }}
             onChange={next => void apply(next === "sanctioned" ? "sanction" : next === "unsanctioned" ? "unsanction" : "flag")}/>
         : null}</span>
-      <span className={`inline-flex w-[7.5rem] shrink-0 items-center text-xs font-semibold ${tone}`}
-        title={item.review.decidable && flagged ? `Flagged for review, so it waits in Awaiting decision${sanctioned === null ? "" : ` (currently ${sanctioned ? "sanctioned" : "unsanctioned"})`}. Choose ✕ or ✓ to decide.` : undefined}>
-        {!item.review.decidable ? "No decision applies" : state === "awaiting" ? "Awaiting decision" : state === "sanctioned" ? "Sanctioned" : "Unsanctioned"}
-      </span>
+      {item.review.decidable
+        ? <span title={flagged ? `Flagged for review, so it waits in Awaiting decision${sanctioned === null ? "" : ` (currently ${sanctioned ? "sanctioned" : "unsanctioned"})`}. Choose ✕ or ✓ to decide.` : undefined}><StatusPill state={state}/></span>
+        : <span className="inline-flex h-6 w-[6.75rem] shrink-0 items-center justify-center rounded-full border border-border bg-muted/40 px-2 text-[11px] font-medium text-muted-foreground">No decision</span>}
       <DecisionSource source={item.review.decidable && state !== "awaiting" && !(live && "sanctioned" in live) ? item.review.source : null}/>
     </div>
     {error ? <p role="alert" className="mt-1 text-right text-[11px] text-destructive">{error}</p> : null}

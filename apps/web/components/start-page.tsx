@@ -108,21 +108,21 @@ export function StartPage() {
         <h3 className="text-base font-bold tracking-tight">Getting started <span className="ml-1.5 text-[13px] font-medium text-muted-foreground">{finished} of {visible.length} done</span></h3>
         <div className="flex w-40 items-center gap-2.5"><div className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted" role="progressbar" aria-label="Setup progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}><div className="h-full rounded-full bg-primary transition-[width] duration-500" style={{ width: `${percent}%` }}/></div><span className="w-8 text-right text-xs font-bold tabular-nums text-primary">{percent}%</span></div>
       </div>
-      <ol className={cn("grid gap-3 sm:grid-cols-2", visible.length >= 4 ? "lg:grid-cols-4" : visible.length === 3 ? "lg:grid-cols-3" : "lg:grid-cols-2")}>
+      <ol className={cn("grid gap-3 sm:grid-cols-2", visible.length >= 4 ? "lg:grid-cols-[1.45fr_1fr_1fr_1fr]" : visible.length === 3 ? "lg:grid-cols-3" : "lg:grid-cols-2")}>
         {visible.map((step, index) => {
           const complete = step.done;
           const look = looks[step.id];
           const current = next?.id === step.id;
           // The scan is a button, not a link, so its step does not use the whole-card link.
           const embedsScan = step.id === "scan" && admin;
-          return <li key={step.id} className={cn("group relative flex flex-col rounded-2xl border bg-card p-3 transition hover:-translate-y-0.5 hover:shadow-md", current ? "border-primary/50 shadow-sm shadow-primary/10" : "border-border")}>
+          return <li key={step.id} className={cn("group relative flex flex-col rounded-2xl border bg-card p-3 transition hover:-translate-y-0.5 hover:shadow-md", embedsScan ? "border-primary/30 bg-gradient-to-br from-primary/[0.10] via-card to-card p-4 shadow-sm shadow-primary/10" : current ? "border-primary/50 shadow-sm shadow-primary/10" : "border-border")}>
             <div className="flex items-start justify-between">
               <span className={cn("grid size-10 place-items-center rounded-xl bg-gradient-to-br text-white shadow-sm", look.tint)}><look.icon aria-hidden="true" className="size-5"/></span>
               <span aria-hidden="true" className={cn("grid size-6 place-items-center rounded-full border transition", complete ? "border-primary bg-primary text-primary-foreground" : "border-border text-transparent")}><Check className="size-3.5"/></span>
             </div>
             <p className="mt-3 text-[11px] font-bold uppercase tracking-[0.14em] text-muted-foreground">Step {index + 1}{complete ? " · Done" : ""}</p>
             <h4 className="mt-1 text-[15px] font-bold leading-snug">{embedsScan ? step.title : <Link href={step.href} className="outline-none after:absolute after:inset-0 after:rounded-2xl focus-visible:after:ring-2 focus-visible:after:ring-primary">{step.title}</Link>}</h4>
-            <p className="mt-1.5 text-[13px] leading-relaxed text-muted-foreground">{step.id === "connect" && complete ? `${connected} connected. ` : ""}{step.text}</p>
+            <p className="mt-1.5 text-[13px] leading-relaxed text-muted-foreground">{embedsScan ? "Find installed AI apps, local models and MCP configuration on this computer." : <>{step.id === "connect" && complete ? `${connected} connected. ` : ""}{step.text}</>}</p>
             {embedsScan ? <div className="mt-4"><LocalHostScan variant="step" isAdmin onScanned={() => setRevision(value => value + 1)}/></div> : null}
           </li>;
         })}
