@@ -34,7 +34,7 @@ function authority(record: EstateRecord) {
   if (kind === "mcp_server" || kind === "mcp_tool") return `MCP ${kind === "mcp_tool" ? "tool" : "server"} decision in the MCP registry.`;
   if (record.registry_id) return `${kind === "model" ? "Model" : "Provider"} decision in the AI registry; it applies wherever this ${kind === "model" ? "model" : "provider"} is observed.`;
   if (record.decision_managed) return "A host registry owns this decision. You can still flag it for review.";
-  return estateReviewOptions(record).sanction ? "Review decision for this discovered resource only." : "Neutral inventory: no sanction decision applies here. You can flag it for review.";
+  return estateReviewOptions(record).sanction ? "This decision covers this one discovered record, not the installed software or other records with the same name." : "Neutral inventory: no sanction decision applies here. You can flag it for review.";
 }
 
 /** What was running on the computer leads; installed apps and files on disk follow, never as running. */
