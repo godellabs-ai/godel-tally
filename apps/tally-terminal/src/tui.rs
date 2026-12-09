@@ -524,7 +524,9 @@ impl App {
                 body: Some(body),
             });
         }
-        if !['a', 'd', 'c'].contains(&key) {
+        // A provider or model returns to Awaiting decision with c or f, as the web's flag does.
+        let awaiting_key = matches!(self.tab, Tab::Providers | Tab::Models) && key == 'f';
+        if !['a', 'd', 'c'].contains(&key) && !awaiting_key {
             return None;
         }
         let sanctioned = match key {
@@ -537,6 +539,8 @@ impl App {
             match key {
                 'a' => "Sanction",
                 'd' => "Mark unsanctioned",
+                _ if matches!(self.tab, Tab::Providers | Tab::Models) =>
+                    "Return to Awaiting decision:",
                 _ => "Clear decision for",
             },
             row.title
@@ -551,7 +555,7 @@ impl App {
             });
         }
         match self.tab {
-            Tab::Providers | Tab::Models if sanctioned.is_some() => Some(Change {
+            Tab::Providers | Tab::Models => Some(Change {
                 after: None,
                 delete: false,
                 label,
@@ -2537,7 +2541,8 @@ AI inventory: / search (server-wide) · f surface · v evidence · g decision ·
   In an item: o follows its newest evidence into Events (Esc returns) · x raw JSON
   a/d record a sanction decision where one applies · f flags for review
 Connectors: Enter connects a card or lists its connections · N new · Enter edit · D delete · s sync · p pause/resume · h run history · S sync all
-AI Registry: [ ] Providers / Models / MCP · a sanction · d unsanction · c clear MCP override
+AI Registry: [ ] Providers / Models / MCP · a sanction · d unsanction · f or c back to Awaiting decision (MCP: c clears the override)
+  A ? beside a decision means it is still Tally's built-in default; it goes once someone decides
 r refresh · e export JSON · ? help · q or Ctrl-C quit · L sign out
 Users and Audit logs (administrators): read-only lists\nMouse: click a sidebar section, the « » button or any action at the bottom · click a row to select it, again to open · scroll wheel moves
 Every change asks for confirmation; the server applies the same permissions as the console.
@@ -3720,6 +3725,42 @@ mod tests {
             json!({"provider_ids":["b"],"model_ids":[],"sanctioned":true}),
             "an undecided provider is switched on"
         );
+    }
+
+    #[test]
+    fn a_provider_returns_to_awaiting_with_f_or_c_and_shows_when_tally_decided() {
+        let mut app = App {
+            tab: Tab::Providers,
+            ..App::default()
+        };
+        app.loaded(json!([
+            {"provider_id":"a","name":"OpenAI","category":"direct_provider","sanctioned":true,"sanction_default":true},
+            {"provider_id":"b","name":"Anthropic","category":"direct_provider","sanctioned":false,"sanction_default":false}
+        ]));
+        let text = screen(&mut app);
+        assert!(
+            text.contains("Sanctioned ?"),
+            "Tally's own decision has a ?\n{text}"
+        );
+        assert!(
+            !text.contains("Unsanctioned ?"),
+            "a person's decision has none\n{text}"
+        );
+        for key in ['f', 'c'] {
+            let change = app
+                .change(key)
+                .expect("a registry row can go back to awaiting");
+            assert_eq!(change.path, "/api/v1/tally/registry/sanctions");
+            assert_eq!(
+                change.body.unwrap(),
+                json!({"provider_ids":["a"],"model_ids":[],"sanctioned":null})
+            );
+            assert!(
+                change.label.starts_with("Return to Awaiting decision"),
+                "{}",
+                change.label
+            );
+        }
     }
 
     #[test]

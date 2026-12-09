@@ -175,7 +175,7 @@ pub(super) fn item_drawer(detail: &Value, width: usize) -> Vec<Line<'static>> {
         Some("sanctioned") => "Sanctioned",
         Some("unsanctioned") => "Unsanctioned",
         Some("authorization_queue") => "Awaiting decision (authorization queue)",
-        Some(_) => "No decision applies (neutral inventory)",
+        Some(_) => "Not applicable (installed software has nothing to sanction)",
         None => "Not reported",
     };
     let identity = format!(
@@ -576,6 +576,21 @@ pub(super) fn switch(sanctioned: Option<bool>) -> Line<'static> {
         knob,
         Span::styled(format!(" {word}"), Style::new().fg(color)),
     ])
+}
+
+/// [`switch`], followed by a dim `?` while the decision is still Tally's built-in one. The `?`
+/// takes its room whether or not it shows, so a row never changes width when someone decides.
+pub(super) fn switch_marked(sanctioned: Option<bool>, tally_default: bool) -> Line<'static> {
+    let mut line = switch(sanctioned);
+    line.spans.push(Span::styled(
+        if tally_default && sanctioned.is_some() {
+            " ?"
+        } else {
+            "  "
+        },
+        Style::new().fg(MUTED),
+    ));
+    line
 }
 
 /// Just the switch: `●━━` off, `━━●` on, coloured by the decision it shows.
@@ -1445,8 +1460,8 @@ fn inventory_cells(item: &Value, seen: &str) -> Vec<Text<'static>> {
         ]),
         Text::from(vec![
             match (inventory_decision(item), item["review"]["flagged"] == true) {
-                (None, _) => Line::styled("No decision applies", Style::new().fg(MUTED)),
-                (Some(state), false) => switch(state),
+                (None, _) => Line::styled("Not applicable", Style::new().fg(MUTED)),
+                (Some(state), false) => switch_marked(state, item["review"]["source"] == "default"),
                 // Flagged: the switch still shows today's decision, the label says it waits.
                 (Some(state), true) => Line::from(vec![
                     knob(state).0,
@@ -2375,7 +2390,10 @@ pub(super) fn registry(frame: &mut Frame, app: &mut App, area: Rect) {
                         ))),
                         Text::styled(n(p, "/model_count"), Style::new().bold()),
                         Text::styled(n(p, "/finding_count"), Style::new().bold()),
-                        Text::from(switch(p["sanctioned"].as_bool())),
+                        Text::from(switch_marked(
+                            p["sanctioned"].as_bool(),
+                            p["sanction_default"] == true,
+                        )),
                     ]
                 })
                 .collect(),
@@ -2423,7 +2441,10 @@ pub(super) fn registry(frame: &mut Frame, app: &mut App, area: Rect) {
                         Text::styled(safe(&summary), Style::new().fg(MUTED)),
                         Text::from(Line::from(capabilities)),
                         Text::styled(n(m, "/finding_count"), Style::new().bold()),
-                        Text::from(switch(m["sanctioned"].as_bool())),
+                        Text::from(switch_marked(
+                            m["sanctioned"].as_bool(),
+                            m["sanction_default"] == true,
+                        )),
                     ]
                 })
                 .collect(),

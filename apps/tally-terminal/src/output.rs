@@ -343,6 +343,32 @@ fn decision(sanctioned: Option<bool>) -> Cell {
     }
 }
 
+/// A registry decision, with "· Tally default" while it is still Tally's built-in one.
+fn decision_marked(sanctioned: Option<bool>, tally_default: bool) -> Cell {
+    let mut cell = decision(sanctioned);
+    if tally_default && sanctioned.is_some() {
+        cell.text.push_str(" · Tally default");
+    }
+    cell
+}
+
+/// An AI item's decision: "Not applicable" where nothing can be sanctioned, "Awaiting decision"
+/// while it is flagged, else the decision with its Tally-default mark.
+fn review_decision(item: &Value) -> Cell {
+    let review = item.get("review").unwrap_or(&Value::Null);
+    if review.get("decidable") == Some(&Value::Bool(false)) {
+        return styled("Not applicable", Style::Dim);
+    }
+    let sanctioned = review.get("sanctioned").and_then(Value::as_bool);
+    if review.get("flagged") == Some(&Value::Bool(true)) {
+        return decision(None);
+    }
+    decision_marked(
+        sanctioned,
+        review.get("source").and_then(Value::as_str) == Some("default"),
+    )
+}
+
 // ---------------------------------------------------------------------------------------------
 // Renderers, one per command. Each returns the whole text to print.
 // ---------------------------------------------------------------------------------------------
@@ -549,13 +575,12 @@ pub(crate) fn ai_inventory(out: &Out, v: &Value) -> String {
     let rows: Vec<Vec<Cell>> = items(v)
         .iter()
         .map(|item| {
-            let review = item.pointer("/review/sanctioned").and_then(Value::as_bool);
             vec![
                 cell(field(item, &["name"])),
                 cell(field(item, &["category", "label"])),
                 cell(field(item, &["location", "display"])),
                 cell(field(item, &["state", "label"])),
-                decision(review),
+                review_decision(item),
                 cell(ago(time(item.get("last_seen")))),
                 styled(field(item, &["key"]), Style::Dim),
             ]
@@ -595,8 +620,7 @@ pub(crate) fn ai_inventory(out: &Out, v: &Value) -> String {
 
 pub(crate) fn ai_item(out: &Out, v: &Value) -> String {
     let item = v.get("item").unwrap_or(&Value::Null);
-    let review = item.pointer("/review/sanctioned").and_then(Value::as_bool);
-    let review = decision(review);
+    let review = review_decision(item);
     let mut lines = vec![
         out.title(&field(item, &["name"])),
         format!("  {:<12}{}", "Surface", field(item, &["category", "label"])),
@@ -720,7 +744,10 @@ pub(crate) fn registry_providers(out: &Out, v: &Value) -> String {
                 cell(field(p, &["name"])),
                 styled(field(p, &["key"]), Style::Dim),
                 cell(field(p, &["category"]).replace('_', " ")),
-                decision(p.get("sanctioned").and_then(Value::as_bool)),
+                decision_marked(
+                    p.get("sanctioned").and_then(Value::as_bool),
+                    p.get("sanction_default") == Some(&Value::Bool(true)),
+                ),
                 cell(number(p, "finding_count").to_string()),
             ]
         })
@@ -733,7 +760,7 @@ pub(crate) fn registry_providers(out: &Out, v: &Value) -> String {
             &[0, 1, 2],
         ),
         out.hint(&format!(
-            "{} providers · decide: {} decide provider <KEY> allow|deny",
+            "{} providers · decide: {} decide provider <KEY> allow|deny|clear",
             rows.len(),
             cli_name()
         ))
@@ -759,7 +786,10 @@ pub(crate) fn registry_models(out: &Out, v: &Value) -> String {
                 cell(field(m, &["name"])),
                 styled(field(m, &["key"]), Style::Dim),
                 cell(providers),
-                decision(m.get("sanctioned").and_then(Value::as_bool)),
+                decision_marked(
+                    m.get("sanctioned").and_then(Value::as_bool),
+                    m.get("sanction_default") == Some(&Value::Bool(true)),
+                ),
                 cell(number(m, "finding_count").to_string()),
             ]
         })
@@ -772,7 +802,7 @@ pub(crate) fn registry_models(out: &Out, v: &Value) -> String {
             &[2, 0, 1],
         ),
         out.hint(&format!(
-            "{} models · decide: {} decide model <KEY> allow|deny",
+            "{} models · decide: {} decide model <KEY> allow|deny|clear",
             rows.len(),
             cli_name()
         ))
@@ -843,6 +873,35 @@ pub(crate) fn whoami(out: &Out, v: &Value, server: &str, expires: Option<DateTim
 mod overview_counts_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn decisions_say_when_tally_decided_and_when_nothing_applies() {
+        let marked = |sanctioned: Option<bool>, default| decision_marked(sanctioned, default).text;
+        assert_eq!(marked(Some(true), true), "Sanctioned · Tally default");
+        assert_eq!(marked(Some(false), false), "Unsanctioned");
+        assert_eq!(
+            marked(None, true),
+            "Awaiting decision",
+            "nothing decided, nothing to mark"
+        );
+        let item = |review| review_decision(&json!({ "review": review })).text;
+        assert_eq!(
+            item(json!({"decidable": false, "sanctioned": null})),
+            "Not applicable"
+        );
+        assert_eq!(
+            item(json!({"decidable": true, "sanctioned": true, "flagged": true})),
+            "Awaiting decision"
+        );
+        assert_eq!(
+            item(json!({"decidable": true, "sanctioned": false, "source": "default"})),
+            "Unsanctioned · Tally default"
+        );
+        assert_eq!(
+            item(json!({"decidable": true, "sanctioned": false, "source": "you"})),
+            "Unsanctioned"
+        );
+    }
 
     #[test]
     fn decision_counts_come_from_the_inventory_the_web_shows() {
