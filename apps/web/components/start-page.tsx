@@ -117,13 +117,7 @@ export function StartPage() {
       </div>
     </section>
 
-    {admin ? <section aria-label="Scan this computer" className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-primary/25 bg-gradient-to-r from-primary/[0.08] via-card to-card px-5 py-4">
-      <div>
-        <h3 className="text-base font-bold tracking-tight">Scan this computer</h3>
-        <p className="text-[13px] text-muted-foreground">Find the AI on this computer whenever you like. Nothing is scanned until you press the button.</p>
-      </div>
-      <LocalHostScan variant="step" isAdmin onScanned={() => setRevision(value => value + 1)}/>
-    </section> : null}
+    {admin ? <LocalHostScan variant="step" isAdmin onScanned={() => setRevision(value => value + 1)}/> : null}
 
     {admin ? <section aria-label="Getting started">
       <div className="mb-2 flex items-center justify-between gap-4 px-1">
