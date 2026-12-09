@@ -253,3 +253,11 @@
   .note { display: none; }
   .kpis { width: 200px; }
 }
+
+/* Full screen hides the app sidebar, so the canvas carries a small menu of Tally's pages. */
+.fsmenu { position: absolute; top: 12px; left: 12px; z-index: 30; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.fsmenu > button { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; border: 1px solid var(--m-line); background: var(--m-surface); color: var(--m-text); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12); cursor: pointer; }
+.fsmenu > button:hover { background: var(--m-surface-2); }
+.fsmenu nav { display: flex; flex-direction: column; min-width: 180px; padding: 6px; border-radius: 12px; border: 1px solid var(--m-line); background: var(--m-surface); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18); }
+.fsmenu nav a { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px; font-size: 13px; font-weight: 500; color: var(--m-muted); text-decoration: none; }
+.fsmenu nav a:hover { background: var(--m-surface-2); color: var(--m-text); }

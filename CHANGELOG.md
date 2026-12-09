@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The Overview map in full screen has a menu button (top left) that lists Tally's pages, so you can move around without leaving full screen by hand. Choosing a page exits full screen and opens it.
+
 - Members see a plain Start page: the welcome banner with one **Open Overview** button, no setup ring and no Getting started steps. On Connectors, a member's "Find AI on a computer" card shows `tally scan` in its own band instead of squeezed beside the title. The category tab arrows are round buttons over a soft fade, so the cut-off tab text stays readable.
 
 - On Start, "Getting started" has no progress bar and its step cards are smaller. The Connectors tab arrows cast a soft shadow (dark in light mode, light in dark mode). The AI Registry note spans the full width, its provider cells show one domain and "+N more", and the decision column lines up with its header. The Overview list's evidence and decision columns line up with their headers.

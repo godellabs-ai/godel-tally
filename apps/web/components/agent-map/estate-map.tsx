@@ -7,6 +7,9 @@ import { easeCubicInOut, easeCubicOut } from "d3-ease";
 import "d3-transition";
 import type { InventoryFacet, InventoryGraphNode } from "../../lib/ai-inventory";
 import { aiLogo } from "../ai-inventory/inventory-list";
+import Link from "next/link";
+import { primaryItems, adminItems } from "../sidebar";
+import { useCurrentUser } from "../../lib/current-user";
 import styles from "./estate-map.module.css";
 
 /* Geometry, motion and level-of-detail rules follow the AI Estate Map reference: small icon nodes on a fixed column
@@ -177,6 +180,19 @@ function activate(d: HNode, live: Live) {
 const Icon = ({ d, size = 16, sw = 2 }: { d: string; size?: number; sw?: number }) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={sw} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d}/></svg>;
 
 /** The canvas: a D3 tree of the estate with camera, level-of-detail, summary drawer and zoom controls. */
+/** The sidebar is not part of a full-screen canvas, so full screen carries its own menu to move around Tally. */
+function FullscreenMenu({ onLeave }: { onLeave: () => void }) {
+  const [open, setOpen] = useState(false);
+  const user = useCurrentUser();
+  const items = user?.role === "admin" ? [...primaryItems, ...adminItems] : primaryItems;
+  return <div className={styles.fsmenu} data-finder>
+    <button type="button" aria-label="Menu" aria-expanded={open} title="Menu" onClick={() => setOpen(value => !value)}><Icon d="M4 6h16M4 12h16M4 18h16" size={18} sw={2}/></button>
+    {open ? <nav aria-label="Tally pages">
+      {items.map(([label, href, Item]) => <Link key={href} href={href} onClick={onLeave}><Item aria-hidden="true" className="size-4"/>{label}</Link>)}
+    </nav> : null}
+  </div>;
+}
+
 export function EstateMapStage({ root, open, picks, selected, focus, summary, handlers, busy, children }: {
   busy?: boolean; root: InventoryGraphNode; open: Set<string>; picks: Record<string, string>; selected: string | null; focus: { id: string; n: number } | null;
   summary: EstateMapSummary; handlers: EstateMapHandlers; children?: ReactNode;
@@ -367,6 +383,7 @@ export function EstateMapStage({ root, open, picks, selected, focus, summary, ha
 
   return <section ref={stageRef} aria-label="AI estate map" aria-busy={busy} className={styles.stage} style={{ "--stage-h": `${cam.h}px` } as React.CSSProperties}>
     <svg ref={svgRef} role="group" aria-label="AI by surface and location" className={styles.map}/>
+    {fullscreen ? <FullscreenMenu onLeave={() => { if (document.fullscreenElement) void document.exitFullscreen(); }}/> : null}
     <div className={styles.heads} aria-hidden="true">{heads.map((hd, i) => hd ? <span key={i} className={styles.head} style={{ left: hd.x, color: hd.color }}>{hd.label}</span> : null)}</div>
     <div className={styles.kdock} data-pinned={pinned ? "" : undefined}>
       <button type="button" className={styles.ktab} aria-label="Show map overview" aria-expanded={pinned} onClick={() => setPinned(value => !value)}><Icon d="M9 5l7 7-7 7" size={18} sw={2.6}/></button>
