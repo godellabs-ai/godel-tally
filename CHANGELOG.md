@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The TUI's detail panel stops scrolling at its last line. The mouse wheel, `j` and PgDn used to scroll on into empty space without end, and scrolling back up took as long.
 - The TUI's flag and Awaiting decision follow the web exactly. An AI item's decision applies to every record of the item: ⚑ flags them all, and ✕ or ✓ decides each record that takes a decision, then clears the flag it was waiting under. A flagged item already waits, so ⚑ again changes nothing. In AI Registry, ⚑ returns a provider or model to Awaiting decision; an MCP server's ⚑ clears its own decision and is locked until it has one; an MCP tool has no flag (`c` makes it inherit the server). Only administrators decide MCP servers and tools. Installed software, SaaS inventory and OAuth grants never take ✕ or ✓.
 
 - The terminal console has the web's three-way decision switch, `✕ ⚑ ✓`, instead of the two-state switch: the current decision's segment is filled (red, amber or green). Click a segment, or press `d` (✕), `f` (flag, Awaiting decision) or `a` (✓); Space steps to the next one. It applies in AI Registry (providers, models, MCP), the Overview list and events, where those have a flag.
