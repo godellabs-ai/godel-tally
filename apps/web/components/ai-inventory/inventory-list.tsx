@@ -92,7 +92,7 @@ function Decision({ item, windowDays, onDecided }: { item: InventoryItem; window
         : null}</span>
       {item.review.decidable
         ? <span title={flagged ? `Flagged for review, so it waits in Awaiting decision${sanctioned === null ? "" : ` (currently ${sanctioned ? "sanctioned" : "unsanctioned"})`}. Choose ✕ or ✓ to decide.` : undefined}><StatusPill state={state}/></span>
-        : <span className="inline-flex h-6 w-[6.75rem] shrink-0 items-center justify-center rounded-full border border-border bg-muted/40 px-2 text-[11px] font-medium text-muted-foreground">No decision</span>}
+        : <span title="Installed or running software is not a provider, model or MCP server, so there is nothing to sanction. Open it to flag it for review." className="inline-flex h-6 w-[6.75rem] shrink-0 items-center justify-center rounded-full border border-dashed border-border px-2 text-[11px] font-medium text-muted-foreground">Not applicable</span>}
       <DecisionSource source={item.review.decidable && state !== "awaiting" && !(live && "sanctioned" in live) ? item.review.source : null}/>
     </div>
     {error ? <p role="alert" className="mt-1 text-right text-[11px] text-destructive">{error}</p> : null}
