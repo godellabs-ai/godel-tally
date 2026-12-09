@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- The Start page is compact enough to show whole on one screen: no progress bar or ring, smaller step cards, hero and upgrade panel. The Connectors tab arrows cast a soft shadow (dark in light mode, light in dark mode). The AI Registry note spans the full width, its provider cells show one domain and "+N more", and the decision column lines up with its header. The Overview list's evidence and decision columns line up with their headers.
+- On Start, "Getting started" has no progress bar and its step cards are smaller. The Connectors tab arrows cast a soft shadow (dark in light mode, light in dark mode). The AI Registry note spans the full width, its provider cells show one domain and "+N more", and the decision column lines up with its header. The Overview list's evidence and decision columns line up with their headers.
 
 - On Start, scanning is a slim bar with just the **Scan this computer** button above the steps, not one of them (the steps are connect, review and decide). "Not applicable" in the Overview list has a "?" that explains why, the item drawer says its decision covers one record only, and the AI Registry's explanation is a small note with an info icon above the tabs.
 
