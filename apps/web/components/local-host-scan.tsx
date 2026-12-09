@@ -1,6 +1,8 @@
 "use client";
 import { useEffect, useState } from "react";
-import { Laptop, LoaderCircle, ScanSearch } from "lucide-react";
+import Link from "next/link";
+import { ArrowRight, Laptop, LoaderCircle, ScanSearch } from "lucide-react";
+import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { FeatureCard } from "./feature-card";
@@ -24,19 +26,26 @@ export function LocalHostScan({ variant = "row", isAdmin, onScanned }: { variant
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState("");
   const [revision, setRevision] = useState(0);
+  // What the scan that just finished found; what an earlier scan found is read back from the server.
+  const [fresh, setFresh] = useState<{ records: number } | null>(null);
+  // Nothing is shown as "not scanned" until the server has said whether it was.
+  const [known, setKnown] = useState(false);
   useEffect(() => {
     let cancelled = false;
-    void getLocalHostSelfScan().then(data => { if (!cancelled) setStatus(data); });
-    void getTallyConnectors().then(data => { if (!cancelled) { setComputers((data?.items ?? []).filter(item => item.connector_type === LOCAL_HOST_CONNECTOR_TYPE)); setCoverage(data?.local_host_coverage ?? []); } });
-    void getLocalHostCredentials().then(data => { if (!cancelled) { setWatching(data); setLoadedAt(Date.now()); } });
+    void Promise.allSettled([
+      getLocalHostSelfScan().then(data => { if (!cancelled) setStatus(data); }),
+      getTallyConnectors().then(data => { if (!cancelled) { setComputers((data?.items ?? []).filter(item => item.connector_type === LOCAL_HOST_CONNECTOR_TYPE)); setCoverage(data?.local_host_coverage ?? []); } }),
+      getLocalHostCredentials().then(data => { if (!cancelled) { setWatching(data); setLoadedAt(Date.now()); } }),
+    ]).then(() => { if (!cancelled) setKnown(true); });
     return () => { cancelled = true; };
   }, [revision]);
   async function scan() {
-    setPending(true); setError(null); setMessage(""); setGaps([]);
-    const result = await runLocalHostSelfScan(); setPending(false);
-    if (!result.ok) { setError(result.error); return; }
+    setPending(true); setError(null); setMessage(""); setGaps([]); setFresh(null);
+    const result = await runLocalHostSelfScan();
+    if (!result.ok) { setPending(false); setError(result.error); return; }
     setGaps(scanGaps(result.data.gaps));
     const watching = await startLocalHostWatching(result.data.source_id);
+    setPending(false); setFresh({ records: result.data.records });
     const missed = scanGaps(result.data.gaps).length > 0;
     setMessage(`${result.data.records ? `Found ${result.data.records} AI item${result.data.records === 1 ? "" : "s"} on this computer.` : "No AI found on this computer for this account. Connect a source in Connectors to see the AI your people use elsewhere."}${missed ? " Some things could not be read; see the notice for this computer." : ""}${watching ? " Tally keeps watching it for changes every minute." : ""}`);
     setRevision(value => value + 1); onScanned?.();
@@ -66,12 +75,47 @@ export function LocalHostScan({ variant = "row", isAdmin, onScanned }: { variant
     {gaps.length && computers.length === 0 ? <ScanGaps gaps={gaps} os={status?.os}/> : null}
   </>;
 
-  // On the Start page: just the button, and a line only if the scan failed.
+  // On the Start page: ready, scanning, then done. Done is also what a later visit shows.
   if (variant === "step") {
-    return <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-      {scanButton}{privacy}
-      {error ? <p role="alert" className="w-full text-sm text-destructive">{error}</p> : null}
-    </div>;
+    const latest = [...computers].sort((x, y) => Date.parse(y.last_poll_at ?? "") - Date.parse(x.last_poll_at ?? ""))[0];
+    const seen = latest?.last_poll_at ? Date.parse(latest.last_poll_at) : null;
+    const live = Boolean(latest) && watching.some(w => w.source_id === latest.connector_instance_id) && seen !== null && loadedAt - seen < LOCAL_HOST_LIVE_MS;
+    const missed = fresh ? gaps : scanGaps(coverage.find(row => row.connector_instance_id === latest?.connector_instance_id)?.collectors);
+    const done = Boolean(fresh) || computers.length > 0;
+    const found = fresh?.records ?? null;
+    return <section aria-label="Scan this computer" aria-live="polite" aria-busy={pending || !known}
+      className={cn("rounded-2xl border px-5 py-4 transition-colors duration-500", done && !pending ? "border-emerald-500/30 bg-gradient-to-r from-emerald-500/[0.09] via-card to-card" : "border-primary/25 bg-gradient-to-r from-primary/[0.08] via-card to-card")}>
+      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+        {!known ? <div aria-hidden="true" className="flex animate-pulse items-center gap-4"><span className="size-11 rounded-full bg-muted"/><span className="space-y-2"><span className="block h-3.5 w-40 rounded bg-muted"/><span className="block h-3 w-72 max-w-full rounded bg-muted"/></span></div>
+        : pending ? <Scanning/>
+        : done ? <div className="flex min-w-0 items-center gap-4">
+            <span className="relative grid size-11 shrink-0 place-items-center">
+              {fresh ? <span aria-hidden="true" className="scan-done-ring absolute inset-0 rounded-full border-2 border-emerald-500"/> : null}
+              <span className={cn("grid size-11 place-items-center rounded-full bg-emerald-500 text-white shadow-sm shadow-emerald-500/30", fresh && "scan-done-disc")}>
+                <svg viewBox="0 0 24 24" className="size-6" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path className={fresh ? "scan-done-tick" : undefined} d="M5 12.5l4.5 4.5L19 7.5"/></svg>
+              </span>
+            </span>
+            <div className={cn("min-w-0", fresh && "scan-rise")}>
+              <h3 role="status" className="text-base font-bold tracking-tight">{fresh ? "Scan complete" : "This computer is scanned"}</h3>
+              <p className="text-[13px] text-muted-foreground">
+                {fresh ? (found ? `Found ${found} AI item${found === 1 ? "" : "s"} on this computer. See what they are in the Overview.` : "No AI found on this computer. Connect a source to see the AI your people use.")
+                  : <>{latest?.friendly_name ?? "This computer"} · {live ? <span className="font-semibold text-pass">Live</span> : seen ? `last scanned ${relativeTime(seen, loadedAt || seen)}` : "scanned"}. Open the Overview to see what was found.</>}
+              </p>
+            </div>
+          </div>
+        : <div className="min-w-0">
+            <h3 className="text-base font-bold tracking-tight">Scan this computer</h3>
+            <p className="text-[13px] text-muted-foreground">Find the AI on this computer whenever you like. Nothing is scanned until you press the button.</p>
+          </div>}
+        {known && !pending ? <div className={cn("flex flex-wrap items-center gap-x-3 gap-y-2", fresh && "scan-rise")}>
+          {done ? <Link href={fresh && found === 0 ? "/connectors" : "/"} className="inline-flex h-9 items-center gap-2 rounded-lg bg-primary px-3.5 text-sm font-semibold text-primary-foreground transition hover:brightness-110">{fresh && found === 0 ? "Connect a source" : "View results in Overview"}<ArrowRight aria-hidden="true" className="size-4"/></Link> : null}
+          {done ? (selfScan ? <Button size="sm" variant="outline" onClick={() => void scan()}><Laptop className="size-4"/>Scan again</Button> : null) : scanButton}
+          {privacy}
+        </div> : null}
+      </div>
+      {error ? <p role="alert" className="mt-3 text-sm text-destructive">{error}</p> : null}
+      {done && !pending && missed.length ? <div className="mt-3"><ScanGaps gaps={missed} os={fresh ? status?.os : coverage.find(row => row.connector_instance_id === latest?.connector_instance_id)?.os}/></div> : null}
+    </section>;
   }
   if (variant === "card") {
     return <FeatureCard id="scan-this-computer" eyebrow="Start here" done={computers.length > 0}
@@ -118,4 +162,30 @@ function ComputerRow({ computer, coverage, now, watching, confirming, onConfirm,
     </span>
     {gaps.length ? <ScanGaps className="basis-full" gaps={gaps} os={coverage?.os}/> : null}
   </li>;
+}
+
+/** The areas a scan covers, lit one after another while it works. It is only a sign of activity: the scan reports no progress. */
+const AREAS = ["Browser use", "Apps and extensions", "Agents and models", "MCP servers"];
+function Scanning() {
+  const [index, setIndex] = useState(0);
+  useEffect(() => { const timer = window.setInterval(() => setIndex(value => (value + 1) % AREAS.length), 900); return () => window.clearInterval(timer); }, []);
+  return <div className="flex min-w-0 items-center gap-4">
+    <span aria-hidden="true" className="relative grid size-12 shrink-0 place-items-center">
+      <span className="scan-pulse absolute inset-0 rounded-full border-2 border-primary/50"/>
+      <span className="scan-pulse late absolute inset-0 rounded-full border-2 border-primary/40"/>
+      <span className="relative grid size-12 place-items-center overflow-hidden rounded-full bg-primary/10">
+        <span className="scan-sweep absolute inset-0 rounded-full" style={{ background: "conic-gradient(from 0deg, transparent 0 65%, color-mix(in srgb, var(--primary) 60%, transparent))" }}/>
+        <Laptop className="relative size-5 text-primary"/>
+      </span>
+    </span>
+    <div className="min-w-0">
+      <h3 role="status" className="text-base font-bold tracking-tight">Scanning this computer…</h3>
+      <p className="text-[13px] text-muted-foreground">This takes a few seconds. Looking at:</p>
+      <ul aria-hidden="true" className="mt-1.5 flex flex-wrap gap-1.5">
+        {AREAS.map((area, position) => <li key={area} className={cn("inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors duration-300", position === index ? "border-primary/40 bg-primary/10 text-primary" : "border-border text-muted-foreground")}>
+          <span className="grid size-2 place-items-center">{position === index ? <span className="size-1.5 animate-pulse rounded-full bg-primary"/> : <span className="size-1 rounded-full bg-border"/>}</span>{area}
+        </li>)}
+      </ul>
+    </div>
+  </div>;
 }
