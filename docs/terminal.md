@@ -96,9 +96,9 @@ is grouped in the terminal. The Map view is web-only.
 | f / v / g / w / x (Overview) | Cycle surface, evidence state and decision, cycle the activity window, clear filters |
 | n / b | Next/previous page |
 | o (in an AI item) | Follow its newest evidence into Events; Esc returns to the item |
-| Space, or click the switch (Overview, Events, AI Registry) | Flip the row's decision, like the web switch: `●━━` is off, `━━●` is on. Tally asks you to confirm first. Enter does the same in the AI Registry. An Overview row loads its item first, and an event changes the provider and model it was linked to |
-| a / d (in an AI item or an event) | Sanction/unsanction where a decision applies (provider/model registry, MCP, reviewable resources). The drawer has the same choice as buttons: Undecided, Sanctioned, Unsanctioned. In the lists the decision is the web's three-way switch, `✕ ⚑ ✓`: click a segment, press `d` ✕, `f` ⚑ (Awaiting decision; `c` does the same in AI Registry) or `a` ✓, or press Space to step to the next one. The rules are the web's: an item's ⚑ flags all its records and ✕/✓ also clears its flag; an MCP server's ⚑ needs a decision of its own to clear; an MCP tool has no flag (`c` inherits the server); MCP decisions are for administrators. A `?` beside a decision (in the TUI) or "· Tally default" (in the CLI tables) means it is still Tally's built-in decision; it goes once someone decides. Items with nothing to sanction read "Not applicable" |
-| f (in an AI item) | Flag or unflag for review; installed software, OAuth and SaaS inventory stay neutral |
+| Space, or click the switch (Overview, Events, AI Registry) | Step the row's `✕ ⚑ ✓` switch to the next decision, like the web switch. A decision from the switch is saved at once, as on the web, with no confirmation. Enter does the same in the AI Registry. An Overview row loads its item first, and an event changes the provider and model it was linked to |
+| a / d (in an AI item or an event) | Sanction/unsanction where a decision applies (provider/model registry, MCP, reviewable resources). The drawer has the same switch as the list, and a note while an item is flagged. Everywhere the decision is the web's three-way switch, `✕ ⚑ ✓`: click a segment, press `d` ✕, `f` ⚑ (Awaiting decision; `c` does the same in AI Registry) or `a` ✓, or press Space to step to the next one. The rules are the web's: an item's ⚑ flags all its records and ✕/✓ also clears its flag; an MCP server's ⚑ needs a decision of its own to clear; an MCP tool has no flag (`c` inherits the server); MCP decisions are for administrators. A `?` beside a decision (in the TUI) or "· Tally default" (in the CLI tables) means it is still Tally's built-in decision; it goes once someone decides. Items with nothing to sanction read "Not applicable" |
+| f (in an AI item) | Flag for review (the switch's ⚑); installed software, OAuth and SaaS inventory take no decision and have no switch |
 | x (in a detail) | Show or hide the raw JSON record. An event opens as sections (summary, authorization, person and endpoint, AI service and destination, evidence, source references), like the web drawer |
 | Enter, [ ] (Connectors) | Connect a card (or list its connections); switch category |
 | N, Enter, D, s, p, h (a card's connections) | New connection, edit, delete, queue a sync, pause/resume, run history |
@@ -114,7 +114,8 @@ An AI item shows the evidence chain (one sentence per source and what it establi
 each associated identity with its role and basis, the timeline with its caveats, the
 creator when a source reports one, and other AI at the same location.
 
-Mutations show a confirmation before submission. A confirmation does not grant
+Other changes (syncs, pause and resume, deletes) show a confirmation before submission; a
+decision from the switch is saved at once, as on the web. Neither grants
 permissions: the server still applies the same account/host RBAC as the GUI.
 Standalone members can read inventory/history, sync and record provider/model
 decisions. Schedule configuration and pause/resume require an administrator;

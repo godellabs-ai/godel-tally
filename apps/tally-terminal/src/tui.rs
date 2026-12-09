@@ -177,6 +177,9 @@ struct App {
     setup: Option<connect::Setup>,
     /// A switch was clicked on an inventory row: ask to confirm it once the item has loaded.
     toggle_after: Option<char>,
+    /// The change waiting in `confirm` came from the decision switch: like the web, it is sent
+    /// at once, without asking.
+    instant: bool,
 }
 impl Default for App {
     fn default() -> Self {
@@ -217,6 +220,7 @@ impl Default for App {
             model_count: None,
             setup: None,
             toggle_after: None,
+            instant: false,
         }
     }
 }
@@ -900,6 +904,18 @@ async fn event_loop(
     let mut dirty = true;
     let mut cache: std::collections::HashMap<String, Value> = std::collections::HashMap::new();
     loop {
+        // A decision from the switch is saved at once, as on the web: no confirmation box.
+        if app.instant && pending.as_ref().is_none_or(|p| p.kind == Kind::Read) {
+            app.instant = false;
+            if let Some(change) = app.confirm.take() {
+                if let Some(old) = pending.take() {
+                    old.task.abort();
+                }
+                app.message = format!("Saving: {}…", change.label.trim_end_matches('?'));
+                pending = Some(submit(&api, change));
+                dirty = true;
+            }
+        }
         if dirty {
             terminal.draw(|frame| render(frame, &mut app, pending.is_some()))?;
             dirty = false;
@@ -948,7 +964,7 @@ async fn event_loop(
                 }
                 if let Some(change)=app.confirm.take(){
                     if key.code==KeyCode::Char('y') && pending.is_none(){
-                        let api=api.clone();pending=Some(Pending{kind:Kind::Mutation,task:tokio::spawn(async move{if change.delete{api.request(reqwest::Method::DELETE,&change.path,&[],None).await}else{let done=api.post(&change.path,change.body.as_ref()).await?;for (path,body) in &change.after{api.post(path,Some(body)).await?;}Ok(done)}})});app.message="Submitting change…".into();
+                        pending=Some(submit(&api,change));app.message="Submitting change…".into();
                     }else{app.message="No change submitted".into();}
                     continue;
                 }
@@ -990,7 +1006,7 @@ async fn event_loop(
                             if let Some(detail)=app.detail.as_mut(){detail.data=Some(data);}
                             app.message.clear();
                             if let Some(key)=app.toggle_after.take(){
-                                app.confirm=app.change(key);
+                                app.confirm=app.change(key);app.instant=app.confirm.is_some();
                                 if app.confirm.is_none(){app.message="No sanction decision applies to this item here. Neutral inventory can be flagged with f.".into();}
                             }
                         }
@@ -1257,6 +1273,26 @@ fn grid_key(app: &mut App, key: KeyEvent) -> Option<Fetch> {
     Some(Fetch::None)
 }
 
+/// Sends a change: its request, then the ones that follow it.
+fn submit(api: &Api, change: Change) -> Pending {
+    let api = api.clone();
+    Pending {
+        kind: Kind::Mutation,
+        task: tokio::spawn(async move {
+            if change.delete {
+                api.request(reqwest::Method::DELETE, &change.path, &[], None)
+                    .await
+            } else {
+                let done = api.post(&change.path, change.body.as_ref()).await?;
+                for (path, body) in &change.after {
+                    api.post(path, Some(body)).await?;
+                }
+                Ok(done)
+            }
+        }),
+    }
+}
+
 fn replace(api: &Api, app: &App, pending: &mut Option<Pending>, fetch: &Fetch) {
     if *fetch == Fetch::None || pending.as_ref().is_some_and(|p| p.kind == Kind::Mutation) {
         return;
@@ -1343,6 +1379,7 @@ fn decide(app: &mut App, key: char) -> Fetch {
         return fetch;
     }
     app.confirm = app.change(key);
+    app.instant = app.confirm.is_some();
     if app.confirm.is_none() {
         app.message =
             "Nothing to change: no provider or model here awaits a different decision.".into();
@@ -2320,19 +2357,16 @@ fn render_plain_table(frame: &mut Frame, app: &mut App, body: Rect) {
     });
 }
 
-/// An opened item slides in from the right, over the list, like the web console's drawer.
-/// What the opened drawer's decision bar offers.
+/// What the opened drawer's decision bar shows.
 #[derive(Clone, Copy)]
 struct Decision {
-    /// The decision in effect (`None`: undecided).
+    /// What the switch shows: `None` is Awaiting decision (a flagged item waits there).
     state: Option<bool>,
-    /// Sanctioned / Unsanctioned can be chosen.
-    decidable: bool,
-    /// The item can be flagged: `Some(already flagged)`.
-    flag: Option<bool>,
+    /// Flagged for review: a note says it waits until ✕ or ✓ is chosen.
+    flagged: bool,
 }
 
-/// The decision the opened item or event can be switched to, as the web drawer offers it.
+/// The drawer's switch, as on the web: only for a record that takes a decision.
 fn drawer_decision(app: &App) -> Option<Decision> {
     let detail = app.detail.as_ref()?;
     if detail.raw {
@@ -2340,99 +2374,46 @@ fn drawer_decision(app: &App) -> Option<Decision> {
     }
     if let Some(data) = &detail.data {
         let record = app.primary_record()?;
-        let decidable = model::review_change(record, "sanction").is_some();
-        let flag = model::review_change(record, "flag").map(|_| record["flagged"] == true);
-        if !decidable && flag.is_none() {
-            return None;
-        }
-        // A flagged item waits for a decision whatever it was decided as; the buttons show the
-        // decision it has today.
+        model::review_change(record, "sanction")?;
+        let flagged = data["item"]["review"]["flagged"] == true;
         let state = data["item"]["review"]["sanctioned"]
             .as_bool()
-            .filter(|_| decidable);
-        return Some(Decision {
-            state,
-            decidable,
-            flag,
-        });
+            .filter(|_| !flagged);
+        return Some(Decision { state, flagged });
     }
-    app.switch_state().map(|state| Decision {
+    app.display_state().map(|state| Decision {
         state,
-        decidable: true,
-        flag: None,
+        flagged: false,
     })
 }
 
-/// The drawer's decision bar: Undecided, Sanctioned, Unsanctioned (the one in effect filled) and
-/// a flag button, each a click target that acts like its key.
+/// The drawer's decision bar: the same `✕ ⚑ ✓` switch as the lists (each segment a click
+/// target that acts like its key), the decision in words, and a note while it is flagged.
 fn render_decision_bar(frame: &mut Frame, app: &mut App, row: Rect, decision: Decision) {
-    let mut x = row.x;
     frame.render_widget(
         Paragraph::new("Decision").style(Style::new().fg(Color::Rgb(130, 130, 150))),
-        Rect::new(x, row.y, 8.min(row.width), 1),
+        Rect::new(row.x, row.y, 8.min(row.width), 1),
     );
-    x += 10;
-    let button = |text: &str, x: u16| {
-        let w = u16::try_from(text.chars().count()).unwrap_or(0);
-        Rect::new(x, row.y, w, 1)
-    };
-    if decision.decidable {
-        for (label, key, value, color) in [
-            ("Undecided", None, None, Color::Rgb(250, 204, 90)),
-            (
-                "Sanctioned",
-                Some('a'),
-                Some(true),
-                Color::Rgb(110, 231, 160),
-            ),
-            (
-                "Unsanctioned",
-                Some('d'),
-                Some(false),
-                Color::Rgb(252, 140, 140),
-            ),
-        ] {
-            let text = format!(" ● {label} ");
-            let rect = button(&text, x);
-            if rect.right() > row.right() {
-                break;
-            }
-            let active = decision.state == value;
-            let style = if active {
-                Style::new().fg(Color::Black).bg(color).bold()
-            } else if key.is_some() && hovered(rect, app.mouse) {
-                Style::new().bg(PURPLE_HI).fg(Color::White)
-            } else {
-                Style::new().bg(Color::Rgb(32, 32, 46)).fg(Color::Gray)
-            };
-            frame.render_widget(Paragraph::new(text).style(style), rect);
-            if let (Some(key), false) = (key, active) {
-                app.hits.add(rect, Click::Key(KeyCode::Char(key)));
-            }
-            x = rect.right() + 1;
-        }
+    let x = row.x + 10;
+    if x + pages::SWITCH_WIDTH > row.right() {
+        return;
     }
-    if let Some(flagged) = decision.flag {
-        let text = if flagged {
-            " ⚑ Flagged · remove "
-        } else {
-            " ⚑ Flag for review "
-        };
-        let rect = button(text, x + 1);
-        if rect.right() <= row.right() {
-            let style = if flagged {
-                Style::new()
-                    .fg(Color::Black)
-                    .bg(Color::Rgb(250, 204, 90))
-                    .bold()
-            } else if hovered(rect, app.mouse) {
-                Style::new().bg(PURPLE_HI).fg(Color::White)
-            } else {
-                Style::new().bg(Color::Rgb(32, 32, 46)).fg(Color::Gray)
-            };
-            frame.render_widget(Paragraph::new(text).style(style), rect);
-            app.hits.add(rect, Click::Key(KeyCode::Char('f')));
-        }
+    let mut line = pages::switch(decision.state);
+    if decision.flagged {
+        line.spans.push(Span::styled(
+            "  Flagged for review: it waits until you choose ✕ or ✓.",
+            Style::new().fg(Color::Rgb(250, 204, 90)),
+        ));
+    }
+    frame.render_widget(
+        Paragraph::new(line),
+        Rect::new(x, row.y, row.right() - x, 1),
+    );
+    for (offset, key) in [(0, 'd'), (3, 'f'), (6, 'a')] {
+        app.hits.add(
+            Rect::new(x + offset, row.y, 3, 1),
+            Click::Key(KeyCode::Char(key)),
+        );
     }
 }
 
@@ -2669,7 +2650,7 @@ AI Registry: [ ] Providers / Models / MCP · the switch is ✕ ⚑ ✓: d ✕ un
   A ? beside a decision means it is still Tally's built-in default; it goes once someone decides
 r refresh · e export JSON · ? help · q or Ctrl-C quit · L sign out
 Users and Audit logs (administrators): read-only lists\nMouse: click a sidebar section, the « » button or any action at the bottom · click a row to select it, again to open · scroll wheel moves
-Every change asks for confirmation; the server applies the same permissions as the console.
+A decision from the switch is saved at once, as on the web; other changes ask first. The server applies the same permissions as the console.
 Installed, configured or granted is not proof of use; owners are not request actors.";
 
 #[cfg(test)]
@@ -3907,6 +3888,45 @@ mod tests {
     }
 
     #[test]
+    fn the_selected_rows_switch_keeps_its_colours_under_the_highlight() {
+        let mut app = App {
+            tab: Tab::Providers,
+            ..App::default()
+        };
+        app.loaded(json!([
+            {"provider_id":"a","name":"OpenAI","category":"direct_provider","sanctioned":true},
+            {"provider_id":"c","name":"Cohere","category":"direct_provider","sanctioned":false}
+        ]));
+        // The background behind a row's filled segment.
+        let colours = |app: &mut App, name: &str, glyph: &str| {
+            let mut terminal =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(220, 48)).unwrap();
+            terminal.draw(|frame| render(frame, app, false)).unwrap();
+            let buffer = terminal.backend().buffer();
+            let row = |y| (0..buffer.area.width).map(move |x| &buffer[(x, y)]);
+            let y = (0..buffer.area.height)
+                .find(|&y| {
+                    row(y)
+                        .map(ratatui::buffer::Cell::symbol)
+                        .collect::<String>()
+                        .contains(name)
+                })
+                .expect("the row is drawn");
+            row(y).find(|c| c.symbol() == glyph).expect("the switch").bg
+        };
+        for (index, name, glyph) in [(0, "OpenAI", "✓"), (1, "Cohere", "✕")] {
+            app.selection.select(Some(1 - index));
+            let filled = colours(&mut app, name, glyph);
+            app.selection.select(Some(index));
+            let selected = colours(&mut app, name, glyph);
+            assert_eq!(
+                selected, filled,
+                "{name}'s {glyph} stays filled when selected"
+            );
+        }
+    }
+
+    #[test]
     fn the_three_way_switch_decides_by_segment_and_space_steps_to_the_next() {
         let mut app = App {
             tab: Tab::Providers,
@@ -4024,9 +4044,7 @@ mod tests {
             "AI service & destination",
             "api.openai.com",
             "Decision",
-            "Undecided",
-            "Sanctioned",
-            "Unsanctioned",
+            " ✕  ⚑  ✓ ",
         ] {
             assert!(text.contains(expected), "missing {expected:?} in\n{text}");
         }
@@ -4112,8 +4130,9 @@ mod tests {
         let mut app = overview();
         app.loaded(json!({"total":1,"items":[flagged.clone()],"facets":{}}));
         let text = screen(&mut app);
+        // Just the switch, its flag segment on, as on the web: no extra Flagged line.
         assert!(text.contains("Awaiting decision"), "{text}");
-        assert!(text.contains("⚑ Flagged"), "{text}");
+        assert!(!text.contains("Flagged"), "{text}");
         // The drawer: sanctioned today, so the choice offered is to unsanction; it also clears the flag.
         assert_eq!(
             press(&mut app, KeyCode::Enter),
@@ -4129,13 +4148,23 @@ mod tests {
             text.contains("Awaiting decision: flagged for review, currently Sanctioned"),
             "{text}"
         );
+        // The drawer has the same switch and the web's note, not a separate flag button.
+        assert!(
+            text.contains("Flagged for review: it waits until you choose ✕ or ✓."),
+            "{text}"
+        );
+        assert!(!text.contains("Flagged · remove"), "{text}");
         press(&mut app, KeyCode::Char('f'));
         assert!(
             app.confirm.is_none(),
             "a flagged item already waits; ✕ or ✓ decides it"
         );
         press(&mut app, KeyCode::Char('d'));
-        let change = app.confirm.take().expect("a confirmation");
+        assert!(
+            app.instant,
+            "a switch decision is sent at once, as on the web"
+        );
+        let change = app.confirm.take().expect("a change");
         assert_eq!(change.body.unwrap()["sanctioned"], false);
         let (path, body) = change
             .after
