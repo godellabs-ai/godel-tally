@@ -6,10 +6,8 @@ import { EmptyState } from "@/components/ui/empty-state";
 import * as React from "react";
 import {
   CheckCircle2,
-  ClipboardClock,
   Copy,
   Search,
-  ShieldCheck,
 } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
@@ -163,64 +161,53 @@ export function AuditWorkspace({ events: firstPage, nextCursor: firstCursor }: A
         <Table>
           <TableHeader>
             <TableRow className="hover:bg-transparent">
-              <TableHead className="w-[280px]">Action & Lifecycle</TableHead>
-              <TableHead>Target Entity</TableHead>
-              <TableHead>Actor Identity</TableHead>
-              <TableHead>Event Detail Metadata</TableHead>
-              <TableHead className="text-right">Timestamp</TableHead>
+              <TableHead className="w-[30%]">Event</TableHead>
+              <TableHead className="w-[18%]">Target</TableHead>
+              <TableHead className="w-[18%]">Actor</TableHead>
+              <TableHead>Details</TableHead>
+              <TableHead className="w-[140px] whitespace-nowrap">When</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
-            {paginated.map((event) => (
+            {paginated.map((event) => {
+              const tag = categoryOf(event.action);
+              const chips = detailChips(event.detail);
+              return (
               <TableRow
                 key={event.audit_id}
                 onClick={() => handleRowClick(event)}
-                className="group transition-colors"
+                className="group cursor-pointer transition-colors"
               >
-                <TableCell className="font-semibold">
-                  <div className="flex items-center gap-2.5">
-                    <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
-                      {event.action.includes("authorization") ? (
-                        <ShieldCheck className="size-4" />
-                      ) : (
-                        <ClipboardClock className="size-4" />
-                      )}
-                    </span>
-                    <div>
-                      <span className="font-bold text-xs text-foreground group-hover:text-primary transition-colors">
-                        {label(event.action)}
-                      </span>
-                      <p className="text-[10px] font-mono text-muted-foreground">
-                        {event.audit_id.slice(0, 14)}...
-                      </p>
-                    </div>
+                <TableCell>
+                  <div className="flex min-w-0 flex-col items-start gap-1">
+                    <span className={`inline-flex h-5 items-center rounded-full border px-2 text-[10px] font-semibold uppercase tracking-wide ${tag.tone}`}>{tag.label}</span>
+                    <span className="max-w-full truncate text-[13px] font-semibold text-foreground transition-colors group-hover:text-primary">{actionTitle(event.action)}</span>
                   </div>
                 </TableCell>
 
                 <TableCell>
-                  <span className="font-mono text-xs text-foreground font-semibold">
-                    {event.entity_type}
-                  </span>
-                  <p className="text-[10px] font-mono text-muted-foreground truncate max-w-[150px]">
-                    {event.entity_id}
-                  </p>
+                  <span className="inline-flex h-5 items-center rounded-md bg-muted px-1.5 text-[11px] font-medium text-muted-foreground">{event.entity_type.replaceAll("_", " ")}</span>
+                  <p title={event.entity_id} className="mt-1 max-w-[160px] truncate font-mono text-[11px] text-muted-foreground">{event.entity_id}</p>
                 </TableCell>
 
                 <TableCell>
-                  <Badge variant="outline" className="font-mono text-[10px]">
-                    {event.actor}
-                  </Badge>
+                  <span className="flex min-w-0 items-center gap-2">
+                    <span aria-hidden="true" className="grid size-6 shrink-0 place-items-center rounded-full bg-primary/10 text-[10px] font-bold uppercase text-primary">{event.actor.slice(0, 1)}</span>
+                    <span title={event.actor} className="max-w-[150px] truncate text-xs text-foreground">{event.actor}</span>
+                  </span>
                 </TableCell>
 
-                <TableCell className="text-xs text-muted-foreground truncate max-w-[300px]">
-                  {summarizeDetail(event.detail)}
+                <TableCell>
+                  {chips.length ? <span className="flex flex-wrap gap-1">{chips.map(chip => <span key={chip.key} title={`${chip.key}: ${chip.value}`} className="inline-flex max-w-[200px] items-center gap-1 truncate rounded-md border border-border bg-muted/40 px-1.5 py-0.5 text-[11px]"><span className="text-muted-foreground">{chip.key}</span><span className="truncate font-medium text-foreground">{chip.value}</span></span>)}</span>
+                    : <span className="text-xs text-muted-foreground">No details</span>}
                 </TableCell>
 
-                <TableCell className="text-right font-mono text-xs text-muted-foreground">
+                <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
                   {event.at ? formatDateTime(event.at) : "N/A"}
                 </TableCell>
               </TableRow>
-            ))}
+              );
+            })}
 
             {paginated.length === 0 && (
               <TableRow>
@@ -319,11 +306,29 @@ export function AuditWorkspace({ events: firstPage, nextCursor: firstCursor }: A
   );
 }
 
-function summarizeDetail(detail: Record<string, unknown>) {
-  if (!detail) return "No metadata";
-  const entries = Object.entries(detail).slice(0, 3);
-  if (entries.length === 0) return "No additional metadata";
-  return entries.map(([k, v]) => `${label(k)}: ${String(v)}`).join(" · ");
+const categoryTones: Record<string, string> = {
+  auth: "border-violet-500/30 bg-violet-500/10 text-violet-700 dark:text-violet-300",
+  registry: "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300",
+  connector: "border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300",
+  connectors: "border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300",
+  data: "border-destructive/30 bg-destructive/10 text-destructive",
+  authorization: "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
+};
+/** The first part of an action name ("auth" in "auth.user.role_changed") is its category. */
+function categoryOf(action: string) {
+  const first = action.split(/[._]/)[0] || "event";
+  return { label: first, tone: categoryTones[first] ?? "border-border bg-muted text-muted-foreground" };
+}
+/** The rest of the action name, read as a phrase: "User role changed". */
+function actionTitle(action: string) {
+  const parts = action.split(/[._]/).filter(Boolean);
+  const rest = (parts.length > 1 ? parts.slice(1) : parts).join(" ");
+  return rest.charAt(0).toUpperCase() + rest.slice(1);
+}
+/** Up to two short key and value pairs from an event's detail. */
+function detailChips(detail: Record<string, unknown> | null | undefined) {
+  if (!detail) return [];
+  return Object.entries(detail).slice(0, 2).map(([key, value]) => ({ key: label(key), value: typeof value === "object" && value !== null ? JSON.stringify(value) : String(value) }));
 }
 
 function label(value: string) {

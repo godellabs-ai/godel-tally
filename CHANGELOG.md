@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Users: "People with access" is a table with a person (initial, name, email), a role tag, a status tag (Active, Disabled, No password) and compact actions per row, plus search and paging for long lists. Name, password and reset-link forms open in a row under the person. Audit logs: the table shows a coloured category tag and a plain action title, the target as a tag with a shortened ID, the actor with an initial, and detail chips. Settings: scrolling no longer pushes the whole page up and leaves a blank strip, which was caused by screen-reader-only text escaping the page's clipped frame.
+
 - The member Start page is fuller: a **What you can do** row of three cards (Overview, AI Registry, Connectors), a short guide to reading the map, the ✕ / flag / ✓ decision and getting a source scanned, and a titled **Help and community** panel for the documentation, blog and community links.
 
 - Members no longer see the Upgrade to Gödel Gate panel on Start, because the Upgrade page is for administrators and is not in their sidebar. Their Start banner is a medium size again, with the help links in a row below it.
