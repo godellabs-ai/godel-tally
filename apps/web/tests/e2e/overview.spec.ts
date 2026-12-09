@@ -140,8 +140,10 @@ test("failures are errors, not an empty estate, and empty results say what they 
   await expect(inventory(page)).not.toContainText("No AI evidence");
   await page.unrouteAll();
   await setup(page, { items: [] }); await page.goto("/?layout=list");
-  await expect(inventory(page)).toContainText("No AI found yet");
-  await expect(inventory(page)).toContainText("not proof that no AI is present");
+  // With nothing found there is nothing to chart or list: an administrator sees the two ways to begin.
+  await expect(page.getByRole("heading", { name: "Scan your computer to see its AI" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Explore Tally with evaluation data" })).toBeVisible();
+  await expect(inventory(page)).toHaveCount(0);
   await setup(page); await page.goto("/?layout=list&q=nothing-matches");
   await expect(inventory(page)).toContainText("No AI matches these filters.");
 });
