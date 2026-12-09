@@ -55,8 +55,11 @@ enum Click {
     Go(Tab),
     /// A control in the connector setup dialog, by position.
     Setup(usize),
-    /// The switch on a table row (by row index): asks to flip that row's decision.
+    /// The words beside a row's switch (by row index): step to the next decision.
     Toggle(usize),
+    /// One segment of a row's switch: the row index and the key that decides that way
+    /// (`d` ✕, `f` flag, `a` ✓).
+    Decide(usize, char),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -435,6 +438,31 @@ impl App {
             _ => None,
         }
     }
+    /// What the switch on the selected row shows: [`Self::switch_state`], except that a flagged
+    /// inventory item shows Awaiting decision, as the web does.
+    #[allow(clippy::option_option)] // Three states: no switch, awaiting a decision, decided.
+    fn display_state(&self) -> Option<Option<bool>> {
+        let state = self.switch_state()?;
+        let row = self
+            .detail
+            .as_ref()
+            .map(|d| &d.row)
+            .or_else(|| self.selected())?;
+        if self.tab == Tab::Inventory && row.detail["review"]["flagged"] == true {
+            return Some(None);
+        }
+        Some(state)
+    }
+    /// Whether the selected row's switch has a working middle (flag) segment.
+    fn can_flag(&self) -> bool {
+        match self.tab {
+            Tab::Providers | Tab::Models | Tab::Inventory => true,
+            Tab::Mcp => self
+                .selected()
+                .is_some_and(|row| row.detail["host_governance"] != "gate"),
+            _ => false,
+        }
+    }
     fn item_change(&self, key: char) -> Option<Change> {
         let record = self.primary_record()?;
         let detail = self.detail.as_ref()?;
@@ -525,7 +553,8 @@ impl App {
             });
         }
         // A provider or model returns to Awaiting decision with c or f, as the web's flag does.
-        let awaiting_key = matches!(self.tab, Tab::Providers | Tab::Models) && key == 'f';
+        let awaiting_key =
+            matches!(self.tab, Tab::Providers | Tab::Models | Tab::Mcp) && key == 'f';
         if !['a', 'd', 'c'].contains(&key) && !awaiting_key {
             return None;
         }
@@ -999,6 +1028,7 @@ fn pointer(app: &mut App, mouse: MouseEvent) -> Pointer {
 }
 
 /// What a click on a chip, tab, card or button does.
+#[allow(clippy::too_many_lines)] // One arm per kind of click.
 fn click_action(app: &mut App, click: Click) -> Pointer {
     let list = Pointer::Fetch(Fetch::List);
     match click {
@@ -1094,6 +1124,10 @@ fn click_action(app: &mut App, click: Click) -> Pointer {
         Click::Toggle(index) => {
             app.selection.select(Some(index));
             Pointer::Key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE))
+        }
+        Click::Decide(index, key) => {
+            app.selection.select(Some(index));
+            Pointer::Fetch(decide(app, key))
         }
         Click::Go(tab) if tab == app.tab => Pointer::Nothing,
         Click::Go(tab) => {
@@ -1217,15 +1251,44 @@ fn replace(api: &Api, app: &App, pending: &mut Option<Pending>, fetch: &Fetch) {
     });
 }
 
-/// Flips the switch on the selected row (Space, Enter in the registry, a click on the switch):
-/// a sanctioned row becomes unsanctioned, anything else becomes sanctioned. The change is
-/// confirmed first, like every change made here.
+/// Steps the switch on the selected row (Space, Enter in the registry, a click on the words
+/// beside it): ✕ goes to the flag, the flag to ✓, ✓ back to ✕. Where a row cannot be flagged
+/// (events and gate-managed MCP tools) it goes straight from ✕ to ✓. Confirmed first, like every
+/// change made here.
 fn toggle(app: &mut App) -> Fetch {
-    let Some(state) = app.switch_state() else {
-        app.message = "No decision applies to this row.".into();
+    let Some(state) = app.display_state() else {
+        app.message = "Not applicable: nothing to sanction on this row.".into();
         return Fetch::None;
     };
-    let key = if state == Some(true) { 'd' } else { 'a' };
+    let flaggable = app.can_flag();
+    let key = match state {
+        Some(false) if flaggable => 'f',
+        Some(false) | None => 'a',
+        Some(true) => 'd',
+    };
+    decide(app, key)
+}
+
+/// Decides the selected row the way one switch segment says: `d` ✕, `f` flag, `a` ✓. Choosing
+/// the segment that is already on changes nothing.
+fn decide(app: &mut App, key: char) -> Fetch {
+    let Some(state) = app.display_state() else {
+        app.message = "Not applicable: nothing to sanction on this row.".into();
+        return Fetch::None;
+    };
+    let target = match key {
+        'd' => Some(false),
+        'a' => Some(true),
+        _ => None,
+    };
+    if state == target {
+        app.message = "That is already the decision.".into();
+        return Fetch::None;
+    }
+    if key == 'f' && !app.can_flag() {
+        app.message = "This row has no flag; choose ✕ or ✓.".into();
+        return Fetch::None;
+    }
     if app.tab == Tab::Inventory && app.detail.is_none() {
         // The decision is made on the item's own records, so load them first.
         let fetch = open(app);
@@ -2034,13 +2097,11 @@ fn actions(app: &App) -> Vec<(&'static str, &'static str, KeyCode)> {
             Tab::Providers | Tab::Models | Tab::Mcp => {
                 chips.extend([
                     ("[ ]", "Next tab", c(']')),
-                    ("Space", "Toggle", c(' ')),
-                    ("a", "Sanction", c('a')),
-                    ("d", "Unsanction", c('d')),
+                    ("Space", "Next", c(' ')),
+                    ("d", "✕ Unsanction", c('d')),
+                    ("f", "⚑ Flag", c('f')),
+                    ("a", "✓ Sanction", c('a')),
                 ]);
-                if app.tab == Tab::Mcp {
-                    chips.push(("c", "Clear", c('c')));
-                }
                 chips.push(("/", "Filter", c('/')));
             }
             _ => chips.extend([
@@ -2541,7 +2602,7 @@ AI inventory: / search (server-wide) · f surface · v evidence · g decision ·
   In an item: o follows its newest evidence into Events (Esc returns) · x raw JSON
   a/d record a sanction decision where one applies · f flags for review
 Connectors: Enter connects a card or lists its connections · N new · Enter edit · D delete · s sync · p pause/resume · h run history · S sync all
-AI Registry: [ ] Providers / Models / MCP · a sanction · d unsanction · f or c back to Awaiting decision (MCP: c clears the override)
+AI Registry: [ ] Providers / Models / MCP · the switch is ✕ ⚑ ✓: d ✕ unsanction · f ⚑ awaiting decision (c does the same) · a ✓ sanction · Space steps to the next · click a segment
   A ? beside a decision means it is still Tally's built-in default; it goes once someone decides
 r refresh · e export JSON · ? help · q or Ctrl-C quit · L sign out
 Users and Audit logs (administrators): read-only lists\nMouse: click a sidebar section, the « » button or any action at the bottom · click a row to select it, again to open · scroll wheel moves
@@ -3700,8 +3761,16 @@ mod tests {
             {"provider_id":"b","name":"Anthropic","category":"direct_provider","sanctioned":null}
         ]));
         let text = screen(&mut app);
-        assert!(text.contains("━━●"), "a sanctioned switch is on\n{text}");
-        assert!(text.contains("●━━"), "an undecided switch is off\n{text}");
+        for glyph in ["✕", "⚑", "✓"] {
+            assert!(
+                text.contains(glyph),
+                "the three-way switch shows {glyph}\n{text}"
+            );
+        }
+        assert!(
+            text.contains("Sanctioned") && text.contains("Awaiting decision"),
+            "{text}"
+        );
         // A click on a row's switch asks, like Space and Enter, and never changes anything itself.
         assert_eq!(click(&mut app, Click::Toggle(0)), key(KeyCode::Char(' ')));
         assert_eq!(press(&mut app, KeyCode::Char(' ')), Fetch::None);
@@ -3724,6 +3793,55 @@ mod tests {
             app.confirm.take().unwrap().body.unwrap(),
             json!({"provider_ids":["b"],"model_ids":[],"sanctioned":true}),
             "an undecided provider is switched on"
+        );
+    }
+
+    #[test]
+    fn the_three_way_switch_decides_by_segment_and_space_steps_to_the_next() {
+        let mut app = App {
+            tab: Tab::Providers,
+            ..App::default()
+        };
+        app.loaded(json!([
+            {"provider_id":"a","name":"OpenAI","category":"direct_provider","sanctioned":true},
+            {"provider_id":"b","name":"Anthropic","category":"direct_provider","sanctioned":null},
+            {"provider_id":"c","name":"Cohere","category":"direct_provider","sanctioned":false}
+        ]));
+        screen(&mut app);
+        let body = |app: &mut App| {
+            app.confirm
+                .take()
+                .expect("a confirmation first")
+                .body
+                .unwrap()
+        };
+        // A segment decides that way, and choosing the one already on changes nothing.
+        click(&mut app, Click::Decide(0, 'd'));
+        assert_eq!(
+            body(&mut app),
+            json!({"provider_ids":["a"],"model_ids":[],"sanctioned":false})
+        );
+        click(&mut app, Click::Decide(0, 'a'));
+        assert!(app.confirm.is_none(), "✓ is already on");
+        click(&mut app, Click::Decide(1, 'f'));
+        assert!(app.confirm.is_none(), "awaiting is already on");
+        click(&mut app, Click::Decide(1, 'd'));
+        assert_eq!(
+            body(&mut app),
+            json!({"provider_ids":["b"],"model_ids":[],"sanctioned":false})
+        );
+        // Space steps ✕ to the flag, the flag to ✓, ✓ back to ✕.
+        click(&mut app, Click::Toggle(2));
+        assert_eq!(press(&mut app, KeyCode::Char(' ')), Fetch::None);
+        assert_eq!(
+            body(&mut app),
+            json!({"provider_ids":["c"],"model_ids":[],"sanctioned":null})
+        );
+        click(&mut app, Click::Toggle(1));
+        press(&mut app, KeyCode::Char(' '));
+        assert_eq!(
+            body(&mut app),
+            json!({"provider_ids":["b"],"model_ids":[],"sanctioned":true})
         );
     }
 
@@ -3774,7 +3892,7 @@ mod tests {
             &json!({"id":"m-1","name":"gpt-5","key":"gpt-5","sanctioned":null}),
         ));
         let text = screen(&mut app);
-        assert!(text.contains("Space to change"), "{text}");
+        assert!(text.contains("Space: next"), "{text}");
         click(&mut app, Click::Toggle(0));
         assert_eq!(press(&mut app, KeyCode::Char(' ')), Fetch::None);
         let change = app.confirm.take().expect("a confirmation first");
@@ -3851,7 +3969,7 @@ mod tests {
                 "software":{"name":"Cursor","version":"1.2","publisher":"Anysphere"},"connector":{"instance_id":"c-1","connector_type":"jamf_v1"}}],
             "findings":[]}));
         let text = screen(&mut app);
-        assert!(!text.contains("Space to change"), "{text}");
+        assert!(!text.contains("Space: next"), "{text}");
         assert_eq!(press(&mut app, KeyCode::Char(' ')), Fetch::None);
         assert!(app.confirm.is_none());
         press(&mut app, KeyCode::Enter);
@@ -3875,10 +3993,6 @@ mod tests {
         let text = screen(&mut app);
         assert!(text.contains("Awaiting decision"), "{text}");
         assert!(text.contains("⚑ Flagged"), "{text}");
-        assert!(
-            text.contains("━━●"),
-            "the switch still shows today's decision\n{text}"
-        );
         // The drawer: sanctioned today, so the choice offered is to unsanction; it also clears the flag.
         assert_eq!(
             press(&mut app, KeyCode::Enter),

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The terminal console has the web's three-way decision switch, `✕ ⚑ ✓`, instead of the two-state switch: the current decision's segment is filled (red, amber or green). Click a segment, or press `d` (✕), `f` (flag, Awaiting decision) or `a` (✓); Space steps to the next one. It applies in AI Registry (providers, models, MCP), the Overview list and events, where those have a flag.
+
 - The terminal matches the web console's decisions. `tally decide provider|model <name> clear` (and `f` or `c` in the TUI's AI Registry) returns a provider or model to Awaiting decision, as the flag does on the web. The TUI shows a `?` beside a decision that is still Tally's default, and `tally registry providers|models` and `tally ai` add "· Tally default"; both go once someone decides. Items with nothing to sanction read "Not applicable" instead of "No decision applies" or "Awaiting decision".
 
 - Users: "People with access" is a table with a person (initial, name, email), a role tag, a status tag (Active, Disabled, No password) and compact actions per row, plus search and paging for long lists. Name, password and reset-link forms open in a row under the person. Audit logs: the table shows a coloured category tag and a plain action title, the target as a tag with a shortened ID, the actor with an initial, and detail chips. Settings: scrolling no longer pushes the whole page up and leaves a blank strip, which was caused by screen-reader-only text escaping the page's clipped frame.

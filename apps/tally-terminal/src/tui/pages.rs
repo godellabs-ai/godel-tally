@@ -568,22 +568,62 @@ fn table(
     table_with(frame, app, area, headers, rows, row_height, None);
 }
 
-/// The web console's switch, with its decision beside it: `●━━` is off, `━━●` is on. A click on
-/// it (or Space on the row) asks to flip the decision.
-pub(super) fn switch(sanctioned: Option<bool>) -> Line<'static> {
-    let (knob, color, word) = knob(sanctioned);
-    Line::from(vec![
-        knob,
-        Span::styled(format!(" {word}"), Style::new().fg(color)),
-    ])
+/// Width of the three-way switch: three three-column segments.
+pub(super) const SWITCH_WIDTH: u16 = 9;
+
+/// The web console's switch: `✕ ⚑ ✓`. The segment for the current decision is filled (red,
+/// amber or green); the others are dim. `None` is Awaiting decision, the middle segment.
+pub(super) fn segments(state: Option<bool>) -> Vec<Span<'static>> {
+    let active = match state {
+        Some(false) => 0,
+        None => 1,
+        Some(true) => 2,
+    };
+    let colors = [
+        Color::Rgb(252, 140, 140),
+        Color::Rgb(250, 204, 90),
+        Color::Rgb(110, 231, 160),
+    ];
+    ["✕", "⚑", "✓"]
+        .iter()
+        .enumerate()
+        .map(|(index, glyph)| {
+            let style = if index == active {
+                Style::new()
+                    .fg(Color::Rgb(20, 20, 30))
+                    .bg(colors[index])
+                    .bold()
+            } else {
+                Style::new().fg(MUTED).bg(Color::Rgb(32, 32, 46))
+            };
+            Span::styled(format!(" {glyph} "), style)
+        })
+        .collect()
+}
+
+fn word(state: Option<bool>) -> (&'static str, Color) {
+    match state {
+        Some(true) => ("Sanctioned", Color::Rgb(110, 231, 160)),
+        Some(false) => ("Unsanctioned", Color::Rgb(252, 140, 140)),
+        None => ("Awaiting decision", Color::Rgb(250, 204, 90)),
+    }
+}
+
+/// The switch with its decision beside it. A click on a segment decides that way; Space moves
+/// to the next one (✕, flag, ✓, back to ✕).
+pub(super) fn switch(state: Option<bool>) -> Line<'static> {
+    let (text, color) = word(state);
+    let mut spans = segments(state);
+    spans.push(Span::styled(format!(" {text}"), Style::new().fg(color)));
+    Line::from(spans)
 }
 
 /// [`switch`], followed by a dim `?` while the decision is still Tally's built-in one. The `?`
 /// takes its room whether or not it shows, so a row never changes width when someone decides.
-pub(super) fn switch_marked(sanctioned: Option<bool>, tally_default: bool) -> Line<'static> {
-    let mut line = switch(sanctioned);
+pub(super) fn switch_marked(state: Option<bool>, tally_default: bool) -> Line<'static> {
+    let mut line = switch(state);
     line.spans.push(Span::styled(
-        if tally_default && sanctioned.is_some() {
+        if tally_default && state.is_some() {
             " ?"
         } else {
             "  "
@@ -591,23 +631,6 @@ pub(super) fn switch_marked(sanctioned: Option<bool>, tally_default: bool) -> Li
         Style::new().fg(MUTED),
     ));
     line
-}
-
-/// Just the switch: `●━━` off, `━━●` on, coloured by the decision it shows.
-fn knob(sanctioned: Option<bool>) -> (Span<'static>, Color, &'static str) {
-    let (glyph, color, word) = match sanctioned {
-        Some(true) => ("━━●", Color::Rgb(110, 231, 160), "Sanctioned"),
-        Some(false) => ("●━━", Color::Rgb(252, 140, 140), "Unsanctioned"),
-        None => ("●━━", Color::Rgb(250, 204, 90), "Awaiting decision"),
-    };
-    (
-        Span::styled(
-            format!(" {glyph} "),
-            Style::new().fg(color).bg(Color::Rgb(32, 32, 46)).bold(),
-        ),
-        color,
-        word,
-    )
 }
 
 /// A table like [`table`], whose `toggle` column holds a switch: `(column, decidable rows)`.
@@ -665,10 +688,24 @@ fn table_with(
             for index in offset..total.min(offset + visible) {
                 let y = area.y + 2 + u16::try_from(index - offset).unwrap_or(0) * (row_height + 1);
                 if decidable.get(index) == Some(&true) && y < area.bottom() {
-                    app.hits.add(
-                        Rect::new(column.x, y, column.width.min(25), 1),
-                        Click::Toggle(index),
-                    );
+                    // Each segment decides that way; the words beside the switch step to the next.
+                    for (offset, key) in [(0, 'd'), (3, 'f'), (6, 'a')] {
+                        app.hits.add(
+                            Rect::new(column.x + offset, y, 3.min(column.width), 1),
+                            Click::Decide(index, key),
+                        );
+                    }
+                    if column.width > SWITCH_WIDTH {
+                        app.hits.add(
+                            Rect::new(
+                                column.x + SWITCH_WIDTH,
+                                y,
+                                column.width.min(25) - SWITCH_WIDTH,
+                                1,
+                            ),
+                            Click::Toggle(index),
+                        );
+                    }
                 }
             }
         }
@@ -1462,14 +1499,8 @@ fn inventory_cells(item: &Value, seen: &str) -> Vec<Text<'static>> {
             match (inventory_decision(item), item["review"]["flagged"] == true) {
                 (None, _) => Line::styled("Not applicable", Style::new().fg(MUTED)),
                 (Some(state), false) => switch_marked(state, item["review"]["source"] == "default"),
-                // Flagged: the switch still shows today's decision, the label says it waits.
-                (Some(state), true) => Line::from(vec![
-                    knob(state).0,
-                    Span::styled(
-                        " Awaiting decision",
-                        Style::new().fg(Color::Rgb(250, 204, 90)),
-                    ),
-                ]),
+                // Flagged: the middle segment is on, as on the web; it waits for ✕ or ✓.
+                (Some(_), true) => switch(None),
             },
             if item["review"]["flagged"] == true && inventory_decision(item).is_some() {
                 Line::from(badge("⚑ Flagged · decide or unflag", Tone::Warn))
@@ -1903,10 +1934,11 @@ fn event_cells(row: &Value, sources: &Value) -> Vec<Text<'static>> {
         match crate::model::event_decision(row) {
             Some(state) => Text::from(vec![
                 Line::from(event_status(row)),
-                Line::from(vec![
-                    knob(state).0,
-                    Span::styled(" Space to change", Style::new().fg(MUTED)),
-                ]),
+                Line::from({
+                    let mut spans = segments(state);
+                    spans.push(Span::styled(" Space: next", Style::new().fg(MUTED)));
+                    spans
+                }),
             ]),
             None => Text::from(Line::from(event_status(row))),
         },
