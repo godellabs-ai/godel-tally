@@ -6,7 +6,6 @@ import {
   Cloud,
   Cpu,
   ImageIcon,
-  Info,
   Network,
   Server,
   SlidersHorizontal,
@@ -61,20 +60,6 @@ const CAPABILITY_OPTIONS = [
   { value: "embeddings", label: "Embeddings" },
   { value: "reasoning", label: "Reasoning" },
 ];
-
-/** The page's explanation, one click away, so it does not push the table down. */
-function RegistryNote({ children }: { children: ReactNode }) {
-  return <TooltipProvider delayDuration={100}>
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <button type="button" aria-label="About registry decisions" className="grid size-9 shrink-0 place-items-center rounded-lg border border-border/80 bg-card text-muted-foreground shadow-2xs transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary">
-          <Info aria-hidden="true" className="size-4" />
-        </button>
-      </TooltipTrigger>
-      <TooltipContent side="bottom" align="end" className="max-w-sm whitespace-normal text-left leading-relaxed">{children}</TooltipContent>
-    </Tooltip>
-  </TooltipProvider>;
-}
 
 export function RegistryWorkspace({
   initialProviders,
@@ -407,7 +392,10 @@ export function RegistryWorkspace({
   const exportButtons = <ExportButtons dataset="registry" filters={exportFilters()} collect={collectExport} disabled={(tab === "models" ? sortedModels : sortedProviders).length === 0} />;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
+      {!extensionValues.has(tab) && tab !== "models" && providerDomains ? <p className="max-w-3xl text-sm leading-relaxed text-muted-foreground">{enforcementAvailable
+        ? "A provider decision classifies matching Tally findings; an active runtime policy can block identified requests. Domain blocking needs an enabled enforcement connector and covers the mapped domains shown. Some regional or app-embedded endpoints may need additional mappings."
+        : "A provider decision classifies matching Tally findings as sanctioned or unsanctioned. Tally records the decision; it does not block traffic. Some regional or app-embedded endpoints may need additional mappings."}</p> : null}
       <Tabs value={tab} onValueChange={changeTab}>
         <div className="flex items-center gap-2">
         <div className="min-w-0 flex-1 overflow-x-auto scrollbar-hide">
@@ -447,12 +435,6 @@ export function RegistryWorkspace({
             ))}
           </TabsList>
         </div>
-        {!extensionValues.has(tab) ? <RegistryNote>
-          <p>Providers and models start unsanctioned, except for the enterprise provider defaults. Change a decision in the table.</p>
-          {tab !== "models" && providerDomains ? <p className="mt-1.5">{enforcementAvailable
-            ? "A provider decision classifies matching Tally findings; an active runtime policy can block identified requests. Domain blocking needs an enabled enforcement connector and covers the mapped domains shown. Some regional or app-embedded endpoints may need additional mappings."
-            : "A provider decision classifies matching Tally findings as sanctioned or unsanctioned. Tally records the decision; it does not block traffic. Some regional or app-embedded endpoints may need additional mappings."}</p> : null}
-        </RegistryNote> : null}
         </div>
 
 
