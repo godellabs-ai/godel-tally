@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Members no longer see the Upgrade to Gödel Gate panel on Start, because the Upgrade page is for administrators and is not in their sidebar. Their Start banner is a medium size again, with the help links in a row below it.
+
 - The Overview map in full screen has a menu button (top left) that lists Tally's pages, so you can move around without leaving full screen by hand. Choosing a page exits full screen and opens it.
 
 - Members see a plain Start page: the welcome banner with one **Open Overview** button, no setup ring and no Getting started steps. On Connectors, a member's "Find AI on a computer" card shows `tally scan` in its own band instead of squeezed beside the title. The category tab arrows are round buttons over a soft fade, so the cut-off tab text stays readable.
