@@ -1,8 +1,9 @@
 "use client";
 import { useEffect, useState } from "react";
-import { Laptop, LoaderCircle, ScanSearch } from "lucide-react";
+import { AppWindow, Cpu, Globe, Laptop, LoaderCircle, Plug, ScanSearch } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { FeatureCard } from "./feature-card";
 import { relativeTime } from "../lib/ai-inventory";
 import { ScanGaps, scanGaps } from "./local-host-gaps";
 import { getLocalHostCredentials, getLocalHostSelfScan, getTallyConnectors, LOCAL_HOST_CONNECTOR_TYPE, LOCAL_HOST_LIVE_MS, runLocalHostSelfScan, startLocalHostWatching, stopLocalHostScanning, type ConnectorState, type LocalHostCollector, type LocalHostCoverage, type LocalHostCredential, type LocalHostSelfScanStatus } from "../lib/tally";
@@ -11,7 +12,7 @@ const PRIVACY_URL = "https://github.com/godellabs-ai/godel-tally/blob/main/docs/
 
 /** Finds AI on a computer without configuring a connector. Browser history is reduced on the
  * computer to AI products and active days; nothing else from it is sent. */
-export function LocalHostScan({ empty = false, isAdmin, onScanned }: { empty?: boolean; isAdmin: boolean; onScanned?: () => void }) {
+export function LocalHostScan({ variant = "row", isAdmin, onScanned }: { variant?: "row" | "card" | "hero"; isAdmin: boolean; onScanned?: () => void }) {
   const [status, setStatus] = useState<LocalHostSelfScanStatus | null>(null);
   const [computers, setComputers] = useState<ConnectorState[]>([]);
   const [coverage, setCoverage] = useState<LocalHostCoverage[]>([]);
@@ -48,29 +49,47 @@ export function LocalHostScan({ empty = false, isAdmin, onScanned }: { empty?: b
     setRevision(value => value + 1);
   }
   const selfScan = isAdmin && status?.available;
-  return <Card id="scan-this-computer" className={`gap-0 p-0 scroll-mt-4 ${empty ? "border-primary/25" : ""}`} aria-label="Scan a computer">
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-3 px-4 py-3">
-      <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary"><ScanSearch className="size-4.5" /></span>
-      <div className="min-w-0 flex-1 basis-72">
-        <h2 className="text-sm font-semibold">{empty ? "Scan your computer to see its AI" : "Find AI on a computer"}</h2>
-        <p className="text-xs leading-relaxed text-muted-foreground">{empty && selfScan ? "Tally has not scanned anything yet and only scans when you press the button. " : ""}Finds AI used in the browser (90 days), apps and extensions, running agents, local models and MCP servers. No connector or credentials needed. <a className="text-primary underline underline-offset-2" href={PRIVACY_URL} target="_blank" rel="noreferrer">What is read and sent</a></p>
-      </div>
-      <div className="flex shrink-0 items-center gap-2">
-        {selfScan ? <Button size="sm" onClick={() => void scan()} disabled={pending}>{pending ? <LoaderCircle className="size-3.5 animate-spin" /> : <Laptop className="size-3.5" />}{pending ? "Scanning this computer…" : "Scan this computer"}</Button> : <span className="text-xs text-muted-foreground">From a terminal: <code className="rounded bg-muted px-1.5 py-0.5 font-mono">tally scan</code></span>}
-      </div>
-    </div>
-    <div className="space-y-2 border-t border-border px-4 py-3 empty:hidden">
-    {computers.length ? <div className="mt-4 space-y-1.5" aria-label="Scanned computers">
+  const scanButton = selfScan
+    ? <Button size={variant === "hero" ? "lg" : "sm"} onClick={() => void scan()} disabled={pending}>{pending ? <LoaderCircle className="size-4 animate-spin" /> : <Laptop className="size-4" />}{pending ? "Scanning this computer…" : computers.length ? "Scan again" : "Scan this computer"}</Button>
+    : <span className="text-xs text-muted-foreground">From a terminal: <code className="rounded bg-muted px-1.5 py-0.5 font-mono">tally scan</code></span>;
+  const privacy = <a className="text-xs text-primary underline underline-offset-2" href={PRIVACY_URL} target="_blank" rel="noreferrer">What is read and sent</a>;
+  const details = <>
+    {computers.length ? <div className="space-y-1.5" aria-label="Scanned computers">
       <p className="text-xs font-medium">Scanned computers</p>
       <ul className="divide-y divide-border rounded-lg border border-border bg-card text-xs">
         {computers.map(computer => <ComputerRow key={computer.connector_instance_id} computer={computer} coverage={coverage.find(row => row.connector_instance_id === computer.connector_instance_id)} now={loadedAt} watching={watching.some(w => w.source_id === computer.connector_instance_id)}
           confirming={confirming === computer.connector_instance_id} onConfirm={() => setConfirming(computer.connector_instance_id)} onCancel={() => setConfirming(null)} onStop={() => void stop(computer.connector_instance_id)}/>)}
       </ul>
     </div> : null}
-    {error ? <p role="alert" className="mt-3 text-sm text-destructive">{error}</p> : null}
-    {message ? <p role="status" className="mt-3 text-sm text-emerald-700 dark:text-emerald-300">{message}</p> : null}
-    {gaps.length && computers.length === 0 ? <ScanGaps className="mt-3" gaps={gaps} os={status?.os}/> : null}
+    {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
+    {message ? <p role="status" className="text-sm text-emerald-700 dark:text-emerald-300">{message}</p> : null}
+    {gaps.length && computers.length === 0 ? <ScanGaps gaps={gaps} os={status?.os}/> : null}
+  </>;
+
+  if (variant !== "row") {
+    return <FeatureCard id="scan-this-computer" size={variant === "hero" ? "hero" : "card"} icon={ScanSearch} done={computers.length > 0}
+      title={variant === "hero" ? "Scan this computer" : "Scan your computer to see its AI"}
+      description={selfScan ? "Tally has not scanned anything on its own and only scans when you press the button. It takes a few seconds." : "Find the AI on a computer from its terminal. Nothing is scanned until you run it."}
+      points={[
+        { icon: Globe, text: "AI used in the browser over the last 90 days: which AI sites and on which days, nothing else from your history" },
+        { icon: AppWindow, text: "Installed AI apps, editor extensions and command-line tools" },
+        { icon: Cpu, text: "Running agents and local models" },
+        { icon: Plug, text: "MCP servers set up in your tools" },
+      ]}
+      actions={<>{scanButton}{privacy}</>}>
+      {details}
+    </FeatureCard>;
+  }
+  return <Card id="scan-this-computer" className="gap-0 p-0 scroll-mt-4" aria-label="Scan a computer">
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-3 px-4 py-3">
+      <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary"><ScanSearch className="size-4.5" /></span>
+      <div className="min-w-0 flex-1 basis-72">
+        <h2 className="text-sm font-semibold">Find AI on a computer</h2>
+        <p className="text-xs leading-relaxed text-muted-foreground">Finds AI used in the browser (90 days), apps and extensions, running agents, local models and MCP servers. No connector or credentials needed. {privacy}</p>
+      </div>
+      <div className="flex shrink-0 items-center gap-2">{scanButton}</div>
     </div>
+    <div className="space-y-2 border-t border-border px-4 py-3 empty:hidden">{details}</div>
   </Card>;
 }
 

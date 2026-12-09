@@ -139,7 +139,7 @@ export function ConnectorOverview() {
   const clear = () => { setFilters({ ...defaultFilters, window: filters.window }); setQuery(""); };
   const filtered = activeFilterCount(filters) > 0;
 
-  // With nothing found yet, Map, List and Events share one empty panel, so switching views does not change the page.
+  // With nothing found yet there is nothing to chart or list, so the page shows only what to do next.
   const noData = Boolean(user && !filtered && page.data?.total === 0);
   const mapView = view === "map" && !noData;
   const exportMenu = <ExportMenu dataset="inventory" align="right" title="Export AI inventory" ranges={exportRanges} defaultRange={String(filters.window)} disabled={page.loading || Boolean(page.error) || !page.data?.total}
@@ -156,17 +156,19 @@ export function ConnectorOverview() {
   const statusNode = <OverviewDataStatus asOf={page.data?.as_of} latestActivity={page.data?.items[0]?.last_activity ?? null} loading={page.loading} revision={revision} onReload={reload} notes={page.data ? [page.data.scope.inventory, ...page.data.limits] : []}/>;
 
   return <div className={mapView ? "flex h-[calc(100dvh-5rem)] min-h-[480px] min-w-0 flex-col gap-1.5" : "min-w-0 space-y-3"}>
-    {user && !filtered && page.data?.total === 0 ? <LocalHostScan empty isAdmin={user.role === "admin"} onScanned={reload}/> : null}
-    {user?.role === "admin" && !filtered && page.data?.total === 0 ? <SampleData onChanged={reload}/> : null}
+    {noData && user?.role === "admin" ? <div className="grid items-stretch gap-4 lg:grid-cols-2">
+      <LocalHostScan variant="card" isAdmin onScanned={reload}/>
+      <SampleData empty onChanged={reload}/>
+    </div> : null}
     {user?.role === "admin" && !filtered ? <ScanGapsNotice revision={revision}/> : null}
     {page.data?.scan_limited ? <p role="status" className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs">The estate exceeds the overview&apos;s read limit. Totals and search cover the records read so far, not the whole estate. Narrow the view with filters.</p> : null}
-    {view === "events" && !noData ? <>
+    {noData ? (user?.role === "admin" ? null : <OverviewEmpty/>) : view === "events" ? <>
       <section id="findings" tabIndex={-1} aria-label="Overview findings" className="min-w-0 scroll-mt-20">
         <EventStream key={events.revision} leading={tabs} initialQuery={events.query} refreshToken={revision} status={status} onStatusChange={setStatus} onReviewed={refetch} onReload={reload}/>
       </section>
     </> : <>
       <InventoryToolbar leading={tabs} trailing={exportMenu} reviewCounts={facets?.review} filters={filters} query={query} onQuery={setQuery} onChange={next => { setFilters(next); setQuery(next.q); }} categories={facets?.category ?? []} surfaces={facets?.surface ?? []} evidence={facets?.evidence ?? []}/>
-      {noData ? <OverviewEmpty/> : mapView
+      {mapView
         ? <div className="relative min-h-0 flex-1"><InventoryMap graph={graph.data} facets={facets} categoryFilter={filters.category} onCategoryFilter={category => setFilters(old => ({ ...old, category }))} loading={graph.loading} error={graph.error} filtered={filtered} onOpen={openItem} onShowAll={showAll} onRetry={reload}/></div>
         : <InventoryList page={page.data} loading={page.loading} error={page.error} filtered={filtered} pageNumber={page.page} pageSize={page.pageSize} onOpen={openItem} windowDays={filters.window} onDecided={refetch} onNext={page.next} onPrevious={page.previous} onRetry={page.retry} onClear={clear}/>}
     </>}

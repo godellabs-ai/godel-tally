@@ -5,6 +5,8 @@ import {
   AlertCircle,
   ArrowRight,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   RefreshCw,
   Search,
   SearchX,
@@ -62,6 +64,34 @@ interface ConnectorsHubProps {
   organizationTemplates?: Record<string, { console_url: string | null; public_url: string }>;
   /** False on a hosted deployment, whose own cloud identity must not be lent to connectors. */
   collectorIdentityAvailable?: boolean;
+}
+
+/**
+ * A row that scrolls sideways without a scrollbar. Where more lies out of sight, that edge fades
+ * and shows an arrow, so it is clear there are more tabs; the arrow scrolls them into view.
+ */
+function TabScroller({ children }: { children: React.ReactNode }) {
+  const scroller = React.useRef<HTMLDivElement>(null);
+  const [edge, setEdge] = React.useState({ before: false, after: false });
+  React.useEffect(() => {
+    const element = scroller.current;
+    if (!element) return;
+    const measure = () => setEdge({ before: element.scrollLeft > 2, after: element.scrollLeft + element.clientWidth < element.scrollWidth - 2 });
+    const frame = requestAnimationFrame(measure);
+    element.addEventListener("scroll", measure, { passive: true });
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => { cancelAnimationFrame(frame); element.removeEventListener("scroll", measure); observer.disconnect(); };
+  }, []);
+  const by = (direction: 1 | -1) => scroller.current?.scrollBy({ left: direction * Math.max(160, scroller.current.clientWidth * 0.6), behavior: "smooth" });
+  const arrow = "absolute top-0 z-10 flex h-9 w-14 items-center from-card via-card/90 to-transparent text-muted-foreground transition-opacity hover:text-foreground";
+  return <div className="relative min-w-0">
+    <div ref={scroller} className="overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">{children}</div>
+    <button type="button" aria-label="Show earlier categories" tabIndex={-1} onClick={() => by(-1)}
+      className={cn(arrow, "left-0 justify-start rounded-l-lg bg-gradient-to-r pl-1.5", edge.before ? "opacity-100" : "pointer-events-none opacity-0")}><ChevronLeft aria-hidden="true" className="size-4" /></button>
+    <button type="button" aria-label="Show more categories" tabIndex={-1} onClick={() => by(1)}
+      className={cn(arrow, "right-0 justify-end rounded-r-lg bg-gradient-to-l pr-1.5", edge.after ? "opacity-100" : "pointer-events-none opacity-0")}><ChevronRight aria-hidden="true" className="size-4" /></button>
+  </div>;
 }
 
 function StandaloneScan({ onScanned }: { onScanned: () => void }) {
@@ -395,7 +425,7 @@ export function ConnectorsHub({
         <Tabs value={activeCategory ?? tab} onValueChange={setTab}>
           {!embedded ? <div className="flex min-w-0 flex-col gap-3">
             {/* One row of equal, compact tabs; it scrolls sideways when the window is narrow. */}
-            <div className="-mx-1 overflow-x-auto px-1 pb-1 [scrollbar-width:thin]">
+            <TabScroller>
               <TabsList aria-label="Connector categories" className="inline-flex h-9 w-max items-center gap-1 rounded-lg border border-border bg-card p-1">
                 {CONNECTOR_CATEGORIES.map((category) => {
                   const Icon = CONNECTOR_CATEGORY_ICONS[category.id];
@@ -404,7 +434,7 @@ export function ConnectorsHub({
                       key={category.id}
                       value={category.id}
                       title={category.description}
-                      onClick={() => setQuery("")}
+                      onClick={(event) => { setQuery(""); event.currentTarget.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" }); }}
                       className="h-7 flex-none gap-1.5 rounded-md px-2.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-none"
                     >
                       <Icon className="size-3.5 shrink-0" />
@@ -413,7 +443,7 @@ export function ConnectorsHub({
                   );
                 })}
               </TabsList>
-            </div>
+            </TabScroller>
             <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
               <div className="min-w-0">
                 <h2 className="text-sm font-bold text-foreground">{searching ? "Search results" : activeCategoryInfo?.label}</h2>

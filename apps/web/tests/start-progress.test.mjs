@@ -17,10 +17,10 @@ test("progress comes from what exists, not from clicks (BUG-054)", () => {
   assert.equal(done(startSteps(facts({ decided: 1 })))["decide"], true);
 });
 
-test("members only see steps they can act on, and step 2 goes to the scan card", () => {
+test("members only see steps they can act on, and the scan comes first on the Start page", () => {
   assert.deepEqual(startSteps(facts({ admin: false })).map((s) => s.id), ["review"]);
-  assert.deepEqual(startSteps(facts()).map((s) => s.id), ["connect", "scan", "review", "decide"]);
-  assert.equal(startSteps(facts()).find((s) => s.id === "scan").href, "/connectors#scan-this-computer");
+  assert.deepEqual(startSteps(facts()).map((s) => s.id), ["scan", "connect", "review", "decide"]);
+  assert.equal(startSteps(facts()).find((s) => s.id === "scan").href, "/start#scan-this-computer");
 });
 
 test("unknown state is not reported as done", () => {
