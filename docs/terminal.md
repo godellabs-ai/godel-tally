@@ -306,11 +306,9 @@ The last button in the sidebar (or the `T` key) switches between the light and t
 and sends it to Tally. It asks once before reading anything; see
 [local-host-privacy.md](local-host-privacy.md) for what it reads and sends.
 
-It runs by default: `tally login` scans this computer once after you sign in (it asks for your
-agreement first, and `--no-scan` or `TALLY_NO_AUTO_SCAN=1` skips it), `tally tui` does the same
-when it starts with a saved session, and the web console scans its own computer on an empty
-Overview. It never runs without a terminal and happens once per server and computer. It is the
-first thing to do on a new installation. Before there is any data, `tally overview`,
+It never runs by itself: signing in, `tally tui` and opening the web console do not scan.
+Run `tally scan`, or press **Scan this computer** on the console's empty Overview. It is the first
+thing to do on a new installation. Before there is any data, `tally overview`,
 `tally ai` and the console's inventory say so and point to `tally scan` (or a connector)
 instead of showing an empty table. To scan another computer, run the same command there.
 

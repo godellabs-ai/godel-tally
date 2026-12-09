@@ -1663,7 +1663,7 @@ async fn login_through_the_browser_waits_for_approval_then_saves_the_session() {
     let out = execute(
         &origin,
         directory.path(),
-        &["login", "--browser", "--no-browser", "--no-scan"],
+        &["login", "--browser", "--no-browser"],
         None,
     )
     .await;
@@ -1708,7 +1708,7 @@ async fn a_denied_browser_sign_in_says_so_and_saves_nothing() {
     let out = execute(
         &origin,
         directory.path(),
-        &["login", "--browser", "--no-browser", "--no-scan"],
+        &["login", "--browser", "--no-browser"],
         None,
     )
     .await;
@@ -1735,7 +1735,7 @@ async fn an_expired_browser_sign_in_asks_to_run_the_command_again() {
     let out = execute(
         &origin,
         directory.path(),
-        &["login", "--browser", "--no-browser", "--no-scan"],
+        &["login", "--browser", "--no-browser"],
         None,
     )
     .await;
@@ -1764,7 +1764,7 @@ async fn a_sign_in_link_pointing_elsewhere_is_refused() {
     let out = execute(
         &origin,
         directory.path(),
-        &["login", "--browser", "--no-browser", "--no-scan"],
+        &["login", "--browser", "--no-browser"],
         None,
     )
     .await;
@@ -1783,7 +1783,7 @@ async fn an_older_server_without_browser_sign_in_is_explained() {
     let out = execute(
         &origin,
         directory.path(),
-        &["login", "--browser", "--no-browser", "--no-scan"],
+        &["login", "--browser", "--no-browser"],
         None,
     )
     .await;
@@ -1813,13 +1813,7 @@ async fn an_email_keeps_the_password_sign_in_and_never_asks_for_the_browser() {
     let out = execute(
         &origin,
         directory.path(),
-        &[
-            "login",
-            "--email",
-            "ada@example.test",
-            "--password-stdin",
-            "--no-scan",
-        ],
+        &["login", "--email", "ada@example.test", "--password-stdin"],
         Some("pw\n"),
     )
     .await;

@@ -106,9 +106,6 @@ enum Command {
         /// Read the password from redirected stdin, never a command-line argument.
         #[arg(long)]
         password_stdin: bool,
-        /// Do not scan this computer after signing in (also: `TALLY_NO_AUTO_SCAN=1`).
-        #[arg(long)]
-        no_scan: bool,
         /// Sign in through the browser even without a terminal (the default in a terminal).
         #[arg(long, conflicts_with_all = ["password", "email", "password_stdin"])]
         browser: bool,
@@ -854,7 +851,6 @@ async fn signed_in_user(
 struct LoginWay {
     email: Option<String>,
     password_stdin: bool,
-    no_scan: bool,
     browser: bool,
     password: bool,
     no_browser: bool,
@@ -873,7 +869,6 @@ async fn login(
     let LoginWay {
         email,
         password_stdin,
-        no_scan,
         browser,
         password,
         no_browser,
@@ -968,9 +963,7 @@ async fn login(
     if interactive {
         eprintln!();
     }
-    let scan_api = api.clone();
-    let scan_ca = server.ca_cert.clone();
-    let signed_in = out.emit(&user, |o, v| {
+    out.emit(&user, |o, v| {
         let user = v.get("user").unwrap_or(v);
         let mut lines = vec![o.ok(&format!(
             "Signed in to {origin_name} as {} ({})",
@@ -1004,12 +997,7 @@ async fn login(
             ));
         }
         lines.join("\n")
-    });
-    // Scan this computer by default, once, so there is data to show straight away.
-    if !no_scan && interactive {
-        scan::first_scan(scan_api, &origin_name, &session_file, scan_ca).await;
-    }
-    signed_in
+    })
 }
 
 /// A bare `tally` in a terminal: the logo, whether you are signed in, and what to run next.
@@ -1223,7 +1211,6 @@ async fn run(cli: Cli) -> Result<()> {
         Command::Login {
             email,
             password_stdin,
-            no_scan,
             browser,
             password,
             no_browser,
@@ -1236,7 +1223,6 @@ async fn run(cli: Cli) -> Result<()> {
                 LoginWay {
                     email,
                     password_stdin,
-                    no_scan,
                     browser,
                     password,
                     no_browser,
@@ -1351,16 +1337,6 @@ async fn run(cli: Cli) -> Result<()> {
         }
         // The TUI signs in by itself, so it must start without a saved session.
         Command::Tui { refresh_seconds } => {
-            // With a saved session, scan this computer first if it never has been.
-            if Session::load(&session_file, &origin_name).is_ok() {
-                scan::first_scan(
-                    api.clone(),
-                    &origin_name,
-                    &session_file,
-                    server.ca_cert.clone(),
-                )
-                .await;
-            }
             let local_cert = server.local_cert.then(|| server.ca_cert.clone()).flatten();
             return tui::run(api, refresh_seconds, session_file, origin_name, local_cert).await;
         }
