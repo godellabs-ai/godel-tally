@@ -2,8 +2,8 @@
 
 import { ShieldAlert, ShieldCheck, ShieldQuestion } from "lucide-react";
 import { EmptyState } from "@/components/ui/empty-state";
+import { DecisionSwitch } from "@/components/ui/decision-switch";
 
-import { Select } from "@/components/ui/select";
 import {
   AlertTriangle,
   Ban,
@@ -24,7 +24,6 @@ import { Card } from "@/components/ui/card";
 import { Drawer, DrawerContent, DrawerDescription, DrawerTitle } from "@/components/ui/drawer";
 import { Input } from "@/components/ui/input";
 import { Pagination } from "@/components/ui/pagination";
-import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   getGovernanceFindings,
@@ -312,17 +311,13 @@ function FindingRow({ item, actionable, showUserIdentity, selected, pending, onS
 
 function FindingDecisionControl({ item, pending, onSanction }: { item: GovernanceFinding; pending: boolean; onSanction: (sanctioned: boolean) => void }) {
   const name = `${providerPresentation(item).primary}${item.model ? ` ${item.model.name}` : ""}`;
-  return <div className="flex items-center gap-1.5" onClick={(event) => event.stopPropagation()}>
-    <Switch
-      checked={item.status === "sanctioned"}
-      disabled={pending}
-      onCheckedChange={onSanction}
-      aria-label={`${name}: ${item.status === "authorization_queue" ? "Undecided" : item.status}. Change to ${item.status === "sanctioned" ? "unsanctioned" : "sanctioned"}`}
-    />
-    {item.status === "authorization_queue" ? (
-      <Select hideLabel compact label={`Decide ${name}`} placeholder="Undecided" value="" neutral="" menuWidth={140} className="w-[110px]" onChange={value => onSanction(value === "true")}
-        options={[{ value: "true", label: "Sanctioned" }, { value: "false", label: "Unsanctioned" }]}/>
-    ) : <span className={`text-[10px] font-semibold ${item.status === "sanctioned" ? "text-emerald-700 dark:text-emerald-400" : "text-destructive"}`}>{item.status === "sanctioned" ? "Sanctioned" : "Unsanctioned"}</span>}
+  const state = item.status === "sanctioned" ? "sanctioned" : item.status === "unsanctioned" ? "unsanctioned" : "awaiting";
+  return <div className="flex items-center gap-2" onClick={(event) => event.stopPropagation()}>
+    <DecisionSwitch value={state} pending={pending} name={name}
+      labels={{ unsanctioned: `Unsanction ${name}`, awaiting: `${name} is awaiting a decision`, sanctioned: `Sanction ${name}` }}
+      locked={{ awaiting: "Not decided yet. Choose ✕ or ✓." }}
+      onChange={next => onSanction(next === "sanctioned")}/>
+    <span className={`w-[5.5rem] text-[10px] font-semibold ${state === "sanctioned" ? "text-emerald-700 dark:text-emerald-400" : state === "unsanctioned" ? "text-destructive" : "text-amber-700 dark:text-amber-300"}`}>{state === "sanctioned" ? "Sanctioned" : state === "unsanctioned" ? "Unsanctioned" : "Undecided"}</span>
   </div>;
 }
 

@@ -1,11 +1,11 @@
 "use client";
 
-import { Check, LoaderCircle, X } from "lucide-react";
+import { Check, X } from "lucide-react";
 
 import { Badge } from "./ui/badge";
 import { DecisionSource } from "./ui/decision-source";
 import { Button } from "./ui/button";
-import { Switch } from "./ui/switch";
+import { DecisionSwitch, decisionState } from "./ui/decision-switch";
 
 export const SANCTION_OPTIONS = [
   { value: "all", label: "All sanction statuses" },
@@ -19,34 +19,42 @@ export function SanctionSwitch({
   pending,
   readOnly,
   onChange,
-  ariaLabel,
+  onAwaiting,
+  name,
   source,
 }: {
   sanctioned: boolean | null;
   pending: boolean;
   readOnly: boolean;
   onChange: (value: boolean) => void;
-  ariaLabel?: string;
+  /** Return it to the queue with no decision. Without it the middle place only shows the state. */
+  onAwaiting?: () => void;
+  /** What the decision is about, for the buttons' accessible names. */
+  name?: string;
   /** Tally's built-in decision or one a person made; nothing when there is no decision. */
   source?: "default" | "you" | null;
 }) {
+  const value = decisionState(sanctioned);
+  const subject = name ? ` ${name}` : "";
   return (
     <div className="flex min-w-[160px] flex-col items-end gap-1">
       <div className="flex items-center justify-end gap-2">
-      {!readOnly ? (
-        <Switch
-          checked={sanctioned === true}
-          disabled={pending}
-          onCheckedChange={onChange}
-          aria-label={ariaLabel ?? `Mark ${sanctioned === true ? "unsanctioned" : "sanctioned"}`}
-        />
-      ) : null}
-      <Badge
-        variant={sanctioned === true ? "success" : sanctioned === false ? "destructive" : "warning"}
-        className="min-w-[92px] justify-center whitespace-nowrap"
-      >
-        {pending ? <LoaderCircle className="size-3 animate-spin" /> : sanctioned === true ? "Sanctioned" : sanctioned === false ? "Unsanctioned" : "Authorization Queue"}
-      </Badge>
+        {!readOnly ? (
+          <DecisionSwitch
+            value={value}
+            pending={pending}
+            name={name}
+            labels={{ unsanctioned: `Unsanction${subject}`, awaiting: `Return${subject} to the authorization queue`, sanctioned: `Sanction${subject}` }}
+            locked={onAwaiting ? undefined : { awaiting: "Not decided yet. Choose ✕ or ✓." }}
+            onChange={next => { if (next === "awaiting") onAwaiting?.(); else onChange(next === "sanctioned"); }}
+          />
+        ) : null}
+        <Badge
+          variant={sanctioned === true ? "success" : sanctioned === false ? "destructive" : "warning"}
+          className="min-w-[92px] justify-center whitespace-nowrap"
+        >
+          {sanctioned === true ? "Sanctioned" : sanctioned === false ? "Unsanctioned" : "Authorization Queue"}
+        </Badge>
       </div>
       {sanctioned !== null && !pending ? <DecisionSource source={source} /> : null}
     </div>

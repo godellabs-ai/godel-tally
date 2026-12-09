@@ -1524,11 +1524,21 @@ struct RegistrySanctionRequest {
     provider_ids: Vec<uuid::Uuid>,
     #[serde(default)]
     model_ids: Vec<uuid::Uuid>,
-    sanctioned: bool,
+    /// `true`, `false`, or `null` to return the listed providers and models to the queue with no
+    /// decision. The field must be present, so a client that forgets it cannot clear decisions.
+    #[serde(deserialize_with = "present_decision")]
+    #[schema(required = true)]
+    sanctioned: Option<bool>,
     /// Also apply the decision to every model the listed providers own. Models that other
     /// providers merely host are left alone.
     #[serde(default)]
     include_models: bool,
+}
+
+fn present_decision<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<bool>, D::Error> {
+    <Option<bool> as Deserialize>::deserialize(deserializer)
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -12332,8 +12342,20 @@ mod tests {
             "sanctioned": true
         }))
         .expect("sanction request");
-        assert!(request.sanctioned);
+        assert_eq!(request.sanctioned, Some(true));
         assert!(!request.include_models, "models follow only when asked");
+        // `null` returns to the queue; leaving the field out is an error, not a silent clear.
+        let cleared = serde_json::from_value::<RegistrySanctionRequest>(serde_json::json!({
+            "provider_ids": [], "model_ids": [], "sanctioned": null
+        }))
+        .expect("clearing request");
+        assert_eq!(cleared.sanctioned, None);
+        assert!(
+            serde_json::from_value::<RegistrySanctionRequest>(serde_json::json!({
+                "provider_ids": [], "model_ids": []
+            }))
+            .is_err()
+        );
         let cascading = serde_json::from_value::<RegistrySanctionRequest>(serde_json::json!({
             "provider_ids": [], "model_ids": [], "sanctioned": false, "include_models": true
         }))

@@ -1,6 +1,6 @@
 "use client";
 import { useState, type ReactNode } from "react";
-import { ExternalLink, Flag, Loader2 } from "lucide-react";
+import { ExternalLink } from "lucide-react";
 import { Drawer, DrawerContent, DrawerDescription, DrawerTitle } from "../ui/drawer";
 import { Button } from "../ui/button";
 import { TocRail, useSectionSpy, type TocSection } from "../ui/toc-rail";
@@ -16,7 +16,7 @@ import { OAuthDetails } from "../oauth-details";
 import { SaasInventoryDetails } from "../saas-inventory-details";
 import { SoftwareDetails } from "../estate-record-table";
 import { AiMark, LifecycleBadge, StateBadge } from "./inventory-list";
-import { DecisionToggle, decisionOf } from "./decision-toggle";
+import { DecisionSwitch, decisionState } from "../ui/decision-switch";
 
 function Section({ id, title, children, open = true }: { id: string; title: string; children: ReactNode; open?: boolean }) {
   return <details data-sec={id} open={open} className="group border-t border-border px-5 py-4">
@@ -47,12 +47,10 @@ function RelatedAtLocation({ items, location, onOpen }: { items: InventoryDetail
   </div>;
 }
 
-/** One record's decision as a three-way selector, its current status, and the flag toggle. */
+/** One record's decision: the ✕ / flag / ✓ control and its current status. Flag waits in Awaiting decision. */
 function Review({ record, onChanged }: { record: EstateRecord; onChanged: () => void }) {
   const [saving, setSaving] = useState<EstateReviewAction | null>(null), [error, setError] = useState("");
   const options = estateReviewOptions(record);
-  const flagIcon = saving === "flag" || saving === "clear_flag" ? <Loader2 aria-hidden="true" className="animate-spin"/> : <Flag aria-hidden="true"/>;
-  const flagTone = (on: boolean) => on ? "border-amber-500/60 bg-amber-500/15 text-amber-700 hover:bg-amber-500/25 dark:text-amber-300" : "border-amber-500/40 text-amber-700 hover:bg-amber-500/10 dark:text-amber-300";
   async function run(action: EstateReviewAction) {
     setSaving(action); setError("");
     try {
@@ -64,17 +62,21 @@ function Review({ record, onChanged }: { record: EstateRecord; onChanged: () => 
     catch (cause) { setError(cause instanceof Error ? cause.message : "Could not save the review decision."); }
     finally { setSaving(null); }
   }
+  const state = decisionState(record.sanctioned, Boolean(record.flagged));
+  const name = record.detail.name;
   return <div className="space-y-3">
     <p className="text-xs text-muted-foreground">{authority(record)}</p>
     {options.sanction ? <>
-      <DecisionToggle current={decisionOf(record.sanctioned)} saving={saving} canClear={options.clear} onSelect={action => void run(action)} name={record.detail.name}/>
-      <div className="flex items-center gap-2 border-t border-border pt-3">
-        <span className="text-xs text-muted-foreground">Current status</span>
-        <span className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold ${record.sanctioned === true ? "bg-pass/15 text-pass" : record.sanctioned === false ? "bg-destructive/15 text-destructive" : "bg-muted text-muted-foreground"}`}><span aria-hidden="true" className={`size-[7px] rounded-full ${record.sanctioned === true ? "bg-pass" : record.sanctioned === false ? "bg-destructive" : "bg-muted-foreground"}`}/>{record.sanctioned === true ? "Sanctioned" : record.sanctioned === false ? "Unsanctioned" : "Undecided"}</span>
+      <div className="flex flex-wrap items-center gap-3">
+        <DecisionSwitch value={state} pending={saving !== null} name={name}
+          labels={{ unsanctioned: `Unsanction ${name}`, awaiting: `Flag ${name} for review`, sanctioned: `Sanction ${name}` }}
+          onChange={next => void run(next === "sanctioned" ? "sanction" : next === "unsanctioned" ? "unsanction" : "flag")}/>
+        <span className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold ${state === "sanctioned" ? "bg-pass/15 text-pass" : state === "unsanctioned" ? "bg-destructive/15 text-destructive" : "bg-amber-500/15 text-amber-700 dark:text-amber-300"}`}>
+          {state === "sanctioned" ? "Sanctioned" : state === "unsanctioned" ? "Unsanctioned" : "Awaiting decision"}</span>
       </div>
+      {options.clear ? <Button type="button" size="xs" variant="ghost" disabled={saving !== null} onClick={() => void run("clear_sanction")} className="text-muted-foreground">Use the source policy instead</Button> : null}
     </> : null}
-    {record.flagged && options.sanction ? <p className="text-xs text-amber-700 dark:text-amber-300">Flagged for review: it waits in Awaiting decision until you change the decision or remove the flag.</p> : null}
-    <Button type="button" size="xs" variant="outline" disabled={saving !== null} aria-pressed={Boolean(record.flagged)} onClick={() => void run(record.flagged ? "clear_flag" : "flag")} className={flagTone(Boolean(record.flagged))}>{flagIcon}{record.flagged ? "Flagged for review · remove" : "Flag for review"}</Button>
+    {record.flagged && options.sanction ? <p className="text-xs text-amber-700 dark:text-amber-300">Flagged for review: it waits in Awaiting decision until you choose ✕ or ✓.</p> : null}
     {error ? <p role="alert" className="text-xs text-destructive">{error}</p> : null}
   </div>;
 }

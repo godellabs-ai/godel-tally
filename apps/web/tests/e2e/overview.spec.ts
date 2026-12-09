@@ -140,7 +140,7 @@ test("failures are errors, not an empty estate, and empty results say what they 
   await expect(inventory(page)).not.toContainText("No AI evidence");
   await page.unrouteAll();
   await setup(page, { items: [] }); await page.goto("/?layout=list");
-  await expect(inventory(page)).toContainText("No AI evidence from connected sources yet.");
+  await expect(inventory(page)).toContainText("No AI found yet");
   await expect(inventory(page)).toContainText("not proof that no AI is present");
   await setup(page); await page.goto("/?layout=list&q=nothing-matches");
   await expect(inventory(page)).toContainText("No AI matches these filters.");

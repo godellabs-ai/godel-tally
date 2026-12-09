@@ -153,11 +153,12 @@ export function McpRegistryWorkspace({ canWrite = true }: { canWrite?: boolean }
               sanctioned={decision.sanctioned}
               pending={busy}
               readOnly={!writable}
-              ariaLabel={`Sanction ${label}`}
+              name={label}
               onChange={value => void save([row.server.server_key], value, row.tool?.name)}
+              onAwaiting={!row.tool && explicit !== null ? () => void save([row.server.server_key], null, row.tool?.name) : undefined}
             />
             {row.tool ? <p className="text-[10px] text-muted-foreground">{decision.decision_source === "tool_override" ? "Tool override" : "Inherited from server"}</p> : null}
-            {writable && explicit !== null ? (
+            {writable && explicit !== null && row.tool ? (
               <Button
                 variant="ghost"
                 size="sm"

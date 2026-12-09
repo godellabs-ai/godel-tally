@@ -17667,7 +17667,11 @@
             }
           },
           "sanctioned": {
-            "type": "boolean"
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "`true`, `false`, or `null` to return the listed providers and models to the queue with no\ndecision. The field must be present, so a client that forgets it cannot clear decisions."
           }
         },
         "additionalProperties": false
