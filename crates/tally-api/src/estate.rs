@@ -693,7 +693,7 @@ async fn catalog_models(
         SELECT jsonb_build_object(
             'model_id',m.model_id,'key',m.key,'name',m.name,'aliases',m.aliases,'family',m.family,'country_code',m.country_code,
             'modalities',m.modalities,'capabilities',m.capabilities,'sanctioned',m.sanctioned,
-            'sanction_default',m.sanctioned IS NOT DISTINCT FROM (m.catalog AND tally_default_provider_sanction(owner.key)),
+            'sanction_default',NOT m.sanction_by_user,
             'owner_name',owner.name,
             'provider_names',COALESCE((SELECT jsonb_agg(DISTINCT p.name)
                 FROM ai_provider_models pm JOIN ai_providers p USING(provider_id)

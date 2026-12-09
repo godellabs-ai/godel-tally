@@ -25,6 +25,11 @@ export function McpRegistryWorkspace({ canWrite = true }: { canWrite?: boolean }
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(""), 5000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
   const [query, setQuery] = useState("");
   const [view, setView] = useState("servers");
   const [status, setStatus] = useState("all");
@@ -142,7 +147,7 @@ export function McpRegistryWorkspace({ canWrite = true }: { canWrite?: boolean }
     },
     {
       header: "Registry decision",
-      className: "w-[190px] text-right",
+      className: "w-[260px] min-w-[260px] text-right",
       cell: row => {
         const decision = (row.tool ?? row.server).decision;
         const explicit = row.tool ? decision.tool_override : decision.server_sanctioned;
@@ -186,7 +191,7 @@ export function McpRegistryWorkspace({ canWrite = true }: { canWrite?: boolean }
       </div>
       {data?.truncated ? <p role="status" className="text-xs text-amber-700">Inventory exceeds the registry read limit. Some discovered servers or tools may be omitted.</p> : null}
       {error ? <p role="alert" className="text-sm text-destructive">{error} <button onClick={() => void load()} className="underline">Retry</button></p> : null}
-      {notice ? <p role="status" className="text-xs text-muted-foreground">{notice}</p> : null}
+      {notice ? <p role="status" className="fixed bottom-5 right-5 z-50 max-w-sm rounded-xl border border-border bg-card px-4 py-2.5 text-xs text-foreground shadow-lg">{notice}</p> : null}
       {selected.size > 100 ? <p role="status" className="text-xs text-muted-foreground">Select at most 100 servers per bulk decision.</p> : null}
       <CustomTable
         data={rows.slice((currentPage - 1) * pageSize, currentPage * pageSize)}

@@ -85,7 +85,7 @@ function Decision({ item, windowDays, onDecided }: { item: InventoryItem; window
   const tone = !item.review.decidable ? "font-normal text-muted-foreground" : state === "sanctioned" ? "text-pass" : state === "unsanctioned" ? "text-destructive" : "text-amber-700 dark:text-amber-300";
   return <div onClick={event => event.stopPropagation()}>
     <div className="flex items-center gap-2.5">
-      <span className="flex w-[5.25rem] shrink-0 justify-center">{item.review.decidable
+      <span className="flex w-[4.875rem] shrink-0 justify-center">{item.review.decidable
         ? <DecisionSwitch value={state} pending={saving !== null} name={item.name}
             labels={{ unsanctioned: `Unsanction ${item.name}`, awaiting: `Flag ${item.name} for review`, sanctioned: `Sanction ${item.name}` }}
             onChange={next => void apply(next === "sanctioned" ? "sanction" : next === "unsanctioned" ? "unsanction" : "flag")}/>
@@ -94,8 +94,8 @@ function Decision({ item, windowDays, onDecided }: { item: InventoryItem; window
         title={item.review.decidable && flagged ? `Flagged for review, so it waits in Awaiting decision${sanctioned === null ? "" : ` (currently ${sanctioned ? "sanctioned" : "unsanctioned"})`}. Choose ✕ or ✓ to decide.` : undefined}>
         {!item.review.decidable ? "No decision applies" : state === "awaiting" ? "Awaiting decision" : state === "sanctioned" ? "Sanctioned" : "Unsanctioned"}
       </span>
+      <DecisionSource source={item.review.decidable && state !== "awaiting" && !(live && "sanctioned" in live) ? item.review.source : null}/>
     </div>
-    {item.review.decidable && sanctioned !== null && !flagged ? <p className="mt-0.5 pl-[5.875rem]"><DecisionSource source={live && "sanctioned" in live ? "you" : item.review.source}/></p> : null}
     {error ? <p role="alert" className="mt-1 text-right text-[11px] text-destructive">{error}</p> : null}
   </div>;
 }

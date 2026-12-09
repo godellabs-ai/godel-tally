@@ -12,7 +12,7 @@ import {
   Terminal,
   type LucideIcon,
 } from "lucide-react";
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
 import { RegistrySelectionActions, SANCTION_OPTIONS, SanctionSwitch } from "./registry-controls";
@@ -25,7 +25,6 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import {
   setRegistrySanction,
   getRegistryModels,
-  getRegistryProviders,
   type RegistryModel,
   type RegistryProvider,
 } from "../lib/tally";
@@ -92,7 +91,14 @@ export function RegistryWorkspace({
   const [capability, setCapability] = useState("all");
   const [selected, setSelected] = useState<Set<string | number>>(new Set());
   const [pending, setPending] = useState(false);
+  // The rows being saved; only those controls dim, and nothing else on the page moves.
+  const [busyIds, setBusyIds] = useState<Set<string>>(new Set());
   const [notice, setNotice] = useState<string | null>(null);
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
   const extensionValues = useMemo(
     () => new Set(extensions.map((extension) => extension.value)),
     [extensions],
@@ -188,25 +194,25 @@ export function RegistryWorkspace({
 
   async function apply(ids: string[], sanctioned: boolean | null) {
     if (!canWrite || !ids.length) return;
-    setPending(true);
-    setNotice(null);
     const kind = tab === "models" ? "model" : "provider";
+    setPending(true);
+    setBusyIds(new Set(ids));
+    setNotice(null);
+    // Show the change at once. A decision a person makes is no longer Tally's default.
+    const before = { providers, models };
+    if (kind === "provider") setProviders((rows) => rows.map((item) => ids.includes(item.provider_id) ? { ...item, sanctioned, sanction_default: false } : item));
+    else setModels((rows) => rows.map((item) => ids.includes(item.model_id) ? { ...item, sanctioned, sanction_default: false } : item));
     const result = await setRegistrySanction(kind, ids, sanctioned);
     setPending(false);
+    setBusyIds(new Set());
     if (!result.ok) {
+      setProviders(before.providers);
+      setModels(before.models);
       setNotice(result.error);
       return;
     }
-    if (kind === "provider") {
-      setProviders((rows) => rows.map((item) => ids.includes(item.provider_id) ? { ...item, sanctioned, sanction_default: false } : item));
-      // The provider's own models changed with it; read them back rather than guess which.
-      if (result.data.models_included) { const fresh = await getRegistryModels(); if (fresh) setModels(fresh); }
-    } else {
-      setModels((rows) => rows.map((item) => ids.includes(item.model_id) ? { ...item, sanctioned, sanction_default: false } : item));
-    }
-    // Whether it is still Tally's default depends on the value chosen, so take it from the server.
-    void getRegistryProviders().then(fresh => { if (fresh) setProviders(fresh); });
-    if (kind === "model") void getRegistryModels().then(fresh => { if (fresh) setModels(fresh); });
+    // A provider's own models changed with it; read them back quietly rather than guess which.
+    if (kind === "provider" && result.data.models_included) { const fresh = await getRegistryModels(); if (fresh) setModels(fresh); }
     setSelected(new Set());
     const count = kind === "provider" ? ids.length : result.data.affected, included = result.data.models_included ?? 0;
     setNotice(`${count} ${kind}${count === 1 ? "" : "s"} ${sanctioned === null ? "returned to the authorization queue" : sanctioned ? "sanctioned" : "unsanctioned"}${included ? `, and ${included} of ${count === 1 ? "its" : "their"} model${included === 1 ? "" : "s"}` : ""}.`);
@@ -305,13 +311,13 @@ export function RegistryWorkspace({
     },
     {
       header: "Registry decision",
-      className: "w-[190px] text-right",
+      className: "w-[260px] min-w-[260px] text-right",
       cell: (p) => (
         <div className="flex justify-end">
           <SanctionSwitch
             sanctioned={p.sanctioned}
             source={p.sanctioned === null ? null : p.sanction_default ? "default" : "you"}
-            pending={pending}
+            pending={busyIds.has(p.provider_id)}
             readOnly={!canWrite}
             name={p.name}
             onChange={(sanctioned) => void apply([p.provider_id], sanctioned)}
@@ -366,13 +372,13 @@ export function RegistryWorkspace({
     },
     {
       header: "Sanction Status",
-      className: "w-[190px] text-right",
+      className: "w-[260px] min-w-[260px] text-right",
       cell: (m) => (
         <div className="flex justify-end">
           <SanctionSwitch
             sanctioned={m.sanctioned}
             source={m.sanctioned === null ? null : m.sanction_default ? "default" : "you"}
-            pending={pending}
+            pending={busyIds.has(m.model_id)}
             readOnly={!canWrite}
             name={m.name}
             onChange={(sanctioned) => void apply([m.model_id], sanctioned)}
@@ -431,9 +437,9 @@ export function RegistryWorkspace({
           Sanction decisions can be changed below.
         </p> : null}
 
-        {/* Action Notice */}
+        {/* Action notice: floats, so the table never moves when it appears. */}
         {notice ? (
-          <div role="status" className="mt-4 rounded-xl border border-border bg-muted/20 px-4 py-2.5 text-xs text-muted-foreground">
+          <div role="status" className="fixed bottom-5 right-5 z-50 max-w-sm rounded-xl border border-border bg-card px-4 py-2.5 text-xs text-foreground shadow-lg">
             {notice}
           </div>
         ) : null}
