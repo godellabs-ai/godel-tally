@@ -104,8 +104,9 @@ enum Input {
 }
 #[derive(Debug)]
 struct Change {
-    /// Sent once the change is accepted: clearing the review flag of an item that was decided.
-    after: Option<(String, Value)>,
+    /// Sent in order once the first request is accepted: the item's other records, then
+    /// clearing the review flags of an item that was decided.
+    after: Vec<(String, Value)>,
     /// Sent as DELETE instead of POST.
     delete: bool,
     label: String,
@@ -454,40 +455,69 @@ impl App {
         Some(state)
     }
     /// Whether the selected row's switch has a working middle (flag) segment.
+    /// As on the web: providers, models and AI items always; an MCP server only once it has its
+    /// own decision (⚑ clears it); never an MCP tool (`c` makes it inherit the server instead) or
+    /// an event.
     fn can_flag(&self) -> bool {
         match self.tab {
             Tab::Providers | Tab::Models | Tab::Inventory => true,
-            Tab::Mcp => self
-                .selected()
-                .is_some_and(|row| row.detail["host_governance"] != "gate"),
+            Tab::Mcp => self.selected().is_some_and(|row| {
+                row.detail["host_governance"] != "gate"
+                    && !row.detail["tool"].is_object()
+                    && !row.detail["decision"]["server_sanctioned"].is_null()
+            }),
             _ => false,
         }
     }
+    /// Why the flag cannot be chosen on the selected row: the web's words where it has them.
+    fn flag_locked(&self) -> &'static str {
+        match self.tab {
+            Tab::Mcp
+                if self
+                    .selected()
+                    .is_some_and(|row| row.detail["tool"].is_object()) =>
+            {
+                "A tool has no flag: choose ✕ or ✓, or press c to inherit the server decision."
+            }
+            Tab::Mcp => "Not decided yet. Choose ✕ or ✓.",
+            _ => "Choose ✕ or ✓; this row has no flag.",
+        }
+    }
+    /// The opened item's decision, made the way the web's Overview list makes it: on every
+    /// record of the item (see [`model::item_requests`]).
     fn item_change(&self, key: char) -> Option<Change> {
-        let record = self.primary_record()?;
         let detail = self.detail.as_ref()?;
+        let data = detail.data.as_ref()?;
+        let item = &data["item"];
+        let own: Vec<&Value> = data["records"]
+            .as_array()?
+            .iter()
+            .filter(|record| {
+                item["ai_ids"]
+                    .as_array()
+                    .is_some_and(|ids| ids.contains(&record["id"]))
+            })
+            .collect();
+        let flagged = item["review"]["flagged"] == true;
         let action = match key {
             'a' => "sanction",
             'd' => "unsanction",
-            'f' if record["flagged"] == true => "clear_flag",
+            // A flagged item already waits; deciding it with ✕ or ✓ is what clears the flag.
+            'f' if flagged => return None,
             'f' => "flag",
             _ => return None,
         };
-        let (path, body) = model::review_change(record, action)?;
-        // Deciding a flagged item is its review: the flag is done with, as on the web.
-        let after = (record["flagged"] == true && matches!(action, "sanction" | "unsanction"))
-            .then(|| model::review_change(record, "clear_flag"))
-            .flatten();
+        let mut requests = model::item_requests(&own, action, flagged).into_iter();
+        let (path, body) = requests.next()?;
         Some(Change {
-            after,
+            after: requests.collect(),
             delete: false,
             label: format!(
                 "{} {}?",
                 match action {
                     "sanction" => "Sanction",
                     "unsanction" => "Mark unsanctioned",
-                    "flag" => "Flag for review:",
-                    _ => "Remove the review flag from",
+                    _ => "Flag for review:",
                 },
                 detail.row.title
             ),
@@ -507,7 +537,7 @@ impl App {
             }
             return match key {
                 's' => Some(Change {
-                    after: None,
+                    after: Vec::new(),
                     delete: false,
                     label: format!("Queue sync for {}?", row.title),
                     path: format!("/api/v1/tally/connectors/{}/sync", row.key),
@@ -516,7 +546,7 @@ impl App {
                 'p' => {
                     let paused = row.detail["job"]["status"] != "paused";
                     Some(Change {
-                        after: None,
+                        after: Vec::new(),
                         delete: false,
                         label: format!(
                             "{} {}? An active lease must finish first.",
@@ -545,7 +575,7 @@ impl App {
                 },
             )?;
             return Some(Change {
-                after: None,
+                after: Vec::new(),
                 delete: false,
                 label,
                 path,
@@ -574,9 +604,20 @@ impl App {
             },
             row.title
         );
+        if self.tab == Tab::Mcp && sanctioned.is_none() {
+            // Clearing needs a decision of the row's own: a tool's override, a server's decision.
+            let explicit = if row.detail["tool"].is_object() {
+                &row.detail["tool"]["decision"]["tool_override"]
+            } else {
+                &row.detail["decision"]["server_sanctioned"]
+            };
+            if explicit.is_null() {
+                return None;
+            }
+        }
         if self.tab == Tab::Mcp && row.detail["host_governance"] == "gate" {
             return sanctioned.map(|allowed| Change {
- after: None,
+ after: Vec::new(),
  delete: false,
                 label,
                 path: "/api/v1/tally/registry/mcp".into(),
@@ -585,7 +626,7 @@ impl App {
         }
         match self.tab {
             Tab::Providers | Tab::Models => Some(Change {
-                after: None,
+                after: Vec::new(),
                 delete: false,
                 label,
                 path: "/api/v1/tally/registry/sanctions".into(),
@@ -594,7 +635,7 @@ impl App {
                 ),
             }),
             Tab::Mcp => Some(Change {
-                after: None,
+                after: Vec::new(),
                 delete: false,
                 label,
                 path: "/api/v1/tally/registry/mcp/sanctions".into(),
@@ -905,7 +946,7 @@ async fn event_loop(
                 }
                 if let Some(change)=app.confirm.take(){
                     if key.code==KeyCode::Char('y') && pending.is_none(){
-                        let api=api.clone();pending=Some(Pending{kind:Kind::Mutation,task:tokio::spawn(async move{if change.delete{api.request(reqwest::Method::DELETE,&change.path,&[],None).await}else{let done=api.post(&change.path,change.body.as_ref()).await?;if let Some((path,body))=&change.after{api.post(path,Some(body)).await?;}Ok(done)}})});app.message="Submitting change…".into();
+                        let api=api.clone();pending=Some(Pending{kind:Kind::Mutation,task:tokio::spawn(async move{if change.delete{api.request(reqwest::Method::DELETE,&change.path,&[],None).await}else{let done=api.post(&change.path,change.body.as_ref()).await?;for (path,body) in &change.after{api.post(path,Some(body)).await?;}Ok(done)}})});app.message="Submitting change…".into();
                     }else{app.message="No change submitted".into();}
                     continue;
                 }
@@ -1281,12 +1322,16 @@ fn decide(app: &mut App, key: char) -> Fetch {
         'a' => Some(true),
         _ => None,
     };
-    if state == target {
-        app.message = "That is already the decision.".into();
+    if app.tab == Tab::Mcp && !app.who.admin {
+        app.message = "Only administrators decide MCP servers and tools.".into();
         return Fetch::None;
     }
     if key == 'f' && !app.can_flag() {
-        app.message = "This row has no flag; choose ✕ or ✓.".into();
+        app.message = app.flag_locked().into();
+        return Fetch::None;
+    }
+    if state == target {
+        app.message = "That is already the decision.".into();
         return Fetch::None;
     }
     if app.tab == Tab::Inventory && app.detail.is_none() {
@@ -1386,7 +1431,7 @@ fn handle_key(app: &mut App, key: KeyEvent, mutating: bool) -> Fetch {
             }
             KeyCode::Char('S') if app.tab == Tab::Connectors => {
                 app.confirm = Some(Change {
- after: None,
+ after: Vec::new(),
  delete: false,
                     label: "Queue a sync of every connector now? Paused and running connectors are skipped.".into(),
                     path: "/api/v1/tally/connectors/sync".into(),
@@ -1426,7 +1471,7 @@ fn handle_key(app: &mut App, key: KeyEvent, mutating: bool) -> Fetch {
             {
                 if let Some(row) = app.selected() {
                     app.confirm = Some(Change {
-                        after: None,
+                        after: Vec::new(),
                         delete: true,
                         label: format!(
                             "Delete {} and its sync receipts? Existing findings remain, but are no longer linked to it.",
@@ -1497,10 +1542,13 @@ fn handle_key(app: &mut App, key: KeyEvent, mutating: bool) -> Fetch {
             KeyCode::Char('?') => app.help = true,
             KeyCode::Char('e') => app.input = Some(Input::Export(String::new())),
             KeyCode::Char('q') => app.message = "__quit__".into(),
+            KeyCode::Char(c @ ('a' | 'd' | 'f')) if app.switch_state().is_some() => {
+                return decide(app, c);
+            }
             KeyCode::Char(c) => {
                 app.confirm = app.change(c);
-                if app.confirm.is_none() && matches!(c, 'a' | 'd') {
-                    app.message = "No sanction decision applies to this item here. Neutral inventory can be flagged with f.".into();
+                if app.confirm.is_none() && matches!(c, 'a' | 'd' | 'f') {
+                    app.message = "Not applicable: nothing on this item takes a decision.".into();
                 }
             }
             _ => {}
@@ -1657,6 +1705,14 @@ fn handle_key(app: &mut App, key: KeyEvent, mutating: bool) -> Fetch {
                 app.cursors.pop();
             }
             return Fetch::List;
+        }
+        KeyCode::Char(key @ ('a' | 'd' | 'f'))
+            if matches!(
+                app.tab,
+                Tab::Providers | Tab::Models | Tab::Mcp | Tab::Events
+            ) || (app.tab == Tab::Inventory && key != 'f') =>
+        {
+            return decide(app, key);
         }
         KeyCode::Char(key) => {
             app.confirm = app.change(key);
@@ -3169,7 +3225,7 @@ mod tests {
     fn a_confirmation_dialog_is_clickable_and_blocks_what_is_beneath() {
         let mut app = App {
             confirm: Some(Change {
-                after: None,
+                after: Vec::new(),
                 delete: false,
                 label: "Allow OpenAI".into(),
                 path: "/x".into(),
@@ -3651,7 +3707,7 @@ mod tests {
                         screen_sized(&mut app, width, height);
                         app.help = false;
                         app.confirm = Some(Change {
-                            after: None,
+                            after: Vec::new(),
                             delete: false,
                             label: "Allow it?".into(),
                             path: "/x".into(),
@@ -3793,6 +3849,52 @@ mod tests {
             app.confirm.take().unwrap().body.unwrap(),
             json!({"provider_ids":["b"],"model_ids":[],"sanctioned":true}),
             "an undecided provider is switched on"
+        );
+    }
+
+    #[test]
+    fn mcp_flags_follow_the_web_servers_with_a_decision_only_and_admins_only() {
+        let mut app = App {
+            tab: Tab::Mcp,
+            who: admin(),
+            ..App::default()
+        };
+        app.loaded(json!({"items":[
+            {"server_key":"gh","name":"GitHub","decision":{"sanctioned":true,"server_sanctioned":true},
+             "tools":[{"name":"read","decision":{"sanctioned":true,"tool_override":null}}]},
+            {"server_key":"sl","name":"Slack","decision":{"sanctioned":null,"server_sanctioned":null},"tools":[]}
+        ]}));
+        screen(&mut app);
+        // A server with its own decision: ⚑ clears it.
+        app.selection.select(Some(0));
+        press(&mut app, KeyCode::Char('f'));
+        assert_eq!(
+            app.confirm.take().expect("a confirmation").body.unwrap(),
+            json!({"server_keys":["gh"],"tool_name":null,"sanctioned":null})
+        );
+        // A tool has no flag, and an undecided server has nothing to clear.
+        app.selection.select(Some(1));
+        press(&mut app, KeyCode::Char('f'));
+        assert!(
+            app.confirm.is_none() && app.message.starts_with("A tool has no flag"),
+            "{}",
+            app.message
+        );
+        app.selection.select(Some(2));
+        press(&mut app, KeyCode::Char('f'));
+        assert!(
+            app.confirm.is_none() && app.message.starts_with("Not decided yet"),
+            "{}",
+            app.message
+        );
+        // Members see MCP decisions but do not make them.
+        app.who = Who::default();
+        app.selection.select(Some(0));
+        press(&mut app, KeyCode::Char('d'));
+        assert!(
+            app.confirm.is_none() && app.message.starts_with("Only administrators"),
+            "{}",
+            app.message
         );
     }
 
@@ -4008,11 +4110,18 @@ mod tests {
             text.contains("Awaiting decision: flagged for review, currently Sanctioned"),
             "{text}"
         );
+        press(&mut app, KeyCode::Char('f'));
+        assert!(
+            app.confirm.is_none(),
+            "a flagged item already waits; ✕ or ✓ decides it"
+        );
         press(&mut app, KeyCode::Char('d'));
         let change = app.confirm.take().expect("a confirmation");
         assert_eq!(change.body.unwrap()["sanctioned"], false);
         let (path, body) = change
             .after
+            .first()
+            .cloned()
             .expect("the flag is cleared once it is decided");
         assert_eq!(path, "/api/v1/tally/registry/estate-reviews");
         assert_eq!(body["action"], "clear_flag");

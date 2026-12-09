@@ -583,6 +583,64 @@ pub(crate) fn event_change(row: &Value, sanctioned: bool) -> Option<(String, Str
 }
 
 /// Which decision a reviewer can record on an inventory record, routed to its existing authority.
+/// Whether a record takes a ✕ or ✓ decision: the web's `estateReviewOptions(record).sanction`.
+/// Installed software, software-as-a-service inventory, OAuth grants and records a host registry manages do not;
+/// reviewable resources (agents, workflows, MCP, endpoints, workloads) and registry-backed
+/// providers and models do.
+pub(crate) fn sanction_capable(record: &Value) -> bool {
+    let detail = &record["detail"];
+    let kind = detail["kind"].as_str().unwrap_or_default();
+    let present = |key: &str| detail.get(key).is_some_and(|v| !v.is_null());
+    !present("saas_inventory")
+        && !present("oauth")
+        && !kind.starts_with("oauth_")
+        && kind != "software"
+        && record["decision_managed"] != true
+        && ([
+            "agent",
+            "workflow",
+            "mcp_server",
+            "mcp_tool",
+            "mcp_config",
+            "endpoint",
+            "workload",
+        ]
+        .contains(&kind)
+            || record["registry_id"].is_string())
+}
+
+/// The requests that decide an AI item the way the web's Overview list does. ⚑ (`flag`) flags
+/// every record of the item; ✕ or ✓ decide each record that takes a decision and, when the item
+/// was flagged, then clear those records' flags: deciding it is its review. Empty when nothing
+/// applies.
+pub(crate) fn item_requests(
+    records: &[&Value],
+    action: &str,
+    flagged: bool,
+) -> Vec<(String, Value)> {
+    let targets: Vec<&Value> = if action == "flag" || action == "clear_flag" {
+        records.to_vec()
+    } else {
+        records
+            .iter()
+            .copied()
+            .filter(|r| sanction_capable(r))
+            .collect()
+    };
+    let mut requests: Vec<(String, Value)> = targets
+        .iter()
+        .filter_map(|record| review_change(record, action))
+        .collect();
+    if flagged && matches!(action, "sanction" | "unsanction") && !requests.is_empty() {
+        requests.extend(
+            targets
+                .iter()
+                .filter_map(|record| review_change(record, "clear_flag")),
+        );
+    }
+    requests
+}
+
 pub(crate) fn review_change(record: &Value, action: &str) -> Option<(String, Value)> {
     let detail = &record["detail"];
     let kind = detail["kind"].as_str().unwrap_or_default();
@@ -603,6 +661,9 @@ pub(crate) fn review_change(record: &Value, action: &str) -> Option<(String, Val
         "unsanction" => false,
         _ => return None,
     };
+    if !sanction_capable(record) {
+        return None;
+    }
     if let (Some(server), "mcp_server" | "mcp_tool") = (detail["mcp_server_key"].as_str(), kind) {
         return Some((
             "/api/v1/tally/registry/mcp/sanctions".into(),
@@ -637,6 +698,38 @@ pub(crate) fn review_change(record: &Value, action: &str) -> Option<(String, Val
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn an_item_is_decided_on_every_record_that_takes_a_decision_like_the_web_list() {
+        let provider =
+            json!({"id":"r1","registry_id":"p1","detail":{"kind":"provider","name":"OpenAI"}});
+        let software =
+            json!({"id":"r2","detail":{"kind":"software","name":"ChatGPT","software":{}}});
+        let records = [&provider, &software];
+        // The flag goes on every record of the item.
+        let flag = item_requests(&records, "flag", false);
+        assert_eq!(
+            flag.iter()
+                .map(|(_, body)| body.clone())
+                .collect::<Vec<_>>(),
+            vec![
+                json!({"entity_id":"r1","action":"flag"}),
+                json!({"entity_id":"r2","action":"flag"})
+            ]
+        );
+        // ✓ decides only what takes a decision, then clears the flag it was waiting under.
+        let decide = item_requests(&records, "sanction", true);
+        assert_eq!(decide.len(), 2);
+        assert_eq!(decide[0].0, "/api/v1/tally/registry/sanctions");
+        assert_eq!(
+            decide[0].1,
+            json!({"provider_ids":["p1"],"model_ids":[],"sanctioned":true})
+        );
+        assert_eq!(decide[1].1, json!({"entity_id":"r1","action":"clear_flag"}));
+        // Installed software alone has nothing to sanction.
+        assert_eq!(item_requests(&[&software], "sanction", false).len(), 0);
+        assert!(review_change(&software, "unsanction").is_none());
+    }
+
     #[test]
     fn a_scanned_computer_lists_what_its_scan_could_not_read() {
         let detail = json!({"local_host_coverage":[{"connector_instance_id":"c","os":"macos","collected_at":"2026-12-08T13:00:00Z","collectors":[
