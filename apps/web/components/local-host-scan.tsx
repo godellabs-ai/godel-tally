@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { AppWindow, Cpu, Globe, Laptop, LoaderCircle, Plug, ScanSearch } from "lucide-react";
+import { Laptop, LoaderCircle, ScanSearch } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { FeatureCard } from "./feature-card";
@@ -12,7 +12,7 @@ const PRIVACY_URL = "https://github.com/godellabs-ai/godel-tally/blob/main/docs/
 
 /** Finds AI on a computer without configuring a connector. Browser history is reduced on the
  * computer to AI products and active days; nothing else from it is sent. */
-export function LocalHostScan({ variant = "row", isAdmin, onScanned }: { variant?: "row" | "card" | "hero"; isAdmin: boolean; onScanned?: () => void }) {
+export function LocalHostScan({ variant = "row", isAdmin, onScanned }: { variant?: "row" | "card" | "step"; isAdmin: boolean; onScanned?: () => void }) {
   const [status, setStatus] = useState<LocalHostSelfScanStatus | null>(null);
   const [computers, setComputers] = useState<ConnectorState[]>([]);
   const [coverage, setCoverage] = useState<LocalHostCoverage[]>([]);
@@ -50,7 +50,7 @@ export function LocalHostScan({ variant = "row", isAdmin, onScanned }: { variant
   }
   const selfScan = isAdmin && status?.available;
   const scanButton = selfScan
-    ? <Button size={variant === "hero" ? "lg" : "sm"} onClick={() => void scan()} disabled={pending}>{pending ? <LoaderCircle className="size-4 animate-spin" /> : <Laptop className="size-4" />}{pending ? "Scanning this computer…" : computers.length ? "Scan again" : "Scan this computer"}</Button>
+    ? <Button size="sm" onClick={() => void scan()} disabled={pending}>{pending ? <LoaderCircle className="size-4 animate-spin" /> : <Laptop className="size-4" />}{pending ? "Scanning this computer…" : computers.length ? "Scan again" : "Scan this computer"}</Button>
     : <span className="text-xs text-muted-foreground">From a terminal: <code className="rounded bg-muted px-1.5 py-0.5 font-mono">tally scan</code></span>;
   const privacy = <a className="text-xs text-primary underline underline-offset-2" href={PRIVACY_URL} target="_blank" rel="noreferrer">What is read and sent</a>;
   const details = <>
@@ -66,15 +66,22 @@ export function LocalHostScan({ variant = "row", isAdmin, onScanned }: { variant
     {gaps.length && computers.length === 0 ? <ScanGaps gaps={gaps} os={status?.os}/> : null}
   </>;
 
-  if (variant !== "row") {
-    return <FeatureCard id="scan-this-computer" size={variant === "hero" ? "hero" : "card"} icon={ScanSearch} done={computers.length > 0}
-      title={variant === "hero" ? "Scan this computer" : "Scan your computer to see its AI"}
+  // Inside a Start page step: just the action and what it produced; the step supplies the title.
+  if (variant === "step") {
+    return <div className="space-y-2.5">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">{scanButton}{privacy}</div>
+      {details}
+    </div>;
+  }
+  if (variant === "card") {
+    return <FeatureCard id="scan-this-computer" eyebrow="Start here" done={computers.length > 0}
+      title="Scan your computer to see its AI"
       description={selfScan ? "Tally has not scanned anything on its own and only scans when you press the button. It takes a few seconds." : "Find the AI on a computer from its terminal. Nothing is scanned until you run it."}
       points={[
-        { icon: Globe, text: "AI used in the browser over the last 90 days: which AI sites and on which days, nothing else from your history" },
-        { icon: AppWindow, text: "Installed AI apps, editor extensions and command-line tools" },
-        { icon: Cpu, text: "Running agents and local models" },
-        { icon: Plug, text: "MCP servers set up in your tools" },
+        "AI used in the browser over the last 90 days: which AI sites and on which days, nothing else from your history",
+        "Installed AI apps, editor extensions and command-line tools",
+        "Running agents and local models",
+        "MCP servers set up in your tools",
       ]}
       actions={<>{scanButton}{privacy}</>}>
       {details}

@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { ArrowRight, Boxes, Database, LoaderCircle, ShieldOff, Trash2, Users } from "lucide-react";
+import { ArrowRight, Database, LoaderCircle, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { FeatureCard } from "./feature-card";
@@ -56,13 +56,13 @@ export function SampleData({ empty = false, revision = 0, onChanged }: { empty?:
   const dialog = confirm ? <DataDeletionDialog mode="sample" counts={confirm.counts} pending={pending === "remove"} error={error} onClose={() => { setConfirm(null); setError(null); }} onConfirm={() => void remove()} /> : null;
 
   if (empty) {
-    return <FeatureCard icon={Database} title="Explore Tally with evaluation data"
+    return <FeatureCard eyebrow="Or just explore" title="Explore Tally with evaluation data"
       description="Real product names and realistic activity, generated for evaluation. Nothing is connected and nothing leaves this computer."
       points={[
-        { icon: Boxes, text: "Providers and models such as OpenAI, Anthropic, Gemini, Amazon Bedrock and Ollama" },
-        { icon: Users, text: "People, applications and workloads across every connector category" },
-        { icon: ShieldOff, text: "No credentials, live connections or scans needed" },
-        { icon: Trash2, text: "Remove it any time in Settings" },
+        "Providers and models such as OpenAI, Anthropic, Gemini, Amazon Bedrock and Ollama",
+        "People, applications and workloads across every connector category",
+        "No credentials, live connections or scans needed",
+        "Remove it any time in Settings",
       ]}
       actions={actions}>
       {details}{dialog}
