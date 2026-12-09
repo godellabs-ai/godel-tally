@@ -3,6 +3,7 @@ import Link from "next/link";
 import { AlertTriangle, Flag, Loader2, Bot, Boxes, ChevronLeft, ChevronRight, Cloud, Cpu, KeyRound, Laptop, Network, Plug, TerminalSquare } from "lucide-react";
 import { Radar, SearchX } from "lucide-react";
 import { EmptyState } from "@/components/ui/empty-state";
+import { DecisionSource } from "@/components/ui/decision-source";
 import { serviceLogo } from "../../lib/service-logos";
 import { formatDateTime } from "../../lib/datetime";
 import { relativeTime, reviewLabel, type InventoryItem, type InventoryPage } from "../../lib/ai-inventory";
@@ -96,6 +97,7 @@ function Decision({ item, windowDays, onDecided }: { item: InventoryItem; window
         {flagging ? <Loader2 aria-hidden="true" className="size-3.5 animate-spin"/> : <Flag aria-hidden="true" className={`size-3.5 ${flagged ? "fill-current" : ""}`}/>}
       </button>
     </div>
+    {item.review.decidable && sanctioned !== null && !flagged ? <p className="mt-0.5 pl-12"><DecisionSource source={live && "sanctioned" in live ? "you" : item.review.source}/></p> : null}
     {error ? <p role="alert" className="mt-1 text-right text-[11px] text-destructive">{error}</p> : null}
   </div>;
 }

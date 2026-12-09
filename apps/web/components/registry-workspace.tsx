@@ -25,6 +25,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import {
   setRegistrySanction,
   getRegistryModels,
+  getRegistryProviders,
   type RegistryModel,
   type RegistryProvider,
 } from "../lib/tally";
@@ -197,12 +198,15 @@ export function RegistryWorkspace({
       return;
     }
     if (kind === "provider") {
-      setProviders((rows) => rows.map((item) => ids.includes(item.provider_id) ? { ...item, sanctioned } : item));
+      setProviders((rows) => rows.map((item) => ids.includes(item.provider_id) ? { ...item, sanctioned, sanction_default: false } : item));
       // The provider's own models changed with it; read them back rather than guess which.
       if (result.data.models_included) { const fresh = await getRegistryModels(); if (fresh) setModels(fresh); }
     } else {
-      setModels((rows) => rows.map((item) => ids.includes(item.model_id) ? { ...item, sanctioned } : item));
+      setModels((rows) => rows.map((item) => ids.includes(item.model_id) ? { ...item, sanctioned, sanction_default: false } : item));
     }
+    // Whether it is still Tally's default depends on the value chosen, so take it from the server.
+    void getRegistryProviders().then(fresh => { if (fresh) setProviders(fresh); });
+    if (kind === "model") void getRegistryModels().then(fresh => { if (fresh) setModels(fresh); });
     setSelected(new Set());
     const count = kind === "provider" ? ids.length : result.data.affected, included = result.data.models_included ?? 0;
     setNotice(`${count} ${kind}${count === 1 ? "" : "s"} ${sanctioned ? "sanctioned" : "unsanctioned"}${included ? `, and ${included} of ${count === 1 ? "its" : "their"} model${included === 1 ? "" : "s"}` : ""}.`);
@@ -306,6 +310,7 @@ export function RegistryWorkspace({
         <div className="flex justify-end">
           <SanctionSwitch
             sanctioned={p.sanctioned}
+            source={p.sanctioned === null ? null : p.sanction_default ? "default" : "you"}
             pending={pending}
             readOnly={!canWrite}
             onChange={(sanctioned) => void apply([p.provider_id], sanctioned)}
@@ -364,6 +369,7 @@ export function RegistryWorkspace({
         <div className="flex justify-end">
           <SanctionSwitch
             sanctioned={m.sanctioned}
+            source={m.sanctioned === null ? null : m.sanction_default ? "default" : "you"}
             pending={pending}
             readOnly={!canWrite}
             onChange={(sanctioned) => void apply([m.model_id], sanctioned)}

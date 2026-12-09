@@ -5924,6 +5924,9 @@ pub struct RegistryProviderView {
     pub country_code: Option<String>,
     pub catalog: bool,
     pub sanctioned: Option<bool>,
+    /// The decision is still Tally's built-in one; false once someone changed it.
+    #[serde(default)]
+    pub sanction_default: bool,
     pub model_count: u64,
     pub finding_count: u64,
     pub last_used_at: Option<DateTime<Utc>>,
@@ -5940,6 +5943,9 @@ pub struct RegistryModelView {
     pub capabilities: Vec<String>,
     pub catalog: bool,
     pub sanctioned: Option<bool>,
+    /// The decision is still Tally's built-in one; false once someone changed it.
+    #[serde(default)]
+    pub sanction_default: bool,
     pub provider_ids: Vec<Uuid>,
     pub provider_names: Vec<String>,
     pub finding_count: u64,
@@ -6488,6 +6494,7 @@ impl PostgresStore {
                 'country_code', p.country_code,
                 'catalog', p.catalog,
                 'sanctioned', p.sanctioned,
+                'sanction_default', p.sanctioned IS NOT DISTINCT FROM (p.catalog AND tally_default_provider_sanction(p.key)),
                 'model_count', count(DISTINCT pm.model_id),
                 'finding_count', count(DISTINCT f.finding_id),
                 'last_used_at', max(f.last_used_at)
@@ -6549,6 +6556,7 @@ impl PostgresStore {
                 'capabilities', m.capabilities,
                 'catalog', m.catalog,
                 'sanctioned', m.sanctioned,
+                'sanction_default', m.sanctioned IS NOT DISTINCT FROM (m.catalog AND tally_default_provider_sanction((SELECT o.key FROM ai_providers o WHERE o.provider_id = m.owner_provider_id))),
                 'provider_ids', COALESCE(
                     jsonb_agg(DISTINCT p.provider_id) FILTER (WHERE p.provider_id IS NOT NULL), '[]'
                 ),

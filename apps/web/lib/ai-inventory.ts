@@ -21,7 +21,7 @@ export interface InventoryItem {
   evidence_sentence: string | null; outcome: string | null;
   sources: Array<{ connector_id: string; connector_type: string; name: string; states: string[] }>;
   evidence_count: number; related_count: number; identity: InventoryIdentity;
-  review: { sanctioned: boolean | null; flagged: boolean; decidable: boolean; status: ReviewStatus };
+  review: { sanctioned: boolean | null; flagged: boolean; decidable: boolean; status: ReviewStatus; /** Tally's built-in decision, or one a person made. */ source?: "default" | "you" | null };
   first_seen: number; last_seen: number; last_activity: number;
 }
 export interface InventoryScope { window_days: number; since: number; activity: string; inventory: string }

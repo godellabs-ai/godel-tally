@@ -3,6 +3,7 @@
 import { Check, LoaderCircle, X } from "lucide-react";
 
 import { Badge } from "./ui/badge";
+import { DecisionSource } from "./ui/decision-source";
 import { Button } from "./ui/button";
 import { Switch } from "./ui/switch";
 
@@ -19,15 +20,19 @@ export function SanctionSwitch({
   readOnly,
   onChange,
   ariaLabel,
+  source,
 }: {
   sanctioned: boolean | null;
   pending: boolean;
   readOnly: boolean;
   onChange: (value: boolean) => void;
   ariaLabel?: string;
+  /** Tally's built-in decision or one a person made; nothing when there is no decision. */
+  source?: "default" | "you" | null;
 }) {
   return (
-    <div className="flex min-w-[160px] items-center justify-end gap-2">
+    <div className="flex min-w-[160px] flex-col items-end gap-1">
+      <div className="flex items-center justify-end gap-2">
       {!readOnly ? (
         <Switch
           checked={sanctioned === true}
@@ -42,6 +47,8 @@ export function SanctionSwitch({
       >
         {pending ? <LoaderCircle className="size-3 animate-spin" /> : sanctioned === true ? "Sanctioned" : sanctioned === false ? "Unsanctioned" : "Authorization Queue"}
       </Badge>
+      </div>
+      {sanctioned !== null && !pending ? <DecisionSource source={source} /> : null}
     </div>
   );
 }
