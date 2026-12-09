@@ -123,6 +123,8 @@ struct Detail {
     data: Option<Value>,
     raw: bool,
     scroll: u16,
+    /// The furthest `scroll` reaches, measured at the last draw: the last line sits at the bottom.
+    last: u16,
 }
 
 #[derive(Debug)]
@@ -1360,6 +1362,7 @@ fn open(app: &mut App) -> Fetch {
         data: None,
         raw: false,
         scroll: 0,
+        last: u16::MAX,
     });
     if item {
         app.message = "Loading evidence and identity context…".into();
@@ -1508,15 +1511,17 @@ fn handle_key(app: &mut App, key: KeyEvent, mutating: bool) -> Fetch {
                 app.detail = None;
                 app.message.clear();
             }
-            KeyCode::Down | KeyCode::Char('j') => detail.scroll = detail.scroll.saturating_add(1),
+            KeyCode::Down | KeyCode::Char('j') => {
+                detail.scroll = detail.scroll.saturating_add(1).min(detail.last);
+            }
             KeyCode::Up | KeyCode::Char('k') => detail.scroll = detail.scroll.saturating_sub(1),
             KeyCode::PageDown | KeyCode::Char(' ') => {
-                detail.scroll = detail.scroll.saturating_add(10);
+                detail.scroll = detail.scroll.saturating_add(10).min(detail.last);
             }
             KeyCode::PageUp => detail.scroll = detail.scroll.saturating_sub(10),
             KeyCode::Char('x') => {
                 detail.raw = !detail.raw;
-                detail.scroll = 0;
+                (detail.scroll, detail.last) = (0, u16::MAX);
             }
             KeyCode::Char('o') => {
                 // Follow the newest evidence into the raw event stream; Esc comes back.
@@ -1621,6 +1626,7 @@ fn handle_key(app: &mut App, key: KeyEvent, mutating: bool) -> Fetch {
                     data: None,
                     raw: false,
                     scroll: 0,
+                    last: u16::MAX,
                 });
                 return Fetch::Detail(row.key);
             }
@@ -2474,19 +2480,20 @@ fn render_drawer(frame: &mut Frame, app: &mut App, body: Rect) {
         inner.width.saturating_sub(4),
         inner.height.saturating_sub(2 + bar),
     );
-    frame.render_widget(
-        Paragraph::new(detail_text(detail, &app.data["sources"], text_area.width))
-            .wrap(Wrap { trim: false })
-            .scroll((detail.scroll, 0)),
-        text_area,
+    let text = Paragraph::new(detail_text(detail, &app.data["sources"], text_area.width))
+        .wrap(Wrap { trim: false });
+    // Scrolling stops at the last line: the wheel and j/PgDn never run on into empty space.
+    let (total, shown) = (
+        text.line_count(text_area.width),
+        usize::from(text_area.height),
     );
-    let (scrolled, shown) = (usize::from(detail.scroll), usize::from(text_area.height));
-    let inside = usize::from(text_area.width).max(1);
-    let total: usize = detail_text(detail, &app.data["sources"], text_area.width)
-        .lines
-        .iter()
-        .map(|l| l.width().div_ceil(inside).max(1))
-        .sum();
+    let last = u16::try_from(total.saturating_sub(shown)).unwrap_or(u16::MAX);
+    let scroll = detail.scroll.min(last);
+    if let Some(detail) = app.detail.as_mut() {
+        (detail.scroll, detail.last) = (scroll, last);
+    }
+    frame.render_widget(text.scroll((scroll, 0)), text_area);
+    let scrolled = usize::from(scroll);
     let close = Rect::new(area.right().saturating_sub(12), area.y, 10, 1);
     frame.render_widget(
         Paragraph::new(" ✕ Close ").style(if hovered(close, app.mouse) {
@@ -3725,6 +3732,7 @@ mod tests {
                                 data: None,
                                 raw: false,
                                 scroll: 3,
+                                last: u16::MAX,
                             });
                             screen_sized(&mut app, width, height);
                         }
@@ -4041,6 +4049,17 @@ mod tests {
                 "missing {expected:?} when scrolled\n{text}"
             );
         }
+        // Scrolling stops at the last line, and one step up moves at once: no empty space past the end.
+        for _ in 0..300 {
+            press(&mut app, KeyCode::Down);
+            screen(&mut app);
+        }
+        let last = app.detail.as_ref().unwrap().last;
+        assert!(last < 300, "the drawer has an end: {last}");
+        assert_eq!(app.detail.as_ref().unwrap().scroll, last);
+        assert!(screen(&mut app).contains("o-1"), "the end is in view");
+        press(&mut app, KeyCode::Up);
+        assert_eq!(app.detail.as_ref().unwrap().scroll, last - 1);
         app.detail.as_mut().unwrap().scroll = 0;
         screen(&mut app);
         // The drawer's buttons act like the keys.
