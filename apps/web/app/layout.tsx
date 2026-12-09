@@ -24,7 +24,7 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="en" suppressHydrationWarning>
-      <body className={`${GeistSans.variable} ${GeistMono.variable} font-sans antialiased`}>
+      <body className={`${GeistSans.variable} ${GeistMono.variable} overflow-hidden font-sans antialiased`}>
         <ThemeProvider>
           <a
             href="#main-content"
@@ -32,7 +32,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
           >
             Skip to main content
           </a>
-          <div className="flex h-dvh overflow-clip">
+          <div className="relative flex h-dvh overflow-clip">
             <Suspense fallback={<div className="hidden h-dvh w-52 shrink-0 border-r border-border/40 bg-card md:block" />}><Sidebar /></Suspense>
             <div className="flex min-w-0 flex-1 flex-col overflow-clip">
               <Suspense fallback={<div className="h-14 bg-background" />}><Topbar /></Suspense>
