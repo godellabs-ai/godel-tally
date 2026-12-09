@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The member Start page is fuller: a **What you can do** row of three cards (Overview, AI Registry, Connectors), a short guide to reading the map, the ✕ / flag / ✓ decision and getting a source scanned, and a titled **Help and community** panel for the documentation, blog and community links.
+
 - Members no longer see the Upgrade to Gödel Gate panel on Start, because the Upgrade page is for administrators and is not in their sidebar. Their Start banner is a medium size again, with the help links in a row below it.
 
 - The Overview map in full screen has a menu button (top left) that lists Tally's pages, so you can move around without leaving full screen by hand. Choosing a page exits full screen and opens it.
