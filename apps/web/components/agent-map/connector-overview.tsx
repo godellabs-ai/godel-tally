@@ -30,7 +30,7 @@ const views: Array<{ value: OverviewView; label: string; icon: typeof List }> = 
 ];
 /** The one empty panel for Map, List and Events when no AI has been found. */
 function OverviewEmpty() {
-  return <section aria-label="AI inventory" className="grid min-h-[22rem] place-items-center rounded-xl border border-border bg-card">
+  return <section aria-label="AI inventory" className="grid min-h-[22rem] flex-1 place-items-center rounded-xl border border-border bg-card">
     <EmptyState variant="inline" icon={Radar} title="No AI found yet"
       description="Scan this computer above, or connect a source. This reflects what sources report, not proof that no AI is present."
       action={<Button asChild size="sm" variant="outline"><Link href="/connectors">Manage sources</Link></Button>} />
@@ -155,14 +155,15 @@ export function ConnectorOverview() {
   </div>;
   const statusNode = <OverviewDataStatus asOf={page.data?.as_of} latestActivity={page.data?.items[0]?.last_activity ?? null} loading={page.loading} revision={revision} onReload={reload} notes={page.data ? [page.data.scope.inventory, ...page.data.limits] : []}/>;
 
-  return <div className={mapView ? "flex h-[calc(100dvh-5rem)] min-h-[480px] min-w-0 flex-col gap-1.5" : "min-w-0 space-y-3"}>
-    {noData && user?.role === "admin" ? <div className="grid items-stretch gap-4 lg:grid-cols-2">
+  const welcome = noData && user?.role === "admin";
+  return <div className={mapView ? "flex h-[calc(100dvh-5rem)] min-h-[480px] min-w-0 flex-col gap-1.5" : welcome ? "flex min-h-[calc(100dvh-5rem)] min-w-0 flex-col gap-3" : "min-w-0 space-y-3"}>
+    {welcome ? <div className="grid items-stretch gap-4 lg:grid-cols-2">
       <LocalHostScan variant="card" isAdmin onScanned={reload}/>
       <SampleData empty onChanged={reload}/>
     </div> : null}
     {user?.role === "admin" && !filtered ? <ScanGapsNotice revision={revision}/> : null}
     {page.data?.scan_limited ? <p role="status" className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs">The estate exceeds the overview&apos;s read limit. Totals and search cover the records read so far, not the whole estate. Narrow the view with filters.</p> : null}
-    {noData ? (user?.role === "admin" ? null : <OverviewEmpty/>) : view === "events" ? <>
+    {noData ? <OverviewEmpty/> : view === "events" ? <>
       <section id="findings" tabIndex={-1} aria-label="Overview findings" className="min-w-0 scroll-mt-20">
         <EventStream key={events.revision} leading={tabs} initialQuery={events.query} refreshToken={revision} status={status} onStatusChange={setStatus} onReviewed={refetch} onReload={reload}/>
       </section>
