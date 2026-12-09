@@ -46,18 +46,15 @@ what is sanctioned, what needs review, and which source supplied the evidence.
 
 ## Start with your own computer
 
-Tally scans your own computer **by default**, so there is something to see straight away.
+Tally never scans a computer on its own. You choose when, and nothing is read before you agree.
 
-- **`tally login`** scans this computer once after you sign in. It asks for your agreement the
-  first time for each server (`Scan this computer for AI? [Y/n]`) and reads nothing before that. Skip it with
-  `tally login --no-scan`, or set `TALLY_NO_AUTO_SCAN=1`.
-- **`tally tui`** does the same when it starts with a saved session and this computer has not been
-  scanned.
-- **The web console** scans the computer the Tally server runs on when an administrator opens an
-  empty Overview (native installations).
+- **Command line:** run `tally scan`. It asks for your agreement the first time for each server
+  (`Scan this computer for AI? [Y/n]`) and reads nothing before that. `tally login` and `tally tui` do not scan.
+- **Web console:** an empty Overview asks you to scan this computer. Press **Scan this computer**
+  (native installations; an administrator can do it).
 
 ```bash
-tally scan              # scan again, then keep watching
+tally scan              # scan, then keep watching
 tally scan --install    # keep this computer up to date in the background
 ```
 
