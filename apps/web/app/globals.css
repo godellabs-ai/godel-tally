@@ -363,3 +363,23 @@
 @media (prefers-reduced-motion: reduce) {
   .tri *, .tri { animation: none !important; transition-duration: .01s !important; }
 }
+
+/* The Start page's scan: a sweep while it looks, then a tick that draws itself and a ring that opens. */
+.scan-sweep { animation: scan-sweep 1.8s linear infinite; }
+.scan-pulse { animation: scan-pulse 1.8s ease-out infinite; }
+.scan-pulse.late { animation-delay: .9s; }
+.scan-done-ring { animation: scan-ring .9s ease-out both; }
+.scan-done-disc { animation: scan-pop .5s cubic-bezier(.34,1.56,.64,1) both; }
+.scan-done-tick { stroke-dasharray: 30; animation: scan-tick .45s ease-out .3s both; }
+.scan-rise { animation: scan-rise .45s ease-out both; }
+@keyframes scan-sweep { to { transform: rotate(360deg); } }
+@keyframes scan-pulse { from { transform: scale(.55); opacity: .55; } to { transform: scale(1.5); opacity: 0; } }
+@keyframes scan-ring { from { transform: scale(.7); opacity: .7; } to { transform: scale(1.9); opacity: 0; } }
+@keyframes scan-pop { from { transform: scale(.4); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+@keyframes scan-tick { from { stroke-dashoffset: 30; } to { stroke-dashoffset: 0; } }
+@keyframes scan-rise { from { transform: translateY(6px); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .scan-sweep, .scan-pulse, .scan-done-ring, .scan-done-disc, .scan-done-tick, .scan-rise { animation: none !important; }
+  .scan-pulse, .scan-done-ring { opacity: 0; }
+  .scan-done-tick { stroke-dashoffset: 0; }
+}
