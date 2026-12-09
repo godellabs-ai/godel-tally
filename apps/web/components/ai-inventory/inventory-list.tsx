@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { AlertTriangle, Flag, Loader2, Bot, Boxes, ChevronLeft, ChevronRight, Cloud, Cpu, KeyRound, Laptop, Network, Plug, TerminalSquare } from "lucide-react";
+import { AlertTriangle, Bot, Boxes, ChevronLeft, ChevronRight, Cloud, Cpu, KeyRound, Laptop, Network, Plug, TerminalSquare } from "lucide-react";
 import { Radar, SearchX } from "lucide-react";
 import { EmptyState } from "@/components/ui/empty-state";
 import { DecisionSource } from "@/components/ui/decision-source";
@@ -13,7 +13,7 @@ import { reviewEstateRecord } from "../../lib/estate-review";
 import { tallyFetch } from "../../lib/tally";
 import type { InventoryDetail } from "../../lib/ai-inventory";
 import { useState } from "react";
-import { Switch } from "../ui/switch";
+import { DecisionSwitch, decisionState } from "../ui/decision-switch";
 
 const surfaceIcons: Record<string, typeof Bot> = { device_app: Laptop, agent: TerminalSquare, network: Network, saas_app: Boxes, oauth_app: KeyRound, managed_agent: Bot, cloud_resource: Cloud, mcp: Plug, local_model: Cpu };
 const activityTone = "border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300";
@@ -81,23 +81,21 @@ function Decision({ item, windowDays, onDecided }: { item: InventoryItem; window
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not save the decision."); }
     finally { setSaving(null); }
   }
-  const flagging = saving === "flag" || saving === "clear_flag";
+  const state = decisionState(sanctioned, flagged);
+  const tone = !item.review.decidable ? "font-normal text-muted-foreground" : state === "sanctioned" ? "text-pass" : state === "unsanctioned" ? "text-destructive" : "text-amber-700 dark:text-amber-300";
   return <div onClick={event => event.stopPropagation()}>
-    <div className="flex items-center gap-3">
-      <span className="flex w-9 shrink-0 justify-center">{item.review.decidable
-        ? <Switch checked={sanctioned === true} disabled={saving !== null} onCheckedChange={value => void apply(value ? "sanction" : "unsanction")} aria-label={`${sanctioned === true ? "Unsanction" : "Sanction"} ${item.name}`}/>
+    <div className="flex items-center gap-2.5">
+      <span className="flex w-[5.25rem] shrink-0 justify-center">{item.review.decidable
+        ? <DecisionSwitch value={state} pending={saving !== null} name={item.name}
+            labels={{ unsanctioned: `Unsanction ${item.name}`, awaiting: `Flag ${item.name} for review`, sanctioned: `Sanction ${item.name}` }}
+            onChange={next => void apply(next === "sanctioned" ? "sanction" : next === "unsanctioned" ? "unsanction" : "flag")}/>
         : null}</span>
-      <span className={`inline-flex w-[8.5rem] shrink-0 items-center gap-1.5 text-xs font-semibold ${!item.review.decidable ? "font-normal text-muted-foreground" : flagged ? "text-amber-700 dark:text-amber-300" : sanctioned === true ? "text-pass" : sanctioned === false ? "text-destructive" : "text-amber-700 dark:text-amber-300"}`}
-        title={item.review.decidable && flagged ? `Flagged for review, so it waits in Awaiting decision${sanctioned === null ? "" : ` (currently ${sanctioned ? "sanctioned" : "unsanctioned"})`}. Change the decision or remove the flag to clear it.` : undefined}>
-        {saving === "sanction" || saving === "unsanction" ? <Loader2 aria-hidden="true" className="size-3 animate-spin"/> : item.review.decidable ? <span aria-hidden="true" className={`size-1.5 rounded-full ${flagged ? "bg-amber-500" : sanctioned === true ? "bg-pass" : sanctioned === false ? "bg-destructive" : "bg-amber-500"}`}/> : null}
-        {!item.review.decidable ? "No decision applies" : flagged ? "Awaiting decision" : sanctioned === true ? "Sanctioned" : sanctioned === false ? "Unsanctioned" : "Awaiting decision"}
+      <span className={`inline-flex w-[7.5rem] shrink-0 items-center text-xs font-semibold ${tone}`}
+        title={item.review.decidable && flagged ? `Flagged for review, so it waits in Awaiting decision${sanctioned === null ? "" : ` (currently ${sanctioned ? "sanctioned" : "unsanctioned"})`}. Choose ✕ or ✓ to decide.` : undefined}>
+        {!item.review.decidable ? "No decision applies" : state === "awaiting" ? "Awaiting decision" : state === "sanctioned" ? "Sanctioned" : "Unsanctioned"}
       </span>
-      <button type="button" disabled={saving !== null} aria-pressed={flagged} onClick={() => void apply(flagged ? "clear_flag" : "flag")} title={flagged ? "Flagged for review. Click to remove the flag." : "Flag for review"} aria-label={flagged ? `Remove review flag from ${item.name}` : `Flag ${item.name} for review`}
-        className={`grid size-7 shrink-0 place-items-center rounded-md border transition-colors disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-primary ${flagged ? "border-amber-500/60 bg-amber-500/15 text-amber-700 dark:text-amber-300" : "border-border text-muted-foreground hover:border-amber-500/50 hover:text-amber-700 dark:hover:text-amber-300"}`}>
-        {flagging ? <Loader2 aria-hidden="true" className="size-3.5 animate-spin"/> : <Flag aria-hidden="true" className={`size-3.5 ${flagged ? "fill-current" : ""}`}/>}
-      </button>
     </div>
-    {item.review.decidable && sanctioned !== null && !flagged ? <p className="mt-0.5 pl-12"><DecisionSource source={live && "sanctioned" in live ? "you" : item.review.source}/></p> : null}
+    {item.review.decidable && sanctioned !== null && !flagged ? <p className="mt-0.5 pl-[5.875rem]"><DecisionSource source={live && "sanctioned" in live ? "you" : item.review.source}/></p> : null}
     {error ? <p role="alert" className="mt-1 text-right text-[11px] text-destructive">{error}</p> : null}
   </div>;
 }

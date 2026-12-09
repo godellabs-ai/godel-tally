@@ -6594,7 +6594,7 @@ impl PostgresStore {
         &self,
         provider_ids: &[Uuid],
         model_ids: &[Uuid],
-        sanctioned: bool,
+        sanctioned: Option<bool>,
         include_models: bool,
     ) -> Result<(u64, u64), PostgresStoreError> {
         let mut transaction = self.pool.begin().await?;

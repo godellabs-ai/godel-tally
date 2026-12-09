@@ -186,7 +186,7 @@ export function RegistryWorkspace({
     setModelPage(1);
   }
 
-  async function apply(ids: string[], sanctioned: boolean) {
+  async function apply(ids: string[], sanctioned: boolean | null) {
     if (!canWrite || !ids.length) return;
     setPending(true);
     setNotice(null);
@@ -209,7 +209,7 @@ export function RegistryWorkspace({
     if (kind === "model") void getRegistryModels().then(fresh => { if (fresh) setModels(fresh); });
     setSelected(new Set());
     const count = kind === "provider" ? ids.length : result.data.affected, included = result.data.models_included ?? 0;
-    setNotice(`${count} ${kind}${count === 1 ? "" : "s"} ${sanctioned ? "sanctioned" : "unsanctioned"}${included ? `, and ${included} of ${count === 1 ? "its" : "their"} model${included === 1 ? "" : "s"}` : ""}.`);
+    setNotice(`${count} ${kind}${count === 1 ? "" : "s"} ${sanctioned === null ? "returned to the authorization queue" : sanctioned ? "sanctioned" : "unsanctioned"}${included ? `, and ${included} of ${count === 1 ? "its" : "their"} model${included === 1 ? "" : "s"}` : ""}.`);
     onChanged?.();
   }
 
@@ -313,7 +313,9 @@ export function RegistryWorkspace({
             source={p.sanctioned === null ? null : p.sanction_default ? "default" : "you"}
             pending={pending}
             readOnly={!canWrite}
+            name={p.name}
             onChange={(sanctioned) => void apply([p.provider_id], sanctioned)}
+            onAwaiting={() => void apply([p.provider_id], null)}
           />
         </div>
       ),
@@ -372,7 +374,9 @@ export function RegistryWorkspace({
             source={m.sanctioned === null ? null : m.sanction_default ? "default" : "you"}
             pending={pending}
             readOnly={!canWrite}
+            name={m.name}
             onChange={(sanctioned) => void apply([m.model_id], sanctioned)}
+            onAwaiting={() => void apply([m.model_id], null)}
           />
         </div>
       ),

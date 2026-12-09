@@ -2,7 +2,10 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { usePathname, useSearchParams } from "next/navigation";
-import { List, Network, ScrollText } from "lucide-react";
+import Link from "next/link";
+import { List, Network, Radar, ScrollText } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { EmptyState } from "@/components/ui/empty-state";
 import { defaultFilters, activeFilterCount, inventoryQuery, windowOptions, overviewSearch, readOverviewParams, type InventoryFilters, type InventoryItem, type InventoryPage, type InventoryGraphNode, type OverviewView } from "../../lib/ai-inventory";
 import type { EventAuthorizationStatus } from "../../lib/event-stream";
 import { useCurrentUser } from "../../lib/current-user";
@@ -25,6 +28,14 @@ const views: Array<{ value: OverviewView; label: string; icon: typeof List }> = 
   { value: "list", label: "List", icon: List },
   { value: "events", label: "Events", icon: ScrollText },
 ];
+/** The one empty panel for Map, List and Events when no AI has been found. */
+function OverviewEmpty() {
+  return <section aria-label="AI inventory" className="grid min-h-[22rem] place-items-center rounded-xl border border-border bg-card">
+    <EmptyState variant="inline" icon={Radar} title="No AI found yet"
+      description="Scan this computer above, or connect a source. This reflects what sources report, not proof that no AI is present."
+      action={<Button asChild size="sm" variant="outline"><Link href="/connectors">Manage sources</Link></Button>} />
+  </section>;
+}
 const subscribeNothing = () => () => {};
 const subscribeWide = (notify: () => void) => { const query = window.matchMedia("(min-width: 768px)"); query.addEventListener("change", notify); return () => query.removeEventListener("change", notify); };
 const inventoryColumns = ["name", "kind", "category", "surface", "location", "state", "decision", "flagged", "sources", "evidence_count", "first_seen", "last_seen", "last_activity", "key"];
@@ -128,7 +139,9 @@ export function ConnectorOverview() {
   const clear = () => { setFilters({ ...defaultFilters, window: filters.window }); setQuery(""); };
   const filtered = activeFilterCount(filters) > 0;
 
-  const mapView = view === "map";
+  // With nothing found yet, Map, List and Events share one empty panel, so switching views does not change the page.
+  const noData = Boolean(user && !filtered && page.data?.total === 0);
+  const mapView = view === "map" && !noData;
   const exportMenu = <ExportMenu dataset="inventory" align="right" title="Export AI inventory" ranges={exportRanges} defaultRange={String(filters.window)} disabled={page.loading || Boolean(page.error) || !page.data?.total}
     collect={range => collectInventory({ ...filters, window: Number(range ?? filters.window) })}
     note="The time range limits recent activity; installed or configured AI is always included."
@@ -147,13 +160,13 @@ export function ConnectorOverview() {
     {user?.role === "admin" && !filtered && page.data?.total === 0 ? <SampleData onChanged={reload}/> : null}
     {user?.role === "admin" && !filtered ? <ScanGapsNotice revision={revision}/> : null}
     {page.data?.scan_limited ? <p role="status" className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs">The estate exceeds the overview&apos;s read limit. Totals and search cover the records read so far, not the whole estate. Narrow the view with filters.</p> : null}
-    {view === "events" ? <>
+    {view === "events" && !noData ? <>
       <section id="findings" tabIndex={-1} aria-label="Overview findings" className="min-w-0 scroll-mt-20">
         <EventStream key={events.revision} leading={tabs} initialQuery={events.query} refreshToken={revision} status={status} onStatusChange={setStatus} onReviewed={refetch} onReload={reload}/>
       </section>
     </> : <>
       <InventoryToolbar leading={tabs} trailing={exportMenu} reviewCounts={facets?.review} filters={filters} query={query} onQuery={setQuery} onChange={next => { setFilters(next); setQuery(next.q); }} categories={facets?.category ?? []} surfaces={facets?.surface ?? []} evidence={facets?.evidence ?? []}/>
-      {mapView
+      {noData ? <OverviewEmpty/> : mapView
         ? <div className="relative min-h-0 flex-1"><InventoryMap graph={graph.data} facets={facets} categoryFilter={filters.category} onCategoryFilter={category => setFilters(old => ({ ...old, category }))} loading={graph.loading} error={graph.error} filtered={filtered} onOpen={openItem} onShowAll={showAll} onRetry={reload}/></div>
         : <InventoryList page={page.data} loading={page.loading} error={page.error} filtered={filtered} pageNumber={page.page} pageSize={page.pageSize} onOpen={openItem} windowDays={filters.window} onDecided={refetch} onNext={page.next} onPrevious={page.previous} onRetry={page.retry} onClear={clear}/>}
     </>}

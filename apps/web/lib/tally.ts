@@ -245,11 +245,12 @@ export function scheduleConnector(payload: unknown): Promise<TallyMutationResult
 export function syncConnector(id: string) { return mutateTally<ConnectorSyncResponse>(`/connectors/${encodeURIComponent(id)}/sync`, "POST"); }
 export function syncAllConnectors() { return mutateTally<ConnectorSyncSweepResponse>("/connectors/sync", "POST"); }
 export function deleteConnector(id: string) { return mutateTally<ConnectorDeleteResponse>(`/connectors/${encodeURIComponent(id)}`, "DELETE"); }
-export function setRegistrySanction(kind: "provider" | "model", ids: string[], sanctioned: boolean) {
+export function setRegistrySanction(kind: "provider" | "model", ids: string[], sanctioned: boolean | null) {
   return setRegistrySanctions(kind === "provider" ? ids : [], kind === "model" ? ids : [], sanctioned);
 }
 /** A provider's decision also covers the models it owns, so unsanctioning a lab leaves none of its models sanctioned. */
-export function setRegistrySanctions(providerIds: string[], modelIds: string[], sanctioned: boolean) {
+/** `null` returns them to the queue with no decision. */
+export function setRegistrySanctions(providerIds: string[], modelIds: string[], sanctioned: boolean | null) {
   return mutateTallyJson<{ affected: number; models_included?: number }>("/registry/sanctions", { provider_ids: providerIds, model_ids: modelIds, sanctioned, include_models: providerIds.length > 0 });
 }
 export function deleteTallyData(request: { confirmation: string; scopes: string[]; before: string | null }) { return mutateTallyJson<DataInventory>("/data/delete", request); }

@@ -239,6 +239,8 @@ export function ConnectorsHub({
             </Button> : null;
 
   const [query, setQuery] = React.useState("");
+  const [tab, setTab] = React.useState<string>(CONNECTOR_CATEGORIES[0]?.id ?? "ai-platforms");
+  const activeCategoryInfo = CONNECTOR_CATEGORIES.find((category) => category.id === (activeCategory ?? tab));
   const searching = query.trim().length > 0;
   const results = React.useMemo(() => {
     const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -390,34 +392,45 @@ export function ConnectorsHub({
       {/* Available integrations */}
       <div id="integration-catalog" className="space-y-4">
         {activeConnectors.some(connector => connector.sample) ? <p className="text-xs text-muted-foreground">Evaluation data is installed. Connect a source to collect live activity.</p> : null}
-        <Tabs value={activeCategory} defaultValue="ai-platforms">
-          {!embedded ? <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-            <TabsList aria-label="Connector categories" className="h-auto min-w-0 flex-1 flex-wrap justify-start gap-1 rounded-none bg-transparent p-0">
-              {CONNECTOR_CATEGORIES.map((category) => {
-                const Icon = CONNECTOR_CATEGORY_ICONS[category.id];
-                return (
-                  <TabsTrigger
-                    key={category.id}
-                    value={category.id}
-                    className="h-8 flex-none gap-1.5 rounded-lg border border-border bg-card px-2.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground data-[state=active]:border-primary data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-none"
-                  >
-                    <Icon className="size-3.5 shrink-0" />
-                    <span className="truncate" title={category.description}>{category.label}</span>
-                  </TabsTrigger>
-                );
-              })}
-            </TabsList>
-            <label className="relative block w-full sm:w-60">
-              <Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-              <input
-                type="search"
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                placeholder="Search connectors"
-                aria-label="Search connectors"
-                className="h-8 w-full rounded-lg border border-border bg-card pl-8 pr-2.5 text-xs placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
-              />
-            </label>
+        <Tabs value={activeCategory ?? tab} onValueChange={setTab}>
+          {!embedded ? <div className="flex min-w-0 flex-col gap-3">
+            {/* One row of equal, compact tabs; it scrolls sideways when the window is narrow. */}
+            <div className="-mx-1 overflow-x-auto px-1 pb-1 [scrollbar-width:thin]">
+              <TabsList aria-label="Connector categories" className="inline-flex h-9 w-max items-center gap-1 rounded-lg border border-border bg-card p-1">
+                {CONNECTOR_CATEGORIES.map((category) => {
+                  const Icon = CONNECTOR_CATEGORY_ICONS[category.id];
+                  return (
+                    <TabsTrigger
+                      key={category.id}
+                      value={category.id}
+                      title={category.description}
+                      onClick={() => setQuery("")}
+                      className="h-7 flex-none gap-1.5 rounded-md px-2.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:shadow-none"
+                    >
+                      <Icon className="size-3.5 shrink-0" />
+                      {category.label}
+                    </TabsTrigger>
+                  );
+                })}
+              </TabsList>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+              <div className="min-w-0">
+                <h2 className="text-sm font-bold text-foreground">{searching ? "Search results" : activeCategoryInfo?.label}</h2>
+                <p className="mt-0.5 text-xs text-muted-foreground">{searching ? "Across every category." : activeCategoryInfo?.description}</p>
+              </div>
+              <label className="relative block w-full sm:w-72">
+                <Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                <input
+                  type="search"
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  placeholder="Search all connectors"
+                  aria-label="Search connectors"
+                  className="h-9 w-full rounded-lg border border-border bg-card pl-8 pr-2.5 text-xs placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
+                />
+              </label>
+            </div>
           </div> : null}
 
           {!embedded && searching ? <div className="mt-4 space-y-3">
@@ -433,11 +446,6 @@ export function ConnectorsHub({
                 value={category.id}
                 className={cn("space-y-5", embedded ? "mt-0" : "mt-5")}
               >
-                {!embedded ? <div>
-                  <h2 className="text-sm font-bold text-foreground">{category.label}</h2>
-                  <p className="mt-0.5 text-xs text-muted-foreground">{category.description}</p>
-                </div> : null}
-
                 <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                   {items.map((item) => renderCard(item, category.label))}
 
