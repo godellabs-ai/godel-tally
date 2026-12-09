@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState, type ComponentType } from "react";
 import Link from "next/link";
-import { ArrowRight, BookOpen, Bot, Cable, Check, ExternalLink, Laptop, LayoutDashboard, MessagesSquare, Newspaper, ShieldCheck } from "lucide-react";
+import { ArrowRight, BookOpen, Bot, Cable, Check, ExternalLink, Laptop, LayoutDashboard, Library, MessagesSquare, Newspaper, ShieldCheck } from "lucide-react";
 import { useCurrentUser } from "@/lib/current-user";
 import { getOverviewSummary, getTallyConnectors, tallyFetch } from "@/lib/tally";
 import { startSteps, type StartFacts } from "@/lib/start-progress";
@@ -22,6 +22,19 @@ const resources: Array<{ label: string; text: string; href: string; icon: Icon }
   { label: "Documentation", text: "Install and configure Tally", href: "https://godel-labs.ai/docs/tally/installation", icon: BookOpen },
   { label: "Blog", text: "Guides, news and best practices", href: "https://godel-labs.ai/blog", icon: Newspaper },
   { label: "Community", text: "Ask questions and share feedback", href: "https://discord.com/invite/HGXeCxJ532", icon: MessagesSquare },
+];
+
+/** What a member can do in the console, one card each. */
+const memberAreas: Array<{ title: string; text: string; href: string; cta: string; icon: Icon; tint: string }> = [
+  { title: "See your AI estate", text: "A map, list and event stream of the AI your organization uses, and who uses it.", href: "/", cta: "Open Overview", icon: LayoutDashboard, tint: "from-emerald-500 to-teal-500" },
+  { title: "Review providers and models", text: "See what is sanctioned and what is awaiting a decision in the AI Registry.", href: "/registry", cta: "Open AI Registry", icon: Library, tint: "from-amber-500 to-orange-500" },
+  { title: "Check your sources", text: "See which discovery sources feed Tally and when they last reported.", href: "/connectors", cta: "Open Connectors", icon: Cable, tint: "from-violet-500 to-indigo-500" },
+];
+
+const guide = [
+  { title: "Read the map first", text: "Overview groups AI by where it runs. Click any item to see its evidence, who uses it and when it was last seen." },
+  { title: "Decisions are ✕, flag or ✓", text: "✕ marks unsanctioned, ✓ marks sanctioned, and the flag holds an item in Awaiting decision until someone chooses. Tally records the decision; it does not block traffic." },
+  { title: "Need a new source scanned?", text: "Ask an administrator to connect a source, or run tally scan in a terminal on a computer you want covered." },
 ];
 
 /** Smooth, organic closed contour around the origin; outer lines stretch and wobble more, like a topographic map. */
@@ -134,7 +147,8 @@ export function StartPage() {
       </ol>
     </section> : null}
 
-    <div className={cn("grid gap-5", admin && "lg:grid-cols-[1.6fr_1fr]")}>
+    {admin ? <>
+    <div className="grid gap-5 lg:grid-cols-[1.6fr_1fr]">
       {admin ? <section aria-label="Upgrade to Gödel Gate" className="relative overflow-hidden rounded-2xl border border-primary/25 bg-gradient-to-br from-primary/[0.09] via-card to-card p-3.5">
         <div className="flex items-start gap-4">
           <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-primary text-primary-foreground shadow-sm shadow-primary/30"><ShieldCheck aria-hidden="true" className="size-5"/></span>
@@ -147,7 +161,7 @@ export function StartPage() {
         </div>
       </section> : null}
       <section aria-label="Resources" className="rounded-2xl border border-border bg-card p-1.5">
-        <ul className={cn(!admin && "grid sm:grid-cols-3")}>
+        <ul>
           {resources.map(({ label, text, href, icon: Icon }) => <li key={href}>
             <a href={href} target="_blank" rel="noopener noreferrer" className="group flex items-center gap-3 rounded-xl px-3 py-1.5 transition hover:bg-accent/60">
               <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary"><Icon aria-hidden="true" className="size-4"/></span>
@@ -158,5 +172,46 @@ export function StartPage() {
         </ul>
       </section>
     </div>
+    </> : <>
+    <section aria-label="What you can do">
+      <h3 className="mb-2 px-1 text-base font-bold tracking-tight">What you can do</h3>
+      <ul className="grid gap-3 md:grid-cols-3">
+        {memberAreas.map(({ title, text, href, cta, icon: Icon, tint }) => <li key={href}>
+          <Link href={href} className="group flex h-full flex-col rounded-2xl border border-border bg-card p-4 transition hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-md">
+            <span className={cn("grid size-10 place-items-center rounded-xl bg-gradient-to-br text-white shadow-sm", tint)}><Icon aria-hidden="true" className="size-5"/></span>
+            <h4 className="mt-3 text-[15px] font-bold">{title}</h4>
+            <p className="mt-1 text-[13px] leading-relaxed text-muted-foreground">{text}</p>
+            <span className="mt-auto inline-flex items-center gap-1.5 pt-3 text-sm font-semibold text-primary">{cta}<ArrowRight aria-hidden="true" className="size-4 transition group-hover:translate-x-0.5"/></span>
+          </Link>
+        </li>)}
+      </ul>
+    </section>
+
+    <div className="grid gap-5 lg:grid-cols-[1.4fr_1fr]">
+      <section aria-label="How decisions work" className="rounded-2xl border border-border bg-card p-5">
+        <h3 className="text-base font-bold tracking-tight">A quick guide</h3>
+        <p className="mt-0.5 text-[13px] text-muted-foreground">Three things to know when you review AI in Tally.</p>
+        <ol className="mt-4 space-y-3.5">
+          {guide.map((item, index) => <li key={item.title} className="flex gap-3">
+            <span aria-hidden="true" className="grid size-7 shrink-0 place-items-center rounded-full bg-primary/10 text-xs font-bold text-primary">{index + 1}</span>
+            <div><p className="text-sm font-semibold">{item.title}</p><p className="mt-0.5 text-[13px] leading-relaxed text-muted-foreground">{item.text}</p></div>
+          </li>)}
+        </ol>
+      </section>
+      <section aria-label="Help and community" className="rounded-2xl border border-border bg-card p-5">
+        <h3 className="text-base font-bold tracking-tight">Help and community</h3>
+        <p className="mt-0.5 text-[13px] text-muted-foreground">Guides, news and people to ask.</p>
+        <ul className="mt-3 space-y-1">
+          {resources.map(({ label, text, href, icon: Icon }) => <li key={href}>
+            <a href={href} target="_blank" rel="noopener noreferrer" className="group -mx-2 flex items-center gap-3 rounded-xl px-2 py-2 transition hover:bg-accent/60">
+              <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary"><Icon aria-hidden="true" className="size-4"/></span>
+              <span className="min-w-0 flex-1"><span className="block text-sm font-semibold">{label}</span><span className="block text-xs text-muted-foreground">{text}</span></span>
+              <ExternalLink aria-hidden="true" className="size-4 shrink-0 text-muted-foreground transition group-hover:text-primary"/><span className="sr-only">(opens in a new tab)</span>
+            </a>
+          </li>)}
+        </ul>
+      </section>
+    </div>
+    </>}
   </div>;
 }
