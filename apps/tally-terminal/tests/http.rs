@@ -273,7 +273,7 @@ async fn cli_ergonomics_usage_exit_code_name_lookup_and_friendly_errors() {
     .await;
     let stderr = String::from_utf8_lossy(&mcp.stderr);
     assert!(stderr.contains("has not been discovered"), "{stderr}");
-    assert!(stderr.contains("tally registry mcp"), "{stderr}");
+    assert!(stderr.contains("tally ai --surface mcp"), "{stderr}");
 
     let help = execute(&origin, directory.path(), &["--help"], None).await;
     let help = String::from_utf8_lossy(&help.stdout);

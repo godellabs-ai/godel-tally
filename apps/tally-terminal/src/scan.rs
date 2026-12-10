@@ -205,10 +205,15 @@ pub(crate) async fn run(
         );
         return Ok(());
     }
-    println!(
-        "Watching for changes every {}s; press Ctrl-C to stop. `tally scan --install` keeps watching in the background.",
-        args.interval.as_secs()
-    );
+    if std::io::stdin().is_terminal() {
+        println!(
+            "Watching for changes every {}s; press Ctrl-C to stop. `tally scan --install` keeps watching in the background.",
+            args.interval.as_secs()
+        );
+    } else {
+        // The background service: no one is there to press Ctrl-C.
+        println!("Watching for changes every {}s.", args.interval.as_secs());
+    }
     Watch {
         api: &api,
         origin,
@@ -296,7 +301,8 @@ pub(crate) fn sections(
                 remote_host,
                 ..
             } => mcp.push(format!(
-                "{server_name} in {client:?}{}",
+                "{server_name} in {}{}",
+                client.label(),
                 package
                     .as_deref()
                     .or(remote_host.as_ref().map(tally_core::Hostname::as_str))
@@ -304,6 +310,11 @@ pub(crate) fn sections(
                     .unwrap_or_default()
             )),
         }
+    }
+    // One line per finding: the same app found in two places reads as a duplicate.
+    for list in [&mut running, &mut browser, &mut apps, &mut models, &mut mcp] {
+        let mut seen = std::collections::BTreeSet::new();
+        list.retain(|line| seen.insert(line.clone()));
     }
     // Only what was seen running is listed as running; installed apps and model files are not.
     [
@@ -396,8 +407,9 @@ fn print_summary(
     }
     writeln!(
         out,
-        "Sent {} records to {origin} ({}). Open {origin}/ to explore.",
+        "Sent {} record{} to {origin} ({}). Open {origin}/ to explore.",
         snapshot.records.len(),
+        if snapshot.records.len() == 1 { "" } else { "s" },
         response["status"].as_str().unwrap_or("accepted"),
     )?;
     Ok(())

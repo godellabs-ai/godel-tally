@@ -440,7 +440,7 @@ class Deployment(unittest.TestCase):
             self.assertIn('After it starts, open:',result.stdout)
             self.assertNotIn('Tally is ready!',result.stdout)
             self.assertNotIn('\x1b[',result.stdout+result.stderr)
-            self.assertIn('https://godel-labs.ai/docs/tally/installation',result.stdout)
+            self.assertIn('https://godel-labs.ai/docs/tally/terminal',result.stdout)
             self.assertIn('https://discord.com/invite/HGXeCxJ532',result.stdout)
         self.assertFalse(any(c[0]=='curl' and any('/health/ready' in a for a in c) for c in self.commands()))
     def test_ready_and_failed_health_checks_have_distinct_outcomes(self):

@@ -139,7 +139,7 @@ enum Command {
     },
     /// Sanction or unsanction a provider or model, or allow or deny an MCP server.
     #[command(
-        after_help = "Examples:\n  tally decide provider openai allow\n  tally decide model gpt-4o deny\n  tally decide mcp github deny\n  tally decide mcp github allow --tool create_issue\n  tally decide provider openai clear\n  tally decide mcp github clear\n\nList the names to use: tally registry providers | models | mcp."
+        after_help = "Examples:\n  tally decide provider openai allow\n  tally decide model gpt-4o deny\n  tally decide mcp github deny\n  tally decide mcp github allow --tool create_issue\n  tally decide provider openai clear\n  tally decide mcp github clear\n\nProvider and model names: tally registry providers | models.\nAn MCP server is named as `tally ai --surface mcp` shows it, or by its key.\nclear sets a provider or model to Awaiting decision; it does not restore Tally's default."
     )]
     Decide {
         #[arg(value_enum)]
@@ -385,7 +385,7 @@ enum DecisionKind {
 enum Decision {
     Allow,
     Deny,
-    /// Remove the decision: an MCP server loses its override, a provider or model returns to Awaiting decision.
+    /// Remove the decision: an MCP server loses its override, a provider or model is set to Awaiting decision.
     Clear,
 }
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -1001,6 +1001,15 @@ async fn login(
 }
 
 /// A bare `tally` in a terminal: the logo, whether you are signed in, and what to run next.
+/// The shell to name in the Tab completion hint: zsh when that is the login shell, else bash.
+fn login_shell() -> &'static str {
+    if std::env::var("SHELL").is_ok_and(|shell| shell.ends_with("zsh")) {
+        "zsh"
+    } else {
+        "bash"
+    }
+}
+
 async fn welcome(
     out: &Out,
     url: Option<String>,
@@ -1054,7 +1063,7 @@ async fn welcome(
         lines.push(format!(
             "    1  {:<26}{}",
             format!("{cli} login"),
-            out.dim("guided sign-in: address, certificate, email, password")
+            out.dim("sign in through your browser")
         ));
         lines.push(format!(
             "    2  {:<26}{}",
@@ -1069,7 +1078,8 @@ async fn welcome(
     }
     lines.push(String::new());
     lines.push(out.hint(&format!(
-        "  Help: {cli} --help · {cli} <command> --help · Tab completion: source <({cli} completions bash)"
+        "  Help: {cli} --help · {cli} <command> --help · Tab completion: source <({cli} completions {})",
+        login_shell()
     )));
     out.text(&lines.join("\n"))
 }
@@ -1193,8 +1203,14 @@ async fn run(cli: Cli) -> Result<()> {
     // Commands that need no server.
     match &command {
         Command::Completions { shell } => {
-            clap_complete::generate(*shell, &mut Cli::command(), "tally", &mut std::io::stdout());
-            return Ok(());
+            // Generated into memory first: clap_complete panics when stdout is a closed pipe.
+            let mut script = Vec::new();
+            clap_complete::generate(*shell, &mut Cli::command(), "tally", &mut script);
+            let mut stdout = std::io::stdout().lock();
+            return stdout
+                .write_all(&script)
+                .and_then(|()| stdout.flush())
+                .map_err(|error| output_error(&error));
         }
         Command::Connectors {
             action: Some(ConnectorAction::Template { kind }),
@@ -1592,19 +1608,31 @@ async fn run(cli: Cli) -> Result<()> {
             tool,
             decision,
         } => {
+            let registry = api.get("/api/v1/tally/registry/mcp", &[]).await?;
+            // A server is named by its key or, as `tally ai` shows it, by its name.
+            // The question and the result name the server as it was typed; the request uses its key.
             let shown = client::terminal_text(&server, 256);
+            let server = mcp_server_key(&registry, &server)?;
+            let target = tool.as_ref().map_or_else(
+                || format!("MCP server {shown}"),
+                |tool| {
+                    format!(
+                        "tool {} on MCP server {shown}",
+                        client::terminal_text(tool, 128)
+                    )
+                },
+            );
             let verb = match decision {
                 McpDecision::Allow => "Allow",
                 McpDecision::Deny => "Deny",
                 McpDecision::Clear => "Clear the decision for",
             };
-            confirm(yes, &format!("{verb} MCP server {shown}?"))?;
+            confirm(yes, &format!("{verb} {target}?"))?;
             let sanctioned = match decision {
                 McpDecision::Allow => Some(true),
                 McpDecision::Deny => Some(false),
                 McpDecision::Clear => None,
             };
-            let registry = api.get("/api/v1/tally/registry/mcp", &[]).await?;
             let value = if registry.get("server_policy").is_some() {
                 ensure!(
                     sanctioned.is_some(),
@@ -1627,15 +1655,6 @@ async fn run(cli: Cli) -> Result<()> {
                 )
                 .await?
             };
-            let target = tool.map_or_else(
-                || format!("MCP server {shown}"),
-                |tool| {
-                    format!(
-                        "tool {} on MCP server {shown}",
-                        client::terminal_text(&tool, 128)
-                    )
-                },
-            );
             out.emit(&value, |o, _| {
                 o.ok(&match decision {
                     McpDecision::Allow => format!("Allowed {target}."),
@@ -2185,16 +2204,14 @@ fn show_connector(out: &Out, v: &Value, name: &str, id: Uuid) -> String {
     }
     if v.get("configuration").is_none_or(Value::is_null) {
         lines.push(String::new());
-        lines.push(out.dim(
-            "  No settings are stored on the server for this connector (evaluation data, for example).",
-        ));
+        lines.push(out.dim("  No settings are stored on the server for this connector."));
     }
     if v.pointer("/configuration/credential_reentry_required") == Some(&json!(true)) {
         lines.push(out.yellow("  Its saved credentials must be entered again."));
     }
     lines.push(String::new());
     lines.push(out.hint(&format!(
-        "Secrets are never shown. Run it: {0} sync {1} --wait · runs: {0} history {1}",
+        "Secrets are never shown. Run it: {0} connectors sync {1} --wait · runs: {0} connectors history {1}",
         client::cli_name(),
         output::short_id(&id.to_string())
     )));
@@ -2368,6 +2385,40 @@ async fn status(
 }
 
 /// Resolve a registry key or name to its UUID so operators need not copy identifiers.
+/// The key of the MCP server `wanted` names: its key, or its name when only one server has it.
+/// Anything else is passed on unchanged, and the server explains what it does not know.
+fn mcp_server_key(registry: &Value, wanted: &str) -> Result<String> {
+    let items = registry
+        .get("items")
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice);
+    let field =
+        |item: &Value, name: &str| item.get(name).and_then(Value::as_str).map(str::to_owned);
+    if items
+        .iter()
+        .any(|item| field(item, "server_key").as_deref() == Some(wanted))
+    {
+        return Ok(wanted.to_owned());
+    }
+    let named: Vec<String> = items
+        .iter()
+        .filter(|item| field(item, "name").is_some_and(|name| name.eq_ignore_ascii_case(wanted)))
+        .filter_map(|item| field(item, "server_key"))
+        .collect();
+    match named.as_slice() {
+        [key] => Ok(key.clone()),
+        [] => Ok(wanted.to_owned()),
+        keys => anyhow::bail!(
+            "More than one MCP server is named \"{}\"; use its key: {}.",
+            client::terminal_text(wanted, 80),
+            keys.iter()
+                .map(|key| client::terminal_text(key, 80))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    }
+}
+
 async fn resolve_registry_id(
     api: &Api,
     kind: DecisionKind,
@@ -2460,7 +2511,11 @@ fn prompt(message: &str) -> Result<String> {
     eprint!("{message}");
     std::io::stderr().flush()?;
     let mut input = String::new();
-    std::io::stdin().read_line(&mut input)?;
+    // Closed input (Ctrl-D) is no answer, never the default one.
+    ensure!(
+        std::io::stdin().read_line(&mut input)? > 0,
+        "No answer was given, so nothing was done."
+    );
     Ok(input.trim().into())
 }
 
@@ -2525,6 +2580,26 @@ mod tests {
         ])
         .await
         .expect("nothing to forget is already the requested state");
+    }
+
+    #[test]
+    fn an_mcp_server_is_found_by_its_key_or_its_name() {
+        let registry = json!({"items": [
+            {"server_key": "p1_abc", "name": "node_repl"},
+            {"server_key": "mcp.github", "name": "GitHub"},
+            {"server_key": "p1_one", "name": "twin"},
+            {"server_key": "p1_two", "name": "twin"},
+        ]});
+        assert_eq!(mcp_server_key(&registry, "p1_abc").unwrap(), "p1_abc");
+        assert_eq!(mcp_server_key(&registry, "node_repl").unwrap(), "p1_abc");
+        assert_eq!(mcp_server_key(&registry, "github").unwrap(), "mcp.github");
+        // Unknown names go to the server, which says it has not seen them.
+        assert_eq!(mcp_server_key(&registry, "unseen").unwrap(), "unseen");
+        let error = mcp_server_key(&registry, "twin").unwrap_err().to_string();
+        assert!(
+            error.contains("p1_one") && error.contains("p1_two"),
+            "{error}"
+        );
     }
 
     #[test]

@@ -355,7 +355,7 @@ fn friendly_code(code: &str) -> Option<String> {
     let cli = cli_name();
     Some(match code {
         "mcp_entity_not_discovered" => format!(
-            "That MCP server or tool has not been discovered yet; list what Tally has seen with `{cli} registry mcp`"
+            "That MCP server or tool has not been discovered yet; list the servers Tally has seen with `{cli} ai --surface mcp`"
         ),
         "invalid_credentials" => "The email or password is wrong".to_owned(),
         "provider_not_found" | "model_not_found" => format!(
@@ -407,7 +407,7 @@ fn friendly_code(code: &str) -> Option<String> {
             "That decision was not accepted; check the provider or model with `{cli} registry providers` or `registry models`"
         ),
         "invalid_mcp_decision" => format!(
-            "That MCP decision was not accepted; name a server Tally has seen (`{cli} registry mcp`) and use allow, deny or clear"
+            "That MCP decision was not accepted; name a server Tally has seen (`{cli} ai --surface mcp`) and use allow, deny or clear"
         ),
         "use_mcp_registry_decisions" => format!("Record MCP decisions with `{cli} decide mcp <server> allow|deny|clear`"),
         "use_registry_sanctions_for_models_and_providers" => {

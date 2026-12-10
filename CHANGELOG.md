@@ -1,5 +1,23 @@
 # Changelog
 
+## [Unreleased]
+
+Fixes from a docs-only install test of 0.2.0 (#36–#44, #48).
+
+- `tally decide mcp <server>` finds a server by the name `tally ai --surface mcp` shows, as well as by its key; two servers with the same name are listed by key instead of guessed. The question names the tool for `--tool` ("Deny tool create_issue on MCP server github?").
+- `tally completions <shell> | head` ends quietly with exit 141 instead of panicking.
+- `tally scan --install` and `--uninstall` no longer show launchctl's or systemctl's own clean-up errors ("Boot-out failed: 3: No such process"). With nothing installed, `--uninstall` says so instead of "Removed". The background scan's log no longer says "press Ctrl-C to stop".
+- Closing the input (Ctrl-D) at a question is no answer: the scan consent question no longer counts it as yes, and nothing is read.
+- `--url https://…` pointed at a port that does not speak TLS (a database, say) says it "did not answer with TLS" instead of "tls handshake eof".
+- Terminal hints: signed out, `tally` says sign-in uses the browser; the Tab completion hint names zsh for zsh users; `tally connectors` and `connectors show` name `tally connectors sync` and `connectors history`, not the hidden `sync` and `history`; "1 connector" and "1 record"; the computer-scan connector is no longer called evaluation data; `tally decide --help` says how to name an MCP server and that `clear` does not restore Tally's default.
+- The `tally scan` summary writes MCP clients as the web console does ("Claude Code", not "ClaudeCode") and lists each finding once.
+- TUI: the help gives the real section keys (1–4, and 5–6 for administrators), fits its box at every size instead of being cut off under the close button, and the refresh time is local time. Overview rows name the category ("Coding agents") as the summary does, not the internal surface.
+- `tally ai <KEY>` counts evidence like the web console: `Evidence (2 kinds · 3 records)` when the records outnumber the kinds listed.
+- The web console shows tallyd's own errors (such as a wrong request origin) as a sentence instead of raw JSON.
+- The installer says plainly when a Linux computer has no systemd, or the session has no systemd user manager, and what to do (`--no-service`), instead of a `systemctl: command not found` line and advice about databases. Its closing link goes to the terminal guide.
+- The release workflow builds the macOS archives on `macos-15` (GitHub no longer offers `macos-14`).
+- Docs: the terminal page and operations page match the commands (six surfaces, MCP decisions by name, what `clear` does, zsh completion, section keys). Uninstall shows the preview before the real run, and how to remove everything.
+
 ## [0.2.0] - 2026-12-10
 
 - `tally` is the only command. The installer adds `tally` to `~/.local/bin` (instead of `tallyd`) and its closing message shows `tally login`, `tally tui` and `tally start | stop | restart`; reinstalling removes an earlier `tallyd` link, and uninstalling removes the `tally` link. `tallyd cli` and `tallyd tui` are gone: `tallyd` is only the server. Hints, the web console's scan notice and the docs say `tally`. The connector setup notes no longer show the `tallyd collector receive` command for continuous delivery; the operator docs still describe the receiver.

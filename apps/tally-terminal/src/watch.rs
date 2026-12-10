@@ -181,7 +181,13 @@ impl Watch<'_> {
             match result {
                 Ok(response) if changed && !paused => {
                     let lines = self.sent.as_ref().map_or_else(
-                        || vec![format!("Sent {} records", output.snapshot.records.len())],
+                        || {
+                            let count = output.snapshot.records.len();
+                            vec![format!(
+                                "Sent {count} record{}",
+                                if count == 1 { "" } else { "s" }
+                            )]
+                        },
                         |sent| changes(sent, &output.snapshot, &self.signatures),
                     );
                     for line in lines {
@@ -272,6 +278,16 @@ fn home() -> Result<PathBuf> {
         .context("Set HOME")
 }
 
+/// Runs a clean-up step whose failure only means there was nothing to clean up, so its
+/// output (launchctl's "Boot-out failed: 3: No such process", say) is not shown.
+fn run_quietly(program: &str, args: &[&str]) {
+    let _ = std::process::Command::new(program)
+        .args(args)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+}
+
 fn run(program: &str, args: &[&str]) -> Result<()> {
     let status = std::process::Command::new(program)
         .args(args)
@@ -282,7 +298,7 @@ fn run(program: &str, args: &[&str]) -> Result<()> {
 }
 
 mod linux {
-    use super::{Path, PathBuf, Result, home, run};
+    use super::{Path, PathBuf, Result, home, run, run_quietly};
 
     const UNIT: &str = "tally-scan.service";
 
@@ -334,17 +350,18 @@ mod linux {
 
     pub(super) fn uninstall() -> Result<String> {
         let path = unit_path()?;
-        let _ = run("systemctl", &["--user", "disable", "--now", UNIT]);
-        if path.exists() {
-            std::fs::remove_file(&path)?;
+        run_quietly("systemctl", &["--user", "disable", "--now", UNIT]);
+        if !path.exists() {
+            return Ok("The background scan is not installed; nothing to remove.".to_owned());
         }
-        let _ = run("systemctl", &["--user", "daemon-reload"]);
+        std::fs::remove_file(&path)?;
+        run_quietly("systemctl", &["--user", "daemon-reload"]);
         Ok(format!("Removed {}", path.display()))
     }
 }
 
 mod macos {
-    use super::{Path, PathBuf, Result, home, run};
+    use super::{Path, PathBuf, Result, home, run, run_quietly};
 
     const LABEL: &str = "ai.godel.tally-scan";
 
@@ -393,7 +410,7 @@ mod macos {
         std::fs::create_dir_all(path.parent().unwrap_or(Path::new("/")))?;
         std::fs::create_dir_all(log.parent().unwrap_or(Path::new("/")))?;
         let domain = domain()?;
-        let _ = run("launchctl", &["bootout", &format!("{domain}/{LABEL}")]);
+        run_quietly("launchctl", &["bootout", &format!("{domain}/{LABEL}")]);
         std::fs::write(&path, plist(args, state, &log)?)?;
         run(
             "launchctl",
@@ -408,10 +425,11 @@ mod macos {
 
     pub(super) fn uninstall() -> Result<String> {
         let path = plist_path()?;
-        let _ = run("launchctl", &["bootout", &format!("{}/{LABEL}", domain()?)]);
-        if path.exists() {
-            std::fs::remove_file(&path)?;
+        run_quietly("launchctl", &["bootout", &format!("{}/{LABEL}", domain()?)]);
+        if !path.exists() {
+            return Ok("The background scan is not installed; nothing to remove.".to_owned());
         }
+        std::fs::remove_file(&path)?;
         Ok(format!("Removed {}", path.display()))
     }
 }

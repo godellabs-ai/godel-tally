@@ -273,6 +273,18 @@ pub(crate) fn classify(error: &reqwest::Error, origin: &Url, ca: Option<&Path>) 
                 ),
             )
         }
+        // A server that does not speak TLS (a database port, say) hangs up on the ClientHello.
+        _ if origin.scheme() == "https"
+            && (found.io == Some(ErrorKind::UnexpectedEof)
+                || found.leaf.contains("handshake eof")) =>
+        {
+            (
+                ConnectKind::NotTls,
+                format!(
+                    "{url} did not answer with TLS; it closed the connection during the handshake. Check the port in --url."
+                ),
+            )
+        }
         _ if error.is_timeout() && error.is_connect() => (
             ConnectKind::ConnectTimeout,
             format!(

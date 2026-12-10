@@ -88,7 +88,7 @@ is grouped in the terminal. The Map view is web-only.
 
 | Control | Action |
 | --- | --- |
-| 1–6, Tab / Shift-Tab | Jump between sections |
+| 1–4 (5–6 for administrators), Tab / Shift-Tab | Jump between sections |
 | ↑↓ or j/k, PageUp/PageDown, Enter, Esc | Select, scroll a page, open, go back |
 | / | Search on the server (Overview) or filter the page shown |
 | F, V (Overview) | Open Filters (surface, evidence, activity window); switch List and Events |
@@ -185,14 +185,15 @@ tally events --kind process_start --page-size 50
 tally ai --json > ai.json
 ```
 
-`--surface` takes the five surfaces the Overview map uses: `coding`, `models`, `browser`,
+`--surface` takes the six surfaces the Overview map uses: `coding`, `mcp`, `models`, `browser`,
 `framework` and `apps`. The earlier command names (`ai-inventory`, `ai-item`, `whoami`, `sync`,
 `history`, `pause`, `resume`, `configure`, `mcp-decide`, `findings`, `registry`, `inventory`,
 `capabilities`) still work in scripts but are hidden from help.
 
 Connectors can be named by full ID, by the first characters of the ID (8 are shown in lists,
 4 are enough when unique), by exact name, or by a unique part of the name. A name or prefix
-that matches more than one connector is refused and the matches are listed.
+that matches more than one connector is refused and the matches are listed. The names below are
+examples: use the IDs and names `tally connectors` lists.
 
 ```sh
 tally connectors                          # health, last run, records, last error
@@ -202,9 +203,15 @@ tally connectors sync --all               # run every connector
 tally connectors history 361e89bb         # recent runs with their errors
 tally connectors pause proxy -y && tally connectors resume proxy -y
 tally connectors delete 361e89bb          # evidence already collected is kept
-tally decide provider anthropic allow     # also: decide model <name> deny | clear (back to Awaiting decision)
-tally decide mcp mcp.github deny --tool create_issue   # allow | deny | clear
+tally decide provider anthropic allow     # also: decide model <name> deny | clear
+tally decide mcp github deny              # an MCP server, by its name or key
+tally decide mcp github deny --tool create_issue   # one tool of that server
 ```
+
+An MCP server is named as `tally ai --surface mcp` lists it, and must have been found first.
+`clear` removes a decision: an MCP server goes back to Awaiting decision, a tool follows its
+server again, and a provider or model is set to Awaiting decision. It does not restore Tally's
+default decision.
 
 Commands that change something ask first. `--yes` (`-y`) skips the question; without a
 terminal to ask in, they stop and say to add `--yes`. Declining changes nothing.
@@ -246,8 +253,12 @@ include `--status`, `--from` and `--until` (Unix milliseconds) and `--connector`
 ### Completions
 
 ```sh
-source <(tally completions bash)     # or zsh, fish, powershell, elvish
+source <(tally completions zsh)      # zsh, the macOS default
+source <(tally completions bash)     # bash 4 or newer; also fish, powershell, elvish
 ```
+
+Add the line for your shell to `~/.zshrc` or `~/.bashrc`. The bash 3.2 that comes with macOS
+cannot load it this way.
 
 ## Errors and exit codes
 
