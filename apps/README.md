@@ -4,7 +4,7 @@ Programs you run. Libraries they share live in [`crates/`](../crates/README.md).
 
 | Folder | What it is |
 | --- | --- |
-| [`tallyd`](tallyd) | The server: API, authentication, connector worker, registry and upgrade runtime, with the web console embedded. `tallyd cli` and `tallyd tui` run the terminal client from the same binary. |
+| [`tallyd`](tallyd) | The server: API, authentication, connector worker, registry and upgrade runtime, with the web console embedded. Started as `tally` (the installer's link), the same binary is the command line. |
 | [`tally-terminal`](tally-terminal) | The `tally` command line and terminal console. It uses the same authenticated HTTP APIs as the web console. |
 | [`web`](web) | The Next.js web console. It is built into `tallyd` for production. |
 | [`tally-collector`](tally-collector) | The reusable connector runtime. |

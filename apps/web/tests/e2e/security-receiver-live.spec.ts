@@ -45,8 +45,8 @@ test("continuous proxy and firewall delivery uses the existing map and evidence"
   for (const name of ["Zscaler ZIA / NSS", "Palo Alto Networks"]) {
     await page.getByRole("heading", { name, exact: true }).click();
     const dialog = page.getByRole("dialog");
-    await expect(dialog).toContainText("tallyd collector receive");
-    await expect(dialog).toContainText("HTTPS");
+    await expect(dialog).toContainText("JSON");
+    await expect(dialog).not.toContainText("tallyd");
     await page.keyboard.press("Escape");
   }
   await page.screenshot({ path: "/tmp/tally-receiver-browser/connectors.png", fullPage: true });

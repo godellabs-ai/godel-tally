@@ -354,7 +354,7 @@ fn permission_hint(snapshot: &LocalHostSnapshot) -> Option<&'static str> {
         (true, tally_core::LocalHostOs::Macos) => Some(
             "macOS did not allow some reads. Give the app you run this from (for example Terminal) \
              Full Disk Access in System Settings > Privacy & Security > Full Disk Access, then \
-             run `tallyd cli scan` again.",
+             run `tally scan` again.",
         ),
         (true, _) => Some("Some files could not be read by this account."),
         _ => None,

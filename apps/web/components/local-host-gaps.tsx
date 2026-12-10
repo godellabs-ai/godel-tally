@@ -30,10 +30,10 @@ function Steps({ mac }: { mac: boolean }) {
     ? <ol className="mt-2 list-decimal space-y-0.5 pl-5 text-muted-foreground">
         <li>Open System Settings → Privacy &amp; Security → <a className="text-primary underline underline-offset-2" href={PRIVACY_SETTINGS}>Full Disk Access</a>.</li>
         <li>Click <strong>+</strong>, press <kbd className="rounded border border-border px-1 font-mono">⌘⇧G</kbd>, enter <code className="rounded bg-muted px-1 font-mono">~/.godel-tally/app/tallyd</code> and turn it on.</li>
-        <li>Restart Tally (<code className="rounded bg-muted px-1 font-mono">tallyd cli restart</code>). This notice goes away by itself within a minute.</li>
-        <li>Or scan from Terminal instead: <code className="rounded bg-muted px-1 font-mono">tallyd cli scan</code>.</li>
+        <li>Restart Tally (<code className="rounded bg-muted px-1 font-mono">tally restart</code>). This notice goes away by itself within a minute.</li>
+        <li>Or scan from Terminal instead: <code className="rounded bg-muted px-1 font-mono">tally scan</code>.</li>
       </ol>
-    : <p className="mt-1 text-muted-foreground">Scan from a terminal as the person who uses this computer: <code className="rounded bg-muted px-1 font-mono">tallyd cli scan</code>.</p>;
+    : <p className="mt-1 text-muted-foreground">Scan from a terminal as the person who uses this computer: <code className="rounded bg-muted px-1 font-mono">tally scan</code>.</p>;
 }
 
 /** What a scan could not read, and how to let Tally read it. Renders nothing when nothing is

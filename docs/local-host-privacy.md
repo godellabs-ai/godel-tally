@@ -15,9 +15,9 @@ from the code, the schema and the tests.
 On any macOS or Linux computer, as the person whose computer it is:
 
 ```sh
-tallyd cli --url https://your-tally login --email you@example.com
-tallyd cli --url https://your-tally scan --dry-run   # show exactly what would be sent
-tallyd cli --url https://your-tally scan
+tally --url https://your-tally login --email you@example.com
+tally --url https://your-tally scan --dry-run   # show exactly what would be sent
+tally --url https://your-tally scan
 ```
 
 The standalone `tally` client accepts the same commands. On a native installation, an

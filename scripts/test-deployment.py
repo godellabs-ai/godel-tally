@@ -215,22 +215,31 @@ class Deployment(unittest.TestCase):
             self.env['TALLY_HOME']=str(root)
             legacy=self.home/'.config/godel-tally';legacy.mkdir(parents=True)
             (legacy/'tally.env').write_text('not a configuration: must not be read\n')
+        # An earlier version's `tallyd` link to this installation is replaced by `tally`.
+        old_link=self.home/'.local/bin/tallyd'
+        old_link.parent.mkdir(parents=True,exist_ok=True)
+        old_link.symlink_to(root/'app/tallyd')
         self.install('--no-service')
+        self.assertFalse(old_link.is_symlink(),'the old tallyd link is removed')
         settings=dict(line.split('=',1) for line in (root/'config/tally.env').read_text().splitlines())
         self.assertEqual(settings['TALLY_HOME'],str(root))
         for key in ['TALLY_INSTALL_DIR','TALLY_CONFIG_DIR','TALLY_DATA_DIR','TALLY_RUNTIME_DIR',
                     'TALLY_TLS_DIR','TALLY_MAINTENANCE_DIR','TALLY_UPGRADE_STATE_DIR','TALLY_PG_BIN','TALLY_CLICKHOUSE_BIN']:
             self.assertTrue(Path(settings[key]).is_relative_to(root),(key,settings[key]))
         self.assertTrue((root/'app/tallyd').is_file())
-        # The command is linked into a user folder so `tallyd cli` works after install (BUG-12).
-        link=self.home/'.local/bin/tallyd'
+        # The program is linked as `tally` beside itself and in a user folder, so `tally` works
+        # after install (BUG-12) and the scan service can start the command line.
+        self.assertEqual(os.readlink(root/'app/tally'),'tallyd')
+        link=self.home/'.local/bin/tally'
         self.assertTrue(link.is_symlink() and link.resolve()==(root/'app/tallyd').resolve(),link)
+        self.assertFalse((self.home/'.local/bin/tallyd').exists(),'no tallyd command is installed')
         self.assertTrue((root/'app/scripts/runtime-common.sh').is_file())
         self.assertTrue((root/'data/postgres/PG_VERSION').is_file())
         self.assertTrue((root/'data/clickhouse').is_dir())
         self.assertFalse((self.home/'.local/share/godel-tally').exists())
         self.run_script(ROOT/'uninstall.sh')
         self.assertFalse((root/'app/tallyd').exists())
+        self.assertFalse((root/'app/tally').is_symlink())
         self.assertFalse(link.is_symlink(),'uninstall removes the link it made')
         self.assertTrue((root/'data/postgres/PG_VERSION').exists())
     def test_fresh_install_uses_one_home_directory(self):

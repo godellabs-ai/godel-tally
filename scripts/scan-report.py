@@ -12,7 +12,7 @@ Then the page items that no record of this scan explains (other sources, or stal
 """
 import datetime, json, os, shutil, subprocess, sys
 
-TALLYD = shutil.which("tallyd") or os.path.expanduser("~/.godel-tally/app/tallyd")
+TALLY = shutil.which("tally") or os.path.expanduser("~/.godel-tally/app/tally")
 OUT = os.path.expanduser("~/tally-report")
 GROUP = {"coding": "Coding agents", "models": "Models", "browser": "Browsers", "framework": "Framework agents", "apps": "AI apps", "mcp": "MCP servers"}
 # Where an installed app belongs, when it is not a general AI app.
@@ -24,10 +24,10 @@ EDITOR_HOSTS = {"vscode", "cursor", "windsurf", "antigravity", "kiro", "trae", "
 HOST_LABEL = {"vscode": "VS Code", "vscodium": "VSCodium", "jetbrains": "JetBrains"}
 
 
-def tallyd(*args):
-    run = subprocess.run([TALLYD, "cli", *args, "--json"], capture_output=True, text=True)
+def tally(*args):
+    run = subprocess.run([TALLY, *args, "--json"], capture_output=True, text=True)
     if run.returncode:
-        sys.exit(f"`tallyd cli {' '.join(args)}` failed:\n{run.stderr.strip()}\n(Not signed in? Run: {TALLYD} cli login)")
+        sys.exit(f"`tally {' '.join(args)}` failed:\n{run.stderr.strip()}\n(Not signed in? Run: {TALLY} login)")
     return json.loads(run.stdout)
 
 
@@ -64,10 +64,10 @@ def keys(item):
 def main():
     os.makedirs(OUT, exist_ok=True)
     print("Scanning (dry run, nothing sent)...", file=sys.stderr)
-    snap = tallyd("scan", "--dry-run", "-y")["snapshot"]
+    snap = tally("scan", "--dry-run", "-y")["snapshot"]
     items, cursor = [], None
     while True:
-        page = tallyd("ai", "--limit", "100", *(["--cursor", cursor] if cursor else []))
+        page = tally("ai", "--limit", "100", *(["--cursor", cursor] if cursor else []))
         items += page.get("items", [])
         cursor = page.get("next_cursor")
         if not cursor:

@@ -103,8 +103,8 @@ computers). Counts are exact; long branches link to the list.
 ## Command line
 
 A few commands cover everyday use. In a terminal they print readable tables and summaries; piped or
-redirected, they print the API's JSON unchanged, with exit codes a script can trust. Inside the
-installed binary, write `tallyd cli <command>` and `tallyd tui` in place of `tally`.
+redirected, they print the API's JSON unchanged, with exit codes a script can trust. The installer
+adds the `tally` command.
 
 | Command | What it does |
 | --- | --- |
@@ -179,7 +179,7 @@ Open **https://localhost:2357** (or your selected port) and create the first adm
 account. The local certificate is self-signed, so your browser will say the connection is not
 private. That is expected: choose **Advanced**, then **Continue to localhost**.
 Tally keeps running in the background, also when you close the terminal. Stop or start it any
-time (your data is kept) with `tallyd cli stop` and `tallyd cli start`. On Linux, a service
+time (your data is kept) with `tally stop` and `tally start`. On Linux, a service
 stops when you log out unless you run `loginctl enable-linger` once. Then connect one real source, sync it, and follow a
 finding back to its evidence. With no connectors ready yet, click **Add evaluation data** on an
 empty Overview.

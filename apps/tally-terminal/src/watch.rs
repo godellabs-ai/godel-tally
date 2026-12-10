@@ -222,7 +222,7 @@ impl Watch<'_> {
 /// The background service: a systemd user unit on Linux, a `LaunchAgent` on macOS. It runs
 /// `tally scan --watch` with this computer's credential.
 pub(crate) fn install(origin: &str, ca_cert: Option<&Path>, interval: Duration) -> Result<String> {
-    let exe = std::env::current_exe().context("Locate this program")?;
+    let exe = command_path(std::env::current_exe().context("Locate this program")?);
     let mut args = vec![exe.display().to_string(), "--url".into(), origin.to_owned()];
     if let Some(ca) = ca_cert {
         args.extend([
@@ -242,6 +242,18 @@ pub(crate) fn install(origin: &str, ca_cert: Option<&Path>, interval: Duration) 
         Some(tally_core::LocalHostOs::Linux) => linux::install(&args, state.as_deref()),
         Some(tally_core::LocalHostOs::Macos) => macos::install(&args, state.as_deref()),
         _ => bail!("Background scanning is available on Linux and macOS"),
+    }
+}
+
+/// The path the service starts. An installed Tally is one program, `tallyd`, that is the command
+/// line when started as `tally`; the installer puts a `tally` link beside it. The operating
+/// system reports the link's target, so use that link to start the command line, not the server.
+fn command_path(exe: PathBuf) -> PathBuf {
+    let link = exe.with_file_name("tally");
+    if exe.file_stem().is_some_and(|name| name == "tallyd") && link.exists() {
+        link
+    } else {
+        exe
     }
 }
 
@@ -408,6 +420,20 @@ mod macos {
 mod tests {
     use super::*;
     use serde_json::Value;
+
+    #[test]
+    fn an_installed_tallyd_starts_the_service_through_its_tally_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let tallyd = dir.path().join("tallyd");
+        std::fs::write(&tallyd, "").unwrap();
+        // No link yet: keep the program itself.
+        assert_eq!(command_path(tallyd.clone()), tallyd);
+        std::fs::write(dir.path().join("tally"), "").unwrap();
+        assert_eq!(command_path(tallyd), dir.path().join("tally"));
+        // The standalone client is already `tally`.
+        let standalone = PathBuf::from("/opt/bin/tally");
+        assert_eq!(command_path(standalone.clone()), standalone);
+    }
 
     #[test]
     fn the_systemd_unit_quotes_arguments_and_escapes_specifiers() {
