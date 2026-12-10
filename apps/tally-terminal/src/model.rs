@@ -366,7 +366,7 @@ pub(crate) fn inventory_row(item: &Value) -> Row {
         title: text(item, "/name"),
         kind: format!(
             "{} · {}",
-            text(item, "/surface/label"),
+            text(item, "/category/label"),
             item.pointer("/location/display")
                 .and_then(Value::as_str)
                 .unwrap_or("location not reported")
@@ -698,6 +698,14 @@ pub(crate) fn review_change(record: &Value, action: &str) -> Option<(String, Val
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn an_inventory_row_names_the_category_the_summary_uses() {
+        let item = json!({"key":"k1","name":"Claude Code",
+            "category":{"value":"coding","label":"Coding agents"},
+            "surface":{"value":"device_app","label":"Device apps"},
+            "location":{"display":"Device · laptop"},"state":{"label":"Installed"}});
+        assert_eq!(inventory_row(&item).kind, "Coding agents · Device · laptop");
+    }
     #[test]
     fn an_item_is_decided_on_every_record_that_takes_a_decision_like_the_web_list() {
         let provider =

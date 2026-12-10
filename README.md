@@ -76,7 +76,7 @@ connector and governance APIs, so what you see in one is what the others show.
 | **Output** | Map, list, events and drawers | Readable tables; JSON when piped | The web console, drawn in your terminal |
 
 The Overview **Map** reads left to right: the AI estate, then its **surface**, then the
-**location** where the AI was found, then each AI item. Every item sits under one of five surfaces:
+**location** where the AI was found, then each AI item. Every item sits under one of six surfaces:
 
 | Surface | What it holds |
 | --- | --- |

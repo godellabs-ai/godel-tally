@@ -290,13 +290,15 @@ const problemMessages: Record<string, string> = {
 async function problemMessage(response: Response) {
   const body = (await response.text()).trim();
   try {
-    const problem = JSON.parse(body) as { code?: string; title?: string; detail?: string };
+    const problem = JSON.parse(body) as { code?: string; title?: string; detail?: string; error?: unknown };
     if (problem.code === "connector_schedule_invalid" && typeof problem.detail === "string" && problem.detail) {
       return problem.detail;
     }
     const known = problem.code ? problemMessages[problem.code] : undefined;
     if (known) return known;
     if (problem.title) return problem.title.replaceAll("_", " ");
+    // tallyd's own checks (the request origin, for example) answer {"error": "..."}.
+    if (typeof problem.error === "string" && problem.error) return problem.error.slice(0, 300);
   } catch { /* use safe response text */ }
   return body.length ? body.slice(0, 300) : `Tally rejected this request (${response.status}).`;
 }

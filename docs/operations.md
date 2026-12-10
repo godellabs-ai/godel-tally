@@ -47,8 +47,9 @@ On **macOS**:
 launchctl bootout "gui/$(id -u)/ai.godel.tally.server"
 # Start again after stopping
 launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/ai.godel.tally.server.plist"
-# Restart: run the Stop command, then the Start command above
 ```
+
+To restart, `tally restart` is simplest.
 
 These commands start and stop **Tally and its private databases together**. Tally waits
 for authenticated database readiness before starting its application. If a private database
@@ -126,15 +127,15 @@ setting works when following `~/.godel-tally/data/server.log` with `tail -f` aft
 ```bash
 curl -fsSL \
   https://raw.githubusercontent.com/godellabs-ai/godel-tally/main/uninstall.sh \
-  -o uninstall-tally.sh && \
-  bash uninstall-tally.sh
+  -o uninstall-tally.sh
+bash uninstall-tally.sh --dry-run   # preview: changes nothing
+bash uninstall-tally.sh
 ```
 
 The uninstaller removes Tally's application files and user services, and stops its private database
 services and owned database containers. It **keeps configuration, credentials, database data, container
 volumes, downloaded database runtimes, and legacy PostgreSQL/ClickHouse packages** so you can reinstall without losing data. Existing database
-servers are untouched. Run `bash uninstall-tally.sh --dry-run` to preview, or set `TALLY_CONFIG_DIR` for
-a custom installation. New installations also include `~/.godel-tally/app/uninstall.sh`.
+servers are untouched. Set `TALLY_CONFIG_DIR` for a custom installation. New installations also include `~/.godel-tally/app/uninstall.sh`.
 
 To also remove managed PostgreSQL and ClickHouse **and permanently delete their data**:
 
@@ -148,6 +149,15 @@ the installer. Pre-existing packages, existing database servers, and unrecorded 
 Older installs without ownership records retain their packages. Configuration, certificates, logs,
 and backups outside the database directories remain. Back up before using this option; Linux package
 removal for legacy package-based installations may use sudo. Private downloads never need sudo. See [uninstall details](https://godel-labs.ai/docs/tally/operations#remove-databases).
+
+To leave nothing behind, run `tally scan --uninstall` first if you installed the background scan,
+then the uninstaller with `--remove-databases`, then delete the folders it keeps: configuration,
+certificates and logs, and the terminal's saved sign-in. This also deletes any backup kept inside
+`~/.godel-tally`.
+
+```bash
+rm -rf ~/.godel-tally ~/.local/state/godel-tally
+```
 
 ## Recover administrator access
 

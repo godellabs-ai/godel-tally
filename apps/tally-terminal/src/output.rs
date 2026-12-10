@@ -478,8 +478,9 @@ pub(crate) fn connectors(out: &Out, v: &Value) -> String {
         "{}\n\n{}",
         out.table(&["ID", "NAME", "HEALTH", "LAST RUN", "RECORDS", "ERROR"], &rows, &[1, 5]),
         out.hint(&format!(
-            "{count} connectors · run one: {0} sync <ID> --wait · details: {0} connectors show <ID>",
-            cli_name()
+            "{count} connector{plural} · run one: {0} connectors sync <ID> --wait · details: {0} connectors show <ID>",
+            cli_name(),
+            plural = if count == 1 { "" } else { "s" }
         ))
     )
 }
@@ -637,15 +638,23 @@ pub(crate) fn ai_item(out: &Out, v: &Value) -> String {
         ),
         format!("  {:<12}{}", "Last seen", ago(time(item.get("last_seen")))),
         String::new(),
-        out.bold(&format!("Evidence ({})", number(v, "evidence_total"))),
     ];
-    for evidence in v
+    let evidence = v
         .get("evidence")
         .and_then(Value::as_array)
-        .map_or(&[][..], Vec::as_slice)
-        .iter()
-        .take(8)
-    {
+        .map_or(&[][..], Vec::as_slice);
+    // As the web console's evidence chain counts it: kinds listed, then records behind them.
+    let total = usize::try_from(number(v, "evidence_total")).unwrap_or(0);
+    lines.push(out.bold(&if total > evidence.len() {
+        format!(
+            "Evidence ({} {} · {total} records)",
+            evidence.len(),
+            if evidence.len() == 1 { "kind" } else { "kinds" }
+        )
+    } else {
+        format!("Evidence ({})", evidence.len())
+    }));
+    for evidence in evidence.iter().take(8) {
         lines.push(format!("  • {}", field(evidence, &["sentence"])));
     }
     lines.push(String::new());

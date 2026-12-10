@@ -270,7 +270,7 @@ impl App {
             .and_then(|key| self.rows.iter().position(|r| r.key == key))
             .unwrap_or(0);
         self.selection.select(Some(index));
-        self.last_refresh = chrono::Utc::now().format("%H:%M:%S UTC").to_string();
+        self.last_refresh = chrono::Local::now().format("%H:%M:%S").to_string();
     }
     /// Builds the visible rows from the loaded data: the registry category, the opened
     /// connector card and the page filter all narrow what the server returned.
@@ -2614,10 +2614,14 @@ fn render_screen(frame: &mut Frame, app: &mut App, busy: bool) {
     if let Some((text, title)) = modal {
         let area = frame.area();
         let width = area.width.saturating_sub(4).min(92);
+        // Tall enough for the wrapped text, the border and the button row below it.
+        let paragraph = Paragraph::new(text).wrap(Wrap { trim: false });
+        let text_rows =
+            u16::try_from(paragraph.line_count(width.saturating_sub(2))).unwrap_or(u16::MAX);
         let height = area
             .height
             .saturating_sub(2)
-            .min(if app.help { 22 } else { 9 });
+            .min(text_rows.saturating_add(4));
         let modal = Rect::new(
             area.x + (area.width - width) / 2,
             area.y + (area.height - height) / 2,
@@ -2625,11 +2629,16 @@ fn render_screen(frame: &mut Frame, app: &mut App, busy: bool) {
             height,
         );
         frame.render_widget(Clear, modal);
+        let block = Block::bordered().title(title);
+        let inner = block.inner(modal);
+        frame.render_widget(block, modal);
+        // The buttons take the last two rows; the text never runs under them.
         frame.render_widget(
-            Paragraph::new(text)
-                .wrap(Wrap { trim: false })
-                .block(Block::bordered().title(title)),
-            modal,
+            paragraph,
+            Rect {
+                height: inner.height.saturating_sub(2),
+                ..inner
+            },
         );
         // While a dialog is open, only the dialog is clickable.
         app.hits.clear();
@@ -2667,7 +2676,7 @@ fn render_screen(frame: &mut Frame, app: &mut App, busy: bool) {
 }
 
 const HELP: &str =
-    "Move: 1–6 (7–8 for administrators) or Tab/Shift-Tab between sections · B hides/shows the sidebar · T switches light/dark · ↑↓ or j/k select · Enter open · Esc back
+    "Move: 1–4 (5–6 for administrators) or Tab/Shift-Tab between sections · B hides/shows the sidebar · T switches light/dark · ↑↓ or j/k select · Enter open · Esc back
 Overview: totals by surface and evidence, source health, review backlog, recent AI
 AI inventory: / search (server-wide) · f surface · v evidence · g decision · w activity window · x clear
   Enter investigates an item: evidence chain, identities and their basis, timeline
@@ -2706,6 +2715,37 @@ mod tests {
         }
         text
     }
+    #[test]
+    fn the_help_fits_its_box_and_the_close_button_does_not_cover_it() {
+        let mut app = overview();
+        app.help = true;
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 36)).unwrap();
+        terminal
+            .draw(|frame| render(frame, &mut app, false))
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        let rows: Vec<String> = (0..buffer.area.height)
+            .map(|y| {
+                (0..buffer.area.width)
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect()
+            })
+            .collect();
+        let text = rows.join("\n");
+        // The last line of the help is shown, not cut off.
+        assert!(text.contains("owners are not request actors."), "{text}");
+        // The close button has a row of its own.
+        let button = rows
+            .iter()
+            .find(|row| row.contains("Click anywhere or press any key to close"))
+            .expect("close button");
+        assert!(
+            !button.contains("Installed") && !button.contains("permissions"),
+            "{button}"
+        );
+    }
+
     fn item(key: &str, name: &str, surface: &str, state: &str, summary: &str) -> Value {
         json!({"key":key,"name":name,"category":{"value":surface,"label":"AI apps"},"location":{"display":"MBP-017","kind":"device","hostname_keyed":false},
             "state":{"value":state,"label":"Installed","summary":summary,"activity":false},"lifecycle":{"value":"current","label":"Currently reported"},

@@ -77,7 +77,11 @@ for db in postgres clickhouse; do
     esac
 done
 if [ "$(uname -s)" = Linux ] && [ "$no_service" = 0 ]; then
-    systemctl --user show-environment >/dev/null || fail 'A systemd user manager is required. Run from a login session, or use --no-service for manual startup.'
+    install_hint='Rerun the same command with --no-service added. The installer then prints the command that starts Tally.'
+    command -v systemctl >/dev/null || fail 'This computer has no systemd, so Tally cannot run as a background service.'
+    install_hint='Run the installer from your own login session (not through su or sudo), or rerun it with --no-service added.'
+    systemctl --user show-environment >/dev/null 2>&1 || fail 'This session has no systemd user manager, so Tally cannot run as a background service.'
+    install_hint='Check the selected database option, then rerun the same installation command.'
 fi
 if [ "$pg_mode" = native ] && [ -f "$TALLY_DATA_DIR/postgres/PG_VERSION" ]; then
     [ "$(cat "$TALLY_DATA_DIR/postgres/PG_VERSION")" = 18 ] || fail 'Your saved PostgreSQL data needs a major-version migration to PostgreSQL 18. Back up and migrate it before reinstalling; your data has not been changed.'

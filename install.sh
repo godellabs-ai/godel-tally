@@ -67,7 +67,7 @@ FOREST
 installer_resources() {
     printf '\n'
     installer_line '36;1' '  >' 'Getting started guides'
-    installer_line '4' '    https://godel-labs.ai/docs/tally/installation' ''
+    installer_line '4' '    https://godel-labs.ai/docs/tally/terminal' ''
     installer_line '35;1' '  >' 'Join the community on Discord'
     installer_line '4' '    https://discord.com/invite/HGXeCxJ532' ''
 }

@@ -220,6 +220,26 @@ pub enum McpClient {
     Cline,
 }
 
+impl McpClient {
+    /// The name people know the client by, as the web console shows it.
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::ClaudeDesktop => "Claude Desktop",
+            Self::ClaudeCode => "Claude Code",
+            Self::Cursor => "Cursor",
+            Self::Vscode => "VS Code",
+            Self::Windsurf => "Windsurf",
+            Self::Codex => "Codex",
+            Self::GeminiCli => "Gemini CLI",
+            Self::Antigravity => "Antigravity",
+            Self::Kiro => "Kiro",
+            Self::CopilotCli => "Copilot CLI",
+            Self::Cline => "Cline",
+        }
+    }
+}
+
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema, ToSchema,
 )]
