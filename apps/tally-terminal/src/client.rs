@@ -264,19 +264,10 @@ impl Api {
     }
 }
 
-/// How to invoke this command line in hints: `tally` for the standalone binary, `tallyd cli`
-/// when it runs inside `tallyd`.
+/// How to invoke this command line in hints. `tally` is the only command name: the installer
+/// adds it, and the standalone client is built under that name.
 pub(crate) fn cli_name() -> &'static str {
-    static NAME: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
-    NAME.get_or_init(|| {
-        match std::env::current_exe()
-            .ok()
-            .and_then(|path| path.file_stem().map(std::ffi::OsStr::to_os_string))
-        {
-            Some(name) if name == "tally" => "tally",
-            _ => "tallyd cli",
-        }
-    })
+    "tally"
 }
 
 /// The sentence shown for a rejected request: `HTTP <status>: <what happened>. <what to do>`.

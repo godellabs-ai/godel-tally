@@ -94,10 +94,10 @@ export const CONNECTOR_SCHEMAS: Record<ConnectorSchemaId, ConnectorSchema> = {
     permissions: ["Microsoft Graph global cloud, application credentials with administrator consent: Team.ReadBasic.All and TeamsAppInstallation.ReadForTeam.All.", "Optional personal app inventory also requires User.Read.All and TeamsAppInstallation.ReadForUser.All. Each team/user has independent coverage. Tally reads installed-app metadata; it does not read messages or assume catalog availability means installation."],
     fields: [{name:"tenant_id",label:"Directory tenant ID",type:"text"},{name:"client_id",label:"Application client ID",type:"text"},{name:"client_secret",label:"Client secret",type:"secret"},{name:"collect_user_apps",label:"Collect personal user app installations",type:"boolean",defaultValue:"false"}]
   },
-  cloudflare_mcp: { ...getConnectorDefinitionBySchemaId("cloudflare_mcp"), source_kind: "browser_upload", uploadAdapter: "cloudflare_mcp", permissions: ["Read an authorized MCP Portal Logpush JSON/NDJSON export. Continuous ingestion: tallyd collector receive --adapter cloudflare-mcp, with existing Logpush/SIEM delivery. Portal Logpush availability depends on your Cloudflare plan."], fields: [] },
-  kong_mcp: { ...getConnectorDefinitionBySchemaId("kong_mcp"), source_kind: "browser_upload", uploadAdapter: "kong_mcp", permissions: ["Read Kong File/HTTP Log exports with ai.mcp statistics and audit metadata enabled. Continuous ingestion: tallyd collector receive --adapter kong-mcp. Payload logging is not required."], fields: [] },
-  mcpx: { ...getConnectorDefinitionBySchemaId("mcpx"), source_kind: "browser_upload", uploadAdapter: "mcpx", permissions: ["Read authorized MCPX audit JSONL exports. Continuous ingestion: tallyd collector receive --adapter mcpx through your existing log forwarder. Arguments are discarded."], fields: [] },
-  docker_mcp: { ...getConnectorDefinitionBySchemaId("docker_mcp"), source_kind: "browser_upload", uploadAdapter: "docker_mcp", permissions: ["Read existing Docker MCP configuration and project selected metadata into docker_mcp_inventory_v1. See docs/mcp-discovery.md. Continuous metadata ingestion: tallyd collector receive --adapter docker-mcp. No local agent or scanner is installed."], fields: [] },
+  cloudflare_mcp: { ...getConnectorDefinitionBySchemaId("cloudflare_mcp"), source_kind: "browser_upload", uploadAdapter: "cloudflare_mcp", permissions: ["Read an authorized MCP Portal Logpush JSON/NDJSON export. Portal Logpush availability depends on your Cloudflare plan."], fields: [] },
+  kong_mcp: { ...getConnectorDefinitionBySchemaId("kong_mcp"), source_kind: "browser_upload", uploadAdapter: "kong_mcp", permissions: ["Read Kong File/HTTP Log exports with ai.mcp statistics and audit metadata enabled. Payload logging is not required."], fields: [] },
+  mcpx: { ...getConnectorDefinitionBySchemaId("mcpx"), source_kind: "browser_upload", uploadAdapter: "mcpx", permissions: ["Read authorized MCPX audit JSONL exports. Arguments are discarded."], fields: [] },
+  docker_mcp: { ...getConnectorDefinitionBySchemaId("docker_mcp"), source_kind: "browser_upload", uploadAdapter: "docker_mcp", permissions: ["Read existing Docker MCP configuration and project selected metadata into docker_mcp_inventory_v1. No local agent or scanner is installed."], fields: [] },
   iru_inventory: { ...getConnectorDefinitionBySchemaId("iru_inventory"), source_kind: "mdm_inventory", permissions: ["Device list/detail, device apps and assignment read permission. Software collection covers the API-reported inventory; Kandji API origins remain supported by Iru."], fields: [{"name": "provider", "label": "Provider", "type": "text", "defaultValue": "iru", "hidden": true}, {"name": "base_url", "label": "API origin", "type": "text", "defaultValue": "https://tenant.api.kandji.io", "hidden": false}, {"name": "tenant_id", "label": "Organization / tenant ID", "type": "text", "help": "Used to scope inventory identifiers. Use the source organization ID."}, {"name": "api_token", "label": "Read-only API token", "type": "secret"}] },
   addigy_inventory: { ...getConnectorDefinitionBySchemaId("addigy_inventory"), source_kind: "mdm_inventory", permissions: ["View Devices and installed-application inventory read access for the selected organization. Both agent and MDM inventory queries must complete; collection does not issue device commands."], fields: [{"name": "provider", "label": "Provider", "type": "text", "defaultValue": "addigy", "hidden": true}, {"name": "base_url", "label": "API origin", "type": "text", "defaultValue": "https://api.addigy.com", "hidden": true}, {"name": "tenant_id", "label": "Organization / tenant ID", "type": "text", "help": "Used to scope inventory identifiers. Use the source organization ID."}, {"name": "api_token", "label": "Read-only API token", "type": "secret"}] },
   okta_oauth: { ...getConnectorDefinitionBySchemaId("okta_oauth"), source_kind: "okta_oauth",
@@ -174,20 +174,20 @@ export const CONNECTOR_SCHEMAS: Record<ConnectorSchemaId, ConnectorSchema> = {
   },
   defender_stream: {
     ...getConnectorDefinitionBySchemaId("defender_stream"), source_kind: "browser_upload", uploadAdapter:"defender_stream",
-    permissions: ["Defender Streaming API envelope export. For continuous ingestion, deploy the Event Hubs bridge and tallyd collector receive --adapter defender-stream. See https://godel-labs.ai/docs/tally/connectors#uploads-scanner."], fields: [],
+    permissions: ["Defender Streaming API envelope export."], fields: [],
   },
   zscaler: {
     ...getConnectorDefinitionBySchemaId("zscaler"),
     source_kind: "browser_upload",
     uploadAdapter: "zscaler",
-    permissions: ["Authorized ZIA NSS web logs in JSON array or NDJSON format. For continuous Cloud NSS delivery, configure an authenticated HTTPS receiver on Tally infrastructure: tallyd collector receive --adapter zscaler --authorization-env TALLY_ZSCALER_AUTH. Point the feed at /ingest with the matching Authorization header. Keep source IDs stable across restarts; 204 means committed and 503 means retry. See docs/security-telemetry.md."],
+    permissions: ["Authorized ZIA NSS web logs in JSON array or NDJSON format."],
     fields: []
   },
   palo_alto: {
     ...getConnectorDefinitionBySchemaId("palo_alto"),
     source_kind: "browser_upload",
     uploadAdapter: "palo_alto",
-    permissions: ["Authorized Strata Logging Service traffic/URL logs in JSON arrays or stacked HEC JSON; gzip is supported. For continuous delivery, run tallyd collector receive --adapter palo-alto --authorization-env TALLY_PALO_AUTH behind HTTPS on Tally infrastructure. Configure matching Basic or Splunk Authorization; proxy the vendor endpoint to /ingest. Every record must include DeviceSN, Type/LogType (TRAFFIC or URL), and SequenceNumber/SequenceNo. One feed may combine producers and log types; their sequence identities remain distinct. Feeds without a producer ID are unsupported. The receiver acknowledges committed batches only. See docs/security-telemetry.md."],
+    permissions: ["Authorized Strata Logging Service traffic/URL logs in JSON arrays or stacked HEC JSON; gzip is supported. Every record must include DeviceSN, Type/LogType (TRAFFIC or URL), and SequenceNumber/SequenceNo."],
     fields: []
   },
 

@@ -562,7 +562,7 @@ where
     }
 }
 
-/// Run either the standalone `tally` client or `tallyd cli` without server initialization.
+/// Run the `tally` command line without server initialization.
 ///
 /// # Errors
 /// Returns an error for failed authentication, denied operations, invalid input or transport errors.
@@ -2528,11 +2528,10 @@ mod tests {
     }
 
     #[test]
-    fn hints_name_the_command_that_is_actually_installed() {
-        // Test binaries are not called `tally`, so they get the `tallyd cli` form; the
-        // standalone binary gets `tally`. Either way the hint matches how it was invoked.
+    fn hints_name_the_tally_command() {
+        // `tally` is the only command name, whatever file the program was started from.
         let cli = client::cli_name();
-        assert!(cli == "tally" || cli == "tallyd cli");
+        assert_eq!(cli, "tally");
         let message = session::Session::load(
             std::path::Path::new("/nonexistent-dir/session.json"),
             "https://localhost:2357",

@@ -20,10 +20,10 @@ The simplest way, on Linux and macOS, is Tally's own command. It finds this comp
 installation, waits until Tally is ready after a start, and prints where to open it:
 
 ```bash
-tallyd cli start      # or: tally start
-tallyd cli stop       # stops Tally and its private databases; your data is kept
-tallyd cli restart
-tallyd cli status     # shows the service, the connection and your sign-in
+tally start      # start Tally and wait until it is ready
+tally stop       # stops Tally and its private databases; your data is kept
+tally restart
+tally status     # shows the service, the connection and your sign-in
 ```
 
 Tally starts again by itself the next time you log in. On Linux a user service also stops when

@@ -43,12 +43,9 @@ fn main() -> Result<()> {
 }
 
 async fn async_main(args: Vec<String>) -> Result<()> {
-    if args.first().is_some_and(|arg| arg == "cli" || arg == "tui") {
-        let mut terminal_args = vec!["tallyd cli".to_owned()];
-        if args[0] == "tui" {
-            terminal_args.push("tui".to_owned());
-        }
-        terminal_args.extend(args.into_iter().skip(1));
+    // The installer links this program as `tally`; under that name it is the command line.
+    if invoked_as_tally() {
+        let terminal_args = std::iter::once("tally".to_owned()).chain(args);
         // The command line reports its own failures and picks the exit code (see docs/terminal.md).
         let code = tally_terminal::run_cli_exit(terminal_args).await;
         if code != 0 {
@@ -62,7 +59,7 @@ async fn async_main(args: Vec<String>) -> Result<()> {
     }
     if args.first().is_some_and(|arg| arg == "--help") {
         println!(
-            "tallyd [--version | --check-ui | container | healthcheck | supervise | check-tls-host CERT HOST | collector <command> | cli <command> | tui | rekey-for-gate]\nRun Tally API, UI, connector worker and Gate upgrades. Configuration: TALLY_* environment variables.\nTerminal: tallyd cli --help or tallyd tui --url https://your-tally-host"
+            "tallyd [--version | --check-ui | container | healthcheck | supervise | check-tls-host CERT HOST | collector <command> | rekey-for-gate]\nThe Tally server: API, web console, connector worker and Gate upgrades. Configuration: TALLY_* environment variables.\nTo use Tally from a terminal, run `tally` (the installer adds it)."
         );
         return Ok(());
     }
@@ -117,6 +114,17 @@ async fn async_main(args: Vec<String>) -> Result<()> {
         Err(error) if is_newer_data(&error) => hold_for_newer_data(&error),
         other => other,
     }
+}
+
+/// Whether this program was started under the name `tally` (through the installer's link).
+/// The link's own name counts, not the file it points to.
+fn invoked_as_tally() -> bool {
+    std::env::args_os()
+        .next()
+        .as_deref()
+        .map(std::path::Path::new)
+        .and_then(std::path::Path::file_stem)
+        .is_some_and(|name| name == "tally")
 }
 
 async fn run(config: TallyConfig) -> Result<()> {

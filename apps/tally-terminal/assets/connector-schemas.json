@@ -324,7 +324,7 @@
   "adapter": null,
   "upload_adapter": "cloudflare_mcp",
   "permissions": [
-   "Read an authorized MCP Portal Logpush JSON/NDJSON export. Continuous ingestion: tallyd collector receive --adapter cloudflare-mcp, with existing Logpush/SIEM delivery. Portal Logpush availability depends on your Cloudflare plan."
+   "Read an authorized MCP Portal Logpush JSON/NDJSON export. Portal Logpush availability depends on your Cloudflare plan."
   ],
   "authentication": null,
   "fields": []
@@ -334,7 +334,7 @@
   "adapter": null,
   "upload_adapter": "kong_mcp",
   "permissions": [
-   "Read Kong File/HTTP Log exports with ai.mcp statistics and audit metadata enabled. Continuous ingestion: tallyd collector receive --adapter kong-mcp. Payload logging is not required."
+   "Read Kong File/HTTP Log exports with ai.mcp statistics and audit metadata enabled. Payload logging is not required."
   ],
   "authentication": null,
   "fields": []
@@ -344,7 +344,7 @@
   "adapter": null,
   "upload_adapter": "mcpx",
   "permissions": [
-   "Read authorized MCPX audit JSONL exports. Continuous ingestion: tallyd collector receive --adapter mcpx through your existing log forwarder. Arguments are discarded."
+   "Read authorized MCPX audit JSONL exports. Arguments are discarded."
   ],
   "authentication": null,
   "fields": []
@@ -354,7 +354,7 @@
   "adapter": null,
   "upload_adapter": "docker_mcp",
   "permissions": [
-   "Read existing Docker MCP configuration and project selected metadata into docker_mcp_inventory_v1. See docs/mcp-discovery.md. Continuous metadata ingestion: tallyd collector receive --adapter docker-mcp. No local agent or scanner is installed."
+   "Read existing Docker MCP configuration and project selected metadata into docker_mcp_inventory_v1. No local agent or scanner is installed."
   ],
   "authentication": null,
   "fields": []
@@ -1387,7 +1387,7 @@
   "adapter": null,
   "upload_adapter": "defender_stream",
   "permissions": [
-   "Defender Streaming API envelope export. For continuous ingestion, deploy the Event Hubs bridge and tallyd collector receive --adapter defender-stream. See https://godel-labs.ai/docs/tally/connectors#uploads-scanner."
+   "Defender Streaming API envelope export."
   ],
   "authentication": null,
   "fields": []
@@ -1397,7 +1397,7 @@
   "adapter": null,
   "upload_adapter": "zscaler",
   "permissions": [
-   "Authorized ZIA NSS web logs in JSON array or NDJSON format. For continuous Cloud NSS delivery, configure an authenticated HTTPS receiver on Tally infrastructure: tallyd collector receive --adapter zscaler --authorization-env TALLY_ZSCALER_AUTH. Point the feed at /ingest with the matching Authorization header. Keep source IDs stable across restarts; 204 means committed and 503 means retry. See docs/security-telemetry.md."
+   "Authorized ZIA NSS web logs in JSON array or NDJSON format."
   ],
   "authentication": null,
   "fields": []
@@ -1407,7 +1407,7 @@
   "adapter": null,
   "upload_adapter": "palo_alto",
   "permissions": [
-   "Authorized Strata Logging Service traffic/URL logs in JSON arrays or stacked HEC JSON; gzip is supported. For continuous delivery, run tallyd collector receive --adapter palo-alto --authorization-env TALLY_PALO_AUTH behind HTTPS on Tally infrastructure. Configure matching Basic or Splunk Authorization; proxy the vendor endpoint to /ingest. Every record must include DeviceSN, Type/LogType (TRAFFIC or URL), and SequenceNumber/SequenceNo. One feed may combine producers and log types; their sequence identities remain distinct. Feeds without a producer ID are unsupported. The receiver acknowledges committed batches only. See docs/security-telemetry.md."
+   "Authorized Strata Logging Service traffic/URL logs in JSON arrays or stacked HEC JSON; gzip is supported. Every record must include DeviceSN, Type/LogType (TRAFFIC or URL), and SequenceNumber/SequenceNo."
   ],
   "authentication": null,
   "fields": []

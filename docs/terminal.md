@@ -2,8 +2,8 @@
 
 The Rust TUI and command line call the same authenticated HTTP APIs as the GUI. They
 do not connect directly to PostgreSQL, run a local discovery agent, or use the
-collector import token. The terminal client is included in `tallyd`; a smaller
-standalone `tally` client can also be built from this checkout.
+collector import token. The installer adds the `tally` command; it can also be built
+from this checkout (`cargo build --release -p tally-terminal`).
 
 ## Start
 
@@ -45,8 +45,7 @@ instead, use `tally login --password` (or give `--email`). `--no-browser` only s
 `tally login --url https://your-tally-host --ca-cert ca.pem --email you@example.com --password-stdin`,
 which is unchanged. A Tally server older than this feature falls back to the password prompt.
 
-Inside `tallyd`, use `tallyd cli <command>` and `tallyd tui` instead of `tally`. A typed password
-is prompted for without echo (or read with `--password-stdin`). The `tui` also signs in by
+A typed password is prompted for without echo (or read with `--password-stdin`). The `tui` also signs in by
 itself: its introduction offers **Sign in**, **Use invitation** and, on a new installation,
 **Create account** for the first administrator.
 
@@ -303,7 +302,7 @@ The last button in the sidebar (or the `T` key) switches between the light and t
 
 ## Scan a computer
 
-`tally scan` (or `tallyd cli scan`) finds AI on the macOS or Linux computer it runs on
+`tally scan` finds AI on the macOS or Linux computer it runs on
 and sends it to Tally. It asks once before reading anything; see
 [local-host-privacy.md](local-host-privacy.md) for what it reads and sends.
 
@@ -314,12 +313,12 @@ thing to do on a new installation. Before there is any data, `tally overview`,
 instead of showing an empty table. To scan another computer, run the same command there.
 
 ```sh
-tallyd cli --url https://tally.example login --email you@example.com
-tallyd cli --url https://tally.example scan             # scan, then keep watching
-tallyd cli --url https://tally.example scan --dry-run   # print the request; send nothing
-tallyd cli --url https://tally.example scan --once      # scan and exit
-tallyd cli --url https://tally.example scan --install   # keep watching in the background
-tallyd cli --url https://tally.example scan --uninstall
+tally --url https://tally.example login --email you@example.com
+tally --url https://tally.example scan             # scan, then keep watching
+tally --url https://tally.example scan --dry-run   # print the request; send nothing
+tally --url https://tally.example scan --once      # scan and exit
+tally --url https://tally.example scan --install   # keep watching in the background
+tally --url https://tally.example scan --uninstall
 ```
 
 After the first scan the client obtains a credential for this computer and keeps
@@ -358,7 +357,7 @@ Requests never forward credentials through redirects or to another origin.
 
 An embedding host such as Gate retains its own login and RBAC. Use that host's
 normal authenticated session and import its Cookie header through redirected
-stdin with `tallyd cli --url https://host session-import --hours 1`. This checks
+stdin with `tally --url https://host session-import --hours 1`. This checks
 inventory access before saving; it neither mints a host token nor bypasses host
 authentication. Use the host's console origin/proxy, which already translates its
 browser session into host API authentication. Login/logout/whoami commands describe

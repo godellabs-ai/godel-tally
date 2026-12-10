@@ -58,7 +58,7 @@ After the installer finishes, the three ways to use Tally are:
 
 ```bash
 https://localhost:2357    # the web console: create the first administrator here
-tally tui                 # the terminal console (inside the install: tallyd tui)
+tally tui                 # the terminal console
 tally login               # command line: shows a link, you approve it in the browser
 ```
 
