@@ -37,7 +37,7 @@ services:
       retries: 60
 
   tallyd:
-    image: ${TALLY_IMAGE_PREFIX:-quay.io/godellabs-ai}/godel-tally:${TALLY_IMAGE_TAG:-0.1.6}
+    image: ${TALLY_IMAGE_PREFIX:-quay.io/godellabs-ai}/godel-tally:${TALLY_IMAGE_TAG:-0.2.0}
     env_file:
       - path: .env
         required: false

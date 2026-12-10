@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## [0.2.0] - 2026-12-10
 
 - `tally` is the only command. The installer adds `tally` to `~/.local/bin` (instead of `tallyd`) and its closing message shows `tally login`, `tally tui` and `tally start | stop | restart`; reinstalling removes an earlier `tallyd` link, and uninstalling removes the `tally` link. `tallyd cli` and `tallyd tui` are gone: `tallyd` is only the server. Hints, the web console's scan notice and the docs say `tally`. The connector setup notes no longer show the `tallyd collector receive` command for continuous delivery; the operator docs still describe the receiver.
 
@@ -240,6 +240,8 @@ Tally is alpha software. APIs, schemas, and operational behavior may change befo
 [0.1.5]: https://github.com/godellabs-ai/godel-tally/releases/tag/v0.1.5
 
 [0.1.6]: https://github.com/godellabs-ai/godel-tally/releases/tag/v0.1.6
+
+[0.2.0]: https://github.com/godellabs-ai/godel-tally/releases/tag/v0.2.0
 - A rejected import now says why: the 422 `import_invalid` response carries a `detail` such as "DNS import record 3 is malformed" (row or field only, never the content), and `docs/passive-network.md` states that the web import takes JSON or NDJSON records (not CSV) with `timestamp`, `producer` and `event_id`.
 - Command line: a mistyped command or option now exits with status 2 and clap's own message (no doubled "Error: error:"), usage shows `tallyd cli`, every subcommand has help text, `decide provider|model` accepts a registry key or name (for example `openai`) as well as a UUID and shows the name in its confirmation, and common API codes such as `mcp_entity_not_discovered` read as a sentence that says what to run next. Output is always JSON; the default `--url` stays https://localhost:2357, the default install port.
 - Keep the Findings payload proportional to what the page shows: `GET /api/v1/tally/findings` returns at most the first 25 endpoints, destinations, users, connectors, clients and workloads per finding with exact counts in `endpoints_total`, `users_total` and so on (a finding seen on 5,000 hosts used to add megabytes), and the new `GET /api/v1/tally/findings/{finding_id}` returns one finding with every row. The console loads the complete finding when its detail panel opens.

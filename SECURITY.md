@@ -27,7 +27,7 @@ Tally is pre-1.0 (Alpha). Security fixes are made on `main` and released in the 
 
 | Version | Supported |
 | --- | --- |
-| Latest release (currently 0.1.6) | Yes: receives security fixes |
+| Latest release (currently 0.2.0) | Yes: receives security fixes |
 | Older 0.1.x releases | No: upgrade to the latest release |
 | `main` | Yes: fixes land here first; not a stable release |
 
