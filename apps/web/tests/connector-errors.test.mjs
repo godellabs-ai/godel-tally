@@ -11,6 +11,16 @@ test('classified pull failures read as an action a person can take', () => {
   assert.equal(connectorErrorReason('source_partial_access_denied').severity, 'warning');
 });
 
+test('Falcon failures say which Falcon setting to change', () => {
+  assert.match(connectorErrorReason('crowdstrike_credentials_rejected').message, /API client ID and secret/);
+  assert.match(connectorErrorReason('crowdstrike_search_permission_denied').message, /NGSIEM Read and NGSIEM Write/);
+  assert.match(connectorErrorReason('crowdstrike_search_unavailable').message, /Insight XDR or Next-Gen SIEM/);
+  assert.match(connectorErrorReason('crowdstrike_cloud_is_us_gov_1').message, /belongs to the us-gov-1 cloud/);
+  assert.match(connectorErrorReason('crowdstrike_cloud_is_eu_1').message, /choose eu-1/);
+  // An unknown cloud is named as a code, never as a cloud to choose.
+  assert.match(connectorErrorReason('crowdstrike_cloud_is_mars_9').message, /last poll failed/);
+});
+
 test('no code means no reason line, and an unknown code is still named', () => {
   assert.equal(connectorErrorReason(null), null);
   assert.equal(connectorErrorReason(''), null);
@@ -31,6 +41,15 @@ test('Defender that has polled for an hour and read nothing says why that may be
   assert.equal(hint.severity, 'warning');
   assert.match(hint.message, /Defender for Endpoint Plan 2/);
   assert.match(hint.message, /Defender for Business/);
+});
+
+test('a quiet Falcon connector points at event search', () => {
+  const hint = connectorQuietHint(
+    { connector_type: 'crowdstrike_edr_ngsiem_api_v1', health: 'healthy', records_read_total: 0 },
+    { attempt_count: 12, schedule_seconds: 300 },
+  );
+  assert.equal(hint.severity, 'warning');
+  assert.match(hint.message, /Advanced Event Search/);
 });
 
 test('no quiet hint while data flows, before an hour of polling, on errors, or for other sources', () => {

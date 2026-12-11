@@ -1879,9 +1879,8 @@
   "adapter": null,
   "upload_adapter": null,
   "permissions": [
-   "Falcon Insight EDR subscription with endpoint DNS telemetry",
-   "Falcon OAuth client with humio-auth-proxy:read access",
-   "Operator role with access to search Falcon EDR sensor events in LogScale"
+   "Falcon Insight EDR or XDR subscription with endpoint DNS telemetry",
+   "Falcon API client with the NGSIEM Read and NGSIEM Write scopes, to search sensor events"
   ],
   "authentication": null,
   "fields": [
@@ -1899,12 +1898,24 @@
       "label": "us-2"
      },
      {
+      "value": "us-3",
+      "label": "us-3"
+     },
+     {
       "value": "eu-1",
       "label": "eu-1"
+     },
+     {
+      "value": "us-gov-1",
+      "label": "us-gov-1"
+     },
+     {
+      "value": "us-gov-2",
+      "label": "us-gov-2"
      }
     ],
     "default": "us-1",
-    "help": null,
+    "help": "The cloud your Falcon console signs in to. GovCloud is us-gov-1 or us-gov-2.",
     "placeholder": null,
     "optional": false,
     "hidden": false,

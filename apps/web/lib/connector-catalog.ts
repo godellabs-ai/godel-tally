@@ -255,7 +255,7 @@ export const CONNECTOR_CATALOG: readonly ConnectorDefinition[] = [
     schemaId: "crowdstrike_edr",
     title: "CrowdStrike Falcon EDR",
     vendorIdentifier: "crowdstrike",
-    description: "Discover endpoint access to registry-recognized AI services from Falcon EDR DNS telemetry, with user and endpoint attribution when supplied.",
+    description: "Discover endpoint access to registry-recognized AI services from Falcon EDR DNS, network and process telemetry, naming the application behind each lookup, with user and endpoint attribution when supplied.",
     category: "endpoint-security",
     connectorTypes: ["crowdstrike_edr_ngsiem_api_v1"],
   },

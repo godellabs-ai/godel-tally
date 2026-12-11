@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+CrowdStrike Falcon EDR connector:
+
+- Each DNS lookup and network connection names the program that made it. Tally joins the event to that process's start on the same host, from the same search window or one bounded lookup up to 24 hours back, so an agent running under `node` or `python` is recognised from its command line. The command line is read and then discarded, as before. An agent's lookups of non-AI domains are kept too, as with Microsoft Defender.
+- All six Falcon clouds: `us-1`, `us-2`, `us-3`, `eu-1`, `us-gov-1` and `us-gov-2`.
+- Clear errors on the connector card: Falcon rejected the API client; the client belongs to another cloud (which one, from Falcon's `X-Cs-Region` header); the client lacks the NGSIEM scopes; or the tenant has no event search. A connector that polls for an hour without AI activity suggests checking Advanced Event Search.
+- The setup form lists the API scopes Falcon actually requires, NGSIEM Read and NGSIEM Write, instead of `humio-auth-proxy:read`.
+- `tally_collector::crowdstrike::FalconApi` (sign-in, region check and event search) is public, so an embedding product can make its own Falcon calls with the same error handling.
+
 Fixes from a docs-only install test of 0.2.0 (#36–#44, #48).
 
 - `tally decide mcp <server>` finds a server by the name `tally ai --surface mcp` shows, as well as by its key; two servers with the same name are listed by key instead of guessed. The question names the tool for `--tool` ("Deny tool create_issue on MCP server github?").

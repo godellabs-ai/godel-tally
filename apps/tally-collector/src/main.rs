@@ -59,7 +59,7 @@ mod aws;
 mod azure;
 mod cato;
 mod cloudflare;
-mod crowdstrike;
+pub mod crowdstrike;
 mod defender;
 mod flow_paging;
 mod gcp;
@@ -468,7 +468,7 @@ struct ScheduleAiGatewayArgs {
 
 #[derive(Debug, Args)]
 struct ScheduleCrowdstrikeEdrArgs {
-    /// Falcon cloud: us-1, us-2, or eu-1.
+    /// Falcon cloud: us-1, us-2, us-3, eu-1, us-gov-1, or us-gov-2.
     #[arg(long, default_value = "us-1")]
     cloud: String,
     /// Environment variable containing the Falcon OAuth client ID.
@@ -2380,8 +2380,9 @@ async fn schedule_crowdstrike_edr(args: ScheduleCrowdstrikeEdrArgs) -> Result<()
             && safe_environment_name(&args.client_secret_env),
         "CrowdStrike credential references must be uppercase environment names"
     );
-    let cloud = crowdstrike::FalconCloud::parse(&args.cloud)
-        .ok_or_else(|| anyhow!("Falcon cloud must be us-1, us-2, or eu-1"))?;
+    let cloud = crowdstrike::FalconCloud::parse(&args.cloud).ok_or_else(|| {
+        anyhow!("Falcon cloud must be us-1, us-2, us-3, eu-1, us-gov-1, or us-gov-2")
+    })?;
     ensure!(
         valid_initial_backfill_seconds(args.backfill_seconds),
         "EDR backfill must be between 60 and 604800 seconds"
@@ -3766,11 +3767,18 @@ async fn prepare_scheduled_crowdstrike_edr(
             cursor_before,
         });
     };
+    let falcon_failure = |error: anyhow::Error| {
+        crowdstrike::failure_code(&error)
+            .unwrap_or_else(|| pull_failure::code(&error, "crowdstrike_edr_pull_failed"))
+    };
+    let api = crowdstrike::FalconApi::connect(cloud, client_id, client_secret, client)
+        .await
+        .map_err(falcon_failure)?;
+    let customer_ref = crowdstrike::customer_ref(cloud, client_id);
     let pull = loop {
         let pull = crowdstrike::pull_edr_dns(
-            cloud,
-            client_id,
-            client_secret,
+            &api,
+            &customer_ref,
             window_start,
             window_end,
             record_limit,
@@ -3778,7 +3786,7 @@ async fn prepare_scheduled_crowdstrike_edr(
             filter,
         )
         .await
-        .map_err(|error| pull_failure::code(&error, "crowdstrike_edr_pull_failed"))?;
+        .map_err(falcon_failure)?;
         if !pull.result_limit_reached {
             break pull;
         }

@@ -269,9 +269,8 @@ export const CONNECTOR_SCHEMAS: Record<ConnectorSchemaId, ConnectorSchema> = {
     ...getConnectorDefinitionBySchemaId("crowdstrike_edr"),
     source_kind: "crowdstrike_edr",
     permissions: [
-      "Falcon Insight EDR subscription with endpoint DNS telemetry",
-      "Falcon OAuth client with humio-auth-proxy:read access",
-      "Operator role with access to search Falcon EDR sensor events in LogScale",
+      "Falcon Insight EDR or XDR subscription with endpoint DNS telemetry",
+      "Falcon API client with the NGSIEM Read and NGSIEM Write scopes, to search sensor events",
     ],
     fields: [
       {
@@ -279,7 +278,8 @@ export const CONNECTOR_SCHEMAS: Record<ConnectorSchemaId, ConnectorSchema> = {
         label: "Falcon Cloud",
         type: "select",
         defaultValue: "us-1",
-        options: ["us-1", "us-2", "eu-1"].map(value => ({ value, label: value })),
+        options: ["us-1", "us-2", "us-3", "eu-1", "us-gov-1", "us-gov-2"].map(value => ({ value, label: value })),
+        help: "The cloud your Falcon console signs in to. GovCloud is us-gov-1 or us-gov-2.",
       },
       {
         name: "client_id",
