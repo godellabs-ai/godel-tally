@@ -100,14 +100,14 @@ pub fn crowdstrike_edr_api_descriptor() -> ConnectorDescriptor {
         transport: ConnectorTransport::Pull,
         required_permissions: vec![
             "Falcon Insight EDR subscription with base_sensor DNS, network and process telemetry".to_owned(),
-            "Falcon OAuth2 API client with humio-auth-proxy:read access".to_owned(),
-            "operator access to search Falcon EDR sensor events in LogScale".to_owned(),
+            "Falcon OAuth2 API client with the NGSIEM read and write scopes, to search sensor events".to_owned(),
         ],
         requested_fields: vec![
             "event ID and timestamp".to_owned(),
             "DNS domain, Falcon endpoint hostname, and Falcon agent ID".to_owned(),
             "source user name when supplied by the event".to_owned(),
             "native process identity, executable basename, parent identity and source/destination tuple".to_owned(),
+            "the process start behind each DNS and connection event, from up to 24 hours before it".to_owned(),
         ],
         prohibited_fields: vec![
             "process command lines, full executable paths, file hashes, or registry values"
@@ -128,9 +128,10 @@ pub fn crowdstrike_edr_api_descriptor() -> ConnectorDescriptor {
         ],
         coverage_capabilities: vec![
             "endpoint DNS requests to registry-recognized AI services".to_owned(),
+            "the executable and recognized AI agent behind each DNS request and connection".to_owned(),
             "source user and endpoint attribution when supplied by EDR telemetry".to_owned(),
         ],
-        privacy_contract: "The collector queries allowlisted base_sensor DNS, network and process events and emits an explicit allowlist of event ID, timestamp, DNS domain, endpoint hostname, source user name, and Falcon agent ID. Tally retains validated user names and endpoint hostnames for attribution, pseudonymizes tenant/application/device identifiers, and retains bounded executable basenames, native process identities and network tuples. Command lines, full image paths, hashes and arbitrary source fields are discarded. DNS is not a completed invocation.".to_owned(),
+        privacy_contract: "The collector queries allowlisted base_sensor DNS, network and process events and emits an explicit allowlist of event ID, timestamp, DNS domain, endpoint hostname, source user name, and Falcon agent ID. Tally retains validated user names and endpoint hostnames for attribution, pseudonymizes tenant/application/device identifiers, and retains bounded executable basenames, native process identities and network tuples. DNS and connection events are joined to their process start on the same endpoint, whose command line is inspected transiently for AI agent signatures. Command lines, full image paths, hashes and arbitrary source fields are discarded. DNS is not a completed invocation.".to_owned(),
     }
 }
 

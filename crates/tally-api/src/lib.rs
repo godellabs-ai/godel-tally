@@ -5002,8 +5002,10 @@ fn connector_crowdstrike_edr_schedule(
     initial_backfill_seconds: u32,
     initial_record_limit: u32,
 ) -> Result<ConnectorSchedulePlan, ApiError> {
-    if !matches!(cloud, "us-1" | "us-2" | "eu-1")
-        || !safe_credential_value(client_id)
+    if !matches!(
+        cloud,
+        "us-1" | "us-2" | "us-3" | "eu-1" | "us-gov-1" | "us-gov-2"
+    ) || !safe_credential_value(client_id)
         || !safe_credential_value(client_secret)
         || !valid_initial_backfill_seconds(initial_backfill_seconds)
         || !(1..=5_000).contains(&initial_record_limit)
@@ -13537,6 +13539,17 @@ mod tests {
             &plan.config_refs,
             &["crowdstrike-client-canary", "crowdstrike-secret-canary"],
         );
+        for cloud in ["us-3", "us-gov-1", "us-gov-2"] {
+            let plan = connector_schedule_source(&ConnectorScheduleSourceInput::CrowdstrikeEdr {
+                cloud: cloud.into(),
+                client_id: "client".into(),
+                client_secret: "secret".into(),
+                initial_backfill_seconds: 3_600,
+                initial_record_limit: 1_000,
+            })
+            .expect("every Falcon cloud is accepted");
+            assert_eq!(plan.config_refs["cloud"], cloud);
+        }
         assert!(
             connector_schedule_source(&ConnectorScheduleSourceInput::CrowdstrikeEdr {
                 cloud: "operator-supplied-url".into(),

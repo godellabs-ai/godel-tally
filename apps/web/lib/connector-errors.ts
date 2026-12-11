@@ -49,13 +49,42 @@ const REASONS: Record<string, ConnectorErrorReason> = {
       "The source refused part of what this connector reads, so some data is missing. Check the coverage details and permissions.",
     severity: "warning",
   },
+  crowdstrike_credentials_rejected: {
+    message:
+      "Falcon rejected the API client ID and secret. Check that they belong to the same API client and that the client has not been deleted.",
+    severity: "error",
+  },
+  crowdstrike_search_permission_denied: {
+    message:
+      "The Falcon API client cannot search event data. In API clients and keys, give it the NGSIEM Read and NGSIEM Write scopes.",
+    severity: "error",
+  },
+  crowdstrike_search_unavailable: {
+    message:
+      "This Falcon tenant does not offer event search through the API. Check that the subscription includes Falcon Insight XDR or Next-Gen SIEM.",
+    severity: "error",
+  },
 };
+
+const FALCON_CLOUD_PREFIX = "crowdstrike_cloud_is_";
+
+/** Falcon names the cloud an API client belongs to when the connector is set to another one. */
+function falconCloudReason(code: string): ConnectorErrorReason | null {
+  if (!code.startsWith(FALCON_CLOUD_PREFIX)) return null;
+  const cloud = code.slice(FALCON_CLOUD_PREFIX.length).replaceAll("_", "-");
+  if (!/^(us-[123]|eu-1|us-gov-[12])$/.test(cloud)) return null;
+  return {
+    message: `This Falcon API client belongs to the ${cloud} cloud. Edit the connector and choose ${cloud}.`,
+    severity: "error",
+  };
+}
 
 /** The reason for a stored error code, or a generic sentence that still names the code. */
 export function connectorErrorReason(code: string | null | undefined): ConnectorErrorReason | null {
   if (!code) return null;
   return (
-    REASONS[code] ?? {
+    REASONS[code] ??
+    falconCloudReason(code) ?? {
       message: `The last poll failed (${code.replaceAll("_", " ")}).`,
       severity: "error",
     }
@@ -71,6 +100,8 @@ const QUIET_HINTS: Record<string, string> = {
   // queries but returns no device rows. See learn.microsoft.com/defender-business/mdb-overview.
   microsoft_defender_edr_api_v1:
     "Defender has returned no records yet. Check that devices are onboarded and that the tenant runs Defender for Endpoint Plan 2: advanced hunting returns no device data under Defender for Business or Plan 1.",
+  crowdstrike_edr_ngsiem_api_v1:
+    "Falcon has returned no AI activity yet. Check that hosts run the Falcon sensor and that Advanced Event Search in the Falcon console returns their DnsRequest events.",
 };
 
 /**

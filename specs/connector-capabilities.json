@@ -824,7 +824,7 @@
         "crowdstrike_edr_ngsiem_api_v1"
       ],
       "evidence_family": "network",
-      "boundary": "DNS and flows do not establish an executable, employee, completed request, or exact model.",
+      "boundary": "DNS lookups and connections are joined to their process start on the same endpoint when it is in the window or the 24 hours before; they do not establish an employee, completed request, or exact model.",
       "source_contract": null,
       "live_verification": "pending_customer_environment",
       "transports_require_separate_verification": true,
@@ -837,7 +837,7 @@
       "fields": {
         "user": "source process account; source-local usernames remain device-scoped",
         "device": "source-reported scoped identifiers where present",
-        "process": "basename/PID/native process key/start/parent when the selected event supplies them",
+        "process": "basename/PID/native process key/start/parent from the event or its joined process start",
         "agent": "versioned executable signature, separate from HTTP client hint",
         "model": "unavailable from DNS/network/process events"
       },
